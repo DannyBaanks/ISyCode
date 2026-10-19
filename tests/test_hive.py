@@ -244,3 +244,35 @@ def test_hive_task_serialization():
     assert parsed.title == task.title
     assert parsed.assignee == task.assignee
     assert parsed.status == task.status
+
+
+def test_mark_inbox_read_and_corrupt_message_quarantine():
+    with tempfile.TemporaryDirectory() as tmp:
+        config = HiveConfig(harness_home=Path(tmp))
+        mgr = HiveManager(config)
+        mgr.ensure_hive()
+        mgr.upsert_agent(AgentMeta(id="alice", name="Alice", provider="claude", cwd=tmp))
+        mgr.upsert_agent(AgentMeta(id="bob", name="Bob", provider="claude", cwd=tmp))
+
+        msg = HiveMessage(
+            id="msg-inbox-1",
+            conversation="conv-1",
+            in_reply_to=None,
+            from_agent="alice",
+            to_agent="bob",
+            act=MessageAct.INFORM,
+            subject="Ping",
+            body="Pong",
+        )
+        bob_inbox = mgr.agent_dir("bob") / "inbox"
+        (bob_inbox / f"{msg.id}.json").write_text(msg.to_jsonl() + "\n", encoding="utf-8")
+        (bob_inbox / "msg-corrupt.json").write_text("{not valid json", encoding="utf-8")
+
+        inbox_msgs = mgr.read_inbox("bob")
+        assert [m.id for m in inbox_msgs] == ["msg-inbox-1"]
+        assert (bob_inbox / ".corrupt" / "msg-corrupt.json").exists()
+
+        mgr.mark_inbox_read("bob", [msg.id])
+        assert mgr.read_inbox("bob") == []
+        done_msgs = mgr.read_inbox("bob", include_done=True)
+        assert [m.id for m in done_msgs] == ["msg-inbox-1"]

@@ -341,6 +341,23 @@ class HiveManager:
         })
         return msg
 
+    def _quarantine_corrupt_message(self, box_dir: Path, msg_file: Path, exc: Exception) -> None:
+        quarantine = box_dir / ".corrupt"
+        try:
+            quarantine.mkdir(exist_ok=True)
+            msg_file.rename(quarantine / msg_file.name)
+        except OSError:
+            pass
+        try:
+            self._append_log({
+                "kind": "corrupt_message",
+                "file": msg_file.name,
+                "box": box_dir.name,
+                "error": type(exc).__name__,
+            })
+        except OSError:
+            pass
+
     def read_inbox(self, agent_id: str, include_done: bool = False) -> list[HiveMessage]:
         """Read all messages in agent's inbox."""
         inbox = self.agent_dir(agent_id) / "inbox"
@@ -352,16 +369,16 @@ class HiveManager:
                 continue
             try:
                 msgs.append(HiveMessage.from_jsonl(msg_file.read_text(encoding="utf-8")))
-            except Exception:
-                pass
+            except (OSError, ValueError, KeyError, TypeError) as exc:
+                self._quarantine_corrupt_message(inbox, msg_file, exc)
         if include_done:
             done = inbox / ".done"
             if done.exists():
                 for msg_file in sorted(done.glob("*.json")):
                     try:
                         msgs.append(HiveMessage.from_jsonl(msg_file.read_text(encoding="utf-8")))
-                    except Exception:
-                        pass
+                    except (OSError, ValueError, KeyError, TypeError) as exc:
+                        self._quarantine_corrupt_message(done, msg_file, exc)
         return msgs
 
     def read_outbox(self, agent_id: str, include_sent: bool = False) -> list[HiveMessage]:
@@ -375,16 +392,16 @@ class HiveManager:
                 continue
             try:
                 msgs.append(HiveMessage.from_jsonl(msg_file.read_text(encoding="utf-8")))
-            except Exception:
-                pass
+            except (OSError, ValueError, KeyError, TypeError) as exc:
+                self._quarantine_corrupt_message(outbox, msg_file, exc)
         if include_sent:
             sent = outbox / ".sent"
             if sent.exists():
                 for msg_file in sorted(sent.glob("*.json")):
                     try:
                         msgs.append(HiveMessage.from_jsonl(msg_file.read_text(encoding="utf-8")))
-                    except Exception:
-                        pass
+                    except (OSError, ValueError, KeyError, TypeError) as exc:
+                        self._quarantine_corrupt_message(sent, msg_file, exc)
         return msgs
 
     def mark_inbox_read(self, agent_id: str, msg_ids: list[str]) -> None:
@@ -393,12 +410,21 @@ class HiveManager:
         done = inbox / ".done"
         done.mkdir(exist_ok=True)
         for msg_id in msg_ids:
-            src = inbox / f"{msg_id}.json"
+            name = msg_id if str(msg_id).endswith(".json") else f"{msg_id}.json"
+            src = inbox / name
             if src.exists():
                 try:
-                    src.rename(done / msg_id.name)
-                except Exception:
-                    pass
+                    src.rename(done / src.name)
+                except OSError as exc:
+                    try:
+                        self._append_log({
+                            "kind": "mark_read_error",
+                            "agent": agent_id,
+                            "msgId": str(msg_id),
+                            "error": type(exc).__name__,
+                        })
+                    except OSError:
+                        pass
 
     # ─── Tasks ───
 
