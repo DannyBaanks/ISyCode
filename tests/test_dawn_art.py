@@ -76,6 +76,7 @@ def test_tui_animates_the_splash_and_stops_when_archived_or_motion_is_reduced(tm
 
     async def scenario():
         app = TUIApp()
+        app._animate_headless = True
         async with app.run_test(size=(160, 45)) as pilot:
             await app.wait_for_ready()
             await pilot.pause(0.3)

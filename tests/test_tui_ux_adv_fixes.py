@@ -305,7 +305,8 @@ def test_idea_box_comes_back_on_a_large_terminal(tmp_path, monkeypatch):
 
 # ── Finding 12: noisy background behind modals ───────────────────────────────
 
-LANDSCAPE_GLYPHS = set("▀▌▘▙▚▛▜")
+# The two larger dots of the landscape ramp; "·" also separates status text.
+LANDSCAPE_GLYPHS = set("•●")
 
 
 def _landscape_cells_outside_card(app, card) -> str:
@@ -330,7 +331,7 @@ def test_onboarding_modal_hides_the_splash_behind_the_dialog(tmp_path, monkeypat
             await pilot.pause()
             board = app.query_one("#idle-board", IdleBoard)
             assert board.display, "the splash must be visible before the modal opens"
-            assert set(plain_text(board)) & LANDSCAPE_GLYPHS, "the board must carry the block art"
+            assert set(plain_text(board)) & LANDSCAPE_GLYPHS, "the board must carry the dot landscape"
             # A modal's 58% dim lets the block landscape bleed around the card
             # (finding 12); the board itself has to go while a modal is on top.
             screen = QuickStartScreen(tmp_path, provider_ready=False)

@@ -2331,6 +2331,9 @@ class TUIApp(SessionMixin, RailMixin, ProviderMixin, GusMixin, AuthorityMixin, R
         """
         if getattr(self, "_landscape_timer", None) is not None or self._reduced_motion:
             return
+        # Nobody watches a headless app; tests opt in to exercise the timer.
+        if self.is_headless and not getattr(self, "_animate_headless", False):
+            return
         from isycode.startup_art import FRAME_SECONDS
         if getattr(self, "_landscape_started", None) is None:
             self._landscape_started = _time.monotonic()
