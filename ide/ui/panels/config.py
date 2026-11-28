@@ -195,8 +195,8 @@ class ConfigPanel(QWidget):
         self.model_input.setEditable(True)
         self.model_input.setInsertPolicy(QComboBox.InsertPolicy.NoInsert)
         self.model_input.lineEdit().setPlaceholderText("Consulta modelos o escribe el ID")
-        form.addRow("Nombre", self.name_input)
-        form.addRow("Protocolo", self.type_combo)
+        form.addRow("Nombre de conexión", self.name_input)
+        form.addRow("Proveedor", self.type_combo)
         form.addRow("Endpoint", self.endpoint_input)
         form.addRow("Autenticación", self.auth_combo)
         form.addRow("Clave API", self.key_input)
@@ -204,10 +204,10 @@ class ConfigPanel(QWidget):
         form_box.addLayout(form)
 
         query_row = QHBoxLayout()
-        self.inspect_button = QPushButton("Descubrir modelos")
+        self.inspect_button = QPushButton("1. Descubrir modelos")
         self.inspect_button.clicked.connect(self.inspect_models)
-        self.ping_button = QPushButton("Probar modelo (Pong)")
-        self.ping_button.setToolTip("Envía un pong real al modelo seleccionado, mide la latencia y guarda el resultado o error")
+        self.ping_button = QPushButton("3. Probar modelo")
+        self.ping_button.setToolTip("Envía una petición de prueba al modelo seleccionado y mide la latencia")
         self.ping_button.clicked.connect(self.ping_selected_model)
         self.ping_pill = QLabel("")
         self.ping_pill.setVisible(False)
@@ -255,7 +255,7 @@ class ConfigPanel(QWidget):
         self._show_keyring_banner()
         form_box.addWidget(self.storage_label)
         actions = QHBoxLayout()
-        self.add_button = QPushButton("Guardar conexión")
+        self.add_button = QPushButton("2. Guardar conexión")
         self.add_button.setProperty("variant", "primary")
         self.add_button.clicked.connect(self.add_provider)
         self.remove_button = QPushButton("Eliminar conexión")
@@ -325,7 +325,7 @@ class ConfigPanel(QWidget):
         self.profile_hint.setText("Conexión local: inicia el servidor antes de consultar." if preset.category == "Local" else "Introduce tu clave API. No se importan cuentas de suscripción.")
         self.remove_button.setEnabled(False)
         self.remove_button.setVisible(False)
-        self.add_button.setText("Añadir conexión")
+        self.add_button.setText("2. Guardar conexión")
         self._populate_model_browser([])
         self._draft_changed()
 
@@ -358,7 +358,7 @@ class ConfigPanel(QWidget):
         self._show_storage(name)
         self.remove_button.setEnabled(True)
         self.remove_button.setVisible(True)
-        self.add_button.setText("Guardar cambios")
+        self.add_button.setText("2. Guardar conexión")
         self._draft_changed()
         if name in self._last_checks:
             self.connection_status.setText(self._last_checks[name])
@@ -503,14 +503,14 @@ class ConfigPanel(QWidget):
         name = self.name_input.text().strip()
         model = self.model_input.currentText().strip()
         if not name or not model:
-            self.connection_status.setText("Indica nombre de conexión y modelo antes de probar (Pong).")
+            self.connection_status.setText("Indica nombre de conexión y modelo antes de probar el modelo.")
             return
         if name not in self.controller.providers():
-            self.connection_status.setText("Guarda primero la conexión para probar el modelo con Pong.")
+            self.connection_status.setText("Guarda primero la conexión para probar el modelo.")
             return
         self.ping_button.setEnabled(False)
         self.ping_pill.setVisible(True)
-        self.ping_pill.setText("… enviando pong")
+        self.ping_pill.setText("… probando conectividad")
         self.ping_pill.setStyleSheet(
             "padding: 4px 10px; border-radius: 10px; background: #0d2a3d; color: #38bdf8; font-size: 11px; font-weight: 700;"
         )
@@ -539,13 +539,13 @@ class ConfigPanel(QWidget):
                 self.ping_pill.setStyleSheet(
                     "padding: 4px 10px; border-radius: 10px; background: #0d3326; color: #34d399; font-size: 11px; font-weight: 700;"
                 )
-                self.connection_status.setText(f"Pong OK en {res.latency_ms} ms ({res.checked_at}). Respuesta: {res.reply}")
+                self.connection_status.setText(f"El modelo respondió en {res.latency_ms} ms; confirma conectividad. Respuesta: {res.reply}")
             else:
                 self.ping_pill.setText(f"✗ error ({res.latency_ms} ms)")
                 self.ping_pill.setStyleSheet(
                     "padding: 4px 10px; border-radius: 10px; background: #3b141a; color: #fb7185; font-size: 11px; font-weight: 700;"
                 )
-                self.connection_status.setText(f"Pong falló ({res.latency_ms} ms): {res.error}")
+                self.connection_status.setText(f"No se pudo confirmar conectividad ({res.latency_ms} ms): {res.error}")
             self.refresh_ping_badges()
 
         worker.done.connect(_done)
