@@ -31,11 +31,43 @@ from core.tool_execution import ToolExecutionService
 from bridge.isyco_reader import list_contracts, read_contract
 
 
+class UiStateBus:
+    """Small observable event bus shared by the controller and native UI.
+
+    It intentionally has no Qt dependency: panels and tests can subscribe with
+    ordinary callables, while existing controller methods keep their signatures.
+    """
+
+    def __init__(self) -> None:
+        self._listeners: dict[str, list] = {
+            "workspace_changed": [],
+            "provider_changed": [],
+            "session_changed": [],
+        }
+
+    def connect(self, event: str, callback) -> None:
+        if event not in self._listeners:
+            raise ValueError(f"Unknown UI state event: {event}")
+        if callback not in self._listeners[event]:
+            self._listeners[event].append(callback)
+
+    def disconnect(self, event: str, callback) -> None:
+        if event in self._listeners and callback in self._listeners[event]:
+            self._listeners[event].remove(callback)
+
+    def emit(self, event: str, **payload) -> None:
+        for callback in tuple(self._listeners.get(event, ())):
+            callback(**payload)
+
+
 class AppController:
     """Host-owned wiring between the UI and the IsyVM backend."""
 
     def __init__(self, working_dir: str | Path | None = None):
         self.working_dir = Path(working_dir or Path.cwd()).resolve()
+        self.ui_state_bus = UiStateBus()
+        # Alias kept deliberately discoverable for UI integrations and tests.
+        self.state_bus = self.ui_state_bus
         self.secret_broker = SecretBroker()
         self.provider_registry = ProviderRegistry(self.secret_broker)
         self.provider_service = ProviderService(self.provider_registry)
@@ -55,6 +87,7 @@ class AppController:
     # --- workspace ---------------------------------------------------
 
     def set_workspace(self, path: str | Path) -> None:
+        previous = self.working_dir
         self.working_dir = Path(path).resolve()
         self.runtime_registry = RuntimeRegistry(self.working_dir)
         self.resident_reader = ResidentReader(self.working_dir)
@@ -67,6 +100,9 @@ class AppController:
         self.tool_execution = ToolExecutionService(self.working_dir, self.policy_engine, self.runtime_registry)
         self.tool_settings = self.tool_execution.settings
         self.proposals = self.tool_execution.proposals
+        self.ui_state_bus.emit(
+            "workspace_changed", previous=previous, workspace=self.working_dir,
+        )
 
     # --- read-only views ---------------------------------------------
 
@@ -186,13 +222,18 @@ class AppController:
     def add_provider(self, name: str, provider_type: str, model: str,
                      endpoint: str | None = None, api_key: str | None = None,
                      **kwargs) -> str:
-        return self.provider_service.save(
+        result = self.provider_service.save(
             name, provider_type, model,
             endpoint=endpoint, api_key=api_key, **kwargs,
         )
+        self.ui_state_bus.emit("provider_changed", provider=name)
+        return result
 
     def remove_provider(self, name: str) -> bool:
-        return self.provider_registry.remove(name)
+        removed = self.provider_registry.remove(name)
+        if removed:
+            self.ui_state_bus.emit("provider_changed", provider=name)
+        return removed
 
     # --- state helpers -----------------------------------------------
 
