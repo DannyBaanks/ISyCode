@@ -106,7 +106,8 @@ class GitHubPanel(QWidget):
         layout.addLayout(header)
         self.notice = QLabel("Conecta tu cuenta para consultar repositorios y actividad.")
         self.notice.setWordWrap(True)
-        self.notice.setObjectName("pageSubtitle")
+        self.notice.setObjectName("githubNotice")
+        self.notice.setProperty("state", "idle")
         layout.addWidget(self.notice)
         # Non-blocking opt-in banner for automatic gh verification
         from PySide6.QtWidgets import QCheckBox
@@ -298,6 +299,17 @@ class GitHubPanel(QWidget):
         split.setSizes([440, 1000])
         self._controls()
 
+    def _set_notice(self, text: str, state: str = "idle") -> None:
+        self.notice.setText(text)
+        self.notice.setProperty("state", state)
+        theme.repolish(self.notice)
+
+    def _retry_check(self) -> None:
+        if self._selected_repo and self._account_verified:
+            self.refresh_activity()
+        else:
+            self.load_catalog()
+
     def _controls(self):
         running = self._worker is not None and self._worker.isRunning()
         self.catalog_button.setEnabled(not running)
@@ -315,12 +327,13 @@ class GitHubPanel(QWidget):
         for button in (self.refresh_button, self.pull_button, self.diff_button, self.open_folder_button):
             button.setVisible(bool(self._selected_folder))
         self.cancel_button.setVisible(running and not self._worker.mutating if running else False)
+        self.retry_button.setEnabled(not running)
 
     def _job(self, operation, ready, *, mutating=False, failed=None):
         if self._worker is not None and self._worker.isRunning():
             return False
         if self.busy_guard():
-            self.notice.setText("Detén el turno del agente antes de modificar o consultar este checkout desde GitHub.")
+            self._set_notice("Detén el turno del agente antes de modificar o consultar este checkout desde GitHub.", "error")
             return False
         worker = GitHubJob(operation, mutating=mutating, parent=self)
         self._worker = worker
@@ -328,7 +341,8 @@ class GitHubPanel(QWidget):
         worker.failed.connect(failed or self._failed)
         worker.finished.connect(lambda w=worker: self._finished(w))
         self._busy_notice = "Actualizando carpeta; espera a que Git termine…" if mutating else "Consultando…"
-        self.notice.setText(self._busy_notice)
+        self._set_notice(self._busy_notice, "loading")
+        self.retry_button.hide()
         worker.start()
         self._controls()
         return True
@@ -338,14 +352,15 @@ class GitHubPanel(QWidget):
             self._worker = None
             self._catalog_loading = False
             if self.notice.text() == getattr(self, "_busy_notice", None):
-                self.notice.clear()
+                self._set_notice("", "idle")
             self._controls()
             if self._detail_pending:
                 QTimer.singleShot(0, self._load_pending_activity)
         worker.deleteLater()
 
     def _failed(self, text):
-        self.notice.setText(text)
+        self._set_notice(text, "error")
+        self.retry_button.show()
         if self._catalog_loading:
             self._account_verified = False
             self.account.setText("gh sin verificar")
@@ -374,6 +389,7 @@ class GitHubPanel(QWidget):
 
     def load_catalog(self):
         self.auto_verify_banner.hide()
+        self.retry_button.hide()
         if self._job(self.service.catalog, self._catalog_ready):
             self._catalog_loading = True
             self._account_verified = False
@@ -417,8 +433,9 @@ class GitHubPanel(QWidget):
                 child.setData(0, Qt.ItemDataRole.UserRole, (repo["name"], link["folder"]))
                 item.addChild(child)
             item.setExpanded(True)
-        self.notice.setText("Repositorios propios consultados. Vincula o selecciona una carpeta local." +
-                            (" Se alcanzó el límite de 10 000 repositorios; la cuenta puede tener más." if report["may_have_more"] else ""))
+        self._set_notice("Repositorios propios consultados. Vincula o selecciona una carpeta local." +
+                         (" Se alcanzó el límite de 10 000 repositorios; la cuenta puede tener más." if report["may_have_more"] else ""), "success")
+        self.retry_button.hide()
         self._filter(self.search.text())
         if self.tree.topLevelItemCount():
             self.tree.setCurrentItem(self.tree.topLevelItem(0))
@@ -498,7 +515,8 @@ class GitHubPanel(QWidget):
             if self._selected_repo == repo:
                 self._details.pop(repo, None)
                 self._empty_activity("Actividad no disponible. " + message)
-                self.notice.setText(message)
+                self._set_notice(message, "error")
+                self.retry_button.show()
                 self._account_verified = False
                 self.account.setText("gh · vuelve a verificar")
                 self.account.setProperty("verified", False)
