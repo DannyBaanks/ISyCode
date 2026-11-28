@@ -810,6 +810,10 @@ class MenuMixin:
             self._activity_timer = None
         elif not self._reduced_motion and timer is None and self._loop_task is not None and not self._loop_task.done():
             self._activity_timer = self.set_interval(0.12, self._animate_activity)
+        if self._reduced_motion:
+            self._stop_landscape_motion()
+        elif self._idle_mounted():
+            self._start_landscape_motion()
         for screen in self.screen_stack:
             for box in screen.query(ExpandableBox):
                 if self._reduced_motion and box._marquee_enabled:

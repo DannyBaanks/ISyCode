@@ -1299,8 +1299,12 @@ class RailMixin:
         from isycode.tui_theme import ascii_only
         return not ascii_only() and landscape_fits(width, max_rows)
 
-    def _idle_board_text(self, measured_width: int | None = None, max_rows: int | None = None) -> Text:
-        """Cell-accurate landscape, model, and integration summary."""
+    def _idle_board_text(self, measured_width: int | None = None, max_rows: int | None = None,
+                         t: float | None = None) -> Text:
+        """Cell-accurate landscape, model, and integration summary.
+
+        ``t`` is the landscape's animation clock; ``None`` paints its still frame.
+        """
         width = measured_width or self._idle_content_width()
         if not self._idle_shows_landscape(width, max_rows):
             body = Text()
@@ -1313,7 +1317,7 @@ class RailMixin:
                         style=MUTED)
             return body
         body = Text()
-        body.append(render_landscape(width, max_rows))
+        body.append(render_landscape(width, max_rows, t))
         body.append("\n")
         checking = not self._model_line
         model = self._model_line or tr("Checking the configured model")

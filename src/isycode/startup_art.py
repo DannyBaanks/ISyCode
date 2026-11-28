@@ -1,7 +1,9 @@
-"""Original lighthouse scene as a top-anchored panoramic header.
+"""Original lighthouse scene as a top-anchored, living panoramic header.
 
-Quadrant cells (four quarters, two colours each) keep the source proportions
-at twice the horizontal detail of half blocks. The scene is drawn only
+The painting is redrawn as a field of dot glyphs (``dawn_art``): one dithered
+dot per cell over a dimmed copy of its colour, with twinkling stars, the
+sweeping lighthouse beam, the moon's halo, rippling water and flickering
+windows animated by code. The scene is drawn only
 where it stays legible: a wide chat gets the whole panorama, a narrow one
 gets the lighthouse and the moon at a readable scale, a shallow one gets a
 centred strip, and a chat too small for any of those gets no picture at all.
@@ -15,7 +17,8 @@ from pathlib import Path
 from rich.cells import cell_len
 from rich.text import Text
 
-from isycode.terminal_art import load_raster, quadrant_lines, sample_region
+from isycode.dawn_art import FRAME_SECONDS, SCENE_GLYPHS, dot_lines
+from isycode.terminal_art import load_raster
 
 
 RASTER_PATH = Path(__file__).resolve().parent / "assets" / "isycode_landscape.rgbz"
@@ -63,19 +66,21 @@ def landscape_fits(width: int, max_rows: int | None = None) -> bool:
 
 
 @lru_cache(maxsize=8)
-def _scene_lines(columns: int, rows: int, box: tuple[int, int, int, int]) -> tuple[Text, ...]:
-    return tuple(quadrant_lines(columns, rows,
-                                sample_region(RASTER_PATH, box, columns * 2, rows * 2)))
+def _still_lines(columns: int, rows: int, box: tuple[int, int, int, int]) -> tuple[Text, ...]:
+    return tuple(dot_lines(columns, rows, box, None))
 
 
-def render_landscape(width: int, max_rows: int | None = None) -> Text:
-    """The scene centred in ``width`` cells, or an empty Text when it does not fit."""
+def render_landscape(width: int, max_rows: int | None = None, t: float | None = None) -> Text:
+    """The scene centred in ``width`` cells, or an empty Text when it does not fit.
+
+    ``t`` is the animation clock in seconds; ``None`` paints the still frame.
+    """
     plan = plan_landscape(width, max_rows)
     result = Text()
     if plan is None:
         return result
     columns, rows, box = plan
-    lines = _scene_lines(columns, rows, box)
+    lines = _still_lines(columns, rows, box) if t is None else dot_lines(columns, rows, box, t)
     for index, line in enumerate(lines):
         gap = int(width) - cell_len(line.plain)
         if gap > 0:
@@ -88,5 +93,5 @@ def render_landscape(width: int, max_rows: int | None = None) -> Text:
     return result
 
 
-__all__ = ["MAX_SCENE_ROWS", "MIN_SCENE_COLUMNS", "MIN_SCENE_ROWS", "RASTER_PATH",
+__all__ = ["FRAME_SECONDS", "SCENE_GLYPHS", "MAX_SCENE_ROWS", "MIN_SCENE_COLUMNS", "MIN_SCENE_ROWS", "RASTER_PATH",
            "landscape_fits", "plan_landscape", "render_landscape", "source_size"]

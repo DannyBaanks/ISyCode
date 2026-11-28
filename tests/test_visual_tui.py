@@ -14,12 +14,14 @@ from isycode.tui import ChatArea, SidePanel, TUIApp, ConfirmScreen
 from isycode.tui_widgets import RailHeader
 from isycode.user_defaults import UserDefaultsStore
 from test_daily_tui import configure
-from isycode.terminal_art import QUADRANT_GLYPHS
+from isycode.startup_art import SCENE_GLYPHS
 
 
 def _art_cells(line):
     """Cells of the landscape picture in one painted line."""
-    return sum(char in QUADRANT_GLYPHS for char in line)
+    # Status lines use "·" as a separator too: only an all-dot line is picture.
+    body = line.strip(" ")
+    return len(body) if body and set(body) <= SCENE_GLYPHS else 0
 
 
 async def _wait_for_header_to_fit(pilot, header):

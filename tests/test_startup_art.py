@@ -1,12 +1,14 @@
-"""The original lighthouse fills a bounded, responsive terminal header."""
+"""The original lighthouse fills a bounded, responsive, living terminal header."""
 from rich.cells import cell_len
-from isycode.startup_art import (MAX_SCENE_ROWS, MIN_SCENE_COLUMNS, MIN_SCENE_ROWS, RASTER_PATH,
+from isycode.startup_art import (MAX_SCENE_ROWS, MIN_SCENE_COLUMNS, MIN_SCENE_ROWS, RASTER_PATH, SCENE_GLYPHS,
                                  landscape_fits, plan_landscape, render_landscape, source_size)
-from isycode.terminal_art import QUADRANT_GLYPHS, decode_raster, sample_half_cells
+from isycode.terminal_art import decode_raster, sample_half_cells
 
 
 def _art_cells(line):
-    return sum(char in QUADRANT_GLYPHS for char in line)
+    # Status lines use "·" as a separator too: only an all-dot line is picture.
+    body = line.strip(" ")
+    return len(body) if body and set(body) <= SCENE_GLYPHS else 0
 
 
 def test_header_uses_original_picture_resolution():
@@ -171,5 +173,3 @@ def test_cells_split_into_quarters_resolve_vertical_edges():
     soft = bytes([40, 40, 40]) * 2 + bytes([44, 44, 44]) * 2
     (line,) = quadrant_lines(1, 1, soft)
     assert line.plain == "▀" and str(line.spans[0].style) == "#282828 on #2c2c2c"
-    scene = render_landscape(120, 30).plain
-    assert len({char for char in scene if char in QUADRANT_GLYPHS}) >= 5

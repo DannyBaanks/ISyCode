@@ -2274,6 +2274,7 @@ class TUIApp(SessionMixin, RailMixin, ProviderMixin, GusMixin, AuthorityMixin, R
             return
         chat.mount(IdleBoard(id="idle-board"))
         self._paint_idle()
+        self._start_landscape_motion()
         # The splash starts at the top, then scrolls away with chat history.
         chat.pause_tail()
         self.call_after_refresh(self._paint_idle)
@@ -2313,7 +2314,46 @@ class TUIApp(SessionMixin, RailMixin, ProviderMixin, GusMixin, AuthorityMixin, R
             board.styles.padding = (0, 1)
         board._painted_width = width
         board._painted_rows = rows
-        board.update(self._idle_board_text(width, rows))
+        board.update(self._idle_board_text(width, rows, self._landscape_clock(archived)))
+
+    def _landscape_clock(self, archived: bool = False) -> float | None:
+        """Seconds since the splash started moving, or None for the still frame."""
+        started = getattr(self, "_landscape_started", None)
+        if archived or started is None or self._reduced_motion:
+            return None
+        return _time.monotonic() - started
+
+    def _start_landscape_motion(self) -> None:
+        """Animate the splash landscape while it is the live welcome board.
+
+        The timer only repaints the board; it stops itself once the splash is
+        archived or removed, and paints the still frame when motion is reduced.
+        """
+        if getattr(self, "_landscape_timer", None) is not None or self._reduced_motion:
+            return
+        from isycode.startup_art import FRAME_SECONDS
+        if getattr(self, "_landscape_started", None) is None:
+            self._landscape_started = _time.monotonic()
+        self._landscape_timer = self.set_interval(FRAME_SECONDS, self._tick_landscape)
+
+    def _stop_landscape_motion(self) -> None:
+        timer = getattr(self, "_landscape_timer", None)
+        self._landscape_timer = None
+        if timer is not None:
+            timer.stop()
+
+    def _tick_landscape(self) -> None:
+        if not self._idle_mounted() or self._reduced_motion:
+            self._stop_landscape_motion()
+            if self._idle_mounted():
+                self._paint_idle()          # settle on the still frame
+            return
+        board = self.query_one("#idle-board", IdleBoard)
+        width, rows = board._painted_width, board._painted_rows
+        if (board.has_class("modal-covered") or not width
+                or not self._idle_shows_landscape(width, rows)):
+            return
+        board.update(self._idle_board_text(width, rows, self._landscape_clock()))
 
     def _idle_content_width(self) -> int:
         chat_width = self.query_one(ChatArea).content_size.width
