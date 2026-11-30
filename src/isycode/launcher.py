@@ -92,6 +92,23 @@ def _print_update_report(report) -> None:
         print(styled)
 
 
+def _run_tui(app) -> int:
+    """Run the Textual app with the opt-in isymem hive presence around it.
+
+    The presence only relays a mailbox notice (never message content) and can
+    be turned off with ISYMEM_HIVE_AUTOJOIN=0. It never blocks the interface:
+    failures leave the TUI exactly as it was without the hive.
+    """
+    from isycode.isymem_hive import attach as attach_hive
+
+    presence = attach_hive(app)
+    try:
+        app.run()
+    finally:
+        presence.stop()
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     # CLI text and JSON have the same UTF-8 wire format on every platform.
     for stream in (sys.stdin, sys.stdout, sys.stderr):
@@ -128,8 +145,7 @@ def main(argv: list[str] | None = None) -> int:
     if not arguments or arguments == ["tui"]:
         from isycode.tui import TUIApp
 
-        TUIApp().run()
-        return 0
+        return _run_tui(TUIApp())
     tui_args = arguments[1:] if arguments[:1] == ["tui"] else arguments
     if tui_args and not arguments[0].startswith("-") or tui_args != arguments or any(
             a in {"--prompt", "-i", "--mode"} or a.startswith(("--prompt=", "--mode="))
@@ -170,8 +186,7 @@ def main(argv: list[str] | None = None) -> int:
             }
             if parsed_mode is not None:
                 kwargs["initial_mode"] = parsed_mode
-            TUIApp(**kwargs).run()
-            return 0
+            return _run_tui(TUIApp(**kwargs))
     if arguments == ["cli"]:
         from isycode.cli import main as cli_main
 
