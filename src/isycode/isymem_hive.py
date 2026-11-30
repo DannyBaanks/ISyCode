@@ -26,7 +26,7 @@ import subprocess
 import threading
 import time
 from pathlib import Path
-from typing import Any, Callable
+from typing import Any, Callable, Sequence
 
 DEFAULT_TIMEOUT = 4.0
 NOTICE_GAP = 15.0  # shortest interval between two notices
@@ -71,7 +71,7 @@ class Presence:
         project: str | None = None,
         nick: str | None = None,
         on_notice: Callable[[int], None] | None = None,
-        isymem: str | None = None,
+        isymem: str | Sequence[str] | None = None,
         cwd: str | None = None,
         env: dict[str, str] | None = None,
         quiet: float = QUIET_FLUSH,
@@ -81,7 +81,11 @@ class Presence:
         self.project = _slug(project or os.environ.get("ISYMEM_HIVE_PROJECT") or Path(self.cwd).name)
         self.nick = _slug(nick or os.environ.get("ISYMEM_HIVE_NICK") or f"isycode-{os.getpid():x}")
         self.on_notice = on_notice
-        self.isymem = isymem if isymem is not None else find_isymem()
+        # A bare path (the normal case) or an argv prefix, so tests can run a
+        # fake through the current interpreter on every platform.
+        found = isymem if isymem is not None else find_isymem()
+        self.command: list[str] = [found] if isinstance(found, str) else list(found or ())
+        self.isymem = self.command[0] if self.command else None
         self.env = dict(os.environ if env is None else env)
         self.joined = False
         self.reason = ""
@@ -141,7 +145,7 @@ class Presence:
             return None
         try:
             done = subprocess.run(
-                [self.isymem, "hive", *args],
+                [*self.command, "hive", *args],
                 cwd=self.cwd,
                 env=self.env,
                 capture_output=True,
@@ -157,7 +161,7 @@ class Presence:
     def _listen(self) -> None:
         try:
             self._listener = subprocess.Popen(
-                [self.isymem, "hive", "listen", "--json"],
+                [*self.command, "hive", "listen", "--json"],
                 cwd=self.cwd,
                 env=self.env,
                 stdout=subprocess.PIPE,

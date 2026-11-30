@@ -99,13 +99,18 @@ def _run_tui(app) -> int:
     be turned off with ISYMEM_HIVE_AUTOJOIN=0. It never blocks the interface:
     failures leave the TUI exactly as it was without the hive.
     """
-    from isycode.isymem_hive import attach as attach_hive
+    presence = None
+    try:
+        from isycode.isymem_hive import attach as attach_hive
 
-    presence = attach_hive(app)
+        presence = attach_hive(app)
+    except Exception:  # the hive is optional: never trade the TUI for it
+        presence = None
     try:
         app.run()
     finally:
-        presence.stop()
+        if presence is not None:
+            presence.stop()
     return 0
 
 

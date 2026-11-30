@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import json
 import os
-import stat
+import sys
 import textwrap
 import time
 from pathlib import Path
@@ -43,11 +43,14 @@ raise SystemExit(1)
 
 
 @pytest.fixture()
-def fake_isymem(tmp_path: Path) -> tuple[Path, Path]:
-    binary = tmp_path / "isymem"
-    binary.write_text(FAKE, encoding="utf-8")
-    binary.chmod(binary.stat().st_mode | stat.S_IXUSR)
-    return binary, tmp_path / "hive.log"
+def fake_isymem(tmp_path: Path) -> tuple[list[str], Path]:
+    """A fake `isymem` run through the current interpreter: no shebang, no chmod.
+
+    POSIX would let a bare script work, Windows would not, and the CI runs both.
+    """
+    script = tmp_path / "isymem_fake.py"
+    script.write_text(FAKE, encoding="utf-8")
+    return [sys.executable, str(script)], tmp_path / "hive.log"
 
 
 def test_parse_event_ignores_non_json() -> None:
@@ -62,21 +65,24 @@ def test_notice_text_plural() -> None:
 
 
 def test_start_joins_and_stop_leaves(fake_isymem, tmp_path) -> None:
-    binary, log = fake_isymem
+    command, log = fake_isymem
     env = dict(os.environ, FAKE_HIVE_LOG=str(log))
     seen: list[int] = []
     presence = Presence(
-        project="demo", nick="isycode-test", isymem=str(binary), cwd=str(tmp_path),
-        env=env, on_notice=seen.append, quiet=0.2,
+        project="demo", nick="isycode-test", isymem=command, cwd=str(tmp_path),
+        env=env, on_notice=seen.append, quiet=1.0,
     )
     try:
         assert presence.start() is True
         assert presence.joined is True
-        deadline = time.time() + 5
+        deadline = time.time() + 10
+        while presence.messages < 3 and time.time() < deadline:
+            time.sleep(0.05)
+        assert presence.messages == 3
+        deadline = time.time() + 10
         while not seen and time.time() < deadline:
             time.sleep(0.05)
         assert seen == [3], seen           # one notice for the burst, never one per message
-        assert presence.messages == 3
     finally:
         presence.stop()
 
@@ -95,21 +101,21 @@ def test_no_isymem_is_a_noop(tmp_path) -> None:
 
 
 def test_autojoin_disabled(tmp_path, fake_isymem) -> None:
-    binary, log = fake_isymem
-    presence = Presence(isymem=str(binary), cwd=str(tmp_path), env={"ISYMEM_HIVE_AUTOJOIN": "0", "FAKE_HIVE_LOG": str(log)})
+    command, log = fake_isymem
+    presence = Presence(isymem=command, cwd=str(tmp_path), env={"ISYMEM_HIVE_AUTOJOIN": "0", "FAKE_HIVE_LOG": str(log)})
     assert presence.start() is False
     assert presence.reason == "disabled"
     assert not log.exists()
 
 
 def test_notice_callback_failure_does_not_kill_listener(fake_isymem, tmp_path) -> None:
-    binary, log = fake_isymem
+    command, log = fake_isymem
     env = dict(os.environ, FAKE_HIVE_LOG=str(log), FAKE_MAIL="2")
 
     def boom(_count: int) -> None:
         raise RuntimeError("tui is gone")
 
-    presence = Presence(isymem=str(binary), cwd=str(tmp_path), env=env, on_notice=boom, quiet=0.1)
+    presence = Presence(isymem=command, cwd=str(tmp_path), env=env, on_notice=boom, quiet=0.1)
     try:
         assert presence.start() is True
         deadline = time.time() + 5
