@@ -18,6 +18,19 @@ from isycode.tool_presentation.render import mark, render_collapsed, render_expa
 FIXTURES = Path(__file__).parent / "fixtures" / "ziggrep"
 
 
+@pytest.fixture
+def unicode_glyphs():
+    """Exercise Unicode UI states regardless of the runner's NO_COLOR setting."""
+    from isycode.tui_theme import ascii_only, set_ascii_only
+
+    previous = ascii_only()
+    set_ascii_only(False)
+    try:
+        yield
+    finally:
+        set_ascii_only(previous)
+
+
 def _fixture(name: str):
     # These captures contain UTF-8 Unicode (including CJK and bidi controls).
     # Pin the encoding instead of relying on Windows' cp1252 locale default.
@@ -80,6 +93,15 @@ def test_context_before_the_first_match_resolves_its_file():
     assert all(g.count > 0 for g in p.groups)
     # The "--" between two files belongs to neither.
     assert all(g.lines[-1].number is not None for g in p.groups)
+
+
+def test_explicit_filename_with_number_separators_is_not_split_early():
+    argv = ("ziggrep", "-n", "foo", "a:2:b")
+    p = present(identify(argv, None), "a:2:b:1:foo\n", 0)
+    assert p is not None
+    assert [(g.path, g.lines[0].number, g.lines[0].text) for g in p.groups] == [
+        ("a:2:b", 1, "foo")
+    ]
 
 
 def test_heading_json_and_counts_agree_on_totals():
@@ -168,7 +190,7 @@ def _app():
 
 
 @pytest.mark.parametrize("size", [(80, 24), (120, 40)])
-def test_card_cycles_structured_raw_and_collapsed_views(size):
+def test_card_cycles_structured_raw_and_collapsed_views(size, unicode_glyphs):
     from isycode.tui_widgets import CommandOutputCard
 
     argv, output, code = _fixture("n")
@@ -219,7 +241,7 @@ def test_unrecognised_command_keeps_the_generic_two_state_card():
     asyncio.run(run())
 
 
-def test_glyph_pulses_only_while_running_and_not_with_reduced_motion():
+def test_glyph_pulses_only_while_running_and_not_with_reduced_motion(unicode_glyphs):
     from isycode.tui_widgets import CommandOutputCard
 
     argv = ("ziggrep", "-n", "foo", ".")

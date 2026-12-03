@@ -178,7 +178,8 @@ def _splits(raw: str) -> list[_Split]:
     return found
 
 
-def _parse_with_paths(lines: list[str], spans_of, out: _Collector) -> bool:
+def _parse_with_paths(lines: list[str], spans_of, out: _Collector,
+                      operands: list[str]) -> bool:
     """``path:N:text`` / ``path-N-text`` / ``--`` (with -A/-B/-C context).
 
     Context lines may come before the first match of their file, so the path
@@ -201,6 +202,7 @@ def _parse_with_paths(lines: list[str], spans_of, out: _Collector) -> bool:
                 return False
             rows.append(splits)
     current: str | None = None
+    explicit_paths = set(operands)
     for index, row in enumerate(rows):
         if isinstance(row, str):
             out.diagnostics.append(clip(clean(row))[0])
@@ -209,6 +211,12 @@ def _parse_with_paths(lines: list[str], spans_of, out: _Collector) -> bool:
             out.gap(_label(current) if current is not None else None)
             continue
         choice = next((split for split in row if split.path == current), None)
+        if choice is None:
+            # An explicit file operand is stronger evidence than separator
+            # length: a file named a:2:b can emit a:2:b:1:foo.
+            exact = [split for split in row if split.path in explicit_paths]
+            if len(exact) == 1:
+                choice = exact[0]
         if choice is None:
             def agreement(path: str) -> int:
                 run = 0
@@ -233,7 +241,7 @@ def _parse_numbered(lines: list[str], opts: _Options, spans_of, out: _Collector)
         not opts.has("-H", "--with-filename") and not heading and body
         and all(_NUM.match(line) for line in body))
     if not (no_file or heading):
-        return _parse_with_paths(lines, spans_of, out)
+        return _parse_with_paths(lines, spans_of, out, opts.operands)
     single = _label(opts.operands[0]) if len(opts.operands) == 1 else (
         "(stdin)" if not opts.operands else "")
     current: str | None = single if no_file else None
