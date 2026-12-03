@@ -1027,12 +1027,14 @@ class ChatMixin:
             last_painted_content: str | None = None
             thought_started = _time.monotonic()
 
-            provider_name = selected_provider_name()
+            # A lane may pin its own model (an /ishyp worker chosen in the launch selector).
+            lane_model = getattr(self._active_lane(), "model_override", None)
+            provider_name = lane_model[0] if lane_model else selected_provider_name()
             # A saved-key read is a journaled credential decision (fsync): off the UI thread.
             saved_key = await asyncio.to_thread(load_provider_key, provider_name)
             provider = Provider(
                 name=provider_name,
-                model=resolved_chat_model(provider_name),
+                model=lane_model[1] if lane_model else resolved_chat_model(provider_name),
                 api_key=saved_key or None)
 
             self._active_chat_provider = (provider.name, provider.model)

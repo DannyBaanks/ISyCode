@@ -74,6 +74,8 @@ class ConversationLane:
         self.stream_block = None
         # Role of the answer streaming in this lane, kept to repaint its color.
         self.stream_role = None
+        # (provider, model) this lane always uses, or None for the app's selected model.
+        self.model_override = None
 
     def record_operational(self, text: str) -> None:
         """Keep one bounded, non-transcript event for /log."""

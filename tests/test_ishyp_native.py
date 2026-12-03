@@ -1,0 +1,208 @@
+"""/ishyp: orchestrator audits, sub-agents fix; the code closes the jobs."""
+from __future__ import annotations
+
+import asyncio
+import os
+import stat
+from types import SimpleNamespace
+
+from isycode import ishyp_native as ishyp
+
+BRIEF = """ISHYP TRABAJO #12 — DannyBaanks/ishyp-sandbox PR #2: feat: add clamp()
+url:      https://github.com/DannyBaanks/ishyp-sandbox/pull/2
+rama:     feat/clamp  sha 31be21b0aaaa   CI=FAILURE  mergeable=MERGEABLE
+worktree: /home/x/.local/state/isyco/ishyp/work/DannyBaanks__ishyp-sandbox/pr-2
+qué hace falta:
+  - el CI falló: encuentra la causa y arréglala
+"""
+
+
+def test_parse_brief_reads_job_repo_branch_worktree_ci():
+    brief = ishyp.parse_brief(BRIEF)
+    assert (brief.job, brief.repo, brief.number) == (12, "DannyBaanks/ishyp-sandbox", 2)
+    assert brief.head_ref == "feat/clamp"
+    assert brief.worktree.endswith("pr-2")
+    assert brief.ci == "FAILURE"
+    assert brief.label == "ishyp-sandbox#2"
+    assert ishyp.parse_brief("ishyp: sin trabajo todavía") is None
+
+
+def test_parse_verdict_last_block_wins_and_accepts_markdown():
+    text = ("primero pensé\nISHYP-VEREDICTO: approved\n\nal final:\n"
+            "**ISHYP-VEREDICTO:** fixed\n- ISHYP-ARCHIVOS: `calc.py`, tests/test_calc.py\n"
+            "ISHYP-COMMIT: fix: clamp uses hi\nISHYP-NOTA: min(x, lo) -> min(x, hi)\n")
+    result = ishyp.parse_verdict(text)
+    assert result == {"verdict": "fixed", "files": ["calc.py", "tests/test_calc.py"],
+                      "commit": "fix: clamp uses hi", "note": "min(x, lo) -> min(x, hi)"}
+    assert ishyp.parse_verdict("sin bloque") is None
+    assert ishyp.parse_verdict("ISHYP-VEREDICTO: merge") is None
+
+
+def test_done_argv_commits_only_listed_files_and_never_without_them():
+    argv = ishyp.done_argv(12, {"verdict": "fixed", "files": ["a.py", "b.py"], "commit": "fix: x", "note": "n"})
+    assert argv[:4] == ["done", "12", "--verdict", "fixed"]
+    assert argv[argv.index("--files") + 1] == "a.py,b.py"
+    assert "--comment" in argv
+    unsafe = ishyp.done_argv(12, {"verdict": "fixed", "files": [], "commit": "fix: x", "note": "n"})
+    assert unsafe[unsafe.index("--verdict") + 1] == "skipped" and "--commit" not in unsafe
+    audit = ishyp.done_argv(12, {"verdict": "changes", "files": [], "commit": "", "note": "usa hi"})
+    assert audit[audit.index("--verdict") + 1] == "changes" and "--commit" not in audit
+
+
+def test_worker_names_are_stable_per_window():
+    assert ishyp.worker_names(2, pid=123456) == ["isycode-3456-1", "isycode-3456-2"]
+
+
+def test_last_assistant_text_only_after_the_posted_prompt():
+    history = [{"role": "assistant", "content": "viejo"}, {"role": "user", "content": "brief"},
+               {"role": "assistant", "content": "nuevo"}, {"role": "tool", "content": "x"}]
+    assert ishyp.last_assistant_text(history, 1) == "nuevo"
+    assert ishyp.last_assistant_text(history, 3) == ""
+
+
+def test_panel_shows_sleep_animation_and_counts_inference():
+    workers = [{"title": "ORQ", "state": "sleeping", "role": "audit", "model": "nvidia/x", "job_label": ""},
+               {"title": "ISHYP 1", "state": "working", "role": "fix", "model": "", "job_label": "demo#7"},
+               {"title": "ISHYP 2", "state": "sleeping", "role": "fix", "model": "", "job_label": ""}]
+    recent = [{"label": "demo#6", "title": "ORQ", "result": "approved", "note": "ok"}]
+    a = ishyp.render_panel(workers, recent, 0)
+    b = ishyp.render_panel(workers, recent, 2)
+    assert "Sub-agentes 2 · orquestador audita · Inferencia activa 1" in a
+    assert "DORMIDO" in a and "TRABAJANDO" in a and "[OK] demo#6" in a
+    assert a != b                                        # sleeping lanes animate
+    reduced = ishyp.render_panel(workers, recent, 0, reduced=True)
+    assert reduced == ishyp.render_panel(workers, recent, 5, reduced=True)
+    assert not ishyp.panel_animates(workers, reduced=True)
+    assert not ishyp.panel_animates([dict(workers[0], state="stopped")], reduced=False)
+
+
+# ---------------------------------------------------------------- the loop against a fake ishyp
+def fake_ishyp(tmp_path, brief: str):
+    log = tmp_path / "calls.log"
+    served = tmp_path / "served"
+    script = tmp_path / "ishyp"
+    script.write_text(f"""#!/bin/sh
+echo "$@" >> {log}
+if [ "$1" = wait ]; then
+  if [ -e {served} ]; then sleep 30; exit 0; fi
+  touch {served}
+  cat <<'BRIEF'
+{brief}
+BRIEF
+fi
+exit 0
+""")
+    script.chmod(script.stat().st_mode | stat.S_IEXEC)
+    return str(script), log
+
+
+class FakeApp:
+    def __init__(self, answer: str):
+        self._lanes = {}
+        self.answer = answer
+        self.posted = []
+        self.appended = []
+
+    def _post_user_text(self, lane, text):
+        self.posted.append((lane.key, lane.model_override, text))
+
+        async def turn():
+            await asyncio.sleep(0.05)
+            lane.history += [{"role": "user", "content": text}, {"role": "assistant", "content": self.answer}]
+        lane.loop_task = asyncio.get_running_loop().create_task(turn())
+        return "started"
+
+    def _append(self, text, color=None):
+        self.appended.append(text)
+
+
+def run_one_job(tmp_path, answer: str, *, orchestrator=None):
+    binary, log = fake_ishyp(tmp_path, BRIEF)
+    app = FakeApp(answer)
+
+    async def scenario():
+        runner = ishyp.IshypRunner(app, binary=binary, gh="")
+        old = ishyp.IDLE_POLL_SECONDS
+        ishyp.IDLE_POLL_SECONDS = 0.02
+        try:
+            runner.start(1, orchestrator=orchestrator, models=[("nvidia", "fixer-model")])
+            for _ in range(200):
+                await asyncio.sleep(0.02)
+                if runner.recent:
+                    break
+            await runner.stop()
+        finally:
+            ishyp.IDLE_POLL_SECONDS = old
+        return runner
+
+    runner = asyncio.run(scenario())
+    return runner, app, log.read_text().splitlines()
+
+
+def test_loop_closes_a_fix_with_the_whitelist(tmp_path):
+    answer = ("Arreglado.\nISHYP-VEREDICTO: fixed\nISHYP-ARCHIVOS: calc.py\n"
+              "ISHYP-COMMIT: fix: clamp\nISHYP-NOTA: usaba lo")
+    runner, app, calls = run_one_job(tmp_path, answer)
+    lane_key, model, prompt = app.posted[0]
+    assert model == ("nvidia", "fixer-model")
+    assert "NO uses gh" in prompt and "ISHYP TRABAJO #12" in prompt
+    assert any(c.startswith("wait --name") and "--role any" in c for c in calls)
+    done = [c for c in calls if c.startswith("done 12")]
+    assert done and "--verdict fixed" in done[0] and "--files calc.py" in done[0]
+    assert not any(c.startswith("release 12") for c in calls)
+    assert runner.recent[-1]["result"] == "fixed"
+    assert any(c.startswith("leave --name") for c in calls)
+
+
+def test_loop_returns_job_to_queue_without_verdict(tmp_path):
+    runner, app, calls = run_one_job(tmp_path, "me distraje y no cerré")
+    assert any(c.startswith("release 12") for c in calls)
+    assert not any(c.startswith("done 12") for c in calls)
+    assert runner.recent[-1]["result"] == "released"
+
+
+def test_orchestrator_lane_audits_and_cannot_fix(tmp_path):
+    answer = "ISHYP-VEREDICTO: fixed\nISHYP-ARCHIVOS: a.py\nISHYP-COMMIT: x\nISHYP-NOTA: n"
+    runner, app, calls = run_one_job(tmp_path, answer, orchestrator=("anthropic", "orq-model"))
+    roles = {c.split("--role ")[1].split()[0] for c in calls if c.startswith("wait")}
+    assert roles <= {"audit", "fix"} and "audit" in roles
+    orq = next(w for w in runner.workers.values() if w.role == "audit")
+    assert orq.model == ("anthropic", "orq-model") and orq.title == "ORQ"
+    # whichever lane got the brief: an auditor saying "fixed" is not accepted
+    posted_audit = [p for p in app.posted if p[1] == ("anthropic", "orq-model")]
+    if posted_audit:
+        assert "SOLO auditas" in posted_audit[0][2]
+        assert any(c.startswith("release 12") for c in calls)
+
+
+# ---------------------------------------------------------------- the launch selector
+def test_launch_selector_orchestrator_count_and_same_for_rest():
+    from textual.app import App
+
+    from isycode.ishyp_screen import IshypLaunchScreen
+
+    models = [{"provider": "nvidia", "model": "m-one"}, {"provider": "nvidia", "model": "m-two"}]
+    result = {}
+
+    class Host(App):
+        def on_mount(self):
+            self.push_screen(IshypLaunchScreen(models), lambda value: result.setdefault("value", value))
+
+    async def scenario():
+        app = Host()
+        async with app.run_test(size=(100, 30)) as pilot:
+            await pilot.pause()
+            await pilot.press("down", "down", "enter")   # orchestrator: second row = m-one
+            await pilot.pause()
+            await pilot.press("down", "down", "enter")   # count: 3 sub-agents
+            await pilot.pause()
+            await pilot.press("down", "down", "enter")   # sub-agent 1: m-two
+            await pilot.pause()
+            await pilot.press("down", "a")               # sub-agent 2 and 3: same model (m-one)
+            await pilot.pause()
+
+    asyncio.run(scenario())
+    value = result["value"]
+    assert value["orchestrator"] == models[0]
+    assert len(value["workers"]) == 3
+    assert value["workers"] == [models[1], models[0], models[0]]
