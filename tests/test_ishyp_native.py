@@ -192,6 +192,39 @@ def test_audit_dispatch_rejects_write_attempt_without_running_it():
     assert "read-only" in result
 
 
+def test_new_ishyp_worktree_gets_only_role_scoped_ephemeral_authority(tmp_path):
+    from isycode.workspace_authority import WorkspaceAuthority
+
+    root = tmp_path / "fresh-worktree"
+    root.mkdir()
+    audit = WorkspaceAuthority(root, state_directory=tmp_path / "state", ishyp_role="audit")
+    fixer = WorkspaceAuthority(root, state_directory=tmp_path / "state", ishyp_role="fix")
+    assert audit.mode() is None  # no inherited or persisted workspace mode
+    audit_grants = audit.effective_policy()["grants"]
+    fix_grants = fixer.effective_policy()["grants"]
+    assert audit_grants["workspace.files.read"]["enabled"]
+    assert audit_grants["git.diff"]["enabled"] and audit_grants["git.status"]["enabled"]
+    assert "workspace.files.write" not in audit_grants
+    assert fix_grants["workspace.files.write"]["path_prefixes"] == [str(root.resolve())]
+    assert "workspace.command.run" not in audit_grants
+    assert "web.fetch" not in fix_grants
+
+
+def test_exec_cancellation_reaps_subprocess():
+    async def scenario():
+        task = asyncio.create_task(ishyp.IshypRunner._exec(
+            __import__("sys").executable, "-c", "import time; time.sleep(30)"))
+        await asyncio.sleep(0.05)
+        task.cancel()
+        try:
+            await task
+        except asyncio.CancelledError:
+            return
+        raise AssertionError("cancelled subprocess task returned normally")
+
+    asyncio.run(scenario())
+
+
 # ---------------------------------------------------------------- the launch selector
 def test_launch_selector_orchestrator_count_and_same_for_rest():
     from textual.app import App

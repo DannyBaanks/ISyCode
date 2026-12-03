@@ -276,7 +276,10 @@ class WorkspaceMixin:
         repository = arguments.get("repository")
         if repository is not None and not isinstance(repository, str):
             return json.dumps({"error": "repository must be a direct child folder name"})
-        owner = GitOwner(self._workspace_root, WorkspaceAuthority(self._workspace_root),
+        lane = self._active_lane()
+        root = getattr(lane, "workspace_root_override", None) or self._workspace_root
+        role = getattr(lane, "ishyp_role", None)
+        owner = GitOwner(root, WorkspaceAuthority(root, ishyp_role=role),
                          self._action_approvals, repository=repository)
         if name == "git_status":
             outcome = await asyncio.to_thread(owner.status)
@@ -326,11 +329,16 @@ class WorkspaceMixin:
 
     def _command_tool_enabled(self) -> bool:
         """Commands need read tools plus a grant for the sandbox or host Flow mode."""
+        lane = self._active_lane()
+        role = getattr(lane, "ishyp_role", None)
+        root = getattr(lane, "workspace_root_override", None) or self._workspace_root
+        if role in {"audit", "fix", "any"}:
+            return role != "audit" and sandbox_executable() is not None
         if not self._workspace_chat_tools_enabled():
             return False
         mode = self._workspace_mode()
         try:
-            grant = WorkspaceAuthority(self._workspace_root).effective_policy().get(
+            grant = WorkspaceAuthority(root).effective_policy().get(
                 "grants", {}).get("workspace.command.run", {})
         except (WorkspaceAuthorityError, OSError, ValueError):
             return False
@@ -384,7 +392,10 @@ class WorkspaceMixin:
             return json.dumps({"error": "background must be a boolean"})
         if background and len(self._shell_jobs) >= 64:
             return json.dumps({"error": "session process history limit reached; start a new session"})
-        owner = CommandRunOwner(self._workspace_root, WorkspaceAuthority(self._workspace_root),
+        lane = self._active_lane()
+        root = getattr(lane, "workspace_root_override", None) or self._workspace_root
+        role = getattr(lane, "ishyp_role", None)
+        owner = CommandRunOwner(root, WorkspaceAuthority(root, ishyp_role=role),
                                 self._action_approvals)
         try:
             preview = await asyncio.to_thread(

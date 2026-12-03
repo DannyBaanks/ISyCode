@@ -439,8 +439,9 @@ class ToolMixin:
         lane_role = getattr(lane, "ishyp_role", None)
         if lane_role:
             read_tools = {"workspace_list", "workspace_read", "workspace_search", "workspace_grep"}
-            worker_tools = read_tools | {WRITE_TOOL_NAME, EDIT_TOOL_NAME}
-            allowed = read_tools if lane_role == "audit" else worker_tools
+            worker_tools = read_tools | {WRITE_TOOL_NAME, EDIT_TOOL_NAME, COMMAND_TOOL_NAME, "git_status", "git_diff"}
+            audit_tools = read_tools | {"git_status", "git_diff"}
+            allowed = audit_tools if lane_role == "audit" else worker_tools
             if name not in allowed:
                 reason = "auditor lane is read-only" if lane_role == "audit" else "ISHYP lane tool is unavailable"
                 return tool_call_id, json.dumps({"error": reason})
@@ -624,7 +625,7 @@ class ToolMixin:
                    "workspace_grep": f"grep “{query}” in {target}"}.get(name, f"{name} {target}")
         if name == "workspace_read_image":
             try:
-                owner = LocalWorkspaceReadOwner(root, WorkspaceAuthority(root))
+                owner = LocalWorkspaceReadOwner(root, WorkspaceAuthority(root, ishyp_role=lane_role))
                 result, mime, data = await asyncio.to_thread(owner.execute_image_read, target)
             except Exception:
                 self._append("  " + tr("Tool denied · {action_id} · authority/owner unavailable", action_id=action_id), SECURITY)
@@ -643,7 +644,7 @@ class ToolMixin:
             return tool_call_id, json.dumps(info, ensure_ascii=False)
         try:
             owner = LocalWorkspaceReadOwner(
-                root, WorkspaceAuthority(root))
+                root, WorkspaceAuthority(root, ishyp_role=lane_role))
             result = await asyncio.to_thread(owner.execute, action_id, arguments)
         except Exception:
             self._append("  " + tr("Tool denied · {action_id} · authority/owner unavailable", action_id=action_id), SECURITY)

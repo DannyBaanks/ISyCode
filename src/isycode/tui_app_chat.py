@@ -695,7 +695,8 @@ class ChatMixin:
                 )
             elif not self._history or self._history[-1] != {"role": "user", "content": text}:
                 self._history.append({"role": "user", "content": text})
-            workspace_tools_granted = self._workspace_chat_tools_enabled(workspace_root) or self._additional_folder_access()
+            ishyp_role = getattr(lane, "ishyp_role", None)
+            workspace_tools_granted = bool(ishyp_role) or self._workspace_chat_tools_enabled(workspace_root) or self._additional_folder_access()
             provider_name = selected_provider_name()
             from isycode.providers import provider_supports_tools as _tools_supported
             provider_supports_tools = _tools_supported(provider_name)
@@ -704,8 +705,15 @@ class ChatMixin:
             read_tools = workspace_tools_for_mode(mode)
             edit_tool, write_tool, delete_tool, move_tool = write_tools_for_mode(mode)
             tools_active = workspace_tools_granted and provider_supports_tools
-            write_active = tools_active and (self._workspace_write_tool_enabled(workspace_root) or self._additional_folder_access(write=True))
-            command_active = tools_active and not getattr(lane, "ishyp_role", None) and self._command_tool_enabled()
+            write_active = tools_active and (ishyp_role in {"fix", "any"} or self._workspace_write_tool_enabled(workspace_root) or self._additional_folder_access(write=True))
+            ishyp_command_enabled = False
+            if ishyp_role in {"fix", "any"}:
+                try:
+                    from isycode.command_runner import sandbox_executable
+                    ishyp_command_enabled = sandbox_executable() is not None
+                except (ImportError, OSError, RuntimeError, ValueError):
+                    pass
+            command_active = tools_active and (ishyp_command_enabled or (not ishyp_role and self._command_tool_enabled()))
             chat_tools = (list(read_tools) + [edit_tool, write_tool] if write_active
                           else list(read_tools) if tools_active else [])
             if write_active:
@@ -733,8 +741,8 @@ class ChatMixin:
                 chat_tools = chat_tools + [move_tool]
             if command_active:
                 chat_tools = chat_tools + [command_tool(mode)]
-            git_read_active = (tools_active and self._git_enabled()
-                               and (workspace_root / ".git").is_dir())
+            git_read_active = (tools_active and (bool(ishyp_role) or self._git_enabled())
+                               and (workspace_root / ".git").exists())
             git_commit_active = (tools_active and self._git_enabled(commit=True)
                                  and (workspace_root / ".git").is_dir())
             if git_read_active:
@@ -779,8 +787,8 @@ class ChatMixin:
             if chat_tools:
                 ishyp_role = getattr(lane, "ishyp_role", None)
                 if ishyp_role:
-                    allowed_audit_tools = {"workspace_list", "workspace_read", "workspace_search", "workspace_grep"}
-                    allowed_worker_tools = allowed_audit_tools | {"workspace_write", "workspace_edit"}
+                    allowed_audit_tools = {"workspace_list", "workspace_read", "workspace_search", "workspace_grep", "git_status", "git_diff"}
+                    allowed_worker_tools = allowed_audit_tools | {"workspace_write", "workspace_edit", "workspace_run"}
                     allowed_tools = allowed_audit_tools if ishyp_role == "audit" else allowed_worker_tools
                     chat_tools = [tool for tool in chat_tools
                                   if tool.get("function", {}).get("name") in allowed_tools]
@@ -1227,7 +1235,7 @@ class ChatMixin:
                     _content_line()
 
             owner = ProviderNetworkOwner(
-                workspace_root, WorkspaceAuthority(workspace_root))
+                workspace_root, WorkspaceAuthority(workspace_root, ishyp_role=getattr(lane, "ishyp_role", None)))
             if context_plan["capsule"]:
                 leading = next((index for index, message in enumerate(messages)
                                 if message.get("role") != "system"), len(messages))

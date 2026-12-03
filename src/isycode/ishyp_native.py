@@ -289,7 +289,7 @@ class IshypRunner:
         tasks = []
         for worker in workers:
             self._kill(worker)
-            if worker.task is not None and not worker.task.done():
+            if worker.task is not None and not worker.task.done() and worker.state != "closing":
                 worker.task.cancel()
             if worker.task is not None:
                 tasks.append(worker.task)
@@ -363,6 +363,7 @@ class IshypRunner:
         if result is None:
             await self._run("release", str(brief.job), "--note",
                             f"{worker.name}: el turno terminó sin bloque ISHYP-VEREDICTO")
+            worker.job = None
             worker.last_error = tr("turn ended without ISHYP-VEREDICTO · job returned to the queue")
             self._remember(brief, worker, "released", "")
             return
@@ -372,9 +373,11 @@ class IshypRunner:
         if rc != 0:
             worker.last_error = tail[:160]
             await self._run("release", str(brief.job), "--note", f"{worker.name}: ishyp done falló: {tail[:200]}")
+            worker.job = None
             self._remember(brief, worker, "released", tail)
             return
         worker.jobs_closed += 1
+        worker.job = None  # stop() must not release a job already closed by `done`
         self._remember(brief, worker, argv[argv.index("--verdict") + 1], result.get("note", ""))
 
     def _remember(self, brief: JobBrief, worker: IshypWorker, result: str, note: str) -> None:
@@ -452,11 +455,26 @@ class IshypRunner:
         try:
             proc = await asyncio.create_subprocess_exec(
                 *argv, stdin=asyncio.subprocess.DEVNULL,
-                stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.STDOUT)
+                stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.STDOUT,
+                start_new_session=True)
         except OSError as exc:
             return 127, str(exc)
         try:
             out, _ = await asyncio.wait_for(proc.communicate(), timeout=timeout)
+        except asyncio.CancelledError:
+            try:
+                os.killpg(proc.pid, signal.SIGTERM)
+            except (ProcessLookupError, PermissionError):
+                pass
+            try:
+                await asyncio.shield(asyncio.wait_for(proc.wait(), timeout=5))
+            except (asyncio.TimeoutError, asyncio.CancelledError, ProcessLookupError):
+                try:
+                    os.killpg(proc.pid, signal.SIGKILL)
+                except (ProcessLookupError, PermissionError):
+                    pass
+                await asyncio.shield(proc.wait())
+            raise
         except asyncio.TimeoutError:
             proc.kill()
             await proc.wait()
