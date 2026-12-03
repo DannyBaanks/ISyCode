@@ -503,12 +503,6 @@ async def _ishyp_cmd(app: "TUIApp", arg: str) -> None:
         app._append("  " + tr("Use /ishyp [1-{max}], /ishyp stop or /ishyp status.", max=MAX_WORKERS), YELLOW)
         return
     mode = app._workspace_mode()
-    if mode == "flow":
-        app._append("  " + tr("ISHYP does not start in Flow: unattended sub-agents would get a shell that never "
-                              "asks. The orchestrator (ISyCode + ishyp) already does git, gh and push outside the "
-                              "model. Open ISyCode for ISHYP in a Classic workspace (for example "
-                              "~/.local/state/isyco/ishyp/work) and run /ishyp there."), YELLOW)
-        return
     if not ishyp_binary():
         app._append("  " + tr("ISHYP · the `ishyp` command is not on PATH."), YELLOW)
         return
@@ -529,9 +523,10 @@ async def _ishyp_cmd(app: "TUIApp", arg: str) -> None:
     app._ishyp_runner = runner
     runner.start(len(choice["workers"]) or DEFAULT_WORKERS, orchestrator=pair(choice["orchestrator"]),
                  models=[pair(m) for m in choice["workers"]])
-    if mode == "security":
-        app._append("  " + tr("ISHYP · Security mode: every edit and command of the sub-agents will ask you. "
-                              "Classic with quiet trust lets them work unattended."), YELLOW)
+    if mode != "flow":
+        app._append("  " + tr("ISHYP · the orchestrator runs in this window's mode ({mode}); in Flow it reads "
+                              "worktrees with git and gh without asking.",
+                              mode=app._MODE_NAMES.get(mode, mode)), MUTED)
     app.query_one(ChatArea).mount(IshypPanel(runner))
     app.query_one(ChatArea).follow_tail()
 

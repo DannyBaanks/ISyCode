@@ -175,8 +175,67 @@ def test_orchestrator_lane_audits_and_cannot_fix(tmp_path):
     posted_audit = [p for p in app.posted if p[1] == ("anthropic", "orq-model")]
     if posted_audit:
         assert "SOLO auditas" in posted_audit[0][2]
-        assert posted_audit[0][4] == "audit"
+        # the orchestrator keeps the window's workspace and mode (Flow included): no worktree binding
+        assert posted_audit[0][3] is None and posted_audit[0][4] is None
         assert any(c.startswith("release 12") for c in calls)
+    # a sub-agent that got the brief is bound to the worktree, never to the window
+    for _key, model, prompt, worktree, role in app.posted:
+        if model != ("anthropic", "orq-model"):
+            assert worktree == tmp_path.resolve() and role == "fix" and "nunca tienes Flow" in prompt
+
+
+def test_ishyp_starts_in_flow_and_only_the_orchestrator_keeps_it(tmp_path, monkeypatch):
+    from isycode import tui_app_menu as menu
+
+    started = {}
+
+    class Runner:
+        def __init__(self, app):
+            self.running = False
+
+        def start(self, count, *, orchestrator=None, models=None):
+            started.update(count=count, orchestrator=orchestrator, models=models)
+
+    class Panel:
+        def __init__(self, runner):
+            pass
+
+    class Chat:
+        def mount(self, widget):
+            pass
+
+        def follow_tail(self):
+            pass
+
+    class App:
+        _MODE_NAMES = {"classic": "Classic", "security": "Security", "flow": "Flow"}
+
+        def __init__(self):
+            self.appended = []
+
+        def _workspace_mode(self):
+            return "flow"
+
+        def _child_model_choices(self):
+            return [{"provider": "p", "model": "m"}]
+
+        async def _await_screen(self, screen):
+            return {"orchestrator": {"provider": "p", "model": "orq"}, "workers": [{"provider": "p", "model": "m"}]}
+
+        def _append(self, text, color=None):
+            self.appended.append(text)
+
+        def query_one(self, _what):
+            return Chat()
+
+    monkeypatch.setattr(ishyp, "IshypRunner", Runner)
+    monkeypatch.setattr(ishyp, "ishyp_binary", lambda: "/bin/true")
+    import isycode.ishyp_screen as screen
+    monkeypatch.setattr(screen, "IshypPanel", Panel)
+    app = App()
+    asyncio.run(menu._ishyp_cmd(app, "1"))
+    assert started["orchestrator"] == ("p", "orq") and started["count"] == 1
+    assert not any("Flow" in line and "not start" in line for line in app.appended)
 
 
 def test_audit_dispatch_rejects_write_attempt_without_running_it():

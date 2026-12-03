@@ -1243,7 +1243,7 @@ class ChatMixin:
                     _content_line()
 
             owner = ProviderNetworkOwner(
-                workspace_root, WorkspaceAuthority(workspace_root, ishyp_role=getattr(lane, "ishyp_role", None)))
+                workspace_root, WorkspaceAuthority(workspace_root, ishyp_role=getattr(self._active_lane(), "ishyp_role", None)))
             if context_plan["capsule"]:
                 leading = next((index for index, message in enumerate(messages)
                                 if message.get("role") != "system"), len(messages))

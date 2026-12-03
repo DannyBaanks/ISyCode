@@ -7159,9 +7159,6 @@ msgstr "ISHYP · 已停止;进行中的任务已退回队列。"
 msgid "Use /ishyp [1-{max}], /ishyp stop or /ishyp status."
 msgstr "使用 /ishyp [1-{max}]、/ishyp stop 或 /ishyp status。"
 
-msgid "ISHYP does not start in Flow: unattended sub-agents would get a shell that never asks. The orchestrator (ISyCode + ishyp) already does git, gh and push outside the model. Open ISyCode for ISHYP in a Classic workspace (for example ~/.local/state/isyco/ishyp/work) and run /ishyp there."
-msgstr "ISHYP 不在 Flow 模式下启动:无人值守的子代理会获得一个从不询问的 shell。编排器(ISyCode + ishyp)已在模型之外执行 git、gh 和 push。请在 Classic 工作区(例如 ~/.local/state/isyco/ishyp/work)中打开 ISyCode 并在那里运行 /ishyp。"
-
 msgid "ISHYP · the `ishyp` command is not on PATH."
 msgstr "ISHYP · `ishyp` 命令不在 PATH 中。"
 
@@ -7174,5 +7171,5 @@ msgstr "ISHYP · 已在此运行;要更换模型请先 /ishyp stop。"
 msgid "ISHYP · cancelled; nothing started."
 msgstr "ISHYP · 已取消;未启动任何内容。"
 
-msgid "ISHYP · Security mode: every edit and command of the sub-agents will ask you. Classic with quiet trust lets them work unattended."
-msgstr "ISHYP · Security 模式:子代理的每次编辑和命令都会询问你。带静默信任的 Classic 模式可让它们无人值守地工作。"
+msgid "ISHYP · the orchestrator runs in this window's mode ({mode}); in Flow it reads worktrees with git and gh without asking."
+msgstr "ISHYP · 编排者使用此窗口的模式（{mode}）；在 Flow 中它无需询问即可用 git 和 gh 读取工作树。"

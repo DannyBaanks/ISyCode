@@ -7159,9 +7159,6 @@ msgstr "ISHYP · stopped; jobs in progress went back to the queue."
 msgid "Use /ishyp [1-{max}], /ishyp stop or /ishyp status."
 msgstr "Use /ishyp [1-{max}], /ishyp stop or /ishyp status."
 
-msgid "ISHYP does not start in Flow: unattended sub-agents would get a shell that never asks. The orchestrator (ISyCode + ishyp) already does git, gh and push outside the model. Open ISyCode for ISHYP in a Classic workspace (for example ~/.local/state/isyco/ishyp/work) and run /ishyp there."
-msgstr "ISHYP does not start in Flow: unattended sub-agents would get a shell that never asks. The orchestrator (ISyCode + ishyp) already does git, gh and push outside the model. Open ISyCode for ISHYP in a Classic workspace (for example ~/.local/state/isyco/ishyp/work) and run /ishyp there."
-
 msgid "ISHYP · the `ishyp` command is not on PATH."
 msgstr "ISHYP · the `ishyp` command is not on PATH."
 
@@ -7174,5 +7171,5 @@ msgstr "ISHYP · already running here; /ishyp stop first to change models."
 msgid "ISHYP · cancelled; nothing started."
 msgstr "ISHYP · cancelled; nothing started."
 
-msgid "ISHYP · Security mode: every edit and command of the sub-agents will ask you. Classic with quiet trust lets them work unattended."
-msgstr "ISHYP · Security mode: every edit and command of the sub-agents will ask you. Classic with quiet trust lets them work unattended."
+msgid "ISHYP · the orchestrator runs in this window's mode ({mode}); in Flow it reads worktrees with git and gh without asking."
+msgstr "ISHYP · the orchestrator runs in this window's mode ({mode}); in Flow it reads worktrees with git and gh without asking."
