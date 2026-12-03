@@ -408,7 +408,8 @@ class WorkspaceMixin:
             approval = self._action_approvals.issue(preview.request, ttl_seconds=60)
         self._dismiss_idle()
         chat = self.query_one(ChatArea)
-        card = CommandOutputCard(shown, argv=preview.argv, program=preview.program)
+        card = CommandOutputCard(shown, argv=tuple(preview.argv),
+                                 program=getattr(preview, "program", None))
         chat.mount(card)
         chat.follow_tail()
         job_id = "process-" + str(len(self._shell_jobs) + 1)
