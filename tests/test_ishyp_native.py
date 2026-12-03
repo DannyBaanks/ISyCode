@@ -4,7 +4,10 @@ from __future__ import annotations
 import asyncio
 import os
 import stat
+import sys
 from types import SimpleNamespace
+
+import pytest
 
 from isycode import ishyp_native as ishyp
 
@@ -77,6 +80,9 @@ def test_panel_shows_sleep_animation_and_counts_inference():
 
 
 # ---------------------------------------------------------------- the loop against a fake ishyp
+needs_sh = pytest.mark.skipif(sys.platform == "win32", reason="the fake ishyp is a POSIX sh script")
+
+
 def fake_ishyp(tmp_path, brief: str):
     log = tmp_path / "calls.log"
     served = tmp_path / "served"
@@ -141,6 +147,7 @@ def run_one_job(tmp_path, answer: str, *, orchestrator=None):
     return runner, app, log.read_text().splitlines()
 
 
+@needs_sh
 def test_loop_closes_a_fix_with_the_whitelist(tmp_path):
     answer = ("Arreglado.\nISHYP-VEREDICTO: fixed\nISHYP-ARCHIVOS: calc.py\n"
               "ISHYP-COMMIT: fix: clamp\nISHYP-NOTA: usaba lo")
@@ -157,6 +164,7 @@ def test_loop_closes_a_fix_with_the_whitelist(tmp_path):
     assert any(c.startswith("leave --name") for c in calls)
 
 
+@needs_sh
 def test_loop_returns_job_to_queue_without_verdict(tmp_path):
     runner, app, calls = run_one_job(tmp_path, "me distraje y no cerré")
     assert any(c.startswith("release 12") for c in calls)
@@ -164,6 +172,7 @@ def test_loop_returns_job_to_queue_without_verdict(tmp_path):
     assert runner.recent[-1]["result"] == "released"
 
 
+@needs_sh
 def test_orchestrator_lane_audits_and_cannot_fix(tmp_path):
     answer = "ISHYP-VEREDICTO: fixed\nISHYP-ARCHIVOS: a.py\nISHYP-COMMIT: x\nISHYP-NOTA: n"
     runner, app, calls = run_one_job(tmp_path, answer, orchestrator=("anthropic", "orq-model"))

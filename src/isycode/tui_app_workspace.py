@@ -283,7 +283,8 @@ class WorkspaceMixin:
         repository = arguments.get("repository")
         if repository is not None and not isinstance(repository, str):
             return json.dumps({"error": "repository must be a direct child folder name"})
-        lane = self._active_lane()
+        active_lane = getattr(self, "_active_lane", None)
+        lane = active_lane() if callable(active_lane) else None
         root = getattr(lane, "workspace_root_override", None) or self._workspace_root
         role = getattr(lane, "ishyp_role", None)
         owner = GitOwner(root, WorkspaceAuthority(root, ishyp_role=role),
@@ -399,10 +400,12 @@ class WorkspaceMixin:
             return json.dumps({"error": "background must be a boolean"})
         if background and len(self._shell_jobs) >= 64:
             return json.dumps({"error": "session process history limit reached; start a new session"})
-        lane = self._active_lane()
+        active_lane = getattr(self, "_active_lane", None)
+        lane = active_lane() if callable(active_lane) else None
         root = getattr(lane, "workspace_root_override", None) or self._workspace_root
         role = getattr(lane, "ishyp_role", None)
-        owner = CommandRunOwner(root, WorkspaceAuthority(root, ishyp_role=role),
+        authority = WorkspaceAuthority(root, ishyp_role=role) if role else WorkspaceAuthority(root)
+        owner = CommandRunOwner(root, authority,
                                 self._action_approvals)
         try:
             preview = await asyncio.to_thread(

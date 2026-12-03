@@ -329,6 +329,20 @@ class IshypWorker:
                 "error": self.last_error}
 
 
+def _signal_group(proc, sig) -> None:
+    """Signal the process group a child leads (POSIX); Windows has no groups here,
+    so terminate/kill the child itself."""
+    try:
+        if hasattr(os, "killpg"):
+            os.killpg(proc.pid, sig)
+        elif sig == signal.SIGTERM:
+            proc.terminate()
+        else:
+            proc.kill()
+    except (ProcessLookupError, PermissionError):
+        pass
+
+
 class IshypRunner:
     """The orchestrator for one ISyCode window: waits, briefs, closes."""
 
@@ -611,17 +625,11 @@ class IshypRunner:
         try:
             out, _ = await asyncio.wait_for(proc.communicate(), timeout=timeout)
         except asyncio.CancelledError:
-            try:
-                os.killpg(proc.pid, signal.SIGTERM)
-            except (ProcessLookupError, PermissionError):
-                pass
+            _signal_group(proc, signal.SIGTERM)
             try:
                 await asyncio.shield(asyncio.wait_for(proc.wait(), timeout=5))
             except (asyncio.TimeoutError, asyncio.CancelledError, ProcessLookupError):
-                try:
-                    os.killpg(proc.pid, signal.SIGKILL)
-                except (ProcessLookupError, PermissionError):
-                    pass
+                _signal_group(proc, getattr(signal, "SIGKILL", signal.SIGTERM))
                 await asyncio.shield(proc.wait())
             raise
         except asyncio.TimeoutError:
@@ -635,10 +643,7 @@ class IshypRunner:
         """`ishyp wait` runs in its own session: signal the whole group, never a derived pid."""
         proc = worker.proc
         if proc is not None and proc.returncode is None:
-            try:
-                os.killpg(proc.pid, signal.SIGTERM)
-            except (ProcessLookupError, PermissionError):
-                pass
+            _signal_group(proc, signal.SIGTERM)
 
     def _announce(self, worker: IshypWorker, brief: str, status: str) -> None:
         first = next((line for line in brief.splitlines() if JOB_ID_RE.search(line)), "")
