@@ -27,6 +27,7 @@ from __future__ import annotations
 import sys
 import os
 import asyncio
+from isycode.conversation_lane import conversation_lane_context
 from isycode.asyncio_compat import note_cancel_requested
 import json
 from pathlib import Path
@@ -294,6 +295,24 @@ class TUIApp(SessionMixin, RailMixin, ProviderMixin, GusMixin, AuthorityMixin, R
         item.key, item.action, item.label,
         show=not item.hidden, priority=item.priority)
         for item in APP_SHORTCUTS]
+
+    @property
+    def _workspace_root(self) -> Path:
+        """The workspace root of the lane running this code, else the window's.
+
+        Every authority, tool and sandbox decision reads this root. A lane can
+        pin its own (an /ishyp sub-agent works in the ISHYP worktree folder,
+        with that folder's mode and trust), so the window's Flow never reaches it.
+        """
+        lane = conversation_lane_context.get()
+        if lane is None:
+            lanes = self.__dict__.get("_lanes")
+            lane = lanes.get(self.__dict__.get("_foreground_key")) if lanes else None
+        return getattr(lane, "workspace_root", None) or self.__dict__["_window_workspace_root"]
+
+    @_workspace_root.setter
+    def _workspace_root(self, value: Path) -> None:
+        self.__dict__["_window_workspace_root"] = value
 
     def __init__(
         self,

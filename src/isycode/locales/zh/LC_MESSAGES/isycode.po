@@ -7159,9 +7159,6 @@ msgstr "ISHYP · 已停止;进行中的任务已退回队列。"
 msgid "Use /ishyp [1-{max}], /ishyp stop or /ishyp status."
 msgstr "使用 /ishyp [1-{max}]、/ishyp stop 或 /ishyp status。"
 
-msgid "ISHYP does not start in Flow: unattended sub-agents would get a shell that never asks. The orchestrator (ISyCode + ishyp) already does git, gh and push outside the model. Open ISyCode for ISHYP in a Classic workspace (for example ~/.local/state/isyco/ishyp/work) and run /ishyp there."
-msgstr "ISHYP 不在 Flow 模式下启动:无人值守的子代理会获得一个从不询问的 shell。编排器(ISyCode + ishyp)已在模型之外执行 git、gh 和 push。请在 Classic 工作区(例如 ~/.local/state/isyco/ishyp/work)中打开 ISyCode 并在那里运行 /ishyp。"
-
 msgid "ISHYP · the `ishyp` command is not on PATH."
 msgstr "ISHYP · `ishyp` 命令不在 PATH 中。"
 
@@ -7174,5 +7171,26 @@ msgstr "ISHYP · 已在此运行;要更换模型请先 /ishyp stop。"
 msgid "ISHYP · cancelled; nothing started."
 msgstr "ISHYP · 已取消;未启动任何内容。"
 
-msgid "ISHYP · Security mode: every edit and command of the sub-agents will ask you. Classic with quiet trust lets them work unattended."
-msgstr "ISHYP · Security 模式:子代理的每次编辑和命令都会询问你。带静默信任的 Classic 模式可让它们无人值守地工作。"
+msgid "ISHYP · the worktree folder is unavailable: {reason}"
+msgstr "ISHYP · 工作树文件夹不可用：{reason}"
+
+msgid "ISHYP · {root} is in Flow. Sub-agents never get Flow: switch that folder to Classic and run /ishyp again. Only the orchestrator may use Flow."
+msgstr "ISHYP · {root} 处于 Flow 模式。子代理永远不能使用 Flow：请把该文件夹切换为 Classic 后重新运行 /ishyp。只有编排者可以使用 Flow。"
+
+msgid "Sub-agents work in Classic inside {root}?"
+msgstr "子代理在 {root} 中以 Classic 模式工作？"
+
+msgid "Each sub-agent edits only its pull request worktree there and runs tests in the sandbox, without network. It never gets Flow, gh or push: the orchestrator commits and pushes the files it lists."
+msgstr "每个子代理只编辑其拉取请求的工作树，并在沙箱中无网络地运行测试。它永远不会获得 Flow、gh 或推送权限：由编排者提交并推送它列出的文件。"
+
+msgid "Use Classic there"
+msgstr "在那里使用 Classic"
+
+msgid "ISHYP · that folder is not trusted: each edit and command of the sub-agents will ask you."
+msgstr "ISHYP · 该文件夹未受信任：子代理的每次编辑和命令都会询问你。"
+
+msgid "ISHYP · no sandbox backend: sub-agents can edit but not run tests."
+msgstr "ISHYP · 没有沙箱后端：子代理可以编辑，但不能运行测试。"
+
+msgid "ISHYP · the orchestrator runs in this window's mode ({mode}); in Flow it reads worktrees with git and gh without asking."
+msgstr "ISHYP · 编排者使用此窗口的模式（{mode}）；在 Flow 中它无需询问即可用 git 和 gh 读取工作树。"

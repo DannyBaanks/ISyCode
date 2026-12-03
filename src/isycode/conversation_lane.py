@@ -76,6 +76,8 @@ class ConversationLane:
         self.stream_role = None
         # (provider, model) this lane always uses, or None for the app's selected model.
         self.model_override = None
+        # Workspace root this lane always works in (tools, mode, trust, sandbox), or None for the window's.
+        self.workspace_root = None
 
     def record_operational(self, text: str) -> None:
         """Keep one bounded, non-transcript event for /log."""

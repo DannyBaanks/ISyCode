@@ -4,6 +4,7 @@ from __future__ import annotations
 import asyncio
 import os
 import stat
+from pathlib import Path
 from types import SimpleNamespace
 
 from isycode import ishyp_native as ishyp
@@ -116,12 +117,12 @@ class FakeApp:
         self.appended.append(text)
 
 
-def run_one_job(tmp_path, answer: str, *, orchestrator=None):
+def run_one_job(tmp_path, answer: str, *, orchestrator=None, work_root=None):
     binary, log = fake_ishyp(tmp_path, BRIEF)
     app = FakeApp(answer)
 
     async def scenario():
-        runner = ishyp.IshypRunner(app, binary=binary, gh="")
+        runner = ishyp.IshypRunner(app, binary=binary, gh="", work_root=work_root)
         old = ishyp.IDLE_POLL_SECONDS
         ishyp.IDLE_POLL_SECONDS = 0.02
         try:
@@ -173,6 +174,92 @@ def test_orchestrator_lane_audits_and_cannot_fix(tmp_path):
     if posted_audit:
         assert "SOLO auditas" in posted_audit[0][2]
         assert any(c.startswith("release 12") for c in calls)
+
+
+# ---------------------------------------------------------------- Flow only for the orchestrator
+WORK = Path("/home/x/.local/state/isyco/ishyp/work")
+
+
+def test_sub_agent_lanes_pin_the_worktree_folder_and_the_orchestrator_keeps_the_window(tmp_path):
+    answer = "ISHYP-VEREDICTO: approved\nISHYP-NOTA: ok"
+    runner, app, _ = run_one_job(tmp_path, answer, orchestrator=("anthropic", "orq-model"), work_root=WORK)
+    roots = {app._lanes[w.lane_key].workspace_root for w in runner.workers.values() if w.role == "fix"}
+    assert roots == {WORK}
+    orq = next(w for w in runner.workers.values() if w.role == "audit")
+    assert app._lanes[orq.lane_key].workspace_root is None
+    fixer_prompts = [p for _, m, p in app.posted if m != ("anthropic", "orq-model")]
+    for prompt in fixer_prompts:
+        assert "DannyBaanks__ishyp-sandbox/pr-2" in prompt and "nunca Flow" in prompt
+
+
+def test_worktree_relative_falls_back_to_the_given_path():
+    assert ishyp.worktree_relative(str(WORK / "o__r" / "pr-3"), WORK) == "o__r/pr-3"
+    assert ishyp.worktree_relative("/elsewhere/pr-3", WORK) == "/elsewhere/pr-3"
+
+
+def test_workspace_root_follows_the_lane_running_the_code():
+    from isycode.conversation_lane import ConversationLane, conversation_lane_context
+    from isycode.tui import TUIApp
+
+    window, pinned = Path("/w/window"), Path("/w/ishyp-work")
+    host = SimpleNamespace()
+    TUIApp._workspace_root.fset(host, window)
+    worker, foreground = ConversationLane("ishyp:w1"), ConversationLane("memory")
+    worker.workspace_root = pinned
+    host._lanes, host._foreground_key = {"memory": foreground, "ishyp:w1": worker}, "memory"
+    get = TUIApp._workspace_root.fget
+    assert get(host) == window
+    token = conversation_lane_context.set(worker)
+    try:
+        assert get(host) == pinned
+    finally:
+        conversation_lane_context.reset(token)
+    host._foreground_key = "ishyp:w1"          # looking at a sub-agent tab shows its folder
+    assert get(host) == pinned
+
+
+class RootApp:
+    _MODE_NAMES = {"classic": "Classic", "security": "Security", "flow": "Flow"}
+
+    def __init__(self, confirm=True):
+        self.appended, self.confirm, self.trust_offers = [], confirm, []
+
+    def _append(self, text, color=None):
+        self.appended.append(text)
+
+    async def _await_screen(self, screen):
+        return self.confirm
+
+    async def _offer_quiet_trust(self, authority, *, again=False):
+        self.trust_offers.append(authority.root)
+
+
+def test_worker_root_refuses_flow_there(tmp_path, monkeypatch):
+    from isycode.tui_app_menu import _ishyp_worker_root
+    from isycode.workspace_authority import WorkspaceAuthority
+
+    monkeypatch.setenv("ISHYP_STATE_DIR", str(tmp_path / "ishyp"))
+    root = tmp_path / "ishyp" / "work"
+    root.mkdir(parents=True)
+    WorkspaceAuthority(root).set_mode("flow")
+    app = RootApp()
+    assert asyncio.run(_ishyp_worker_root(app)) is None
+    assert any("Flow" in line for line in app.appended)
+
+
+def test_worker_root_becomes_classic_after_confirmation(tmp_path, monkeypatch):
+    from isycode.tui_app_menu import _ishyp_worker_root
+    from isycode.workspace_authority import WorkspaceAuthority
+
+    monkeypatch.setenv("ISHYP_STATE_DIR", str(tmp_path / "ishyp"))
+    app = RootApp()
+    root = asyncio.run(_ishyp_worker_root(app))
+    assert root == (tmp_path / "ishyp" / "work").resolve()
+    assert WorkspaceAuthority(root).mode() == "classic"
+    assert app.trust_offers == [root]
+    declined = RootApp(confirm=False)
+    monkeypatch.setenv("ISHYP_STATE_DIR", str(tmp_path / "other"))
+    assert asyncio.run(_ishyp_worker_root(declined)) is None
 
 
 # ---------------------------------------------------------------- the launch selector

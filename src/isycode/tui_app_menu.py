@@ -503,12 +503,6 @@ async def _ishyp_cmd(app: "TUIApp", arg: str) -> None:
         app._append("  " + tr("Use /ishyp [1-{max}], /ishyp stop or /ishyp status.", max=MAX_WORKERS), YELLOW)
         return
     mode = app._workspace_mode()
-    if mode == "flow":
-        app._append("  " + tr("ISHYP does not start in Flow: unattended sub-agents would get a shell that never "
-                              "asks. The orchestrator (ISyCode + ishyp) already does git, gh and push outside the "
-                              "model. Open ISyCode for ISHYP in a Classic workspace (for example "
-                              "~/.local/state/isyco/ishyp/work) and run /ishyp there."), YELLOW)
-        return
     if not ishyp_binary():
         app._append("  " + tr("ISHYP · the `ishyp` command is not on PATH."), YELLOW)
         return
@@ -524,16 +518,72 @@ async def _ishyp_cmd(app: "TUIApp", arg: str) -> None:
     if choice is None:
         app._append("  " + tr("ISHYP · cancelled; nothing started."), MUTED)
         return
+    work_root = await _ishyp_worker_root(app)
+    if work_root is None:
+        return
     pair = lambda m: (m["provider"], m["model"]) if m else None
-    runner = IshypRunner(app)
+    runner = IshypRunner(app, work_root=work_root)
     app._ishyp_runner = runner
     runner.start(len(choice["workers"]) or DEFAULT_WORKERS, orchestrator=pair(choice["orchestrator"]),
                  models=[pair(m) for m in choice["workers"]])
-    if mode == "security":
-        app._append("  " + tr("ISHYP · Security mode: every edit and command of the sub-agents will ask you. "
-                              "Classic with quiet trust lets them work unattended."), YELLOW)
+    if mode != "flow":
+        app._append("  " + tr("ISHYP · the orchestrator runs in this window's mode ({mode}); in Flow it reads "
+                              "worktrees with git and gh without asking.",
+                              mode=app._MODE_NAMES.get(mode, mode)), MUTED)
     app.query_one(ChatArea).mount(IshypPanel(runner))
     app.query_one(ChatArea).follow_tail()
+
+
+async def _ishyp_worker_root(app: "TUIApp") -> Path | None:
+    """The sub-agents' workspace root: the ISHYP worktree folder, Classic and trusted by a person.
+
+    Flow there is refused: it would give unattended sub-agents a host shell that never asks.
+    Only the orchestrator lane keeps the window's mode, Flow included."""
+    from isycode.command_runner import sandbox_executable
+    from isycode.ishyp_native import worktree_root
+    from isycode.tui_screens_approval import ConfirmScreen
+    from isycode.workspace_trust import WorkspaceTrust
+
+    try:
+        root = worktree_root()
+        root.mkdir(parents=True, exist_ok=True)
+        root = root.resolve(strict=True)
+        authority = WorkspaceAuthority(root)
+        mode = authority.mode()
+    except (OSError, ValueError, WorkspaceAuthorityError) as exc:
+        app._append("  " + tr("ISHYP · the worktree folder is unavailable: {reason}", reason=str(exc)[:160]), YELLOW)
+        return None
+    if mode == "flow":
+        app._append("  " + tr("ISHYP · {root} is in Flow. Sub-agents never get Flow: switch that folder to "
+                              "Classic and run /ishyp again. Only the orchestrator may use Flow.",
+                              root=str(root)), YELLOW)
+        return None
+    if mode != "classic":
+        if not await app._await_screen(ConfirmScreen(
+                tr("Sub-agents work in Classic inside {root}?", root=str(root)),
+                tr("Each sub-agent edits only its pull request worktree there and runs tests in the sandbox, "
+                   "without network. It never gets Flow, gh or push: the orchestrator commits and pushes "
+                   "the files it lists."),
+                tr("Use Classic there"))):
+            app._append("  " + tr("ISHYP · cancelled; nothing started."), MUTED)
+            return None
+        try:
+            authority.set_mode("classic")
+        except (OSError, ValueError, WorkspaceAuthorityError) as exc:
+            app._append("  " + tr("ISHYP · the worktree folder is unavailable: {reason}", reason=str(exc)[:160]), YELLOW)
+            return None
+        authority = WorkspaceAuthority(root)
+    await app._offer_quiet_trust(authority, again=True)
+    try:
+        trusted = WorkspaceTrust().trusted(authority)
+    except (OSError, ValueError, WorkspaceAuthorityError):
+        trusted = False
+    if not trusted:
+        app._append("  " + tr("ISHYP · that folder is not trusted: each edit and command of the sub-agents "
+                              "will ask you."), YELLOW)
+    if sandbox_executable() is None:
+        app._append("  " + tr("ISHYP · no sandbox backend: sub-agents can edit but not run tests."), YELLOW)
+    return root
 
 
 async def _isymem_cmd(app: "TUIApp", arg: str) -> None:
