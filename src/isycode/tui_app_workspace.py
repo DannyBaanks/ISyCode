@@ -47,6 +47,13 @@ from typing import Any
 
 
 class WorkspaceMixin:
+    def _workspace_authority(self, root: Path | None = None) -> WorkspaceAuthority:
+        """Build authority with the active ISHYP lane's ephemeral grants, if any."""
+        lane = self._active_lane()
+        return WorkspaceAuthority(root or getattr(lane, "workspace_root_override", None)
+                                  or self._workspace_root,
+                                  ishyp_role=getattr(lane, "ishyp_role", None))
+
     def _open_context_menu(self) -> None:
         entries = [self._entry("Load workspace AGENTS.md", "context_project", "",
                                "Reads only this workspace's AGENTS.md through its read permission."),
@@ -164,7 +171,7 @@ class WorkspaceMixin:
     def _workspace_chat_tools_enabled(self, root: Path | None = None) -> bool:
         """Require explicit root-scoped grants for every read-only chat tool."""
         try:
-            grants = WorkspaceAuthority(root or self._workspace_root).effective_policy().get("grants", {})
+            grants = self._workspace_authority(root).effective_policy().get("grants", {})
         except (WorkspaceAuthorityError, OSError, ValueError):
             return False
         root = str(root or self._workspace_root)
@@ -254,7 +261,7 @@ class WorkspaceMixin:
         if not self._workspace_chat_tools_enabled(root):
             return False
         try:
-            grant = WorkspaceAuthority(root).effective_policy().get(
+            grant = self._workspace_authority(root).effective_policy().get(
                 "grants", {}).get("workspace.files.write", {})
         except (WorkspaceAuthorityError, OSError, ValueError):
             return False
@@ -338,7 +345,7 @@ class WorkspaceMixin:
             return False
         mode = self._workspace_mode()
         try:
-            grant = WorkspaceAuthority(root).effective_policy().get(
+            grant = self._workspace_authority(root).effective_policy().get(
                 "grants", {}).get("workspace.command.run", {})
         except (WorkspaceAuthorityError, OSError, ValueError):
             return False
@@ -679,7 +686,7 @@ class WorkspaceMixin:
             if not isinstance(path, str) or not isinstance(content, str):
                 self._append("  " + tr("Tool denied · workspace.files.write · invalid arguments"), SECURITY)
                 return json.dumps({"error": "path and content must be strings"})
-        owner = WorkspaceWriteOwner(root, WorkspaceAuthority(root),
+        owner = WorkspaceWriteOwner(root, self._workspace_authority(root),
                                     self._action_approvals)
         try:
             preview = await asyncio.to_thread(prepare_write, owner, arguments, edit=edit)

@@ -210,6 +210,47 @@ def test_new_ishyp_worktree_gets_only_role_scoped_ephemeral_authority(tmp_path):
     assert "web.fetch" not in fix_grants
 
 
+def test_fix_lane_writes_to_a_fresh_worktree_through_its_real_owner(tmp_path, monkeypatch):
+    from isycode.approvals import ActionApprovalStore
+    from isycode.tui_app_workspace import WorkspaceMixin
+    from isycode.workspace_write import WorkspaceWriteOwner
+
+    root = tmp_path / "fresh-worktree"
+    root.mkdir()
+    monkeypatch.setenv("ISYCODE_STATE_HOME", str(tmp_path / "state"))
+
+    class Host(WorkspaceMixin):
+        _workspace_root = root
+        _action_approvals = ActionApprovalStore()
+
+        def _active_lane(self):
+            return SimpleNamespace(ishyp_role="fix", workspace_root_override=root)
+
+    host = Host()
+    assert host._workspace_write_tool_enabled(root)
+    owner = WorkspaceWriteOwner(root, host._workspace_authority(root), host._action_approvals)
+    preview = owner.preview("agent-created.txt", "written by the fix lane\n")
+    outcome = owner.apply(preview, host._action_approvals.issue(preview.request))
+    assert outcome.decision == "ALLOW", outcome
+    assert (root / "agent-created.txt").read_text(encoding="utf-8") == "written by the fix lane\n"
+
+
+def test_lane_model_override_controls_tool_provider_capability(monkeypatch):
+    from isycode.providers import provider_supports_tools
+    from isycode.tui_app_chat import ChatMixin
+
+    class Host(ChatMixin):
+        def _active_lane(self):
+            return SimpleNamespace(model_override=("anthropic", "pinned-model"))
+
+    monkeypatch.delenv("ISYCODE_TOOL_CALLS", raising=False)
+    monkeypatch.setattr("isycode.providers.selected_provider_name", lambda: "openrouter")
+    provider, model = Host()._effective_lane_model()
+    assert (provider, model) == ("anthropic", "pinned-model")
+    assert provider_supports_tools(provider)
+    assert not provider_supports_tools("openrouter")
+
+
 def test_exec_cancellation_reaps_subprocess():
     async def scenario():
         task = asyncio.create_task(ishyp.IshypRunner._exec(

@@ -125,6 +125,15 @@ CONTENT_PAINT_INTERVAL_S = 1 / 30
 
 
 class ChatMixin:
+    def _effective_lane_model(self) -> tuple[str, str]:
+        """Return the provider/model this lane will actually use for its turn."""
+        from isycode.providers import resolved_chat_model, selected_provider_name
+        override = getattr(self._active_lane(), "model_override", None)
+        if override:
+            return override
+        provider = selected_provider_name()
+        return provider, resolved_chat_model(provider)
+
     async def _summarize_older(self, provider, owner, older: list[dict],
                                recent: list[dict], instructions: str = "", *,
                                context_limit: int | None = None,
@@ -697,7 +706,7 @@ class ChatMixin:
                 self._history.append({"role": "user", "content": text})
             ishyp_role = getattr(lane, "ishyp_role", None)
             workspace_tools_granted = bool(ishyp_role) or self._workspace_chat_tools_enabled(workspace_root) or self._additional_folder_access()
-            provider_name = selected_provider_name()
+            provider_name, _ = self._effective_lane_model()
             from isycode.providers import provider_supports_tools as _tools_supported
             provider_supports_tools = _tools_supported(provider_name)
             mode = self._workspace_mode()
@@ -1048,13 +1057,12 @@ class ChatMixin:
             thought_started = _time.monotonic()
 
             # A lane may pin its own model (an /ishyp worker chosen in the launch selector).
-            lane_model = getattr(self._active_lane(), "model_override", None)
-            provider_name = lane_model[0] if lane_model else selected_provider_name()
+            provider_name, effective_model = self._effective_lane_model()
             # A saved-key read is a journaled credential decision (fsync): off the UI thread.
             saved_key = await asyncio.to_thread(load_provider_key, provider_name)
             provider = Provider(
                 name=provider_name,
-                model=lane_model[1] if lane_model else resolved_chat_model(provider_name),
+                model=effective_model,
                 api_key=saved_key or None)
 
             self._active_chat_provider = (provider.name, provider.model)
