@@ -1,0 +1,5 @@
+ziggrep
+-n
+--heading
+foo
+.

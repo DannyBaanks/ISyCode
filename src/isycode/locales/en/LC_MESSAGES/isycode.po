@@ -7137,3 +7137,44 @@ msgstr "{name} · Connected"
 
 msgid "…and {count} more"
 msgstr "…and {count} more"
+
+# ISyCo tool presentation (Sello ISyCo, phase A)
+
+msgid "{n} file"
+msgstr "{n} file"
+
+msgid "{n} files"
+msgstr "{n} files"
+
+msgid "{n} matching line"
+msgstr "{n} matching line"
+
+msgid "{n} matching lines"
+msgstr "{n} matching lines"
+
+msgid "no files"
+msgstr "no files"
+
+msgid "match found"
+msgstr "match found"
+
+msgid "no matches"
+msgstr "no matches"
+
+msgid "error · exit {code}"
+msgstr "error · exit {code}"
+
+msgid "running"
+msgstr "running"
+
+msgid "partial count"
+msgstr "partial count"
+
+msgid "output truncated"
+msgstr "output truncated"
+
+msgid "display parsed the first part of the output; raw output has all of it"
+msgstr "display parsed the first part of the output; raw output has all of it"
+
+msgid "Space view / raw / collapse · double-click copy"
+msgstr "Space view / raw / collapse · double-click copy"

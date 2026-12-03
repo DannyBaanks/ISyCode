@@ -7137,3 +7137,44 @@ msgstr "{name} · 已连接"
 
 msgid "…and {count} more"
 msgstr "…以及另外 {count} 个"
+
+# ISyCo tool presentation (Sello ISyCo, phase A)
+
+msgid "{n} file"
+msgstr "{n} 个文件"
+
+msgid "{n} files"
+msgstr "{n} 个文件"
+
+msgid "{n} matching line"
+msgstr "{n} 行匹配"
+
+msgid "{n} matching lines"
+msgstr "{n} 行匹配"
+
+msgid "no files"
+msgstr "没有文件"
+
+msgid "match found"
+msgstr "找到匹配"
+
+msgid "no matches"
+msgstr "没有匹配"
+
+msgid "error · exit {code}"
+msgstr "错误 · 退出码 {code}"
+
+msgid "running"
+msgstr "运行中"
+
+msgid "partial count"
+msgstr "部分计数"
+
+msgid "output truncated"
+msgstr "输出已截断"
+
+msgid "display parsed the first part of the output; raw output has all of it"
+msgstr "视图只解析了输出的前一部分；原始输出包含全部内容"
+
+msgid "Space view / raw / collapse · double-click copy"
+msgstr "空格 视图 / 原始 / 折叠 · 双击打开复制菜单"

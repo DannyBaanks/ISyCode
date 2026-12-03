@@ -1,0 +1,6 @@
+a.txt:2:foo bar
+a.txt:4:foo foo
+hostile.txt:1:[bold red]foo[/] [31mansi[0m foo
+hostile.txt:2:‮foo evil
+hostile.txt:3:日本語 foo 終わり
+sub/b-1.txt:2:foo:9:x

@@ -1,0 +1,6 @@
+ziggrep
+-n
+-C1
+foo
+a.txt
+sub

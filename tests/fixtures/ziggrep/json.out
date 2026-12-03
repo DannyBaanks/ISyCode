@@ -1,0 +1,6 @@
+{"schema":"zgrep/1","type":"match","path":"a.txt","line":2,"column":1,"byte_start":6,"byte_end":9,"match":"foo","text":"foo bar","inverted":false}
+{"schema":"zgrep/1","type":"match","path":"a.txt","line":4,"column":1,"byte_start":18,"byte_end":21,"match":"foo","text":"foo foo","inverted":false}
+{"schema":"zgrep/1","type":"match","path":"hostile.txt","line":1,"column":11,"byte_start":10,"byte_end":13,"match":"foo","text":"[bold red]foo[/] \u001b[31mansi\u001b[0m foo","inverted":false}
+{"schema":"zgrep/1","type":"match","path":"hostile.txt","line":2,"column":4,"byte_start":38,"byte_end":41,"match":"foo","text":"‮foo evil","inverted":false}
+{"schema":"zgrep/1","type":"match","path":"hostile.txt","line":3,"column":11,"byte_start":57,"byte_end":60,"match":"foo","text":"日本語 foo 終わり","inverted":false}
+{"schema":"zgrep/1","type":"match","path":"sub/b-1.txt","line":2,"column":1,"byte_start":8,"byte_end":11,"match":"foo","text":"foo:9:x","inverted":false}
