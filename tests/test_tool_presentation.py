@@ -19,9 +19,11 @@ FIXTURES = Path(__file__).parent / "fixtures" / "ziggrep"
 
 
 def _fixture(name: str):
-    argv = tuple((FIXTURES / f"{name}.argv").read_text().splitlines())
-    output = (FIXTURES / f"{name}.out").read_text()
-    code = int((FIXTURES / f"{name}.rc").read_text())
+    # These captures contain UTF-8 Unicode (including CJK and bidi controls).
+    # Pin the encoding instead of relying on Windows' cp1252 locale default.
+    argv = tuple((FIXTURES / f"{name}.argv").read_text(encoding="utf-8").splitlines())
+    output = (FIXTURES / f"{name}.out").read_text(encoding="utf-8")
+    code = int((FIXTURES / f"{name}.rc").read_text(encoding="utf-8"))
     return argv, output, code
 
 
