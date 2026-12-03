@@ -74,6 +74,12 @@ class ConversationLane:
         self.stream_block = None
         # Role of the answer streaming in this lane, kept to repaint its color.
         self.stream_role = None
+        # (provider, model) this lane always uses, or None for the app's selected model.
+        self.model_override = None
+        # Set only by native ISHYP. Tool owners bind this lane to its isolated
+        # job worktree instead of the visible window's workspace.
+        self.workspace_root_override = None
+        self.ishyp_role = None
 
     def record_operational(self, text: str) -> None:
         """Keep one bounded, non-transcript event for /log."""

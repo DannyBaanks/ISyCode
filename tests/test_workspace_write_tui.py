@@ -34,7 +34,9 @@ def _segment(name):
 
 def test_write_tool_is_offered_only_when_the_write_grant_is_on():
     run_chat = _segment("_run_chat") + _segment("_run_chat_turn")
-    assert "write_active = tools_active and (self._workspace_write_tool_enabled() or self._additional_folder_access(write=True))" in run_chat
+    # An ISHYP sub-agent lane (role fix/any) writes only inside its own worktree, with grants scoped to it.
+    assert ("write_active = tools_active and (ishyp_role in {\"fix\", \"any\"} or "
+            "self._workspace_write_tool_enabled(workspace_root) or self._additional_folder_access(write=True))") in run_chat
     assert "list(read_tools) + [edit_tool, write_tool] if write_active" in run_chat
     assert "tools=chat_tools" in run_chat
 

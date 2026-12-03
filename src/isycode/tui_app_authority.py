@@ -49,9 +49,13 @@ FILE_CHANGE_GRANTS = ("workspace.files.write", "workspace.files.restore",
 class AuthorityMixin:
     """Authority menu, quiet Classic trust, and saved grants."""
 
-    def _workspace_mode(self) -> str:
+    def _turn_workspace_root(self):
+        lane = self._active_lane()
+        return getattr(lane, "workspace_root_override", None) or self._workspace_root
+
+    def _workspace_mode(self, root=None) -> str:
         try:
-            return WorkspaceAuthority(self._workspace_root).mode() or "security"
+            return WorkspaceAuthority(root or self._turn_workspace_root()).mode() or "security"
         except (WorkspaceAuthorityError, OSError, ValueError):
             return "security"
 

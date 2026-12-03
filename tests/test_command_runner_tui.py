@@ -59,7 +59,10 @@ def test_command_tool_is_offered_only_with_an_effective_sandbox_grant():
     assert "effective_policy()" in methods["_command_tool_enabled"]
     assert "sandbox_executable()" in methods["_command_tool_enabled"]
     run_chat = methods["_run_chat"] + methods["_run_chat_turn"]
-    assert "command_active = tools_active and self._command_tool_enabled()" in run_chat
+    # An ISHYP sub-agent gets commands only through the sandbox; any other lane needs the effective grant.
+    assert ("command_active = tools_active and (ishyp_command_enabled or "
+            "(not ishyp_role and self._command_tool_enabled()))") in run_chat
+    assert "ishyp_command_enabled = sandbox_executable() is not None" in run_chat
     assert "if command_active:\n                chat_tools = chat_tools + [command_tool(mode)]" in run_chat
 
 
