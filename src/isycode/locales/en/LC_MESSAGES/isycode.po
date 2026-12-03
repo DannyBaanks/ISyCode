@@ -7178,3 +7178,44 @@ msgstr "display parsed the first part of the output; raw output has all of it"
 
 msgid "Space view / raw / collapse · double-click copy"
 msgstr "Space view / raw / collapse · double-click copy"
+msgid "ISHYP · no workers here. /ishyp [1-4] starts them."
+msgstr "ISHYP · no workers here. /ishyp [1-4] starts them."
+
+msgid "turn ended without ISHYP-VEREDICTO · job returned to the queue"
+msgstr "turn ended without ISHYP-VEREDICTO · job returned to the queue"
+
+msgid "[ISHYP] {title} is full; job #{job} waits in its queue."
+msgstr "[ISHYP] {title} is full; job #{job} waits in its queue."
+
+msgid "[ISHYP] {title} took {brief}"
+msgstr "[ISHYP] {title} took {brief}"
+
+msgid "ISHYP · nothing running here."
+msgstr "ISHYP · nothing running here."
+
+msgid "ISHYP · stopped; jobs in progress went back to the queue."
+msgstr "ISHYP · stopped; jobs in progress went back to the queue."
+
+msgid "Use /ishyp [1-{max}], /ishyp stop or /ishyp status."
+msgstr "Use /ishyp [1-{max}], /ishyp stop or /ishyp status."
+
+msgid "ISHYP · the `ishyp` command is not on PATH."
+msgstr "ISHYP · the `ishyp` command is not on PATH."
+
+msgid "ISHYP · no configured provider model is available."
+msgstr "ISHYP · no configured provider model is available."
+
+msgid "ISHYP · already running here; /ishyp stop first to change models."
+msgstr "ISHYP · already running here; /ishyp stop first to change models."
+
+msgid "ISHYP · cancelled; nothing started."
+msgstr "ISHYP · cancelled; nothing started."
+
+msgid "ISHYP · the orchestrator runs in this window's mode ({mode}); in Flow it reads worktrees with git and gh without asking."
+msgstr "ISHYP · the orchestrator runs in this window's mode ({mode}); in Flow it reads worktrees with git and gh without asking."
+
+msgid "[ISHYP] {title} asks the orchestrator #{rid} · {kind} · {target}"
+msgstr "[ISHYP] {title} asks the orchestrator #{rid} · {kind} · {target}"
+
+msgid "[ISHYP] orchestrator: {decision} #{rid} for {title}"
+msgstr "[ISHYP] orchestrator: {decision} #{rid} for {title}"

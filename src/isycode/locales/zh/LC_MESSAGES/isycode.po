@@ -7178,3 +7178,44 @@ msgstr "视图只解析了输出的前一部分；原始输出包含全部内容
 
 msgid "Space view / raw / collapse · double-click copy"
 msgstr "空格 视图 / 原始 / 折叠 · 双击打开复制菜单"
+msgid "ISHYP · no workers here. /ishyp [1-4] starts them."
+msgstr "ISHYP · 这里没有 worker。/ishyp [1-4] 启动它们。"
+
+msgid "turn ended without ISHYP-VEREDICTO · job returned to the queue"
+msgstr "回合结束但没有 ISHYP-VEREDICTO · 任务已退回队列"
+
+msgid "[ISHYP] {title} is full; job #{job} waits in its queue."
+msgstr "[ISHYP] {title} 已满;任务 #{job} 在其队列中等待。"
+
+msgid "[ISHYP] {title} took {brief}"
+msgstr "[ISHYP] {title} 接手了 {brief}"
+
+msgid "ISHYP · nothing running here."
+msgstr "ISHYP · 这里没有正在运行的内容。"
+
+msgid "ISHYP · stopped; jobs in progress went back to the queue."
+msgstr "ISHYP · 已停止;进行中的任务已退回队列。"
+
+msgid "Use /ishyp [1-{max}], /ishyp stop or /ishyp status."
+msgstr "使用 /ishyp [1-{max}]、/ishyp stop 或 /ishyp status。"
+
+msgid "ISHYP · the `ishyp` command is not on PATH."
+msgstr "ISHYP · `ishyp` 命令不在 PATH 中。"
+
+msgid "ISHYP · no configured provider model is available."
+msgstr "ISHYP · 没有可用的已配置提供商模型。"
+
+msgid "ISHYP · already running here; /ishyp stop first to change models."
+msgstr "ISHYP · 已在此运行;要更换模型请先 /ishyp stop。"
+
+msgid "ISHYP · cancelled; nothing started."
+msgstr "ISHYP · 已取消;未启动任何内容。"
+
+msgid "ISHYP · the orchestrator runs in this window's mode ({mode}); in Flow it reads worktrees with git and gh without asking."
+msgstr "ISHYP · 编排者使用此窗口的模式（{mode}）；在 Flow 中它无需询问即可用 git 和 gh 读取工作树。"
+
+msgid "[ISHYP] {title} asks the orchestrator #{rid} · {kind} · {target}"
+msgstr "[ISHYP] {title} 向编排者请求 #{rid} · {kind} · {target}"
+
+msgid "[ISHYP] orchestrator: {decision} #{rid} for {title}"
+msgstr "[ISHYP] 编排者：{decision} #{rid}（{title}）"

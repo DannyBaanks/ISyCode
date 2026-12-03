@@ -7178,3 +7178,44 @@ msgstr "la vista analizó solo la primera parte de la salida; la salida cruda la
 
 msgid "Space view / raw / collapse · double-click copy"
 msgstr "Space vista / cruda / contraer · doble clic copiar"
+msgid "ISHYP · no workers here. /ishyp [1-4] starts them."
+msgstr "ISHYP · no hay workers aquí. /ishyp [1-4] los arranca."
+
+msgid "turn ended without ISHYP-VEREDICTO · job returned to the queue"
+msgstr "el turno terminó sin ISHYP-VEREDICTO · el trabajo volvió a la cola"
+
+msgid "[ISHYP] {title} is full; job #{job} waits in its queue."
+msgstr "[ISHYP] {title} está lleno; el trabajo #{job} espera en su cola."
+
+msgid "[ISHYP] {title} took {brief}"
+msgstr "[ISHYP] {title} tomó {brief}"
+
+msgid "ISHYP · nothing running here."
+msgstr "ISHYP · no hay nada corriendo aquí."
+
+msgid "ISHYP · stopped; jobs in progress went back to the queue."
+msgstr "ISHYP · detenido; los trabajos en curso volvieron a la cola."
+
+msgid "Use /ishyp [1-{max}], /ishyp stop or /ishyp status."
+msgstr "Usa /ishyp [1-{max}], /ishyp stop o /ishyp status."
+
+msgid "ISHYP · the `ishyp` command is not on PATH."
+msgstr "ISHYP · el comando `ishyp` no está en el PATH."
+
+msgid "ISHYP · no configured provider model is available."
+msgstr "ISHYP · no hay ningún modelo de proveedor configurado."
+
+msgid "ISHYP · already running here; /ishyp stop first to change models."
+msgstr "ISHYP · ya está corriendo aquí; usa /ishyp stop antes de cambiar modelos."
+
+msgid "ISHYP · cancelled; nothing started."
+msgstr "ISHYP · cancelado; no se arrancó nada."
+
+msgid "ISHYP · the orchestrator runs in this window's mode ({mode}); in Flow it reads worktrees with git and gh without asking."
+msgstr "ISHYP · el orquestador usa el modo de esta ventana ({mode}); en Flow lee los worktrees con git y gh sin preguntar."
+
+msgid "[ISHYP] {title} asks the orchestrator #{rid} · {kind} · {target}"
+msgstr "[ISHYP] {title} pide permiso al orquestador #{rid} · {kind} · {target}"
+
+msgid "[ISHYP] orchestrator: {decision} #{rid} for {title}"
+msgstr "[ISHYP] orquestador: {decision} #{rid} para {title}"

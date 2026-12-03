@@ -712,6 +712,13 @@ class TUIApp(SessionMixin, RailMixin, ProviderMixin, GusMixin, AuthorityMixin, R
         del event
         self._shutting_down = True
         remove_decision_listener(self._on_journal_decision)
+        runner = getattr(self, "_ishyp_runner", None)
+        if runner is not None:
+            # give held jobs back to the queue and leave, so the monitor does not wait on dead lanes
+            try:
+                await asyncio.wait_for(runner.stop(), timeout=15)
+            except (asyncio.TimeoutError, OSError):
+                pass
         for name in ("_draft_timer", "_activity_timer", "_idea_nudge_timer"):
             timer = getattr(self, name, None)
             if timer is not None:

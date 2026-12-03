@@ -119,7 +119,8 @@ class WorkspaceAuthority:
     VERSION = 1
     MAX_POLICY_BYTES = 256 * 1024
 
-    def __init__(self, workspace_root: Path, *, state_directory: Path | None = None):
+    def __init__(self, workspace_root: Path, *, state_directory: Path | None = None,
+                 ishyp_role: str | None = None):
         try:
             self.root = workspace_root.expanduser().resolve(strict=True)
         except (OSError, RuntimeError) as exc:
@@ -138,12 +139,14 @@ class WorkspaceAuthority:
             self.state_directory.chmod(0o700)
         self.root_id = __import__("hashlib").sha256(str(self.root).encode()).hexdigest()[:32]
         self.policy_path = self.state_directory / f"grants-{self.root_id}.json"
+        self.ishyp_role = ishyp_role if ishyp_role in {"audit", "fix", "any"} else None
 
     def policy(self) -> dict[str, Any]:
         try:
             info = self.policy_path.lstat()
         except FileNotFoundError:
-            return {"version": self.VERSION, "workspace_root": str(self.root), "grants": {}}
+            data = {"version": self.VERSION, "workspace_root": str(self.root), "grants": {}}
+            return self._ishyp_policy(data)
         except OSError as exc:
             raise WorkspaceAuthorityError("Workspace grant policy cannot be inspected.") from exc
         if not self._policy_file_safe(info) or not storage.private(self.policy_path) or info.st_size > self.MAX_POLICY_BYTES:
@@ -193,7 +196,31 @@ class WorkspaceAuthority:
                 values = grant.get(key, [])
                 if not isinstance(values, list) or not all(isinstance(item, str) for item in values):
                     raise WorkspaceAuthorityError("Workspace grant scopes are malformed.")
-        return data
+        return self._ishyp_policy(data)
+
+    def _ishyp_policy(self, policy: dict[str, Any]) -> dict[str, Any]:
+        """Add explicit, in-memory grants for this isolated ISHYP worktree only."""
+        if self.ishyp_role is None:
+            return policy
+        grants = dict(policy["grants"])
+        paths = [str(self.root)]
+        for action in ("workspace.files.list", "workspace.files.read", "workspace.files.search"):
+            grants.setdefault(action, {"enabled": True, "path_prefixes": paths})
+        if self.ishyp_role != "audit":
+            grants.setdefault("workspace.files.write", {"enabled": True, "path_prefixes": paths})
+            try:
+                from isycode.command_runner import sandbox_executable
+                sandbox = sandbox_executable()
+            except (ImportError, OSError, RuntimeError, ValueError):
+                sandbox = None
+            if sandbox:
+                grants.setdefault("workspace.command.run", {"enabled": True, "executables": [sandbox],
+                                                               "path_prefixes": paths})
+        grants.setdefault("git.status", {"enabled": True})
+        grants.setdefault("git.diff", {"enabled": True})
+        grants.setdefault("provider.request", {"enabled": True,
+                                                "network_hosts": known_provider_hosts()})
+        return {**policy, "mode": "security", "grants": grants}
 
     def mode(self) -> str | None:
         """Saved mode; None for a workspace that has never been configured."""

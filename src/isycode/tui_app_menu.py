@@ -478,6 +478,59 @@ async def _accounts_cmd(app: "TUIApp", arg: str) -> None:
     app._open_account_slots_menu(default_provider)
 
 
+async def _ishyp_cmd(app: "TUIApp", arg: str) -> None:
+    """/ishyp [1-4] · /ishyp stop · /ishyp status: PR workers that sleep until a pull request needs them."""
+    from isycode.ishyp_native import DEFAULT_WORKERS, MAX_WORKERS, IshypRunner, ishyp_binary
+    from isycode.ishyp_screen import IshypLaunchScreen, IshypPanel
+    from isycode.tui_widgets import ChatArea
+    word = arg.strip().casefold()
+    runner = getattr(app, "_ishyp_runner", None)
+    if word == "stop":
+        if runner is None or not runner.workers:
+            app._append("  " + tr("ISHYP · nothing running here."), MUTED)
+            return
+        await runner.stop()
+        app._append("  " + tr("ISHYP · stopped; jobs in progress went back to the queue."), CYAN)
+        return
+    if word == "status":
+        if runner is None or not runner.workers:
+            app._append("  " + tr("ISHYP · no workers here. /ishyp [1-4] starts them."), MUTED)
+            return
+        app.query_one(ChatArea).mount(IshypPanel(runner))
+        app.query_one(ChatArea).follow_tail()
+        return
+    if word and not (word.isdigit() and 1 <= int(word) <= MAX_WORKERS):
+        app._append("  " + tr("Use /ishyp [1-{max}], /ishyp stop or /ishyp status.", max=MAX_WORKERS), YELLOW)
+        return
+    mode = app._workspace_mode()
+    if not ishyp_binary():
+        app._append("  " + tr("ISHYP · the `ishyp` command is not on PATH."), YELLOW)
+        return
+    models = app._child_model_choices()
+    if not models:
+        app._append("  " + tr("ISHYP · no configured provider model is available."), YELLOW)
+        return
+    if runner is not None and runner.running:
+        app._append("  " + tr("ISHYP · already running here; /ishyp stop first to change models."), MUTED)
+        app.query_one(ChatArea).mount(IshypPanel(runner))
+        return
+    choice = await app._await_screen(IshypLaunchScreen(models, int(word) if word else None))
+    if choice is None:
+        app._append("  " + tr("ISHYP · cancelled; nothing started."), MUTED)
+        return
+    pair = lambda m: (m["provider"], m["model"]) if m else None
+    runner = IshypRunner(app)
+    app._ishyp_runner = runner
+    runner.start(len(choice["workers"]) or DEFAULT_WORKERS, orchestrator=pair(choice["orchestrator"]),
+                 models=[pair(m) for m in choice["workers"]])
+    if mode != "flow":
+        app._append("  " + tr("ISHYP · the orchestrator runs in this window's mode ({mode}); in Flow it reads "
+                              "worktrees with git and gh without asking.",
+                              mode=app._MODE_NAMES.get(mode, mode)), MUTED)
+    app.query_one(ChatArea).mount(IshypPanel(runner))
+    app.query_one(ChatArea).follow_tail()
+
+
 async def _isymem_cmd(app: "TUIApp", arg: str) -> None:
     from isycode.isymem_bridge import run_isymem_cli
     rc, output = await asyncio.to_thread(run_isymem_cli, arg, workspace_root=app._workspace_root)
@@ -915,6 +968,7 @@ class MenuMixin:
                 PluginCommand("accounts", "manage multiple subscription accounts (Antigravity, ChatGPT, Grok)", _accounts_cmd),
                 PluginCommand("context", "read workspace AGENTS.md with permission, or clear", _context_cmd),
                 PluginCommand("isymem", "query or update shared multi-harness memory (isymem)", _isymem_cmd),
+                PluginCommand("ishyp", "PR workers: orchestrator audits, sub-agents fix; /ishyp [1-4] | stop | status", _ishyp_cmd),
                 PluginCommand("review", "ask GPT-6 Luna for one explicit external review", _review_cmd),
             ],
         ))

@@ -2502,7 +2502,7 @@
     },
     {
       "file": "isycode/tui_app_authority.py",
-      "line": 954,
+      "line": 958,
       "callable": "isycode.tui_app_authority.AuthorityMixin._authorize_remote_read",
       "action": null,
       "owner": "remote_catalog"
@@ -2551,14 +2551,14 @@
     },
     {
       "file": "isycode/tui_app_workspace.py",
-      "line": 105,
+      "line": 112,
       "callable": "isycode.tui_app_workspace.WorkspaceMixin._confirm_and_load_external_context",
       "action": "workspace.context.inject",
       "owner": "workspace_read"
     },
     {
       "file": "isycode/tui_app_workspace.py",
-      "line": 187,
+      "line": 194,
       "callable": "isycode.tui_app_workspace.WorkspaceMixin._workspace_request",
       "action": null,
       "owner": "workspace_read"
@@ -2693,14 +2693,14 @@
     },
     {
       "file": "isycode/tui_app_authority.py",
-      "line": 954,
+      "line": 958,
       "callable": "isycode.tui_app_authority.AuthorityMixin._authorize_remote_read",
       "action": null,
       "owner": "remote_catalog"
     },
     {
       "file": "isycode/tui_app_workspace.py",
-      "line": 187,
+      "line": 194,
       "callable": "isycode.tui_app_workspace.WorkspaceMixin._workspace_request",
       "action": null,
       "owner": "workspace_read"

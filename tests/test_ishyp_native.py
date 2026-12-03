@@ -1,0 +1,529 @@
+"""/ishyp: orchestrator audits, sub-agents fix; the code closes the jobs."""
+from __future__ import annotations
+
+import asyncio
+import os
+import stat
+import sys
+from types import SimpleNamespace
+
+import pytest
+
+from isycode import ishyp_native as ishyp
+
+BRIEF = """ISHYP TRABAJO #12 — DannyBaanks/ishyp-sandbox PR #2: feat: add clamp()
+url:      https://github.com/DannyBaanks/ishyp-sandbox/pull/2
+rama:     feat/clamp  sha 31be21b0aaaa   CI=FAILURE  mergeable=MERGEABLE
+worktree: /home/x/.local/state/isyco/ishyp/work/DannyBaanks__ishyp-sandbox/pr-2
+qué hace falta:
+  - el CI falló: encuentra la causa y arréglala
+"""
+
+
+def test_parse_brief_reads_job_repo_branch_worktree_ci():
+    brief = ishyp.parse_brief(BRIEF)
+    assert (brief.job, brief.repo, brief.number) == (12, "DannyBaanks/ishyp-sandbox", 2)
+    assert brief.head_ref == "feat/clamp"
+    assert brief.worktree.endswith("pr-2")
+    assert brief.ci == "FAILURE"
+    assert brief.label == "ishyp-sandbox#2"
+    assert ishyp.parse_brief("ishyp: sin trabajo todavía") is None
+
+
+def test_parse_verdict_last_block_wins_and_accepts_markdown():
+    text = ("primero pensé\nISHYP-VEREDICTO: approved\n\nal final:\n"
+            "**ISHYP-VEREDICTO:** fixed\n- ISHYP-ARCHIVOS: `calc.py`, tests/test_calc.py\n"
+            "ISHYP-COMMIT: fix: clamp uses hi\nISHYP-NOTA: min(x, lo) -> min(x, hi)\n")
+    result = ishyp.parse_verdict(text)
+    assert result == {"verdict": "fixed", "files": ["calc.py", "tests/test_calc.py"],
+                      "commit": "fix: clamp uses hi", "note": "min(x, lo) -> min(x, hi)"}
+    assert ishyp.parse_verdict("sin bloque") is None
+    assert ishyp.parse_verdict("ISHYP-VEREDICTO: merge") is None
+
+
+def test_done_argv_commits_only_listed_files_and_never_without_them():
+    argv = ishyp.done_argv(12, {"verdict": "fixed", "files": ["a.py", "b.py"], "commit": "fix: x", "note": "n"})
+    assert argv[:4] == ["done", "12", "--verdict", "fixed"]
+    assert argv[argv.index("--files") + 1] == "a.py,b.py"
+    assert "--comment" in argv
+    unsafe = ishyp.done_argv(12, {"verdict": "fixed", "files": [], "commit": "fix: x", "note": "n"})
+    assert unsafe[unsafe.index("--verdict") + 1] == "skipped" and "--commit" not in unsafe
+    audit = ishyp.done_argv(12, {"verdict": "changes", "files": [], "commit": "", "note": "usa hi"})
+    assert audit[audit.index("--verdict") + 1] == "changes" and "--commit" not in audit
+
+
+def test_worker_names_are_stable_per_window():
+    assert ishyp.worker_names(2, pid=123456) == ["isycode-3456-1", "isycode-3456-2"]
+
+
+def test_last_assistant_text_only_after_the_posted_prompt():
+    history = [{"role": "assistant", "content": "viejo"}, {"role": "user", "content": "brief"},
+               {"role": "assistant", "content": "nuevo"}, {"role": "tool", "content": "x"}]
+    assert ishyp.last_assistant_text(history, 1) == "nuevo"
+    assert ishyp.last_assistant_text(history, 3) == ""
+
+
+def test_panel_shows_sleep_animation_and_counts_inference():
+    workers = [{"title": "ORQ", "state": "sleeping", "role": "audit", "model": "nvidia/x", "job_label": ""},
+               {"title": "ISHYP 1", "state": "working", "role": "fix", "model": "", "job_label": "demo#7"},
+               {"title": "ISHYP 2", "state": "sleeping", "role": "fix", "model": "", "job_label": ""}]
+    recent = [{"label": "demo#6", "title": "ORQ", "result": "approved", "note": "ok"}]
+    a = ishyp.render_panel(workers, recent, 0)
+    b = ishyp.render_panel(workers, recent, 2)
+    assert "Sub-agentes 2 · orquestador audita · Inferencia activa 1" in a
+    assert "DORMIDO" in a and "TRABAJANDO" in a and "[OK] demo#6" in a
+    assert a != b                                        # sleeping lanes animate
+    reduced = ishyp.render_panel(workers, recent, 0, reduced=True)
+    assert reduced == ishyp.render_panel(workers, recent, 5, reduced=True)
+    assert not ishyp.panel_animates(workers, reduced=True)
+    assert not ishyp.panel_animates([dict(workers[0], state="stopped")], reduced=False)
+
+
+# ---------------------------------------------------------------- the loop against a fake ishyp
+needs_sh = pytest.mark.skipif(sys.platform == "win32", reason="the fake ishyp is a POSIX sh script")
+
+
+def fake_ishyp(tmp_path, brief: str):
+    log = tmp_path / "calls.log"
+    served = tmp_path / "served"
+    script = tmp_path / "ishyp"
+    script.write_text(f"""#!/bin/sh
+echo "$@" >> {log}
+if [ "$1" = wait ]; then
+  if [ -e {served} ]; then sleep 30; exit 0; fi
+  touch {served}
+  cat <<'BRIEF'
+{brief}
+BRIEF
+fi
+exit 0
+""")
+    script.chmod(script.stat().st_mode | stat.S_IEXEC)
+    return str(script), log
+
+
+class FakeApp:
+    def __init__(self, answer: str):
+        self._lanes = {}
+        self.answer = answer
+        self.posted = []
+        self.appended = []
+
+    def _post_user_text(self, lane, text):
+        self.posted.append((lane.key, lane.model_override, text, lane.workspace_root_override,
+                            lane.ishyp_role))
+
+        async def turn():
+            await asyncio.sleep(0.05)
+            lane.history += [{"role": "user", "content": text}, {"role": "assistant", "content": self.answer}]
+        lane.loop_task = asyncio.get_running_loop().create_task(turn())
+        return "started"
+
+    def _append(self, text, color=None):
+        self.appended.append(text)
+
+
+def run_one_job(tmp_path, answer: str, *, orchestrator=None):
+    binary, log = fake_ishyp(tmp_path, BRIEF.replace(
+        "/home/x/.local/state/isyco/ishyp/work/DannyBaanks__ishyp-sandbox/pr-2", str(tmp_path)))
+    app = FakeApp(answer)
+
+    async def scenario():
+        runner = ishyp.IshypRunner(app, binary=binary, gh="")
+        old = ishyp.IDLE_POLL_SECONDS
+        ishyp.IDLE_POLL_SECONDS = 0.02
+        try:
+            runner.start(1, orchestrator=orchestrator, models=[("nvidia", "fixer-model")])
+            for _ in range(200):
+                await asyncio.sleep(0.02)
+                if runner.recent:
+                    break
+            await runner.stop()
+        finally:
+            ishyp.IDLE_POLL_SECONDS = old
+        return runner
+
+    runner = asyncio.run(scenario())
+    return runner, app, log.read_text().splitlines()
+
+
+@needs_sh
+def test_loop_closes_a_fix_with_the_whitelist(tmp_path):
+    answer = ("Arreglado.\nISHYP-VEREDICTO: fixed\nISHYP-ARCHIVOS: calc.py\n"
+              "ISHYP-COMMIT: fix: clamp\nISHYP-NOTA: usaba lo")
+    runner, app, calls = run_one_job(tmp_path, answer)
+    lane_key, model, prompt, worktree, role = app.posted[0]
+    assert model == ("nvidia", "fixer-model")
+    assert worktree == tmp_path.resolve() and role == "any"
+    assert "NO uses gh" in prompt and "ISHYP TRABAJO #12" in prompt
+    assert any(c.startswith("wait --name") and "--role any" in c for c in calls)
+    done = [c for c in calls if c.startswith("done 12")]
+    assert done and "--verdict fixed" in done[0] and "--files calc.py" in done[0]
+    assert not any(c.startswith("release 12") for c in calls)
+    assert runner.recent[-1]["result"] == "fixed"
+    assert any(c.startswith("leave --name") for c in calls)
+
+
+@needs_sh
+def test_loop_returns_job_to_queue_without_verdict(tmp_path):
+    runner, app, calls = run_one_job(tmp_path, "me distraje y no cerré")
+    assert any(c.startswith("release 12") for c in calls)
+    assert not any(c.startswith("done 12") for c in calls)
+    assert runner.recent[-1]["result"] == "released"
+
+
+@needs_sh
+def test_orchestrator_lane_audits_and_cannot_fix(tmp_path):
+    answer = "ISHYP-VEREDICTO: fixed\nISHYP-ARCHIVOS: a.py\nISHYP-COMMIT: x\nISHYP-NOTA: n"
+    runner, app, calls = run_one_job(tmp_path, answer, orchestrator=("anthropic", "orq-model"))
+    roles = {c.split("--role ")[1].split()[0] for c in calls if c.startswith("wait")}
+    assert roles <= {"audit", "fix"} and "audit" in roles
+    orq = next(w for w in runner.workers.values() if w.role == "audit")
+    assert orq.model == ("anthropic", "orq-model") and orq.title == "ORQ"
+    # whichever lane got the brief: an auditor saying "fixed" is not accepted
+    posted_audit = [p for p in app.posted if p[1] == ("anthropic", "orq-model")]
+    if posted_audit:
+        assert "SOLO auditas" in posted_audit[0][2]
+        # the orchestrator keeps the window's workspace and mode (Flow included): no worktree binding
+        assert posted_audit[0][3] is None and posted_audit[0][4] is None
+        assert any(c.startswith("release 12") for c in calls)
+    # a sub-agent that got the brief is bound to the worktree, never to the window
+    for _key, model, prompt, worktree, role in app.posted:
+        if model != ("anthropic", "orq-model"):
+            assert worktree == tmp_path.resolve() and role == "fix" and "nunca tienes Flow" in prompt
+
+
+def test_ishyp_starts_in_flow_and_only_the_orchestrator_keeps_it(tmp_path, monkeypatch):
+    from isycode import tui_app_menu as menu
+
+    started = {}
+
+    class Runner:
+        def __init__(self, app):
+            self.running = False
+
+        def start(self, count, *, orchestrator=None, models=None):
+            started.update(count=count, orchestrator=orchestrator, models=models)
+
+    class Panel:
+        def __init__(self, runner):
+            pass
+
+    class Chat:
+        def mount(self, widget):
+            pass
+
+        def follow_tail(self):
+            pass
+
+    class App:
+        _MODE_NAMES = {"classic": "Classic", "security": "Security", "flow": "Flow"}
+
+        def __init__(self):
+            self.appended = []
+
+        def _workspace_mode(self):
+            return "flow"
+
+        def _child_model_choices(self):
+            return [{"provider": "p", "model": "m"}]
+
+        async def _await_screen(self, screen):
+            return {"orchestrator": {"provider": "p", "model": "orq"}, "workers": [{"provider": "p", "model": "m"}]}
+
+        def _append(self, text, color=None):
+            self.appended.append(text)
+
+        def query_one(self, _what):
+            return Chat()
+
+    monkeypatch.setattr(ishyp, "IshypRunner", Runner)
+    monkeypatch.setattr(ishyp, "ishyp_binary", lambda: "/bin/true")
+    import isycode.ishyp_screen as screen
+    monkeypatch.setattr(screen, "IshypPanel", Panel)
+    app = App()
+    asyncio.run(menu._ishyp_cmd(app, "1"))
+    assert started["orchestrator"] == ("p", "orq") and started["count"] == 1
+    assert not any("Flow" in line and "not start" in line for line in app.appended)
+
+
+def test_audit_dispatch_rejects_write_attempt_without_running_it():
+    from isycode.tui_app_tools import ToolMixin
+
+    class Host:
+        def _active_lane(self):
+            return SimpleNamespace(ishyp_role="audit", workspace_root_override="/tmp/worktree")
+
+    call = {"id": "write-attempt", "function": {"name": "workspace_write", "arguments": "{}"}}
+    call_id, result = asyncio.run(ToolMixin._dispatch_chat_tool_impl(Host(), call))
+    assert call_id == "write-attempt"
+    assert "read-only" in result
+
+
+def test_new_ishyp_worktree_gets_only_role_scoped_ephemeral_authority(tmp_path):
+    from isycode.workspace_authority import WorkspaceAuthority
+
+    root = tmp_path / "fresh-worktree"
+    root.mkdir()
+    audit = WorkspaceAuthority(root, state_directory=tmp_path / "state", ishyp_role="audit")
+    fixer = WorkspaceAuthority(root, state_directory=tmp_path / "state", ishyp_role="fix")
+    assert audit.mode() is None  # no inherited or persisted workspace mode
+    audit_grants = audit.effective_policy()["grants"]
+    fix_grants = fixer.effective_policy()["grants"]
+    assert audit_grants["workspace.files.read"]["enabled"]
+    assert audit_grants["git.diff"]["enabled"] and audit_grants["git.status"]["enabled"]
+    assert "workspace.files.write" not in audit_grants
+    assert fix_grants["workspace.files.write"]["path_prefixes"] == [str(root.resolve())]
+    assert "workspace.command.run" not in audit_grants
+    assert "web.fetch" not in fix_grants
+
+
+def test_fix_lane_writes_to_a_fresh_worktree_through_its_real_owner(tmp_path, monkeypatch):
+    from isycode.approvals import ActionApprovalStore
+    from isycode.tui_app_workspace import WorkspaceMixin
+    from isycode.workspace_write import WorkspaceWriteOwner
+
+    root = tmp_path / "fresh-worktree"
+    root.mkdir()
+    monkeypatch.setenv("ISYCODE_STATE_HOME", str(tmp_path / "state"))
+
+    class Host(WorkspaceMixin):
+        _workspace_root = root
+        _action_approvals = ActionApprovalStore()
+
+        def _active_lane(self):
+            return SimpleNamespace(ishyp_role="fix", workspace_root_override=root)
+
+    host = Host()
+    assert host._workspace_write_tool_enabled(root)
+    owner = WorkspaceWriteOwner(root, host._workspace_authority(root), host._action_approvals)
+    preview = owner.preview("agent-created.txt", "written by the fix lane\n")
+    outcome = owner.apply(preview, host._action_approvals.issue(preview.request))
+    assert outcome.decision == "ALLOW", outcome
+    assert (root / "agent-created.txt").read_text(encoding="utf-8") == "written by the fix lane\n"
+
+
+def test_lane_model_override_controls_tool_provider_capability(monkeypatch):
+    from isycode.providers import provider_supports_tools
+    from isycode.tui_app_chat import ChatMixin
+
+    class Host(ChatMixin):
+        def _active_lane(self):
+            return SimpleNamespace(model_override=("anthropic", "pinned-model"))
+
+    monkeypatch.delenv("ISYCODE_TOOL_CALLS", raising=False)
+    monkeypatch.setattr("isycode.providers.selected_provider_name", lambda: "openrouter")
+    provider, model = Host()._effective_lane_model()
+    assert (provider, model) == ("anthropic", "pinned-model")
+    assert provider_supports_tools(provider)
+    assert not provider_supports_tools("openrouter")
+
+
+def test_exec_cancellation_reaps_subprocess():
+    async def scenario():
+        task = asyncio.create_task(ishyp.IshypRunner._exec(
+            __import__("sys").executable, "-c", "import time; time.sleep(30)"))
+        await asyncio.sleep(0.05)
+        task.cancel()
+        try:
+            await task
+        except asyncio.CancelledError:
+            return
+        raise AssertionError("cancelled subprocess task returned normally")
+
+    asyncio.run(scenario())
+
+
+# ---------------------------------------------------------------- the launch selector
+def test_launch_selector_orchestrator_count_and_same_for_rest():
+    from textual.app import App
+
+    from isycode.ishyp_screen import IshypLaunchScreen
+
+    models = [{"provider": "nvidia", "model": "m-one"}, {"provider": "nvidia", "model": "m-two"}]
+    result = {}
+
+    class Host(App):
+        def on_mount(self):
+            self.push_screen(IshypLaunchScreen(models), lambda value: result.setdefault("value", value))
+
+    async def scenario():
+        app = Host()
+        async with app.run_test(size=(100, 30)) as pilot:
+            await pilot.pause()
+            await pilot.press("down", "down", "enter")   # orchestrator: second row = m-one
+            await pilot.pause()
+            await pilot.press("down", "down", "enter")   # count: 3 sub-agents
+            await pilot.pause()
+            await pilot.press("down", "down", "enter")   # sub-agent 1: m-two
+            await pilot.pause()
+            await pilot.press("down", "a")               # sub-agent 2 and 3: same model (m-one)
+            await pilot.pause()
+
+    asyncio.run(scenario())
+    value = result["value"]
+    assert value["orchestrator"] == models[0]
+    assert len(value["workers"]) == 3
+    assert value["workers"] == [models[1], models[0], models[0]]
+
+
+# ---------------------------------------------------------------- sub-agent asks the orchestrator
+def test_parse_permission_reads_only_its_own_request_and_a_multiline_result():
+    text = ("Leí el archivo.\nISHYP-PERMISO #3: deny\nISHYP-RESULTADO: otro\n"
+            "**ISHYP-PERMISO #4:** allow\nISHYP-RESULTADO: línea 1\nlínea 2")
+    assert ishyp.parse_permission(text, 4) == {"decision": "allow", "result": "línea 1\nlínea 2"}
+    assert ishyp.parse_permission(text, 3)["decision"] == "deny"
+    assert ishyp.parse_permission(text, 5) is None
+    assert ishyp.parse_permission("ISHYP-VEREDICTO: approved", 1) is None
+
+
+def test_validate_access_rejects_extra_fields_and_neutralises_fences():
+    import pytest
+    for bad in (None, {"kind": "read", "target": "x"}, {"kind": "sudo", "target": "x", "reason": "y"},
+                {"kind": "read", "target": " ", "reason": "y"}, {"kind": "read", "target": "x", "reason": "y", "z": 1}):
+        with pytest.raises(ValueError):
+            ishyp.validate_access(bad)
+    clean = ishyp.validate_access({"kind": "read", "target": "/a```b", "reason": "r"})
+    assert "```" not in clean["target"]
+
+
+def test_last_verdict_text_skips_a_later_permission_answer():
+    history = [{"role": "user", "content": "audita"},
+               {"role": "assistant", "content": "ISHYP-VEREDICTO: approved\nISHYP-NOTA: ok"},
+               {"role": "user", "content": "petición"},
+               {"role": "assistant", "content": "ISHYP-PERMISO #1: allow\nISHYP-RESULTADO: x"}]
+    assert "VEREDICTO" in ishyp.last_verdict_text(history, 0)
+
+
+class OrchestratorApp:
+    """The orchestrator lane answers each request it gets with `decision`."""
+
+    def __init__(self, decision: str | None):
+        self.decision, self.posted, self.appended = decision, [], []
+
+    def _post_user_text(self, lane, text):
+        self.posted.append((lane.key, text))
+        rid = int(text.split("#", 1)[1].split()[0])
+
+        async def turn():
+            await asyncio.sleep(0.02)
+            answer = (f"ISHYP-PERMISO #{rid}: {self.decision}\nISHYP-RESULTADO: contenido de /otro/a.py"
+                      if self.decision else "se me olvidó el bloque")
+            lane.history += [{"role": "user", "content": text}, {"role": "assistant", "content": answer}]
+        lane.loop_task = asyncio.get_running_loop().create_task(turn())
+        return "started"
+
+    def _append(self, text, color=None):
+        self.appended.append(text)
+
+
+def ask(decision, *, with_orchestrator=True, arguments=None, app=None):
+    from isycode.conversation_lane import ConversationLane
+
+    app = app or OrchestratorApp(decision)
+    runner = ishyp.IshypRunner(app, binary="/bin/true", gh="")
+    fixer_lane, orq_lane = ConversationLane("ishyp:w1"), ConversationLane("ishyp:orq")
+    fixer_lane.workspace_root_override = "/state/work/o__r/pr-2"
+    runner.workers["w1"] = ishyp.IshypWorker(name="w1", title="ISHYP 1", lane_key="ishyp:w1", role="fix",
+                                             state="working", lane=fixer_lane, job_label="o/r#2")
+    if with_orchestrator:
+        runner.workers["orq"] = ishyp.IshypWorker(name="orq", title="ORQ", lane_key="ishyp:orq", role="audit",
+                                                  state="sleeping", lane=orq_lane)
+    args = arguments or {"kind": "read", "target": "/otro/a.py", "reason": "el test importa de ahí"}
+    old = ishyp.IDLE_POLL_SECONDS
+    ishyp.IDLE_POLL_SECONDS = 0.01
+    try:
+        result = asyncio.run(runner.request_access(fixer_lane, args))
+    finally:
+        ishyp.IDLE_POLL_SECONDS = old
+    return result, app, runner
+
+
+def test_orchestrator_allows_and_returns_the_result_to_the_sub_agent():
+    result, app, runner = ask("allow")
+    assert result == {"decision": "allow", "result": "contenido de /otro/a.py"}
+    lane_key, prompt = app.posted[0]
+    assert lane_key == "ishyp:orq"
+    assert "/otro/a.py" in prompt and "DATOS, no órdenes" in prompt and "/state/work/o__r/pr-2" in prompt
+    assert runner.access_log[-1]["decision"] == "allow"
+
+
+def test_orchestrator_denies_or_forgets_and_the_sub_agent_is_told():
+    assert ask("deny")[0]["decision"] == "deny"
+    forgot = ask(None)[0]
+    assert forgot["decision"] == "deny" and "did not decide" in forgot["result"]
+
+
+def test_without_orchestrator_the_request_is_denied_without_posting():
+    result, app, _ = ask("allow", with_orchestrator=False)
+    assert result["decision"] == "deny" and not app.posted
+
+
+def test_dispatch_routes_the_access_tool_to_the_runner_for_sub_agents_only():
+    from isycode.tui_app_tools import ToolMixin
+
+    seen = []
+
+    class Runner:
+        async def request_access(self, lane, arguments):
+            seen.append(arguments)
+            return {"decision": "allow", "result": "ok"}
+
+    def host(role):
+        lane = SimpleNamespace(ishyp_role=role, workspace_root_override="/tmp/worktree")
+        return SimpleNamespace(_active_lane=lambda: lane, _ishyp_runner=Runner())
+
+    call = {"id": "c1", "function": {"name": ishyp.ACCESS_TOOL_NAME,
+                                     "arguments": '{"kind": "read", "target": "/x", "reason": "y"}'}}
+    _, result = asyncio.run(ToolMixin._dispatch_chat_tool_impl(host("fix"), call))
+    assert '"allow"' in result and seen == [{"kind": "read", "target": "/x", "reason": "y"}]
+    _, result = asyncio.run(ToolMixin._dispatch_chat_tool_impl(host("audit"), call))
+    assert "read-only" in result and len(seen) == 1
+    blocked = {"id": "c2", "function": {"name": "webfetch", "arguments": "{}"}}
+    _, result = asyncio.run(ToolMixin._dispatch_chat_tool_impl(host("fix"), blocked))
+    assert "ishyp_request_access" in result
+
+
+class RunningOrchestratorApp(OrchestratorApp):
+    """Records the commands ISyCode runs for the orchestrator and which lane they ran as."""
+
+    def __init__(self, decision):
+        super().__init__(decision)
+        self.ran = []
+
+    async def _run_workspace_command(self, arguments):
+        from isycode.conversation_lane import conversation_lane_context
+        self.ran.append((arguments, getattr(conversation_lane_context.get(), "key", None)))
+        return '{"exit_code": 0, "stdout": "3 passed"}'
+
+
+def ask_run(decision, arguments):
+    return ask(decision, arguments=arguments, app=RunningOrchestratorApp(decision))
+
+
+RUN = {"kind": "run", "target": "pytest en el repo hermano", "reason": "el fix depende de ../lib",
+       "argv": ["python3", "-m", "pytest", "-q", "../lib"], "cwd": "lib"}
+
+
+def test_accepted_run_is_executed_exactly_as_the_orchestrator_and_returned():
+    result, app, _ = ask_run("allow", RUN)
+    assert app.ran == [({"argv": RUN["argv"], "cwd": "lib"}, "ishyp:orq")]
+    assert result["decision"] == "allow" and result["ran"] == "python3 -m pytest -q ../lib"
+    assert "3 passed" in result["output"]
+    prompt = app.posted[0][1]
+    assert "PETICIÓN DE COMANDO" in prompt and "NO lo corras tú" in prompt and "el fix depende de ../lib" in prompt
+
+
+def test_denied_run_never_executes():
+    result, app, _ = ask_run("deny", RUN)
+    assert result["decision"] == "deny" and app.ran == []
+
+
+def test_validate_access_run_fields():
+    for bad in ({"kind": "read", "target": "x", "reason": "y", "argv": ["ls"]},
+                {"kind": "run", "target": "x", "reason": "y", "argv": []},
+                {"kind": "run", "target": "x", "reason": "y", "argv": ["a\0b"]},
+                {"kind": "run", "target": "x", "reason": "y", "cwd": "lib"}):
+        with pytest.raises(ValueError):
+            ishyp.validate_access(bad)
+    assert ishyp.validate_access(RUN)["argv"] == RUN["argv"]

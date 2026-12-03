@@ -47,6 +47,13 @@ from typing import Any
 
 
 class WorkspaceMixin:
+    def _workspace_authority(self, root: Path | None = None) -> WorkspaceAuthority:
+        """Build authority with the active ISHYP lane's ephemeral grants, if any."""
+        lane = self._active_lane()
+        return WorkspaceAuthority(root or getattr(lane, "workspace_root_override", None)
+                                  or self._workspace_root,
+                                  ishyp_role=getattr(lane, "ishyp_role", None))
+
     def _open_context_menu(self) -> None:
         entries = [self._entry("Load workspace AGENTS.md", "context_project", "",
                                "Reads only this workspace's AGENTS.md through its read permission."),
@@ -164,7 +171,7 @@ class WorkspaceMixin:
     def _workspace_chat_tools_enabled(self, root: Path | None = None) -> bool:
         """Require explicit root-scoped grants for every read-only chat tool."""
         try:
-            grants = WorkspaceAuthority(root or self._workspace_root).effective_policy().get("grants", {})
+            grants = self._workspace_authority(root).effective_policy().get("grants", {})
         except (WorkspaceAuthorityError, OSError, ValueError):
             return False
         root = str(root or self._workspace_root)
@@ -254,7 +261,7 @@ class WorkspaceMixin:
         if not self._workspace_chat_tools_enabled(root):
             return False
         try:
-            grant = WorkspaceAuthority(root).effective_policy().get(
+            grant = self._workspace_authority(root).effective_policy().get(
                 "grants", {}).get("workspace.files.write", {})
         except (WorkspaceAuthorityError, OSError, ValueError):
             return False
@@ -276,7 +283,11 @@ class WorkspaceMixin:
         repository = arguments.get("repository")
         if repository is not None and not isinstance(repository, str):
             return json.dumps({"error": "repository must be a direct child folder name"})
-        owner = GitOwner(self._workspace_root, WorkspaceAuthority(self._workspace_root),
+        active_lane = getattr(self, "_active_lane", None)
+        lane = active_lane() if callable(active_lane) else None
+        root = getattr(lane, "workspace_root_override", None) or self._workspace_root
+        role = getattr(lane, "ishyp_role", None)
+        owner = GitOwner(root, WorkspaceAuthority(root, ishyp_role=role),
                          self._action_approvals, repository=repository)
         if name == "git_status":
             outcome = await asyncio.to_thread(owner.status)
@@ -326,11 +337,16 @@ class WorkspaceMixin:
 
     def _command_tool_enabled(self) -> bool:
         """Commands need read tools plus a grant for the sandbox or host Flow mode."""
+        lane = self._active_lane()
+        role = getattr(lane, "ishyp_role", None)
+        root = getattr(lane, "workspace_root_override", None) or self._workspace_root
+        if role in {"audit", "fix", "any"}:
+            return role != "audit" and sandbox_executable() is not None
         if not self._workspace_chat_tools_enabled():
             return False
         mode = self._workspace_mode()
         try:
-            grant = WorkspaceAuthority(self._workspace_root).effective_policy().get(
+            grant = self._workspace_authority(root).effective_policy().get(
                 "grants", {}).get("workspace.command.run", {})
         except (WorkspaceAuthorityError, OSError, ValueError):
             return False
@@ -384,7 +400,12 @@ class WorkspaceMixin:
             return json.dumps({"error": "background must be a boolean"})
         if background and len(self._shell_jobs) >= 64:
             return json.dumps({"error": "session process history limit reached; start a new session"})
-        owner = CommandRunOwner(self._workspace_root, WorkspaceAuthority(self._workspace_root),
+        active_lane = getattr(self, "_active_lane", None)
+        lane = active_lane() if callable(active_lane) else None
+        root = getattr(lane, "workspace_root_override", None) or self._workspace_root
+        role = getattr(lane, "ishyp_role", None)
+        authority = WorkspaceAuthority(root, ishyp_role=role) if role else WorkspaceAuthority(root)
+        owner = CommandRunOwner(root, authority,
                                 self._action_approvals)
         try:
             preview = await asyncio.to_thread(
@@ -661,8 +682,9 @@ class WorkspaceMixin:
         """Preview a proposed change, show its diff, and apply only if the user approves."""
         path = arguments.get("path")
         root = root or self._workspace_root
+        isolated_lane = getattr(self._active_lane(), "workspace_root_override", None) is not None
         try:
-            binding = self._folder_store().binding(folder_alias)
+            binding = None if isolated_lane else self._folder_store().binding(folder_alias)
         except (OSError, ValueError) as exc:
             return json.dumps({"error": str(exc)[:180]})
         if not self._workspace_write_tool_enabled(root):
@@ -680,7 +702,7 @@ class WorkspaceMixin:
             if not isinstance(path, str) or not isinstance(content, str):
                 self._append("  " + tr("Tool denied · workspace.files.write · invalid arguments"), SECURITY)
                 return json.dumps({"error": "path and content must be strings"})
-        owner = WorkspaceWriteOwner(root, WorkspaceAuthority(root),
+        owner = WorkspaceWriteOwner(root, self._workspace_authority(root),
                                     self._action_approvals)
         try:
             preview = await asyncio.to_thread(prepare_write, owner, arguments, edit=edit)
@@ -695,7 +717,7 @@ class WorkspaceMixin:
         # A batch gesture applies only to the exact previewed digest; any drift
         # since the batch screen falls back to an individual review.
         batch_approved = batch_digest is not None and batch_digest == preview.request.digest
-        session_trusted = self._session_trust_active(folder_alias)
+        session_trusted = not isolated_lane and self._session_trust_active(folder_alias)
         if quiet:
             self._append("  " + tr("Tool · quiet {title} · {verb} · {path}", title=self._workspace_mode().title(), verb=verb, path=preview.path), CYAN)
             delegated = False
@@ -712,14 +734,14 @@ class WorkspaceMixin:
             self._append("  " + tr("Tool requested · {verb} · {path} · review the diff{value}", verb=verb, path=preview.path, value=" · " + tr("matched ignoring {match}", match=preview.match) if preview.match != "exact" else ""),
                          CYAN)
             try:
-                delegated = self._folder_store().auto_edit_allowed(folder_alias)
+                delegated = False if isolated_lane else self._folder_store().auto_edit_allowed(folder_alias)
             except (OSError, ValueError) as exc:
                 return json.dumps({'error': f'Folder approval settings unavailable: {str(exc)[:120]}'})
             diff_reviewed = not delegated
             choice = True if delegated else await self._await_screen(
                 WriteApprovalScreen(preview, replaces_whole_file=replaces,
-                    allow_automatic_edits=self._folder_store().auto_edit_available(folder_alias),
-                    allow_session_trust=self._folder_store().auto_edit_available(folder_alias)))
+                    allow_automatic_edits=False if isolated_lane else self._folder_store().auto_edit_available(folder_alias),
+                    allow_session_trust=False if isolated_lane else self._folder_store().auto_edit_available(folder_alias)))
         if choice == 'always':
             delegated = await self._set_folder_auto_edit(folder_alias, True)
             choice = delegated
@@ -733,13 +755,13 @@ class WorkspaceMixin:
             return json.dumps({"status": "rejected_by_user", "approved_by_user": False,
                                "path": preview.path})
         try:
-            current = self._folder_store().resolve(folder_alias, write=True)
-            if (current != root or self._folder_store().binding(folder_alias) != binding
+            current = root if isolated_lane else self._folder_store().resolve(folder_alias, write=True)
+            if (current != root or (not isolated_lane and self._folder_store().binding(folder_alias) != binding)
                     or not self._workspace_write_tool_enabled(root)):
                 raise ValueError('Folder or write access changed during review')
-            if delegated and not self._folder_store().auto_edit_allowed(folder_alias):
+            if delegated and (isolated_lane or not self._folder_store().auto_edit_allowed(folder_alias)):
                 raise ValueError('Automatic edit approval was revoked')
-            if session_trusted and not self._session_trust_active(folder_alias):
+            if session_trusted and (isolated_lane or not self._session_trust_active(folder_alias)):
                 raise ValueError('Session trust was suspended by a mode change')
         except (OSError, ValueError) as exc:
             return json.dumps({'error': str(exc)[:180]})
