@@ -417,10 +417,10 @@ class OrchestratorApp:
         self.appended.append(text)
 
 
-def ask(decision, *, with_orchestrator=True, arguments=None):
+def ask(decision, *, with_orchestrator=True, arguments=None, app=None):
     from isycode.conversation_lane import ConversationLane
 
-    app = OrchestratorApp(decision)
+    app = app or OrchestratorApp(decision)
     runner = ishyp.IshypRunner(app, binary="/bin/true", gh="")
     fixer_lane, orq_lane = ConversationLane("ishyp:w1"), ConversationLane("ishyp:orq")
     fixer_lane.workspace_root_override = "/state/work/o__r/pr-2"
@@ -482,3 +482,48 @@ def test_dispatch_routes_the_access_tool_to_the_runner_for_sub_agents_only():
     blocked = {"id": "c2", "function": {"name": "webfetch", "arguments": "{}"}}
     _, result = asyncio.run(ToolMixin._dispatch_chat_tool_impl(host("fix"), blocked))
     assert "ishyp_request_access" in result
+
+
+class RunningOrchestratorApp(OrchestratorApp):
+    """Records the commands ISyCode runs for the orchestrator and which lane they ran as."""
+
+    def __init__(self, decision):
+        super().__init__(decision)
+        self.ran = []
+
+    async def _run_workspace_command(self, arguments):
+        from isycode.conversation_lane import conversation_lane_context
+        self.ran.append((arguments, getattr(conversation_lane_context.get(), "key", None)))
+        return '{"exit_code": 0, "stdout": "3 passed"}'
+
+
+def ask_run(decision, arguments):
+    return ask(decision, arguments=arguments, app=RunningOrchestratorApp(decision))
+
+
+RUN = {"kind": "run", "target": "pytest en el repo hermano", "reason": "el fix depende de ../lib",
+       "argv": ["python3", "-m", "pytest", "-q", "../lib"], "cwd": "lib"}
+
+
+def test_accepted_run_is_executed_exactly_as_the_orchestrator_and_returned():
+    result, app, _ = ask_run("allow", RUN)
+    assert app.ran == [({"argv": RUN["argv"], "cwd": "lib"}, "ishyp:orq")]
+    assert result["decision"] == "allow" and result["ran"] == "python3 -m pytest -q ../lib"
+    assert "3 passed" in result["output"]
+    prompt = app.posted[0][1]
+    assert "PETICIÓN DE COMANDO" in prompt and "NO lo corras tú" in prompt and "el fix depende de ../lib" in prompt
+
+
+def test_denied_run_never_executes():
+    result, app, _ = ask_run("deny", RUN)
+    assert result["decision"] == "deny" and app.ran == []
+
+
+def test_validate_access_run_fields():
+    for bad in ({"kind": "read", "target": "x", "reason": "y", "argv": ["ls"]},
+                {"kind": "run", "target": "x", "reason": "y", "argv": []},
+                {"kind": "run", "target": "x", "reason": "y", "argv": ["a\0b"]},
+                {"kind": "run", "target": "x", "reason": "y", "cwd": "lib"}):
+        with pytest.raises(ValueError):
+            ishyp.validate_access(bad)
+    assert ishyp.validate_access(RUN)["argv"] == RUN["argv"]
