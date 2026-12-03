@@ -1871,6 +1871,14 @@ class TUIApp(SessionMixin, RailMixin, ProviderMixin, GusMixin, AuthorityMixin, R
                          self._model_picker_result)
 
     def _render_menu(self, mode: str, title: str, entries: list[dict[str, str]]) -> None:
+        try:
+            menu = self.query_one("#action-menu", Vertical)
+        except (NoMatches, NoScreen, ScreenStackError):
+            # A provider-catalog worker can finish while the app is closing:
+            # Textual prunes the default screen before App.on_unmount sets
+            # _shutting_down, so there is no menu left to render. Leaving here
+            # keeps the shutdown clean instead of failing the worker.
+            return
         source_title = title
         display_title = tr(title)
         if mode == "branch" and source_title == "Models":
@@ -1902,7 +1910,7 @@ class TUIApp(SessionMixin, RailMixin, ProviderMixin, GusMixin, AuthorityMixin, R
                 # pickers and later catalog loads would update the hidden one.
                 self._models_screen_pending = entries
             else:
-                self.query_one("#action-menu", Vertical).display = False
+                menu.display = False
                 # Defer the push out of the worker context: a click landing
                 # while the screen is still mounting hits an Input with no
                 # parent and crashes Textual's selection offset math.
@@ -2308,8 +2316,19 @@ class TUIApp(SessionMixin, RailMixin, ProviderMixin, GusMixin, AuthorityMixin, R
             board = self.query_one("#idle-board", IdleBoard)
         except (NoMatches, NoScreen, ScreenStackError):
             return
-        if not board.is_mounted or board.has_class("startup-archived") != archived:
+        if board.has_class("startup-archived") != archived:
             return
+        if not board.is_mounted:
+            # The board's Mount event can still be pending when the paint
+            # scheduled by _mount_idle_board runs on a slow host, which left
+            # the splash blank until the first resize. Retry after the next
+            # refresh so the landscape is always there.
+            retries = getattr(self, "_idle_paint_retries", 0)
+            if retries < 3 and not getattr(self, "_shutting_down", False):
+                self._idle_paint_retries = retries + 1
+                self.call_after_refresh(self._paint_idle, archived)
+            return
+        self._idle_paint_retries = 0
         width = board.content_size.width or self._idle_content_width()
         rows = board._painted_rows if archived else self._landscape_row_budget()
         if self._idle_shows_landscape(width, rows):

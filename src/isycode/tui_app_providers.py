@@ -14,8 +14,11 @@ from rich.cells import cell_len
 import os
 import asyncio
 import time as _time
+from functools import partial
 from pathlib import Path
+from textual.app import ScreenStackError
 from textual.css.query import NoMatches
+from textual.dom import NoScreen
 from isycode.config import (
     ConfigurationError,
     isymotron_provider_available,
@@ -696,6 +699,12 @@ class ProviderMixin:
     def _maybe_refresh_provider_quota(self, name: str, *, force: bool = False) -> None:
         """Trigger a bounded background quota check for providers exposing live quota."""
         from isycode.provider_quotas import LIVE_QUOTA_PROVIDERS
+        try:
+            self.query_one("#action-menu", Vertical)
+        except (NoMatches, NoScreen, ScreenStackError):
+            # The app is closing; a worker started here would never run and
+            # its coroutine would be reported as never awaited.
+            return
         key = (name or "").strip().lower()
         if key not in LIVE_QUOTA_PROVIDERS:
             return
@@ -707,7 +716,7 @@ class ProviderMixin:
         if isinstance(loading, set) and key in loading:
             return
         self.run_worker(
-            self._refresh_provider_quota(key, force=force),
+            partial(self._refresh_provider_quota, key, force=force),
             group=f"provider-quota-{key}",
             exclusive=True,
         )
