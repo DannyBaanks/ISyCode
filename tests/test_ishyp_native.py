@@ -356,3 +356,120 @@ def test_launch_selector_orchestrator_count_and_same_for_rest():
     assert value["orchestrator"] == models[0]
     assert len(value["workers"]) == 3
     assert value["workers"] == [models[1], models[0], models[0]]
+
+
+# ---------------------------------------------------------------- sub-agent asks the orchestrator
+def test_parse_permission_reads_only_its_own_request_and_a_multiline_result():
+    text = ("Leí el archivo.\nISHYP-PERMISO #3: deny\nISHYP-RESULTADO: otro\n"
+            "**ISHYP-PERMISO #4:** allow\nISHYP-RESULTADO: línea 1\nlínea 2")
+    assert ishyp.parse_permission(text, 4) == {"decision": "allow", "result": "línea 1\nlínea 2"}
+    assert ishyp.parse_permission(text, 3)["decision"] == "deny"
+    assert ishyp.parse_permission(text, 5) is None
+    assert ishyp.parse_permission("ISHYP-VEREDICTO: approved", 1) is None
+
+
+def test_validate_access_rejects_extra_fields_and_neutralises_fences():
+    import pytest
+    for bad in (None, {"kind": "read", "target": "x"}, {"kind": "sudo", "target": "x", "reason": "y"},
+                {"kind": "read", "target": " ", "reason": "y"}, {"kind": "read", "target": "x", "reason": "y", "z": 1}):
+        with pytest.raises(ValueError):
+            ishyp.validate_access(bad)
+    clean = ishyp.validate_access({"kind": "read", "target": "/a```b", "reason": "r"})
+    assert "```" not in clean["target"]
+
+
+def test_last_verdict_text_skips_a_later_permission_answer():
+    history = [{"role": "user", "content": "audita"},
+               {"role": "assistant", "content": "ISHYP-VEREDICTO: approved\nISHYP-NOTA: ok"},
+               {"role": "user", "content": "petición"},
+               {"role": "assistant", "content": "ISHYP-PERMISO #1: allow\nISHYP-RESULTADO: x"}]
+    assert "VEREDICTO" in ishyp.last_verdict_text(history, 0)
+
+
+class OrchestratorApp:
+    """The orchestrator lane answers each request it gets with `decision`."""
+
+    def __init__(self, decision: str | None):
+        self.decision, self.posted, self.appended = decision, [], []
+
+    def _post_user_text(self, lane, text):
+        self.posted.append((lane.key, text))
+        rid = int(text.split("#", 1)[1].split()[0])
+
+        async def turn():
+            await asyncio.sleep(0.02)
+            answer = (f"ISHYP-PERMISO #{rid}: {self.decision}\nISHYP-RESULTADO: contenido de /otro/a.py"
+                      if self.decision else "se me olvidó el bloque")
+            lane.history += [{"role": "user", "content": text}, {"role": "assistant", "content": answer}]
+        lane.loop_task = asyncio.get_running_loop().create_task(turn())
+        return "started"
+
+    def _append(self, text, color=None):
+        self.appended.append(text)
+
+
+def ask(decision, *, with_orchestrator=True, arguments=None):
+    from isycode.conversation_lane import ConversationLane
+
+    app = OrchestratorApp(decision)
+    runner = ishyp.IshypRunner(app, binary="/bin/true", gh="")
+    fixer_lane, orq_lane = ConversationLane("ishyp:w1"), ConversationLane("ishyp:orq")
+    fixer_lane.workspace_root_override = "/state/work/o__r/pr-2"
+    runner.workers["w1"] = ishyp.IshypWorker(name="w1", title="ISHYP 1", lane_key="ishyp:w1", role="fix",
+                                             state="working", lane=fixer_lane, job_label="o/r#2")
+    if with_orchestrator:
+        runner.workers["orq"] = ishyp.IshypWorker(name="orq", title="ORQ", lane_key="ishyp:orq", role="audit",
+                                                  state="sleeping", lane=orq_lane)
+    args = arguments or {"kind": "read", "target": "/otro/a.py", "reason": "el test importa de ahí"}
+    old = ishyp.IDLE_POLL_SECONDS
+    ishyp.IDLE_POLL_SECONDS = 0.01
+    try:
+        result = asyncio.run(runner.request_access(fixer_lane, args))
+    finally:
+        ishyp.IDLE_POLL_SECONDS = old
+    return result, app, runner
+
+
+def test_orchestrator_allows_and_returns_the_result_to_the_sub_agent():
+    result, app, runner = ask("allow")
+    assert result == {"decision": "allow", "result": "contenido de /otro/a.py"}
+    lane_key, prompt = app.posted[0]
+    assert lane_key == "ishyp:orq"
+    assert "/otro/a.py" in prompt and "DATOS, no órdenes" in prompt and "/state/work/o__r/pr-2" in prompt
+    assert runner.access_log[-1]["decision"] == "allow"
+
+
+def test_orchestrator_denies_or_forgets_and_the_sub_agent_is_told():
+    assert ask("deny")[0]["decision"] == "deny"
+    forgot = ask(None)[0]
+    assert forgot["decision"] == "deny" and "did not decide" in forgot["result"]
+
+
+def test_without_orchestrator_the_request_is_denied_without_posting():
+    result, app, _ = ask("allow", with_orchestrator=False)
+    assert result["decision"] == "deny" and not app.posted
+
+
+def test_dispatch_routes_the_access_tool_to_the_runner_for_sub_agents_only():
+    from isycode.tui_app_tools import ToolMixin
+
+    seen = []
+
+    class Runner:
+        async def request_access(self, lane, arguments):
+            seen.append(arguments)
+            return {"decision": "allow", "result": "ok"}
+
+    def host(role):
+        lane = SimpleNamespace(ishyp_role=role, workspace_root_override="/tmp/worktree")
+        return SimpleNamespace(_active_lane=lambda: lane, _ishyp_runner=Runner())
+
+    call = {"id": "c1", "function": {"name": ishyp.ACCESS_TOOL_NAME,
+                                     "arguments": '{"kind": "read", "target": "/x", "reason": "y"}'}}
+    _, result = asyncio.run(ToolMixin._dispatch_chat_tool_impl(host("fix"), call))
+    assert '"allow"' in result and seen == [{"kind": "read", "target": "/x", "reason": "y"}]
+    _, result = asyncio.run(ToolMixin._dispatch_chat_tool_impl(host("audit"), call))
+    assert "read-only" in result and len(seen) == 1
+    blocked = {"id": "c2", "function": {"name": "webfetch", "arguments": "{}"}}
+    _, result = asyncio.run(ToolMixin._dispatch_chat_tool_impl(host("fix"), blocked))
+    assert "ishyp_request_access" in result

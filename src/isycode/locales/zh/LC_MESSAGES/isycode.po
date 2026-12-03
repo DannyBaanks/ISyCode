@@ -7173,3 +7173,9 @@ msgstr "ISHYP · 已取消;未启动任何内容。"
 
 msgid "ISHYP · the orchestrator runs in this window's mode ({mode}); in Flow it reads worktrees with git and gh without asking."
 msgstr "ISHYP · 编排者使用此窗口的模式（{mode}）；在 Flow 中它无需询问即可用 git 和 gh 读取工作树。"
+
+msgid "[ISHYP] {title} asks the orchestrator #{rid} · {kind} · {target}"
+msgstr "[ISHYP] {title} 向编排者请求 #{rid} · {kind} · {target}"
+
+msgid "[ISHYP] orchestrator: {decision} #{rid} for {title}"
+msgstr "[ISHYP] 编排者：{decision} #{rid}（{title}）"

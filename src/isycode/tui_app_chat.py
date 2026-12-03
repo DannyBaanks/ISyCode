@@ -801,6 +801,10 @@ class ChatMixin:
                     allowed_tools = allowed_audit_tools if ishyp_role == "audit" else allowed_worker_tools
                     chat_tools = [tool for tool in chat_tools
                                   if tool.get("function", {}).get("name") in allowed_tools]
+                if ishyp_role in {"fix", "any"}:
+                    # When its mode blocks something, a sub-agent asks the orchestrator instead of giving up.
+                    from isycode.ishyp_native import ACCESS_TOOL
+                    chat_tools = chat_tools + [ACCESS_TOOL]
                 chat_tools = json.loads(json.dumps(chat_tools))
                 if not is_flow:
                     aliases = [item['alias'] for item in folder_data]

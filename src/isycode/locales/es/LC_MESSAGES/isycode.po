@@ -7173,3 +7173,9 @@ msgstr "ISHYP · cancelado; no se arrancó nada."
 
 msgid "ISHYP · the orchestrator runs in this window's mode ({mode}); in Flow it reads worktrees with git and gh without asking."
 msgstr "ISHYP · el orquestador usa el modo de esta ventana ({mode}); en Flow lee los worktrees con git y gh sin preguntar."
+
+msgid "[ISHYP] {title} asks the orchestrator #{rid} · {kind} · {target}"
+msgstr "[ISHYP] {title} pide permiso al orquestador #{rid} · {kind} · {target}"
+
+msgid "[ISHYP] orchestrator: {decision} #{rid} for {title}"
+msgstr "[ISHYP] orquestador: {decision} #{rid} para {title}"

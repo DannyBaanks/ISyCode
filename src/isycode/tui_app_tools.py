@@ -442,8 +442,21 @@ class ToolMixin:
             worker_tools = read_tools | {WRITE_TOOL_NAME, EDIT_TOOL_NAME, COMMAND_TOOL_NAME, "git_status", "git_diff"}
             audit_tools = read_tools | {"git_status", "git_diff"}
             allowed = audit_tools if lane_role == "audit" else worker_tools
+            from isycode.ishyp_native import ACCESS_TOOL_NAME
+            if name == ACCESS_TOOL_NAME and lane_role in {"fix", "any"}:
+                runner = getattr(self, "_ishyp_runner", None)
+                if runner is None:
+                    return tool_call_id, json.dumps({"decision": "deny", "result": "ISHYP is not running here"})
+                try:
+                    arguments = json.loads(raw_arguments or "{}")
+                except (TypeError, ValueError):
+                    arguments = None
+                result = await runner.request_access(lane, arguments)
+                return tool_call_id, json.dumps(result, ensure_ascii=False)
             if name not in allowed:
                 reason = "auditor lane is read-only" if lane_role == "audit" else "ISHYP lane tool is unavailable"
+                if lane_role != "audit":
+                    reason += "; if you need it, ask the orchestrator with ishyp_request_access"
                 return tool_call_id, json.dumps({"error": reason})
         lane_root = getattr(lane, "workspace_root_override", None)
         if name == "webfetch":
