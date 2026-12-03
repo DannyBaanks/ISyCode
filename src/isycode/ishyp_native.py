@@ -232,6 +232,7 @@ class IshypWorker:
     last_error: str = ""
     task: asyncio.Task | None = None
     proc: asyncio.subprocess.Process | None = field(default=None, repr=False)
+    lane: object | None = field(default=None, repr=False)
 
     def snapshot(self) -> dict:
         return {"name": self.name, "title": self.title, "state": self.state, "role": self.role,
@@ -284,11 +285,23 @@ class IshypRunner:
 
     async def stop(self) -> None:
         workers = list(self.workers.values())
+        tasks = []
         for worker in workers:
             self._kill(worker)
             if worker.task is not None and not worker.task.done():
                 worker.task.cancel()
-        tasks = [w.task for w in workers if w.task is not None]
+            if worker.task is not None:
+                tasks.append(worker.task)
+            # Each ISHYP worker owns its lane. Stop its model turn too, so it
+            # cannot keep editing the worktree after the job is released.
+            lane = worker.lane
+            if lane is not None:
+                lane.queued_messages.clear()
+                turn = lane.loop_task
+                if turn is not None and not turn.done():
+                    turn.cancel()
+                if turn is not None:
+                    tasks.append(turn)
         if tasks:
             await asyncio.gather(*tasks, return_exceptions=True)
         for worker in workers:
@@ -308,6 +321,7 @@ class IshypRunner:
         from isycode.conversation_lane import open_lane
 
         lane = open_lane(self.app, worker.lane_key)
+        worker.lane = lane
         lane.title = worker.title
         lane.model_override = worker.model
         while True:
