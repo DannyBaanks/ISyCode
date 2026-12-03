@@ -435,6 +435,16 @@ class ToolMixin:
         tool_call_id = call.get("id") if isinstance(call, dict) else ""
         if not isinstance(tool_call_id, str) or not tool_call_id:
             tool_call_id = "call_" + uuid.uuid4().hex[:16]
+        lane = self._active_lane()
+        lane_role = getattr(lane, "ishyp_role", None)
+        if lane_role:
+            read_tools = {"workspace_list", "workspace_read", "workspace_search", "workspace_grep"}
+            worker_tools = read_tools | {WRITE_TOOL_NAME, EDIT_TOOL_NAME}
+            allowed = read_tools if lane_role == "audit" else worker_tools
+            if name not in allowed:
+                reason = "auditor lane is read-only" if lane_role == "audit" else "ISHYP lane tool is unavailable"
+                return tool_call_id, json.dumps({"error": reason})
+        lane_root = getattr(lane, "workspace_root_override", None)
         if name == "webfetch":
             from isycode.web_fetch import WebFetchOwner, validate_url
             try:
@@ -442,11 +452,12 @@ class ToolMixin:
                 if not isinstance(arguments, dict) or set(arguments) != {"url"}:
                     raise ValueError("webfetch requires one URL")
                 url, host = validate_url(arguments["url"])
-                authority = WorkspaceAuthority(self._workspace_root)
+                root = lane_root or self._workspace_root
+                authority = WorkspaceAuthority(root)
                 grant = authority.policy().get("grants", {}).get("web.fetch", {})
                 if not grant.get("enabled") or host not in grant.get("network_hosts", []):
                     await self._change_network_action_grant(json.dumps({"action_id": "web.fetch", "label": "Read public web pages", "url": url}), True)
-                result = await asyncio.to_thread(WebFetchOwner(self._workspace_root, authority).execute, url)
+                result = await asyncio.to_thread(WebFetchOwner(root, authority).execute, url)
             except (ValueError, TypeError):
                 result = {"error": "webfetch requires a public HTTPS URL without credentials, query or fragment", "decision": "DENY"}
             return tool_call_id, json.dumps(result, ensure_ascii=False)
@@ -509,10 +520,10 @@ class ToolMixin:
                 return tool_call_id, json.dumps({
                     "error": "request_context_access requires one absolute document path"})
             try:
-                picker = ContextFilePickerOwner(self._workspace_root)
+                picker = ContextFilePickerOwner(lane_root or self._workspace_root)
                 selected = picker.validate(Path(arguments["path"]))
                 source_root = picker.project_root_for(selected)
-                if source_root == self._workspace_root.resolve(strict=True):
+                if source_root == (lane_root or self._workspace_root).resolve(strict=True):
                     raise ValueError("use the normal workspace read tools for files in the active project")
             except (FilePickerUnavailable, OSError, RuntimeError, ValueError) as exc:
                 return tool_call_id, json.dumps({"error": str(exc)[:240]})
@@ -572,7 +583,8 @@ class ToolMixin:
         if not isinstance(alias, str) or (alias != 'main' and name not in TOOL_ACTIONS and name not in write_tools):
             return tool_call_id, json.dumps({'error': 'Additional folders support file reads/searches/creation/edits only'})
         try:
-            root = self._folder_store().resolve(alias, write=name in write_tools)
+            root = (Path(lane_root).resolve(strict=True) if lane_root is not None
+                    else self._folder_store().resolve(alias, write=name in write_tools))
         except (OSError, ValueError) as exc:
             return tool_call_id, json.dumps({'error': str(exc)[:180]})
         if name == EDIT_PACK_TOOL_NAME:
@@ -658,7 +670,7 @@ class ToolMixin:
         budget = "unavailable"
         try:
             from isycode.effect_ledger import EffectLedger, MAX_CHURN_BYTES
-            status = EffectLedger(self._workspace_root).status()
+            status = EffectLedger(self._turn_workspace_root()).status()
             remaining = max(0, MAX_CHURN_BYTES - status["churn_bytes"])
             budget = (f"churn {status['churn_bytes']} B used · {remaining} B remaining · "
                       f"{status['unique_paths']} paths · {status['delete_ops']} deletes")

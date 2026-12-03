@@ -104,7 +104,8 @@ class FakeApp:
         self.appended = []
 
     def _post_user_text(self, lane, text):
-        self.posted.append((lane.key, lane.model_override, text))
+        self.posted.append((lane.key, lane.model_override, text, lane.workspace_root_override,
+                            lane.ishyp_role))
 
         async def turn():
             await asyncio.sleep(0.05)
@@ -117,7 +118,8 @@ class FakeApp:
 
 
 def run_one_job(tmp_path, answer: str, *, orchestrator=None):
-    binary, log = fake_ishyp(tmp_path, BRIEF)
+    binary, log = fake_ishyp(tmp_path, BRIEF.replace(
+        "/home/x/.local/state/isyco/ishyp/work/DannyBaanks__ishyp-sandbox/pr-2", str(tmp_path)))
     app = FakeApp(answer)
 
     async def scenario():
@@ -143,8 +145,9 @@ def test_loop_closes_a_fix_with_the_whitelist(tmp_path):
     answer = ("Arreglado.\nISHYP-VEREDICTO: fixed\nISHYP-ARCHIVOS: calc.py\n"
               "ISHYP-COMMIT: fix: clamp\nISHYP-NOTA: usaba lo")
     runner, app, calls = run_one_job(tmp_path, answer)
-    lane_key, model, prompt = app.posted[0]
+    lane_key, model, prompt, worktree, role = app.posted[0]
     assert model == ("nvidia", "fixer-model")
+    assert worktree == tmp_path.resolve() and role == "any"
     assert "NO uses gh" in prompt and "ISHYP TRABAJO #12" in prompt
     assert any(c.startswith("wait --name") and "--role any" in c for c in calls)
     done = [c for c in calls if c.startswith("done 12")]
@@ -172,7 +175,21 @@ def test_orchestrator_lane_audits_and_cannot_fix(tmp_path):
     posted_audit = [p for p in app.posted if p[1] == ("anthropic", "orq-model")]
     if posted_audit:
         assert "SOLO auditas" in posted_audit[0][2]
+        assert posted_audit[0][4] == "audit"
         assert any(c.startswith("release 12") for c in calls)
+
+
+def test_audit_dispatch_rejects_write_attempt_without_running_it():
+    from isycode.tui_app_tools import ToolMixin
+
+    class Host:
+        def _active_lane(self):
+            return SimpleNamespace(ishyp_role="audit", workspace_root_override="/tmp/worktree")
+
+    call = {"id": "write-attempt", "function": {"name": "workspace_write", "arguments": "{}"}}
+    call_id, result = asyncio.run(ToolMixin._dispatch_chat_tool_impl(Host(), call))
+    assert call_id == "write-attempt"
+    assert "read-only" in result
 
 
 # ---------------------------------------------------------------- the launch selector

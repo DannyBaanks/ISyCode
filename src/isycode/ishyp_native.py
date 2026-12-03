@@ -28,6 +28,7 @@ from __future__ import annotations
 
 import asyncio
 import os
+from pathlib import Path
 import re
 import shutil
 import signal
@@ -338,6 +339,16 @@ class IshypRunner:
             context = await self._pr_context(brief)
             preamble = AUDIT_PREAMBLE if worker.role == "audit" else PREAMBLE
             prompt = preamble.format(name=worker.name) + brief_text.strip() + context
+            if not brief.worktree:
+                await self._run("release", str(brief.job), "--note", "brief ISHYP sin worktree"); continue
+            try:
+                worktree = Path(brief.worktree).resolve(strict=True)
+                if not worktree.is_dir():
+                    raise ValueError("worktree is not a directory")
+            except (OSError, ValueError):
+                await self._run("release", str(brief.job), "--note", "worktree ISHYP unavailable"); continue
+            lane.workspace_root_override = worktree
+            lane.ishyp_role = worker.role
             start = len(lane.history)
             status = self.app._post_user_text(lane, prompt)
             self._announce(worker, brief_text, status)

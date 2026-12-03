@@ -648,8 +648,9 @@ class WorkspaceMixin:
         """Preview a proposed change, show its diff, and apply only if the user approves."""
         path = arguments.get("path")
         root = root or self._workspace_root
+        isolated_lane = getattr(self._active_lane(), "workspace_root_override", None) is not None
         try:
-            binding = self._folder_store().binding(folder_alias)
+            binding = None if isolated_lane else self._folder_store().binding(folder_alias)
         except (OSError, ValueError) as exc:
             return json.dumps({"error": str(exc)[:180]})
         if not self._workspace_write_tool_enabled(root):
@@ -682,7 +683,7 @@ class WorkspaceMixin:
         # A batch gesture applies only to the exact previewed digest; any drift
         # since the batch screen falls back to an individual review.
         batch_approved = batch_digest is not None and batch_digest == preview.request.digest
-        session_trusted = self._session_trust_active(folder_alias)
+        session_trusted = not isolated_lane and self._session_trust_active(folder_alias)
         if quiet:
             self._append("  " + tr("Tool · quiet {title} · {verb} · {path}", title=self._workspace_mode().title(), verb=verb, path=preview.path), CYAN)
             delegated = False
@@ -699,14 +700,14 @@ class WorkspaceMixin:
             self._append("  " + tr("Tool requested · {verb} · {path} · review the diff{value}", verb=verb, path=preview.path, value=" · " + tr("matched ignoring {match}", match=preview.match) if preview.match != "exact" else ""),
                          CYAN)
             try:
-                delegated = self._folder_store().auto_edit_allowed(folder_alias)
+                delegated = False if isolated_lane else self._folder_store().auto_edit_allowed(folder_alias)
             except (OSError, ValueError) as exc:
                 return json.dumps({'error': f'Folder approval settings unavailable: {str(exc)[:120]}'})
             diff_reviewed = not delegated
             choice = True if delegated else await self._await_screen(
                 WriteApprovalScreen(preview, replaces_whole_file=replaces,
-                    allow_automatic_edits=self._folder_store().auto_edit_available(folder_alias),
-                    allow_session_trust=self._folder_store().auto_edit_available(folder_alias)))
+                    allow_automatic_edits=False if isolated_lane else self._folder_store().auto_edit_available(folder_alias),
+                    allow_session_trust=False if isolated_lane else self._folder_store().auto_edit_available(folder_alias)))
         if choice == 'always':
             delegated = await self._set_folder_auto_edit(folder_alias, True)
             choice = delegated
@@ -720,13 +721,13 @@ class WorkspaceMixin:
             return json.dumps({"status": "rejected_by_user", "approved_by_user": False,
                                "path": preview.path})
         try:
-            current = self._folder_store().resolve(folder_alias, write=True)
-            if (current != root or self._folder_store().binding(folder_alias) != binding
+            current = root if isolated_lane else self._folder_store().resolve(folder_alias, write=True)
+            if (current != root or (not isolated_lane and self._folder_store().binding(folder_alias) != binding)
                     or not self._workspace_write_tool_enabled(root)):
                 raise ValueError('Folder or write access changed during review')
-            if delegated and not self._folder_store().auto_edit_allowed(folder_alias):
+            if delegated and (isolated_lane or not self._folder_store().auto_edit_allowed(folder_alias)):
                 raise ValueError('Automatic edit approval was revoked')
-            if session_trusted and not self._session_trust_active(folder_alias):
+            if session_trusted and (isolated_lane or not self._session_trust_active(folder_alias)):
                 raise ValueError('Session trust was suspended by a mode change')
         except (OSError, ValueError) as exc:
             return json.dumps({'error': str(exc)[:180]})
