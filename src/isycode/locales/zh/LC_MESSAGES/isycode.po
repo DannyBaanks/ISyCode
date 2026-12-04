@@ -7351,3 +7351,6 @@ msgstr "已省略 {kind}"
 
 msgid "{tokens} tokens saved ({percent}%)"
 msgstr "节省 {tokens} 个 token（{percent}%）"
+
+msgid "Earlier · not run again"
+msgstr "较早 · 不会再次运行"

@@ -526,6 +526,67 @@ class SidePanel(Vertical):
         self.query_one("#file-open-tab").display = False
 
 
+class _MotionSubscription:
+    """A widget's place on the shared motion clock; ``stop()`` gives it back."""
+
+    __slots__ = ("clock", "callback")
+
+    def __init__(self, clock: "MotionClock", callback) -> None:
+        self.clock = clock
+        self.callback = callback
+
+    def stop(self) -> None:
+        self.clock._drop(self)
+
+
+class MotionClock:
+    """One shared, cancellable timer for every animated glyph and spinner.
+
+    Each running card used to own a 0.12 s interval, so ten tool calls in
+    flight meant ten timers waking the event loop. The clock owns a single
+    interval while anything subscribes and none at all once the last
+    subscriber stops: an idle TUI has no animation timer.
+    """
+
+    INTERVAL = 0.12
+
+    def __init__(self, app) -> None:
+        self.app = app
+        self.subscribers: list[_MotionSubscription] = []
+        self.timer = None
+
+    def subscribe(self, callback) -> _MotionSubscription:
+        subscription = _MotionSubscription(self, callback)
+        self.subscribers.append(subscription)
+        if self.timer is None:
+            self.timer = self.app.set_interval(self.INTERVAL, self._fire)
+        return subscription
+
+    def _drop(self, subscription: _MotionSubscription) -> None:
+        if subscription in self.subscribers:
+            self.subscribers.remove(subscription)
+        if not self.subscribers and self.timer is not None:
+            self.timer.stop()
+            self.timer = None
+
+    def _fire(self) -> None:
+        for subscription in list(self.subscribers):
+            # A callback may stop itself or another subscriber during this pass.
+            if subscription in self.subscribers:
+                subscription.callback()
+
+
+def motion_tick(widget, callback):
+    """Subscribe ``callback`` to the app's shared motion clock (one timer for all)."""
+    from textual.app import App
+    app = widget if isinstance(widget, App) else widget.app
+    clock = getattr(app, "_motion_clock", None)
+    if clock is None:
+        clock = MotionClock(app)
+        app._motion_clock = clock
+    return clock.subscribe(callback)
+
+
 class ToolActivityGroup(ExpandableBox):
     """Consecutive identical operations form one parent with retained branches."""
 
@@ -550,7 +611,7 @@ class ToolActivityGroup(ExpandableBox):
         reduced = bool(getattr(self.app, "_reduced_motion", False))
         if self._running_leaves and not reduced:
             if self._spinner_timer is None:
-                self._spinner_timer = self.set_interval(0.12, self._tick_spinner)
+                self._spinner_timer = motion_tick(self, self._tick_spinner)
             return
         self._stop_spinner()
         if self._running_leaves and reduced:
@@ -1081,7 +1142,7 @@ class CommandOutputCard(VerticalScroll, inherit_bindings=False):
     def _check_spinner(self) -> None:
         if (self.status == "Running" and not self._motion_reduced()
                 and self._spinner_timer is None):
-            self._spinner_timer = self.set_interval(0.12, self._tick_spinner)
+            self._spinner_timer = motion_tick(self, self._tick_spinner)
         elif self.status != "Running" or self._motion_reduced():
             self._stop_spinner()
         self._paint_output()
