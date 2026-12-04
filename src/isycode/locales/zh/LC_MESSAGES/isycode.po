@@ -7219,3 +7219,135 @@ msgstr "[ISHYP] {title} 向编排者请求 #{rid} · {kind} · {target}"
 
 msgid "[ISHYP] orchestrator: {decision} #{rid} for {title}"
 msgstr "[ISHYP] 编排者：{decision} #{rid}（{title}）"
+
+msgid "1 line"
+msgstr "1 行"
+
+msgid "Active jobs"
+msgstr "进行中的任务"
+
+msgid "Bridge unavailable"
+msgstr "Bridge 不可用"
+
+msgid "By command"
+msgstr "按命令"
+
+msgid "Declined · nothing was sent"
+msgstr "已拒绝 · 未发送任何内容"
+
+msgid "Delivered · ALLOW"
+msgstr "已送达 · ALLOW"
+
+msgid "Denied before dispatch"
+msgstr "发送前被拒绝"
+
+msgid "Hidden lines: rtk recall {id}"
+msgstr "隐藏的行：rtk recall {id}"
+
+msgid "Large result: only the first lines are shown; raw view has all of it."
+msgstr "结果较大：只显示前几行；原始视图包含全部内容。"
+
+msgid "Open PRs"
+msgstr "打开的 PR"
+
+msgid "Orchestrator: ALLOW"
+msgstr "编排者：ALLOW"
+
+msgid "Orchestrator: DENY"
+msgstr "编排者：DENY"
+
+msgid "Recently closed"
+msgstr "最近关闭"
+
+msgid "Result · {lines}"
+msgstr "结果 · {lines}"
+
+msgid "Runtimes"
+msgstr "运行时"
+
+msgid "Server returned an error"
+msgstr "服务器返回了错误"
+
+msgid "Workers"
+msgstr "工作者"
+
+msgid "asks for {kind}"
+msgstr "请求 {kind}"
+
+msgid "asks to run {command}"
+msgstr "请求运行 {command}"
+
+msgid "filtered by RTK"
+msgstr "经 RTK 过滤"
+
+msgid "finished"
+msgstr "已结束"
+
+msgid "monitor running"
+msgstr "监视器运行中"
+
+msgid "monitor stopped"
+msgstr "监视器已停止"
+
+msgid "page text · {count} characters"
+msgstr "页面文本 · {count} 个字符"
+
+msgid "peers"
+msgstr "对等方"
+
+msgid "ran by ISyCode with the orchestrator's authority"
+msgstr "由 ISyCode 以编排者的权限运行"
+
+msgid "send {kind} → {to}"
+msgstr "发送 {kind} → {to}"
+
+msgid "wake → {to}"
+msgstr "唤醒 → {to}"
+
+msgid "{count} active jobs"
+msgstr "{count} 个进行中的任务"
+
+msgid "{count} commands"
+msgstr "{count} 条命令"
+
+msgid "{count} hidden lines"
+msgstr "{count} 行已隐藏"
+
+msgid "{count} lines"
+msgstr "{count} 行"
+
+msgid "{count} memories"
+msgstr "{count} 条记忆"
+
+msgid "{count} memories for {query}"
+msgstr "{query} 的 {count} 条记忆"
+
+msgid "{count} open PRs"
+msgstr "{count} 个打开的 PR"
+
+msgid "{count} open fail"
+msgstr "{count} 个未关闭的 fail"
+
+msgid "{count} open todo"
+msgstr "{count} 个未关闭的 todo"
+
+msgid "{count} peers"
+msgstr "{count} 个对等方"
+
+msgid "{count} projects"
+msgstr "{count} 个项目"
+
+msgid "{count} running"
+msgstr "{count} 个运行中"
+
+msgid "{count} runtimes"
+msgstr "{count} 个运行时"
+
+msgid "{count} sandbox jobs"
+msgstr "{count} 个沙箱任务"
+
+msgid "{kind} omitted"
+msgstr "已省略 {kind}"
+
+msgid "{tokens} tokens saved ({percent}%)"
+msgstr "节省 {tokens} 个 token（{percent}%）"

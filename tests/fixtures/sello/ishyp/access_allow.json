@@ -1,0 +1,1 @@
+{"decision": "allow", "output": "{\"exit_code\": 0, \"output\": \"From github.com:o/r\"}", "ran": "git fetch origin", "result": "ok, solo fetch"}

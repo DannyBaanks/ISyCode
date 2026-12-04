@@ -58,7 +58,7 @@ from isycode.integration_tools import (
 )
 from isycode.tui_screens_sessions import BridgePresenceScreen
 from isycode.tui_theme import TEXT, MUTED, GREEN, YELLOW, RED, CYAN, SECURITY, _elapsed_label
-from isycode.tui_widgets import ToolActivityGroup, ChatArea, SelectableText
+from isycode.tui_widgets import ToolActivityGroup, ChatArea, CommandOutputCard, SelectableText
 from isycode.tui_composer import PromptArea
 from isycode.tui_screens_approval import (
     ConfirmScreen, LocalMCPConfirmScreen, WorkspacePackConfirmScreen,
@@ -109,8 +109,16 @@ class ToolMixin:
         started_at = _time.monotonic()
         notes = Text()
         body = SelectableText(Text(""), selection_text="", classes="tool-activity-body")
-        card = Collapsible(body, title=f"{label} · Running", collapsed=True,
-                           collapsed_symbol="", expanded_symbol="", classes="tool-activity-leaf")
+        # Sello ISyCo (display only): a call to a registered ISyCo integration gets
+        # its own card; dispatch, authorization and the result sent back to the
+        # model are exactly the same as for any other tool.
+        from isycode.tool_presentation import identify_call
+        sello = identify_call(name, arguments if isinstance(arguments, dict) else None)
+        if sello is not None:
+            card = CommandOutputCard(sello.subject, identification=sello)
+        else:
+            card = Collapsible(body, title=f"{label} · Running", collapsed=True,
+                               collapsed_symbol="", expanded_symbol="", classes="tool-activity-leaf")
         event = {
             "operation": name,
             "base_label": label,
@@ -120,6 +128,9 @@ class ToolMixin:
             "card": card,
             "group": None,
             "notes": "",
+            "sello": sello,
+            "presentation": None,
+            "raw": "",
         }
         # Keep an in-memory visual timeline alongside the semantic tool history.
         # It is never persisted as authority or replayed: it only rebuilds this lane.
@@ -132,7 +143,10 @@ class ToolMixin:
             preceding = [child for child in chat.children if child is not chat._tail
                          and not child.has_class("tool-receipt")]
             previous = preceding[-1] if preceding else None
-            if isinstance(previous, ToolActivityGroup) and previous.operation == name:
+            if sello is not None:
+                await chat.mount(card)
+                card.mark_started()
+            elif isinstance(previous, ToolActivityGroup) and previous.operation == name:
                 group = previous
                 await group.add_leaf(card, label + " · Running")
             else:
@@ -145,6 +159,11 @@ class ToolMixin:
         blocked_reason: str | None = None
         try:
             result = await self._dispatch_chat_tool_impl(call)
+            if sello is not None and isinstance(result[1], str):
+                from isycode.tool_presentation import present_call
+                event["raw"] = result[1]
+                # Bounded parse off the UI thread; the result itself is untouched.
+                event["presentation"] = await asyncio.to_thread(present_call, sello, result[1])
             try:
                 material = json.loads(result[1])
             except (ValueError, TypeError):
@@ -183,7 +202,13 @@ class ToolMixin:
                 self._append("  " + tr("Tool blocked · {name} · {reason} · nothing was executed", name=name, reason=blocked_reason), SECURITY)
             current_group = event.get("group")
             current_card = event.get("card")
-            if (current_group is not None and current_card is not None
+            if (sello is not None and isinstance(current_card, CommandOutputCard)
+                    and current_card.is_mounted and self._lane_on_screen()):
+                current_card.notes = str(event.get("notes") or "")
+                current_card.finish(state, output=event.get("raw") or "",
+                                    presentation=event.get("presentation"))
+                self.query_one(ChatArea).follow_tail()
+            elif (current_group is not None and current_card is not None
                     and current_card.is_mounted and self._lane_on_screen()):
                 current_group.finish_leaf(current_card, event["label"])
                 self.query_one(ChatArea).follow_tail()

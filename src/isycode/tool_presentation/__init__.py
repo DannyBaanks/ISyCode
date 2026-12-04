@@ -22,8 +22,8 @@ from dataclasses import dataclass, field
 from pathlib import PurePath
 from typing import Callable, Literal, Sequence
 
-Outcome = Literal["running", "matches", "no_matches", "files", "counts",
-                  "error", "timed_out", "cancelled", "unknown"]
+Outcome = Literal["running", "matches", "no_matches", "files", "counts", "ok",
+                  "denied", "error", "timed_out", "cancelled", "unknown"]
 
 
 @dataclass(frozen=True)
@@ -42,8 +42,10 @@ class ToolIdentity:
 @dataclass(frozen=True)
 class Identification:
     identity: ToolIdentity
-    argv: tuple[str, ...]          # the tool's own argv (wrapper removed)
+    argv: tuple[str, ...]          # the tool's own argv (wrapper removed); () for a tool call
     wrapper: str | None = None     # e.g. "rtk proxy"
+    tool_name: str | None = None   # the provider function name, for a tool call
+    subject: str = ""              # what the title names, e.g. "isymcp-hub › rea"
 
 
 @dataclass(frozen=True)
@@ -52,6 +54,7 @@ class ResultLine:
     text: str                               # sanitized, bounded
     spans: tuple[tuple[int, int], ...] = ()  # match ranges in ``text``
     context: bool = False
+    bullet: str | None = None                # a list row (no line number), e.g. "@fail#31cb"
 
 
 @dataclass(frozen=True)
@@ -80,21 +83,43 @@ class Presentation:
 class ToolSpec:
     identity: ToolIdentity
     executables: frozenset[str]
-    parse: Callable[[Identification, str, int | None, bool], Presentation | None]
+    parse: Callable[[Identification, str, int | None, bool], Presentation | None] | None = None
+    # Native tool calls (phase B0): exact provider function names, or name
+    # prefixes owned by one integration (``mcp__``). ``match_call`` validates the
+    # arguments and names the subject; ``parse_call`` reads the JSON result.
+    tool_names: frozenset[str] = frozenset()
+    tool_prefixes: tuple[str, ...] = ()
+    match_call: Callable[[str, dict], str | None] | None = None
+    parse_call: Callable[[Identification, str], Presentation | None] | None = None
+    # Optional argv check after the name matched (e.g. RTK's own subcommands).
+    accepts_argv: Callable[[tuple[str, ...]], bool] | None = None
 
 
 _REGISTRY: dict[str, ToolSpec] = {}
 _BY_EXECUTABLE: dict[str, ToolSpec] = {}
+_BY_TOOL_NAME: dict[str, ToolSpec] = {}
+_BY_TOOL_PREFIX: dict[str, ToolSpec] = {}
 
 
 def register(spec: ToolSpec) -> None:
-    """Add one tool. Executable names must be unambiguous (never ``zgrep``)."""
+    """Add one tool. Executable and tool names must be unambiguous (never ``zgrep``)."""
     for name in spec.executables:
         if name in _BY_EXECUTABLE and _BY_EXECUTABLE[name] is not spec:
             raise ValueError(f"executable {name!r} already registered")
+    for name in spec.tool_names:
+        if name in _BY_TOOL_NAME and _BY_TOOL_NAME[name] is not spec:
+            raise ValueError(f"tool name {name!r} already registered")
+    for prefix in spec.tool_prefixes:
+        if not prefix or any(prefix.startswith(other) or other.startswith(prefix)
+                             for other, owner in _BY_TOOL_PREFIX.items() if owner is not spec):
+            raise ValueError(f"tool prefix {prefix!r} overlaps another registration")
     _REGISTRY[spec.identity.key] = spec
     for name in spec.executables:
         _BY_EXECUTABLE[name] = spec
+    for name in spec.tool_names:
+        _BY_TOOL_NAME[name] = spec
+    for prefix in spec.tool_prefixes:
+        _BY_TOOL_PREFIX[prefix] = spec
 
 
 def registered() -> tuple[ToolIdentity, ...]:
@@ -122,13 +147,13 @@ def identify(argv: Sequence[str], program: str | None) -> Identification | None:
     if program is not None and _exe_name(program) != head:
         return None
     wrapper = None
-    if head == "rtk":
-        if len(argv) < 3 or argv[1] != "proxy":
+    if head == "rtk" and len(argv) >= 2 and argv[1] == "proxy":
+        if len(argv) < 3:
             return None
         argv, wrapper = argv[2:], "rtk proxy"
         head = _exe_name(argv[0])
     spec = _BY_EXECUTABLE.get(head)
-    if spec is None:
+    if spec is None or (spec.accepts_argv is not None and not spec.accepts_argv(argv)):
         return None
     return Identification(spec.identity, argv, wrapper)
 
@@ -137,20 +162,74 @@ def present(identification: Identification, output: str, exit_code: int | None, 
             truncated: bool = False) -> Presentation | None:
     """Parse with the tool's parser; None means: use the generic renderer."""
     spec = _REGISTRY.get(identification.identity.key)
-    if spec is None:
+    if spec is None or spec.parse is None or identification.tool_name is not None:
         return None
     try:
         return spec.parse(identification, output, exit_code, truncated)
-    except (ValueError, TypeError, KeyError, IndexError, RecursionError):
+    except (ValueError, TypeError, KeyError, IndexError, AttributeError, RecursionError):
         return None
 
 
-# Registration of the built-in tools (phase A: ZiGrep).
-from isycode.tool_presentation import ziggrep as _ziggrep  # noqa: E402
+MAX_CALL_NAME = 200
 
-register(_ziggrep.SPEC)
+
+def identify_call(name, arguments) -> Identification | None:
+    """The ISyCo integration a provider tool call targets, or None when not certain.
+
+    Only exact registered names (or a registered prefix that the spec's own
+    ``match_call`` accepts) count; arguments that do not validate fall back to
+    the generic tool card. Display only: the call itself is dispatched,
+    authorized and answered exactly as before.
+    """
+    if not isinstance(name, str) or not name or len(name) > MAX_CALL_NAME:
+        return None
+    if not isinstance(arguments, dict):
+        return None
+    spec = _BY_TOOL_NAME.get(name)
+    if spec is None:
+        spec = next((owner for prefix, owner in _BY_TOOL_PREFIX.items()
+                     if name.startswith(prefix) and len(name) > len(prefix)), None)
+    if spec is None or spec.parse_call is None:
+        return None
+    subject = name
+    if spec.match_call is not None:
+        try:
+            subject = spec.match_call(name, arguments)
+        except (ValueError, TypeError, KeyError, AttributeError):
+            return None
+        if not subject:
+            return None
+    return Identification(spec.identity, (), None, name, subject)
+
+
+def present_call(identification: Identification, result: str) -> Presentation | None:
+    """Parse the JSON a tool call returned; None means: keep the generic card."""
+    spec = _REGISTRY.get(identification.identity.key)
+    if (spec is None or spec.parse_call is None or identification.tool_name is None
+            or not isinstance(result, str)):
+        return None
+    try:
+        return spec.parse_call(identification, result)
+    except (ValueError, TypeError, KeyError, IndexError, AttributeError, RecursionError):
+        return None
+
+
+# Registration of the built-in tools: phase A ZiGrep; B ISyMem + RTK; C MCP;
+# D ISHYP + Bridge; E evo, swarm-ext, claude-dash.
+from isycode.tool_presentation import ziggrep as _ziggrep  # noqa: E402
+from isycode.tool_presentation import isymem as _isymem  # noqa: E402
+from isycode.tool_presentation import rtk as _rtk  # noqa: E402
+from isycode.tool_presentation import mcp as _mcp  # noqa: E402
+from isycode.tool_presentation import ishyp as _ishyp  # noqa: E402
+from isycode.tool_presentation import bridge as _bridge  # noqa: E402
+from isycode.tool_presentation import runners as _runners  # noqa: E402
+
+for _spec in (_ziggrep.SPEC, _isymem.SPEC, _rtk.SPEC, _mcp.SPEC, _ishyp.SPEC,
+              _bridge.SPEC, *_runners.SPECS):
+    register(_spec)
 
 __all__ = [
     "Identification", "Outcome", "Presentation", "ResultGroup", "ResultLine",
-    "ToolIdentity", "ToolSpec", "identify", "present", "register", "registered",
+    "ToolIdentity", "ToolSpec", "identify", "identify_call", "present", "present_call",
+    "register", "registered",
 ]

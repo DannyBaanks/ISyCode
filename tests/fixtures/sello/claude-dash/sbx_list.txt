@@ -1,0 +1,2 @@
+1202-200959-9111  running          22h15m  c04a522b  cd "/home/user/ISyMarket" && python3 -m http.server 39517
+1203-014639-1120  done             16h38m  9b532f6d  cd "/home/user/ISyMusic/web" && exec python3 -m http.server 39518

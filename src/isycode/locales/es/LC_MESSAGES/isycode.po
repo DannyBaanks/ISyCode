@@ -7219,3 +7219,135 @@ msgstr "[ISHYP] {title} pide permiso al orquestador #{rid} · {kind} · {target}
 
 msgid "[ISHYP] orchestrator: {decision} #{rid} for {title}"
 msgstr "[ISHYP] orquestador: {decision} #{rid} para {title}"
+
+msgid "1 line"
+msgstr "1 línea"
+
+msgid "Active jobs"
+msgstr "Trabajos activos"
+
+msgid "Bridge unavailable"
+msgstr "Bridge no disponible"
+
+msgid "By command"
+msgstr "Por comando"
+
+msgid "Declined · nothing was sent"
+msgstr "Rechazado · no se envió nada"
+
+msgid "Delivered · ALLOW"
+msgstr "Entregado · ALLOW"
+
+msgid "Denied before dispatch"
+msgstr "Denegado antes de enviar"
+
+msgid "Hidden lines: rtk recall {id}"
+msgstr "Líneas ocultas: rtk recall {id}"
+
+msgid "Large result: only the first lines are shown; raw view has all of it."
+msgstr "Resultado grande: solo se muestran las primeras líneas; la vista cruda lo tiene completo."
+
+msgid "Open PRs"
+msgstr "PRs abiertos"
+
+msgid "Orchestrator: ALLOW"
+msgstr "Orquestador: ALLOW"
+
+msgid "Orchestrator: DENY"
+msgstr "Orquestador: DENY"
+
+msgid "Recently closed"
+msgstr "Cerrados recientes"
+
+msgid "Result · {lines}"
+msgstr "Resultado · {lines}"
+
+msgid "Runtimes"
+msgstr "Runtimes"
+
+msgid "Server returned an error"
+msgstr "El servidor devolvió un error"
+
+msgid "Workers"
+msgstr "Workers"
+
+msgid "asks for {kind}"
+msgstr "pide {kind}"
+
+msgid "asks to run {command}"
+msgstr "pide ejecutar {command}"
+
+msgid "filtered by RTK"
+msgstr "filtrado por RTK"
+
+msgid "finished"
+msgstr "terminado"
+
+msgid "monitor running"
+msgstr "monitor en marcha"
+
+msgid "monitor stopped"
+msgstr "monitor parado"
+
+msgid "page text · {count} characters"
+msgstr "texto de la página · {count} caracteres"
+
+msgid "peers"
+msgstr "pares"
+
+msgid "ran by ISyCode with the orchestrator's authority"
+msgstr "ejecutado por ISyCode con la autoridad del orquestador"
+
+msgid "send {kind} → {to}"
+msgstr "enviar {kind} → {to}"
+
+msgid "wake → {to}"
+msgstr "despertar → {to}"
+
+msgid "{count} active jobs"
+msgstr "{count} trabajos activos"
+
+msgid "{count} commands"
+msgstr "{count} comandos"
+
+msgid "{count} hidden lines"
+msgstr "{count} líneas ocultas"
+
+msgid "{count} lines"
+msgstr "{count} líneas"
+
+msgid "{count} memories"
+msgstr "{count} memorias"
+
+msgid "{count} memories for {query}"
+msgstr "{count} memorias para {query}"
+
+msgid "{count} open PRs"
+msgstr "{count} PRs abiertos"
+
+msgid "{count} open fail"
+msgstr "{count} fail abiertos"
+
+msgid "{count} open todo"
+msgstr "{count} todo abiertos"
+
+msgid "{count} peers"
+msgstr "{count} pares"
+
+msgid "{count} projects"
+msgstr "{count} proyectos"
+
+msgid "{count} running"
+msgstr "{count} en marcha"
+
+msgid "{count} runtimes"
+msgstr "{count} runtimes"
+
+msgid "{count} sandbox jobs"
+msgstr "{count} trabajos de sandbox"
+
+msgid "{kind} omitted"
+msgstr "{kind} omitido"
+
+msgid "{tokens} tokens saved ({percent}%)"
+msgstr "{tokens} tokens ahorrados ({percent}%)"

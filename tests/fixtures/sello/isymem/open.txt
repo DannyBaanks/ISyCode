@@ -1,0 +1,4 @@
+[isycode]
+  @fail#967a 2026-11-27: main rojo en Windows desde #130: test_switching_leaves_the_other_conversation_running; arreglo en PR #134  (hub-isycode.md:45)
+  @fail#38aa 2026-11-27: CI Windows intermitente en tests visuales de splash/landscape  (hub-isycode.md:49)
+  @todo#ab12 2026-11-27: tablas markdown del agente como cajas alineadas  (hub-isycode.md:37)
