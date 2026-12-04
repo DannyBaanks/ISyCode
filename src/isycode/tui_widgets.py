@@ -157,10 +157,16 @@ class ActivityStatus(Static):
 class IdleBoard(Static):
     """One-time ASCII landscape and integration status in the chat history."""
 
+    _painted_width = 0
+    _painted_rows = 0
+
     def on_mount(self) -> None:
         self.styles.height = "auto"
-        self._painted_width = 0
-        self._painted_rows = 0
+        # The board paints itself once it is really mounted. The paints the app
+        # schedules from _mount_idle_board can all run before this Mount event
+        # on a slow host (Windows CI), which left the splash blank and the chat
+        # too short to scroll. Painting from here does not depend on that race.
+        self.call_after_refresh(self.app._paint_idle, self.has_class("startup-archived"))
 
     def on_resize(self, event) -> None:
         width = self.content_size.width
