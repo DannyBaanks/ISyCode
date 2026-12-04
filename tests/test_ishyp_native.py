@@ -687,3 +687,40 @@ def test_ishyp_panel_links_and_escape_exits_without_cancelling(tmp_path, monkeyp
 
     with capsys.disabled():
         asyncio.run(scenario())
+
+
+def test_work_list_marks_ishyp_conversation_in_row_and_side_detail():
+    from isycode.tui_app_sessions import SessionMixin
+    from isycode.work_list import WorkList
+
+    class FakeRunner:
+        running = True
+        def snapshot(self):
+            return (
+                [
+                    {"name": "orq", "title": "ORQ", "role": "audit", "state": "sleeping", "job_label": ""},
+                    {"name": "w1", "title": "ISHYP 1", "role": "fix", "state": "working", "job_label": "claude-dash#2"},
+                ],
+                [],
+            )
+
+    class FakeApp(SessionMixin):
+        _ishyp_runner = FakeRunner()
+        _ishyp_host_session_id = "sess-ishyp"
+        _ishyp_host_lane_key = None
+
+    rows = [
+        {"id": "sess-normal", "title": "Draft conversation", "model": "spur-glm-5-3", "status": "idle"},
+        {"id": "sess-ishyp", "title": "Draft conversation", "model": "spur-glm-5-3", "status": "idle"},
+    ]
+    FakeApp()._annotate_ishyp_work_rows(rows)
+
+    assert "ishyp_badge" not in rows[0]
+    assert rows[1]["ishyp_badge"] == "ISHYP"
+    assert "ORQ + 1 sub-agentes" in rows[1]["ishyp_summary"]
+    assert "claude-dash#2" in rows[1]["ishyp_summary"]
+    assert rows[1]["status"] == "background"
+
+    rendered = WorkList._row_text(rows[1], rows[1]["status"], 80, previews=False).plain
+    assert "[ISHYP]" in rendered
+    assert "Draft conversation" in rendered
