@@ -7363,3 +7363,18 @@ msgstr "No ejecutado"
 
 msgid "Exit status unavailable"
 msgstr "Estado de salida desconocido"
+
+msgid "[ISHYP] {title} stopped by user{extra}"
+msgstr "[ISHYP] {title} detenido por el usuario{extra}"
+
+msgid "ISHYP · back to dashboard (worker keeps running)"
+msgstr "ISHYP · volver al panel (el worker sigue activo)"
+
+msgid "ISHYP · asleep"
+msgstr "ISHYP · dormido"
+
+msgid "Command needs orchestrator approval · use ishyp_request_access · {value}"
+msgstr "El comando requiere aprobación del orquestador · usa ishyp_request_access · {value}"
+
+msgid "Write needs orchestrator approval · use ishyp_request_access · {path}"
+msgstr "La escritura requiere aprobación del orquestador · usa ishyp_request_access · {path}"

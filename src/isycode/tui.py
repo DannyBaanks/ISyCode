@@ -2749,7 +2749,7 @@ class TUIApp(SessionMixin, RailMixin, ProviderMixin, GusMixin, AuthorityMixin, R
             timer.stop()
             self._activity_timer = None
         if self._ishyp_dashboard_active():
-            self._set_activity(tr("ISHYP · dormido"), MUTED)
+            self._set_activity(tr("ISHYP · asleep"), MUTED)
         else:
             self._set_activity(getattr(self, "_activity_message", tr("Chat ready")),
                                getattr(self, "_activity_color", MUTED))

@@ -7363,3 +7363,18 @@ msgstr "未执行"
 
 msgid "Exit status unavailable"
 msgstr "退出状态不可用"
+
+msgid "[ISHYP] {title} stopped by user{extra}"
+msgstr "[ISHYP] {title} 已被用户停止{extra}"
+
+msgid "ISHYP · back to dashboard (worker keeps running)"
+msgstr "ISHYP · 返回面板（worker 仍在运行）"
+
+msgid "ISHYP · asleep"
+msgstr "ISHYP · 休眠"
+
+msgid "Command needs orchestrator approval · use ishyp_request_access · {value}"
+msgstr "命令需要编排器批准 · 请使用 ishyp_request_access · {value}"
+
+msgid "Write needs orchestrator approval · use ishyp_request_access · {path}"
+msgstr "写入需要编排器批准 · 请使用 ishyp_request_access · {path}"

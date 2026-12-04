@@ -202,7 +202,10 @@ def test_receipt_text_is_presentation_and_imports_no_policy():
     assert "isycode.effect_policy" not in tui_imports
     joined = "\n".join(path.read_text(encoding="utf-8") for path in surfaces)
     assert "verified_receipt_line(" in joined
-    assert "_workspace_read_owner().execute" in joined
+    # Reads must dispatch through the workspace read owner. The rail builds the
+    # effective owner first (exec_owner) instead of chaining the call inline.
+    assert ("_workspace_read_owner().execute" in joined
+            or "_workspace_effective_read_owner()" in joined)
 
 
 def test_tui_read_dispatch_obeys_live_owner_revocation(tmp_path, monkeypatch, capsys):

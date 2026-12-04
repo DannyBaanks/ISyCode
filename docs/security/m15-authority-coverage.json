@@ -2502,7 +2502,7 @@
     },
     {
       "file": "isycode/tui_app_authority.py",
-      "line": 958,
+      "line": 972,
       "callable": "isycode.tui_app_authority.AuthorityMixin._authorize_remote_read",
       "action": null,
       "owner": "remote_catalog"
@@ -2530,14 +2530,14 @@
     },
     {
       "file": "isycode/tui_app_sessions.py",
-      "line": 1214,
+      "line": 1281,
       "callable": "isycode.tui_app_sessions.SessionMixin._delete_chat_session",
       "action": "session.delete",
       "owner": "session_delete"
     },
     {
       "file": "isycode/tui_app_sessions.py",
-      "line": 1259,
+      "line": 1326,
       "callable": "isycode.tui_app_sessions.SessionMixin._delete_iteration_session",
       "action": "session.delete",
       "owner": "session_delete"
@@ -2551,14 +2551,14 @@
     },
     {
       "file": "isycode/tui_app_workspace.py",
-      "line": 112,
+      "line": 124,
       "callable": "isycode.tui_app_workspace.WorkspaceMixin._confirm_and_load_external_context",
       "action": "workspace.context.inject",
       "owner": "workspace_read"
     },
     {
       "file": "isycode/tui_app_workspace.py",
-      "line": 194,
+      "line": 218,
       "callable": "isycode.tui_app_workspace.WorkspaceMixin._workspace_request",
       "action": null,
       "owner": "workspace_read"
@@ -2693,14 +2693,14 @@
     },
     {
       "file": "isycode/tui_app_authority.py",
-      "line": 958,
+      "line": 972,
       "callable": "isycode.tui_app_authority.AuthorityMixin._authorize_remote_read",
       "action": null,
       "owner": "remote_catalog"
     },
     {
       "file": "isycode/tui_app_workspace.py",
-      "line": 194,
+      "line": 218,
       "callable": "isycode.tui_app_workspace.WorkspaceMixin._workspace_request",
       "action": null,
       "owner": "workspace_read"

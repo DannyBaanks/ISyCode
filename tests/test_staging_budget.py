@@ -232,6 +232,7 @@ class TestCommandBudget:
 
         host = SimpleNamespace(
             _workspace_root=owner.root, _action_approvals=approvals,
+            _workspace_authority=lambda _root: authority,
             _command_tool_enabled=lambda: True,
             _request_is_quiet=lambda request: quiet_classic(authority, request),
             _append=lambda *args: None, _await_screen=reject,
@@ -351,6 +352,7 @@ def test_tui_forwards_the_budget_proposal_and_rejection_never_runs(tmp_path, mon
 
     host = SimpleNamespace(
         _workspace_root=tmp_path, _action_approvals=approvals,
+        _workspace_authority=lambda _root: None,
         _command_tool_enabled=lambda: True, _request_is_quiet=lambda _request: False,
         _append=lambda *args: None, _await_screen=reject, notify_semantic=lambda *args, **kwargs: None)
     arguments = {"argv": ["echo", "hi there"]}
