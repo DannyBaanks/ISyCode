@@ -92,6 +92,13 @@
     #file-preview-box { height: auto; max-height: 50%; }
     #file-actions { height: 1; }
     #file-preview-scroll { height: 7; min-height: 4; border: round #414650; background: #11151b; }
+    #ishyp-stage {
+        display: none;
+        height: 1fr;
+        min-height: 6;
+        background: #0d0f14;
+        padding: 0 1;
+    }
     #chat {
         height: 1fr; min-height: 2; background: $surface; padding: 1 2;
         scrollbar-size-vertical: 3; scrollbar-background: transparent;

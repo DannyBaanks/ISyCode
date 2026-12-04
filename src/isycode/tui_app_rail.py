@@ -1431,7 +1431,7 @@ class RailMixin:
             self.query_one("#prompt-input", PromptArea).focus()
 
     def _refresh_activity(self) -> None:
-        if self._loop_task is not None and not self._loop_task.done():
+        if self._cat_is_busy():
             self._animate_activity()
         else:
             self._set_activity(getattr(self, "_activity_message", tr("Chat ready")),

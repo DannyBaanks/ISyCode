@@ -653,7 +653,7 @@ def test_ishyp_panel_links_and_escape_exits_without_cancelling(tmp_path, monkeyp
             await app.mount(panel)
             await pilot.pause()
 
-            rendered = panel.render()
+            rendered = panel.summary_text()
             plain = rendered.plain
             assert "[Abrir]" in plain
             assert "[Parar e informar al orquestador]" in plain
@@ -724,3 +724,99 @@ def test_work_list_marks_ishyp_conversation_in_row_and_side_detail():
     rendered = WorkList._row_text(rows[1], rows[1]["status"], 80, previews=False).plain
     assert "[ISHYP]" in rendered
     assert "Draft conversation" in rendered
+
+
+def test_ishyp_fullscreen_mosaic_isolated_agent_boxes_and_cat_sync(tmp_path, monkeypatch, capsys):
+    from isycode.conversation_lane import open_lane
+    from isycode.ishyp_screen import IshypPanel
+    from isycode.tui import TUIApp
+    from isycode.user_defaults import UserDefaultsStore
+    from isycode.workspace_authority import WorkspaceAuthority
+
+    project = tmp_path / "mosaicproj"
+    project.mkdir()
+    monkeypatch.chdir(project)
+    monkeypatch.setenv("ISYCODE_STATE_HOME", str(tmp_path / "state"))
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "xdg"))
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "config"))
+    UserDefaultsStore().update(new_workspace="temporary", new_workspace_mode="classic", locale="en")
+    WorkspaceAuthority(project).set_mode("flow")
+
+    async def scenario():
+        app = TUIApp()
+        async with app.run_test(size=(140, 42)) as pilot:
+            await app.wait_for_ready()
+            await pilot.pause()
+
+            runner = ishyp.IshypRunner(app, binary="/bin/true", gh="")
+            orq_lane = open_lane(app, "ishyp:orq")
+            w1_lane = open_lane(app, "ishyp:w1")
+            w2_lane = open_lane(app, "ishyp:w2")
+
+            orq_lane.lines.append(("tool", "workspace_run", {"label": "workspace_run · Exit 0 · 2s", "notes": "gh pr view 149"}))
+            orq_lane.lines.append(("assistant", "Auditando PR #149 en caja ORQ"))
+            w1_lane.lines.append(("assistant", "Salida exclusiva de ISHYP 1"))
+            w2_lane.live_command = {"command": "pytest tests/test_sello.py", "output": "76 passed", "status": "running"}
+            w2_lane.lines.append(("assistant", "Arreglando PR #200 en caja ISHYP 2"))
+
+            orq = ishyp.IshypWorker("orq", "ORQ", "ishyp:orq", role="audit", state="working",
+                                    job=77, job_label="ISyCode#149", lane=orq_lane)
+            w1 = ishyp.IshypWorker("w1", "ISHYP 1", "ishyp:w1", role="fix", state="sleeping", lane=w1_lane)
+            w2 = ishyp.IshypWorker("w2", "ISHYP 2", "ishyp:w2", role="fix", state="working",
+                                   job=78, job_label="ISyCode#200", lane=w2_lane)
+            runner.workers = {"orq": orq, "w1": w1, "w2": w2}
+            app._ishyp_runner = runner
+            app._ishyp_host_lane_key = app._foreground_key
+
+            app._show_ishyp_dashboard(runner)
+            await pilot.pause()
+
+            stage = app.query_one("#ishyp-stage")
+            chat = app.query_one("#chat")
+            assert stage.display is True
+            assert chat.display is False
+
+            panel = stage.query_one(IshypPanel)
+            # Each agent sees ONLY its own outputs/calls in its own box
+            orq_text = panel._orq_box._last_text.plain
+            w1_text = panel._tiles["w1"]._last_body.plain
+            w2_text = panel._tiles["w2"]._last_body.plain
+
+            assert "Auditando PR #149 en caja ORQ" in orq_text
+            assert "workspace_run" in orq_text
+            assert "ISHYP 2" not in orq_text
+            assert "Arreglando PR #200" not in orq_text
+
+            assert "Arreglando PR #200 en caja ISHYP 2" in w2_text
+            assert "pytest tests/test_sello.py" in w2_text
+            assert "76 passed" in w2_text
+            assert "Auditando PR #149" not in w2_text
+
+            assert "Salida exclusiva de ISHYP 1" in w1_text
+            assert "Arreglando PR #200" not in w1_text
+
+            # Cat walks when ORQ or any sub-agent is working
+            assert app._cat_is_busy() is True
+            assert app._activity_timer is not None
+
+            # Still walking when ORQ sleeps but ISHYP 2 is working
+            orq.state = "sleeping"
+            panel.repaint()
+            await pilot.pause()
+            assert app._cat_is_busy() is True
+
+            # Cat sleeps when ALL agents (ORQ + sub-agents) are sleeping
+            w2.state = "sleeping"
+            panel.repaint()
+            await pilot.pause()
+            assert app._cat_is_busy() is False
+            assert app._activity_timer is None
+
+            # Hiding dashboard restores normal chat
+            app._hide_ishyp_dashboard()
+            await pilot.pause()
+            assert stage.display is False
+            assert chat.display is True
+
+    with capsys.disabled():
+        asyncio.run(scenario())

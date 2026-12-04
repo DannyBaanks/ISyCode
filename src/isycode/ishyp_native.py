@@ -374,31 +374,58 @@ class IshypWorker:
     proc: asyncio.subprocess.Process | None = field(default=None, repr=False)
     lane: object | None = field(default=None, repr=False)
 
-    def _recent_activity(self, limit: int = 4) -> list[str]:
+    def _recent_activity(self, limit: int = 40) -> list[str]:
         lane = self.lane
         if lane is None:
             return []
         collected: list[str] = []
-        for entry in reversed(getattr(lane, "lines", []) or []):
-            if isinstance(entry, tuple) and len(entry) >= 2:
-                kind, text = entry[0], entry[1]
-                if kind == "user":
-                    continue
-                for ln in reversed(str(text).splitlines()):
-                    s = ln.strip()
-                    if s:
-                        collected.append(s[:120])
-                        if len(collected) >= limit:
-                            break
-            if len(collected) >= limit:
-                break
-        if not collected:
-            partial = (getattr(lane, "partial", "") or "").strip()
-            if partial:
-                collected = [ln.strip()[:120] for ln in partial.splitlines() if ln.strip()][-limit:]
-                collected.reverse()
-        collected.reverse()
-        return collected
+        for entry in (getattr(lane, "lines", []) or []):
+            if not isinstance(entry, tuple) or len(entry) < 2:
+                continue
+            kind, text = entry[0], entry[1]
+            if kind == "user":
+                continue
+            if kind == "tool":
+                event = entry[2] if len(entry) >= 3 and isinstance(entry[2], dict) else {}
+                lbl = str(event.get("label") or text).strip()
+                if lbl:
+                    collected.append(f"Tool {lbl[:140]}")
+                notes = str(event.get("notes") or "").strip()
+                if notes:
+                    for ln in notes.splitlines()[-3:]:
+                        s = ln.strip()
+                        if s:
+                            collected.append(s[:140])
+                continue
+            if kind == "reasoning":
+                raw = str(text).strip()
+                if raw:
+                    last_ln = [ln.strip() for ln in raw.splitlines() if ln.strip()][-1:]
+                    if last_ln:
+                        collected.append(f"... {last_ln[0][:136]}")
+                continue
+            for ln in str(text).splitlines():
+                s = ln.rstrip()
+                if s.strip():
+                    collected.append(s[:140])
+        live_cmd = getattr(lane, "live_command", None)
+        if isinstance(live_cmd, dict):
+            cmd = str(live_cmd.get("command") or "").strip()
+            if cmd:
+                collected.append(f"$ {cmd[:136]}")
+            out = str(live_cmd.get("output") or "")
+            for ln in [ln.rstrip() for ln in out.splitlines() if ln.strip()][-6:]:
+                collected.append(ln[:140])
+        partial_reason = (getattr(lane, "partial_reason", "") or "").strip()
+        if partial_reason:
+            last_r = [ln.strip() for ln in partial_reason.splitlines() if ln.strip()][-1:]
+            if last_r:
+                collected.append(f"... {last_r[0][:136]}")
+        partial = (getattr(lane, "partial", "") or "").strip()
+        if partial:
+            for ln in [ln.rstrip() for ln in partial.splitlines() if ln.strip()][-10:]:
+                collected.append(ln[:140])
+        return collected[-limit:]
 
     def snapshot(self) -> dict:
         elapsed = (max(0, int(time.monotonic() - self.job_started_at))
@@ -433,8 +460,17 @@ class IshypRunner:
         self.gh = gh if gh is not None else gh_binary()
         self.workers: dict[str, IshypWorker] = {}
         self.recent: list[dict] = []
+        self.events: list[str] = []
         self._access_seq = 0
         self.access_log: list[dict] = []
+
+    def has_active_worker(self) -> bool:
+        return any(w.state in {"working", "closing"} for w in self.workers.values())
+
+    def _sync_cat(self) -> None:
+        fn = getattr(self.app, "_sync_ishyp_cat_activity", None)
+        if callable(fn):
+            fn()
 
     # ------------------------------------------------------------ public
     @property
@@ -643,6 +679,10 @@ class IshypRunner:
                 "result": answer.get("result", "")}
 
     def _note(self, text: str) -> None:
+        self.events.append(text)
+        del self.events[:-10]
+        if getattr(self.app, "_ishyp_dashboard_active", lambda: False)():
+            return
         append = getattr(self.app, "_append", None)
         if append is not None:
             from isycode.tui_theme import CYAN
@@ -664,16 +704,19 @@ class IshypRunner:
         lane.model_override = worker.model
         while True:
             worker.state, worker.job, worker.job_label = "sleeping", None, ""
+            self._sync_cat()
             rc, brief_text = await self._wait(worker)
             brief = parse_brief(brief_text) if rc == 0 else None
             if brief is None:
                 worker.state = "retrying"
                 worker.last_error = (brief_text.strip().splitlines() or ["?"])[-1]
+                self._sync_cat()
                 await asyncio.sleep(RETRY_SECONDS)
                 continue
             worker.last_error = ""
             worker.job, worker.job_label, worker.state = brief.job, brief.label, "working"
             worker.job_started_at = time.monotonic()
+            self._sync_cat()
             context = await self._pr_context(brief)
             preamble = AUDIT_PREAMBLE if worker.role == "audit" else PREAMBLE
             prompt = preamble.format(name=worker.name) + brief_text.strip() + context
@@ -829,12 +872,18 @@ class IshypRunner:
 
     def _announce(self, worker: IshypWorker, brief: str, status: str) -> None:
         first = next((line for line in brief.splitlines() if JOB_ID_RE.search(line)), "")
+        msg = (
+            tr("[ISHYP] {title} is full; job #{job} waits in its queue.",
+               title=worker.title, job=worker.job)
+            if status == "full"
+            else tr("[ISHYP] {title} took {brief}", title=worker.title, brief=first[:160])
+        )
+        self.events.append(msg)
+        del self.events[:-10]
+        if getattr(self.app, "_ishyp_dashboard_active", lambda: False)():
+            return
         append = getattr(self.app, "_append", None)
         if append is None:
             return
         from isycode.tui_theme import CYAN, YELLOW
-        if status == "full":
-            append("  " + tr("[ISHYP] {title} is full; job #{job} waits in its queue.",
-                              title=worker.title, job=worker.job), YELLOW)
-        else:
-            append("  " + tr("[ISHYP] {title} took {brief}", title=worker.title, brief=first[:160]), CYAN)
+        append("  " + msg, YELLOW if status == "full" else CYAN)

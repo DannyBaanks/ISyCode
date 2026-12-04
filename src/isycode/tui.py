@@ -480,6 +480,7 @@ class TUIApp(SessionMixin, RailMixin, ProviderMixin, GusMixin, AuthorityMixin, R
         with Horizontal(id="workspace-layout"):
             with Vertical(id="main"):
                 yield WorkList(id="work-list")
+                yield Vertical(id="ishyp-stage")
                 yield ChatArea(id="chat")
                 yield TasksPanel("", id="agent-tasks")
                 with Vertical(id="composer"):
@@ -1315,9 +1316,49 @@ class TUIApp(SessionMixin, RailMixin, ProviderMixin, GusMixin, AuthorityMixin, R
         if target is None:
             target = open_lane(self, None)
         self._show_lane(target)
-        self._set_activity(tr("ISHYP · back to main chat (worker keeps running)"), MUTED)
+        self._set_activity(tr("ISHYP · back to dashboard (worker keeps running)"), MUTED)
         try:
             self.query_one("#prompt-input", PromptArea).focus()
+        except (NoMatches, NoScreen):
+            pass
+
+    def _ishyp_dashboard_active(self) -> bool:
+        try:
+            stage = self.query_one("#ishyp-stage")
+            return bool(stage.display and list(stage.children))
+        except (NoMatches, NoScreen):
+            return False
+
+    def _show_ishyp_dashboard(self, runner) -> None:
+        from isycode.ishyp_screen import IshypPanel
+        try:
+            stage = self.query_one("#ishyp-stage")
+        except (NoMatches, NoScreen):
+            self.query_one(ChatArea).mount(IshypPanel(runner))
+            self.query_one(ChatArea).follow_tail()
+            return
+        existing = next((c for c in stage.children if isinstance(c, IshypPanel) and c.runner is runner), None)
+        if existing is None:
+            stage.remove_children()
+            stage.mount(IshypPanel(runner))
+        else:
+            existing.repaint()
+        try:
+            self.query_one("#work-list").display = False
+        except (NoMatches, NoScreen):
+            pass
+        self.query_one("#chat").display = False
+        stage.display = True
+
+    def _hide_ishyp_dashboard(self) -> None:
+        try:
+            stage = self.query_one("#ishyp-stage")
+            stage.remove_children()
+            stage.display = False
+        except (NoMatches, NoScreen):
+            pass
+        try:
+            self.query_one("#chat").display = True
         except (NoMatches, NoScreen):
             pass
 
@@ -2486,10 +2527,11 @@ class TUIApp(SessionMixin, RailMixin, ProviderMixin, GusMixin, AuthorityMixin, R
         if foreground:
             self._play_notification_sound(
                 "warning" if cancelled else "error" if failed is not None else "done")
-            timer = getattr(self, "_activity_timer", None)
-            if timer is not None:
-                timer.stop()
-                self._activity_timer = None
+            if not self._cat_is_busy():
+                timer = getattr(self, "_activity_timer", None)
+                if timer is not None:
+                    timer.stop()
+                    self._activity_timer = None
             if cancelled:
                 self._set_activity(tr("Interrupted"), YELLOW)
             elif failed is not None:
@@ -2651,11 +2693,38 @@ class TUIApp(SessionMixin, RailMixin, ProviderMixin, GusMixin, AuthorityMixin, R
         descendants.extend(screen.query("*"))
         return await future
 
+    def _ishyp_working(self) -> bool:
+        runner = getattr(self, "_ishyp_runner", None)
+        return bool(runner is not None and runner.has_active_worker())
+
+    def _cat_is_busy(self) -> bool:
+        if self._loop_task is not None and not self._loop_task.done():
+            return True
+        return self._ishyp_working()
+
+    def _sync_ishyp_cat_activity(self) -> None:
+        if getattr(self, "_shutting_down", False) or not self.is_mounted:
+            return
+        if self._cat_is_busy():
+            if not self._reduced_motion and getattr(self, "_activity_timer", None) is None:
+                self._activity_timer = self.set_interval(0.12, self._animate_activity)
+            self._animate_activity()
+            return
+        timer = getattr(self, "_activity_timer", None)
+        if timer is not None:
+            timer.stop()
+            self._activity_timer = None
+        if self._ishyp_dashboard_active():
+            self._set_activity(tr("ISHYP · dormido"), MUTED)
+        else:
+            self._set_activity(getattr(self, "_activity_message", tr("Chat ready")),
+                               getattr(self, "_activity_color", MUTED))
+
     def _animate_activity(self) -> None:
-        if self._reduced_motion or self._loop_task is None or self._loop_task.done():
+        if self._reduced_motion or not self._cat_is_busy():
             return
         from isycode.cat_activity import walking_cat
-        self._activity_frame += 1
+        self._activity_frame = getattr(self, "_activity_frame", 0) + 1
         try:
             status = self.query_one("#activity-status", Static)
             status.update(walking_cat(status.content_size.width, self._activity_frame,
@@ -2686,7 +2755,7 @@ class TUIApp(SessionMixin, RailMixin, ProviderMixin, GusMixin, AuthorityMixin, R
         if self.is_mounted:
             try:
                 status = self.query_one("#activity-status", Static)
-                if self._loop_task is not None and not self._loop_task.done():
+                if self._cat_is_busy():
                     return
                 from isycode.cat_activity import sleeping_cat
                 if self.query_one("#idea-box-row").has_class("idea-collapsed"):

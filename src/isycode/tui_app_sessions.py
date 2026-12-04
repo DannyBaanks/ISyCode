@@ -468,7 +468,24 @@ class SessionMixin:
 
     def _show_chat_again(self) -> None:
         self.query_one("#work-list").display = False
-        self.query_one("#chat").display = True
+        runner = getattr(self, "_ishyp_runner", None)
+        host_key = getattr(self, "_ishyp_host_lane_key", None)
+        on_host_with_ishyp = (
+            runner is not None and runner.running
+            and host_key is not None
+            and getattr(self, "_foreground_key", None) == host_key
+        )
+        try:
+            stage = self.query_one("#ishyp-stage")
+        except NoMatches:
+            stage = None
+        if on_host_with_ishyp and stage is not None and list(stage.children):
+            stage.display = True
+            self.query_one("#chat").display = False
+        else:
+            if stage is not None:
+                stage.display = False
+            self.query_one("#chat").display = True
 
     def _conversation_row(self, session, limits: dict | None = None) -> dict[str, Any]:
         """One list row from a SessionSummary (or, from older owners, a ChatSession)."""
@@ -539,6 +556,10 @@ class SessionMixin:
 
     async def _show_chat_sessions(self) -> None:
         self.query_one("#chat").display = False
+        try:
+            self.query_one("#ishyp-stage").display = False
+        except NoMatches:
+            pass
         self.query_one("#work-list", WorkList).display = True
         await self._refresh_work_list()
         self.query_one("#work-conversations", OptionList).focus()
@@ -1617,11 +1638,11 @@ class SessionMixin:
         self._sync_visible_activity(lane)
 
     def _sync_visible_activity(self, lane) -> None:
-        live = lane.loop_task is not None and not lane.loop_task.done()
+        live = (lane.loop_task is not None and not lane.loop_task.done()) or self._ishyp_working()
         if live:
             self._activity_label = lane.activity_message or "Chat · working"
             self._activity_frame = getattr(self, "_activity_frame", 0)
-            if getattr(self, "_activity_timer", None) is None:
+            if not self._reduced_motion and getattr(self, "_activity_timer", None) is None:
                 self._activity_timer = self.set_interval(0.12, self._animate_activity)
             self._animate_activity()
             return

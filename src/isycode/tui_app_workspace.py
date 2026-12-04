@@ -448,12 +448,16 @@ class WorkspaceMixin:
                 return json.dumps({"status": "rejected_by_user", "argv": list(preview.argv)})
             self.notify_semantic(tr("Command authorized"), kind="authorized")
             approval = self._action_approvals.issue(preview.request, ttl_seconds=60)
-        self._dismiss_idle()
-        chat = self.query_one(ChatArea)
-        card = CommandOutputCard(shown, argv=tuple(preview.argv),
-                                 program=getattr(preview, "program", None))
-        chat.mount(card)
-        chat.follow_tail()
+        on_screen = self._lane_on_screen() if hasattr(self, "_lane_on_screen") else True
+        chat = None
+        card = None
+        if on_screen:
+            self._dismiss_idle()
+            chat = self.query_one(ChatArea)
+            card = CommandOutputCard(shown, argv=tuple(preview.argv),
+                                     program=getattr(preview, "program", None))
+            chat.mount(card)
+            chat.follow_tail()
         job_id = "process-" + str(len(self._shell_jobs) + 1)
         job = {"command": shown, "status": "queued", "output": "", "task": None,
                "background": background, "detached": asyncio.Event()}
@@ -462,13 +466,20 @@ class WorkspaceMixin:
             try:
                 async with self._command_run_lock:
                     job["status"] = "running"
-                    card.mark_started()
+                    if lane is not None:
+                        lane.live_command = {"command": shown, "output": "", "status": "running"}
+                    if card is not None:
+                        card.mark_started()
                     self._paint_shell_box()
 
                     def show_output(chunk):
                         job["output"] = (job["output"] + chunk)[-262144:]
-                        card.append_output(chunk)
-                        chat.follow_tail()
+                        if lane is not None and getattr(lane, "live_command", None) is not None:
+                            lane.live_command["output"] = (lane.live_command["output"] + chunk)[-8192:]
+                        if card is not None:
+                            card.append_output(chunk)
+                        if chat is not None and self._lane_on_screen():
+                            chat.follow_tail()
 
                     outcome = await owner.run(preview, approval, on_output=show_output)
                 if outcome.decision == "ALLOW":
@@ -480,31 +491,43 @@ class WorkspaceMixin:
                     # Display only: a bounded parse for a recognised ISyCo tool, off the UI
                     # thread. The output, receipt and the agent's result stay untouched.
                     presentation = None
-                    if card.identification is not None and not result["timed_out"]:
+                    if card is not None and card.identification is not None and not result["timed_out"]:
                         try:
                             presentation = await asyncio.to_thread(
                                 card.present, result["output"], result.get("exit_code"),
                                 truncated=truncated)
                         except Exception:  # a display bug never changes the command's outcome
                             presentation = None
-                    card.finish(job["status"], output=result["output"],
-                                receipt=outcome.receipt.receipt_id if outcome.receipt else "",
-                                truncated=truncated, presentation=presentation)
+                    if card is not None:
+                        card.finish(job["status"], output=result["output"],
+                                    receipt=outcome.receipt.receipt_id if outcome.receipt else "",
+                                    truncated=truncated, presentation=presentation)
+                    if lane is not None and not on_screen:
+                        tail_lines = [ln for ln in (result["output"] or "").splitlines() if ln.strip()][-6:]
+                        summary = f"$ {shown}\n" + ("\n".join(tail_lines) + "\n" if tail_lines else "") + f"[{job['status']}]"
+                        lane.lines.append(("note", summary, MUTED))
                 else:
                     job["status"] = outcome.decision
                     job["output"] = outcome.reason
-                    card.finish(outcome.decision, output=outcome.reason[:300])
+                    if card is not None:
+                        card.finish(outcome.decision, output=outcome.reason[:300])
+                    if lane is not None and not on_screen:
+                        lane.lines.append(("note", f"$ {shown}\n[{outcome.decision}] {outcome.reason[:200]}", SECURITY))
                 return outcome
             except asyncio.CancelledError:
                 job["status"] = "cancelled"
-                card.finish("Cancelled")
+                if card is not None:
+                    card.finish("Cancelled")
                 raise
             except Exception as exc:
                 job["status"] = "failed"
                 job["output"] = type(exc).__name__
-                card.finish("Failed")
+                if card is not None:
+                    card.finish("Failed")
                 raise
             finally:
+                if lane is not None and getattr(lane, "live_command", None) is not None:
+                    lane.live_command = None
                 if getattr(self, "_foreground_shell_job_id", None) == job_id:
                     self._foreground_shell_job_id = None
                 self._paint_shell_box()
@@ -615,6 +638,12 @@ class WorkspaceMixin:
         lines = diff.splitlines()
         added = sum(1 for line in lines if line.startswith("+") and not line.startswith("+++"))
         removed = sum(1 for line in lines if line.startswith("-") and not line.startswith("---"))
+        if hasattr(self, "_lane_on_screen") and not self._lane_on_screen():
+            lane = self._active_lane() if hasattr(self, "_active_lane") else None
+            if lane is not None:
+                preview_diff = "\n".join(lines[:14])
+                lane.lines.append(("note", f"Diff · {preview.path} · +{added} -{removed}\n{preview_diff}", CYAN))
+            return
         chat = self.query_one(ChatArea)
         chat.mount(Collapsible(
             Static(Syntax(diff, "diff", theme="monokai", word_wrap=True)),
