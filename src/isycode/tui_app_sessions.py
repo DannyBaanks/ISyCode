@@ -470,16 +470,27 @@ class SessionMixin:
         self.query_one("#work-list").display = False
         runner = getattr(self, "_ishyp_runner", None)
         host_key = getattr(self, "_ishyp_host_lane_key", None)
-        on_host_with_ishyp = (
+        host_sid = getattr(self, "_ishyp_host_session_id", None)
+        host_lane = getattr(self, "_ishyp_host_lane", None)
+        fg_key = getattr(self, "_foreground_key", None)
+        fg_lane = self._foreground_lane() if hasattr(self, "_foreground_lane") else None
+        active_sid = getattr(self, "_active_chat_session_id", None)
+        on_host_with_ishyp = bool(
             runner is not None and runner.running
-            and host_key is not None
-            and getattr(self, "_foreground_key", None) == host_key
+            and (
+                (host_lane is not None and fg_lane is host_lane)
+                or (host_key is not None and fg_key == host_key)
+                or (host_sid is not None and active_sid == host_sid)
+            )
         )
         try:
             stage = self.query_one("#ishyp-stage")
         except NoMatches:
             stage = None
-        if on_host_with_ishyp and stage is not None and list(stage.children):
+        if on_host_with_ishyp and stage is not None:
+            if not list(stage.children):
+                from isycode.ishyp_screen import IshypPanel
+                stage.mount(IshypPanel(runner))
             stage.display = True
             self.query_one("#chat").display = False
         else:

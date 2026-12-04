@@ -1306,8 +1306,10 @@ class TUIApp(SessionMixin, RailMixin, ProviderMixin, GusMixin, AuthorityMixin, R
     def _exit_ishyp_lane(self) -> None:
         """Leave an /ishyp worker conversation back to the prior non-ISHYP chat without cancelling the worker."""
         from isycode.conversation_lane import open_lane
-        return_key = getattr(self, "_ishyp_return_lane_key", None)
-        target = self._lanes.get(return_key) if return_key and not return_key.startswith("ishyp:") else None
+        target = getattr(self, "_ishyp_host_lane", None)
+        if target is None:
+            return_key = getattr(self, "_ishyp_return_lane_key", None)
+            target = self._lanes.get(return_key) if return_key and not return_key.startswith("ishyp:") else None
         if target is None:
             target = next(
                 (lane for key, lane in self._lanes.items() if not key.startswith("ishyp:")),

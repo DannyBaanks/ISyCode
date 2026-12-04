@@ -754,10 +754,10 @@ def test_ishyp_fullscreen_mosaic_isolated_agent_boxes_and_cat_sync(tmp_path, mon
             w2_lane = open_lane(app, "ishyp:w2")
 
             orq_lane.lines.append(("tool", "workspace_run", {"label": "workspace_run · Exit 0 · 2s", "notes": "gh pr view 149"}))
-            orq_lane.lines.append(("assistant", "Auditando PR #149 en caja ORQ"))
-            w1_lane.lines.append(("assistant", "Salida exclusiva de ISHYP 1"))
+            orq_lane.lines.append(("assistant", "Auditando PR #149 en caja ORQ", None))
+            w1_lane.lines.append(("assistant", "Salida exclusiva de ISHYP 1", None))
             w2_lane.live_command = {"command": "pytest tests/test_sello.py", "output": "76 passed", "status": "running"}
-            w2_lane.lines.append(("assistant", "Arreglando PR #200 en caja ISHYP 2"))
+            w2_lane.lines.append(("assistant", "Arreglando PR #200 en caja ISHYP 2", None))
 
             orq = ishyp.IshypWorker("orq", "ORQ", "ishyp:orq", role="audit", state="working",
                                     job=77, job_label="ISyCode#149", lane=orq_lane)
@@ -826,6 +826,35 @@ def test_ishyp_fullscreen_mosaic_isolated_agent_boxes_and_cat_sync(tmp_path, mon
             await pilot.pause()
             assert app._cat_is_busy() is False
             assert app._activity_timer is None
+
+            # Switching to a worker via [Abrir], opening Sessions, and returning to the host lane
+            # (even after rekey_lane) MUST restore the full-screen ISHYP dashboard!
+            from isycode.conversation_lane import rekey_lane
+            host_lane = app._foreground_lane()
+            app._ishyp_host_lane = host_lane
+            dummy_bg = asyncio.create_task(asyncio.sleep(60))
+            orq.task = dummy_bg
+            try:
+                panel.action_open_worker("orq")
+                await pilot.pause()
+                assert stage.display is False
+                assert chat.display is True
+
+                await app._show_chat_sessions()
+                await pilot.pause()
+                assert stage.display is False
+                assert chat.display is False
+
+                rekey_lane(app, host_lane, "sess-ishyp-rekeyed")
+                app._show_lane(host_lane)
+                await pilot.pause()
+                assert stage.display is True
+                assert chat.display is False
+                assert list(stage.children)
+            finally:
+                dummy_bg.cancel()
+                await asyncio.gather(dummy_bg, return_exceptions=True)
+                orq.task = None
 
             # Hiding dashboard restores normal chat
             app._hide_ishyp_dashboard()

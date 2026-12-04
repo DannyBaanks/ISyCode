@@ -492,6 +492,7 @@ async def _ishyp_cmd(app: "TUIApp", arg: str) -> None:
         await runner.stop()
         app._ishyp_host_session_id = None
         app._ishyp_host_lane_key = None
+        app._ishyp_host_lane = None
         hide_dash = getattr(app, "_hide_ishyp_dashboard", None)
         if callable(hide_dash):
             hide_dash()
@@ -542,6 +543,7 @@ async def _ishyp_cmd(app: "TUIApp", arg: str) -> None:
     app._ishyp_runner = runner
     app._ishyp_host_session_id = getattr(app, "_active_chat_session_id", None)
     app._ishyp_host_lane_key = getattr(app, "_foreground_key", None)
+    app._ishyp_host_lane = app._foreground_lane() if hasattr(app, "_foreground_lane") else None
     runner.start(len(choice["workers"]) or DEFAULT_WORKERS, orchestrator=pair(choice["orchestrator"]),
                  models=[pair(m) for m in choice["workers"]])
     refresh_wl = getattr(app, "_refresh_work_list", None)
