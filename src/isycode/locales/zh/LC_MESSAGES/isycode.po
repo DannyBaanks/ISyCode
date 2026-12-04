@@ -7388,3 +7388,18 @@ msgstr "如果持续失败，请切换模型。"
 
 msgid "ISHYP · {title} model · {label}"
 msgstr "ISHYP · {title} 模型 · {label}"
+
+msgid "[ISHYP] supervisor queue is full"
+msgstr "[ISHYP] 主管队列已满"
+
+msgid "[ISHYP] supervisor: all good"
+msgstr "[ISHYP] 主管：一切正常"
+
+msgid "[ISHYP] supervisor asked for changes if needed"
+msgstr "[ISHYP] 主管未要求更改"
+
+msgid "[ISHYP] supervisor did not answer in time"
+msgstr "[ISHYP] 主管未及时回复"
+
+msgid "[ISHYP] {title} blocked · same failure {count} times"
+msgstr "[ISHYP] {title} 已阻塞 · 相同故障 {count} 次"

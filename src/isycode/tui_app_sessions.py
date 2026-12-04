@@ -1938,6 +1938,8 @@ class SessionMixin:
     def _post_user_text(self, lane, text: str) -> str:
         live = lane.loop_task is not None and not lane.loop_task.done()
         if live:
+            if text in lane.queued_messages:
+                return "duplicate"       # the same brief twice is never two turns
             if len(lane.queued_messages) >= 8:
                 return "full"
             lane.queued_messages.append(text)

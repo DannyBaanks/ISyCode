@@ -57,6 +57,9 @@ STOP_GRACE_SECONDS = 5.0    # a worker closing a job gets this long to record it
 PR_PATCH_LINES = 400        # patch lines handed to the auditor as data
 IDLE_POLL_SECONDS = 3.0
 SUPERVISE_POLL_SECONDS = 3.0   # how often the orchestrator looks at its workers
+MAX_CONSECUTIVE_FAILURES = 3   # same failure this many times: stop feeding the worker
+BLOCKED_COOLDOWN_SECONDS = 120
+SUPERVISION_TIMEOUT_SECONDS = 420
 CONTEXT_TIMEOUT = 60
 LOG_TAIL_LINES = 80
 RECENT_KEEP = 6
@@ -234,6 +237,18 @@ def parse_brief(brief: str) -> JobBrief | None:
     return out
 
 
+SUPERVISION_RE = re.compile(r"SUPERVISI[ÓO]N\s*:\s*(OK|CAMBIOS)\b(.*)", re.IGNORECASE | re.DOTALL)
+
+
+def parse_supervision(text: str) -> tuple[str, str] | None:
+    """("ok"|"changes", note) from the orchestrator's supervision answer."""
+    match = SUPERVISION_RE.search(text or "")
+    if not match:
+        return None
+    kind = "ok" if match.group(1).upper() == "OK" else "changes"
+    return kind, match.group(2).strip()[:4000]
+
+
 def parse_verdict(text: str) -> dict | None:
     """The worker's closing block. The last occurrence of each field wins."""
     fields: dict[str, str] = {}
@@ -401,7 +416,8 @@ WORK_FRAMES_UNICODE = ("⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "
 WORK_FRAMES_ASCII = ("|", "/", "-", "\\")
 STATIC_ICON = {"sleeping": "zz ", "working": ">> ", "closing": ">> ", "stopped": "-- "}
 STATE_LABEL = {"starting": "ARRANCANDO", "sleeping": "DORMIDO", "working": "TRABAJANDO",
-               "closing": "CERRANDO", "retrying": "REINTENTANDO", "stopped": "PARADO"}
+               "closing": "CERRANDO", "retrying": "REINTENTANDO", "stopped": "PARADO",
+               "blocked": "BLOQUEADO"}
 RESULT_TAG = {"approved": "OK", "fixed": "FIX", "blocked": "BLOQ", "skipped": "SALTO", "released": "COLA",
               "changes": "CAMBIOS"}
 
@@ -458,6 +474,8 @@ class IshypWorker:
     job_started_at: float | None = None
     jobs_closed: int = 0
     last_error: str = ""
+    consecutive_failures: int = 0   # same failure repeated across turns
+    last_failure: str = ""
     stopped_by_user: bool = False
     flow_enabled: bool = False
     task: asyncio.Task | None = None
@@ -555,6 +573,7 @@ class IshypRunner:
         self.events: list[str] = []
         self._access_seq = 0
         self.access_log: list[dict] = []
+        self._supervision_task: asyncio.Task | None = None
 
     def has_active_worker(self) -> bool:
         return any(w.state in {"working", "closing"} for w in self.workers.values())
@@ -658,6 +677,9 @@ class IshypRunner:
 
     async def stop(self) -> None:
         workers = list(self.workers.values())
+        supervision = getattr(self, "_supervision_task", None)
+        if supervision is not None and not supervision.done():
+            supervision.cancel()
         hard: list[asyncio.Task] = []
         closing: list[asyncio.Task] = []
         for worker in workers:
@@ -862,6 +884,22 @@ class IshypRunner:
         workers, recent = self.snapshot()
         return render_panel(workers, recent, 0, reduced=True).splitlines()
 
+    def _tick_failure(self, worker: IshypWorker) -> bool:
+        """Count repeated failures; True when the worker must stop trying the same job."""
+        text = (worker.last_error or "").strip()[:160]
+        if text and text == worker.last_failure:
+            worker.consecutive_failures += 1
+        else:
+            worker.consecutive_failures = 1
+        worker.last_failure = text
+        if worker.consecutive_failures < MAX_CONSECUTIVE_FAILURES:
+            return False
+        worker.state = "blocked"
+        self._sync_cat()
+        self._note(tr("[ISHYP] {title} blocked · same failure {count} times",
+                      title=worker.title, count=worker.consecutive_failures))
+        return True
+
     # ------------------------------------------------------------ loop
     async def _loop(self, worker: IshypWorker) -> None:
         from isycode.conversation_lane import open_lane
@@ -891,6 +929,16 @@ class IshypRunner:
                         pass
                 self._note(tr("[ISHYP] {title} crashed · retrying", title=worker.title))
                 await asyncio.sleep(RETRY_SECONDS)
+            else:
+                # The same failure three times in a row is not an accident: stop
+                # feeding this worker, release the job and cool down. Repeating it
+                # just burns a model call every 30 s.
+                if worker.last_error:
+                    if self._tick_failure(worker):
+                        await asyncio.sleep(BLOCKED_COOLDOWN_SECONDS)
+                else:
+                    worker.consecutive_failures = 0
+                    worker.last_failure = ""
 
     async def _supervise(self, worker: IshypWorker) -> None:
         """The orchestrator never takes a PR: it watches the ishypers do the work.
@@ -937,8 +985,56 @@ class IshypRunner:
                             for r in self.recent[-5:])
         prompt = SUPERVISE_PROMPT.format(workers="\n".join(rows) or "(sin sub-agentes)",
                                          recent=recent or "(sin trabajos cerrados)")
+        loop = asyncio.get_running_loop()
+        self._supervision_task = loop.create_task(self._run_supervision(orq, prompt))
+        return "posted"
+
+    async def _run_supervision(self, orq: IshypWorker, prompt: str) -> None:
+        """Post the supervision prompt and turn the answer into steers."""
+        lane = orq.lane
         post = getattr(self.app, "_post_user_text", None)
-        return post(orq.lane, prompt) if callable(post) else "no post"
+        if lane is None or not callable(post):
+            return
+        start = len(lane.history)
+        if post(lane, prompt) == "full":
+            self._note(tr("[ISHYP] supervisor queue is full"))
+            return
+        deadline = time.monotonic() + SUPERVISION_TIMEOUT_SECONDS
+        while time.monotonic() < deadline:
+            await asyncio.sleep(2)
+            for message in lane.history[start:]:
+                if not isinstance(message, dict) or message.get("role") != "assistant":
+                    continue
+                verdict = parse_supervision(message.get("content") or "")
+                if verdict is None:
+                    continue
+                kind, note = verdict
+                if kind == "ok":
+                    self._note(tr("[ISHYP] supervisor: all good"))
+                    return
+                if not self._steer_from_supervision(note):
+                    self._note(tr("[ISHYP] supervisor asked for changes if needed"))
+                return
+        self._note(tr("[ISHYP] supervisor did not answer in time"))
+
+    def _steer_from_supervision(self, note: str) -> int:
+        """Map each 'ISHYP N: ...' line of the answer to a worker steer."""
+        sent = 0
+        for line in (note or "").splitlines():
+            text = line.strip().lstrip("-#* ").strip()
+            if not text:
+                continue
+            for worker in list(self.workers.values()):
+                if worker.role == "audit":
+                    continue
+                if worker.title not in text and worker.name not in text:
+                    continue
+                instruction = text.split(":", 1)[1].strip() if ":" in text else text
+                if instruction:
+                    self.send_user_message(worker.name, f"[SUPERVISIÓN] {instruction}")
+                    sent += 1
+                break
+        return sent
 
     async def _one_job(self, worker: IshypWorker, lane) -> None:
         worker.state, worker.job, worker.job_label = "sleeping", None, ""

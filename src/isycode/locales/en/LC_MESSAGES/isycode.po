@@ -7388,3 +7388,18 @@ msgstr "If it keeps failing, switch model."
 
 msgid "ISHYP · {title} model · {label}"
 msgstr "ISHYP · {title} model · {label}"
+
+msgid "[ISHYP] supervisor queue is full"
+msgstr "[ISHYP] supervisor queue is full"
+
+msgid "[ISHYP] supervisor: all good"
+msgstr "[ISHYP] supervisor: all good"
+
+msgid "[ISHYP] supervisor asked for changes if needed"
+msgstr "[ISHYP] supervisor asked for changes if needed"
+
+msgid "[ISHYP] supervisor did not answer in time"
+msgstr "[ISHYP] supervisor did not answer in time"
+
+msgid "[ISHYP] {title} blocked · same failure {count} times"
+msgstr "[ISHYP] {title} blocked · same failure {count} times"

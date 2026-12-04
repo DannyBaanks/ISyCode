@@ -1306,6 +1306,7 @@ def test_orchestrator_supervises_instead_of_taking_prs(tmp_path, monkeypatch, ca
                 app._post_user_text = lambda lane, text: (
                     calls["prompts"].append((lane.key, text)) or "posted")
                 runner.supervise_now()
+                await asyncio.sleep(0.05)      # the supervision runs in its own task
                 assert calls["prompts"] and "SUPERVISIÓN" in calls["prompts"][0][1]
                 assert "ISHYP 1" in calls["prompts"][0][1]
 
@@ -1329,3 +1330,68 @@ def test_a_pure_audit_brief_is_marked_for_peer_audit():
     assert audit.is_audit and audit.reasons == ("audit",)
     fix = ishyp.parse_brief(BRIEF.replace("qué hace falta:", "reasons:  audit,ci_failed\nqué hace falta:"))
     assert not fix.is_audit and fix.reasons == ("audit", "ci_failed")
+
+
+def test_repeated_failures_block_the_worker_instead_of_looping_forever():
+    runner = ishyp.IshypRunner(SimpleNamespace(), binary="", gh="")
+    worker = ishyp.IshypWorker("w", "ISHYP 1", "ishyp:w", role="fix")
+    blocked = False
+    for _ in range(ishyp.MAX_CONSECUTIVE_FAILURES):
+        worker.last_error = "RuntimeError: boom"
+        blocked = runner._tick_failure(worker)
+    assert blocked is True
+    assert worker.state == "blocked"
+    assert worker.consecutive_failures == ishyp.MAX_CONSECUTIVE_FAILURES
+    # A different failure starts over; a success clears the counter.
+    worker.last_error = "PermissionError: denied"
+    assert runner._tick_failure(worker) is False
+    assert worker.consecutive_failures == 1
+
+
+def test_the_same_queued_message_is_stored_once():
+    import asyncio
+
+    from isycode.tui_app_sessions import SessionMixin
+
+    async def scenario():
+        turn = asyncio.create_task(asyncio.sleep(30))
+        host = SimpleNamespace(_foreground_key="otra-lane")
+        lane = SimpleNamespace(key="ishyp:w1", loop_task=turn, queued_messages=[])
+        assert SessionMixin._post_user_text(host, lane, "el brief") == "queued"
+        assert SessionMixin._post_user_text(host, lane, "el brief") == "duplicate"
+        assert lane.queued_messages == ["el brief"]
+        turn.cancel()
+        await asyncio.gather(turn, return_exceptions=True)
+
+    asyncio.run(scenario())
+
+
+def test_parse_supervision_reads_ok_and_changes():
+    assert ishyp.parse_supervision("revisado\nSUPERVISIÓN: OK") == ("ok", "")
+    kind, note = ishyp.parse_supervision("SUPERVISIÓN: CAMBIOS\n- ISHYP 2: arregla el test de windows")
+    assert kind == "changes" and "arregla el test" in note
+    assert ishyp.parse_supervision("sin bloque") is None
+
+
+def test_supervision_changes_are_steered_to_the_named_workers():
+    posted = []
+
+    def post(lane, text):
+        posted.append((lane.key, text))
+        return "queued"
+
+    runner = ishyp.IshypRunner(SimpleNamespace(_post_user_text=post), binary="", gh="")
+
+    def lane(key):
+        return SimpleNamespace(key=key, title="", model_override=None, lines=[],
+                               queued_messages=[], loop_task=None, pending_steering=[],
+                               chat_request_task=None)
+
+    w2 = ishyp.IshypWorker("w2", "ISHYP 2", "ishyp:w2", role="fix", lane=lane("ishyp:w2"))
+    w3 = ishyp.IshypWorker("w3", "ISHYP 3", "ishyp:w3", role="fix", lane=lane("ishyp:w3"))
+    runner.workers = {"w2": w2, "w3": w3}
+    sent = runner._steer_from_supervision(
+        "- ISHYP 2: arregla el test de windows\n- ISHYP 3: nada pendiente")
+    assert sent == 2
+    assert any("arregla el test de windows" in text for _key, text in posted)
+    assert any(key == "ishyp:w2" for key, _text in posted)
