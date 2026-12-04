@@ -1,0 +1,4 @@
+PROYECTOS (tarjeta: `isymem <proyecto>` · abiertos: `isymem <proyecto> --open`):
+  agents       12 mem  todo 2  fail 8  Orquestación: delegación headless entre agentes
+  claude-dash   0 mem  todo 0  fail 0  Proyecto claude-dash: memorias, fallos y pendientes
+  isycode      13 mem  todo 6  fail 7  ISyCode: TUI, móvil y pulido

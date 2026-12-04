@@ -1,0 +1,10 @@
+─── EVO · python.bootstrap ───
+$ python /home/user/ISyCo/bridge_core/runtimes/python/bootstrap_runtime.py
+
+├─ stdout
+law_result=FAIL
+status=ERROR
+
+└─ EXIT 2 · 31ms
+
+status=ERROR

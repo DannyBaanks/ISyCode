@@ -7219,3 +7219,147 @@ msgstr "[ISHYP] {title} asks the orchestrator #{rid} · {kind} · {target}"
 
 msgid "[ISHYP] orchestrator: {decision} #{rid} for {title}"
 msgstr "[ISHYP] orchestrator: {decision} #{rid} for {title}"
+
+msgid "1 line"
+msgstr "1 line"
+
+msgid "Active jobs"
+msgstr "Active jobs"
+
+msgid "Bridge unavailable"
+msgstr "Bridge unavailable"
+
+msgid "By command"
+msgstr "By command"
+
+msgid "Declined · nothing was sent"
+msgstr "Declined · nothing was sent"
+
+msgid "Delivered · ALLOW"
+msgstr "Delivered · ALLOW"
+
+msgid "Denied before dispatch"
+msgstr "Denied before dispatch"
+
+msgid "Hidden lines: rtk recall {id}"
+msgstr "Hidden lines: rtk recall {id}"
+
+msgid "Large result: only the first lines are shown; raw view has all of it."
+msgstr "Large result: only the first lines are shown; raw view has all of it."
+
+msgid "Open PRs"
+msgstr "Open PRs"
+
+msgid "Orchestrator: ALLOW"
+msgstr "Orchestrator: ALLOW"
+
+msgid "Orchestrator: DENY"
+msgstr "Orchestrator: DENY"
+
+msgid "Recently closed"
+msgstr "Recently closed"
+
+msgid "Result · {lines}"
+msgstr "Result · {lines}"
+
+msgid "Runtimes"
+msgstr "Runtimes"
+
+msgid "Server returned an error"
+msgstr "Server returned an error"
+
+msgid "Workers"
+msgstr "Workers"
+
+msgid "asks for {kind}"
+msgstr "asks for {kind}"
+
+msgid "asks to run {command}"
+msgstr "asks to run {command}"
+
+msgid "filtered by RTK"
+msgstr "filtered by RTK"
+
+msgid "finished"
+msgstr "finished"
+
+msgid "monitor running"
+msgstr "monitor running"
+
+msgid "monitor stopped"
+msgstr "monitor stopped"
+
+msgid "page text · {count} characters"
+msgstr "page text · {count} characters"
+
+msgid "peers"
+msgstr "peers"
+
+msgid "ran by ISyCode with the orchestrator's authority"
+msgstr "ran by ISyCode with the orchestrator's authority"
+
+msgid "send {kind} → {to}"
+msgstr "send {kind} → {to}"
+
+msgid "wake → {to}"
+msgstr "wake → {to}"
+
+msgid "{count} active jobs"
+msgstr "{count} active jobs"
+
+msgid "{count} commands"
+msgstr "{count} commands"
+
+msgid "{count} hidden lines"
+msgstr "{count} hidden lines"
+
+msgid "{count} lines"
+msgstr "{count} lines"
+
+msgid "{count} memories"
+msgstr "{count} memories"
+
+msgid "{count} memories for {query}"
+msgstr "{count} memories for {query}"
+
+msgid "{count} open PRs"
+msgstr "{count} open PRs"
+
+msgid "{count} open fail"
+msgstr "{count} open fail"
+
+msgid "{count} open todo"
+msgstr "{count} open todo"
+
+msgid "{count} peers"
+msgstr "{count} peers"
+
+msgid "{count} projects"
+msgstr "{count} projects"
+
+msgid "{count} running"
+msgstr "{count} running"
+
+msgid "{count} runtimes"
+msgstr "{count} runtimes"
+
+msgid "{count} sandbox jobs"
+msgstr "{count} sandbox jobs"
+
+msgid "{kind} omitted"
+msgstr "{kind} omitted"
+
+msgid "{tokens} tokens saved ({percent}%)"
+msgstr "{tokens} tokens saved ({percent}%)"
+
+msgid "Earlier · not run again"
+msgstr "Earlier · not run again"
+
+msgid "Enter expand / collapse · Space view / raw · c copy"
+msgstr "Enter expand / collapse · Space view / raw · c copy"
+
+msgid "Not executed"
+msgstr "Not executed"
+
+msgid "Exit status unavailable"
+msgstr "Exit status unavailable"

@@ -179,7 +179,11 @@ for raw in sys.stdin:
                 "update": {"sessionUpdate": "tool_call", "toolCallId": "c1", "name": "mcp_isycode_not_declared", "args": {}},
             }})
             continue
-        if mode == "isycode_tool":
+        if mode in {"isycode_tool", "isycode_command"}:
+            if mode == "isycode_command":
+                prompt_text = msg["params"]["prompt"][0]["text"]
+                assert "Current declared MCP tool names (call with the mcp_isycode_ prefix): shell_exec." in prompt_text
+                assert "mcp_isycode_shell_exec when declared" in prompt_text
             send({"jsonrpc": "2.0", "method": "session/update", "params": {
                 "sessionId": "sess-1",
                 "update": {"sessionUpdate": "usage_update", "used": 4321, "size": 1048576},
@@ -193,8 +197,9 @@ for raw in sys.stdin:
                 "update": {
                     "sessionUpdate": "tool_call",
                     "toolCallId": "call_123",
-                    "name": "mcp_isycode_workspace_read",
-                    "args": {"path": "README.md", "toolSummary": "Read README"},
+                    "name": ("mcp_isycode_shell_exec" if mode == "isycode_command" else "mcp_isycode_workspace_read"),
+                    "args": ({"argv": ["ziggrep", "-n", "MotionClock", "src/isycode/tui_widgets.py"]}
+                             if mode == "isycode_command" else {"path": "README.md", "toolSummary": "Read README"}),
                 },
             }})
             continue

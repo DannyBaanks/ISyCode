@@ -89,7 +89,10 @@ con `scope` no se montan las carpetas hermanas, por lo que debes incluir las
 dependencias que necesiten los tests. No se omiten silenciosamente archivos
 ignorados, dependencias ni resultados de build.
 
-Marca texto con el ratón y pulsa **Ctrl+C**, o usa **Copiar selección** en el menú de doble clic. Sólo se copia el rango marcado; sin selección no se sustituye por toda la caja. **Copiar caja completa** y **Copy path** son acciones aparte y requieren el permiso *Copy selected text to the clipboard*. El modelo no tiene esa herramienta. **Space** expande las cajas; el doble clic abre el menú de copia. [Menús integrados, capturas y gestos](design/2026-10-12-mockup-e2e/GUIA.md).
+Marca texto con el ratón y pulsa **Ctrl+C**, o usa **Copiar selección** en el menú de doble clic. Sólo se copia el rango marcado; sin selección no se sustituye por toda la caja. **Copiar caja completa** y **Copy path** son acciones aparte y requieren el permiso *Copy selected text to the clipboard*. El modelo no tiene esa herramienta. **Space** expande las cajas; el doble clic abre el menú de copia. En las tarjetas Sello ISyCo enfocadas, **Enter** abre/cierra, **Space** recorre vista/salida cruda/cerrada y **c** copia la salida cruda completa mediante el mismo permiso de copia. También funciona al enfocar el texto de esa tarjeta; no captura las teclas del editor ni cambia las tarjetas genéricas. [Menús integrados, capturas y gestos](design/2026-10-12-mockup-e2e/GUIA.md).
+
+Las respuestas de ISyMCP con JSON dentro del campo `text` se presentan decodificadas: un comando muestra código de salida, duración y salida legible. Los campos de transporte quedan en la vista cruda. Enter abre/cierra esa presentación y Space permite consultar el resultado crudo completo.
+
 
 Configuración muestra **Conversación**, **Preferencias**, **Permisos** y **Conexiones**. Cada fila separa la opción, su valor actual y la ayuda. En terminales estrechas, la ayuda completa aparece debajo de la lista. Buscar encuentra opciones de todas las categorías. **Proveedor** y **Modelo** tienen entradas propias; un clic en un modelo previsualiza sus detalles y **Usar modelo** confirma. Refrescar el catálogo conserva la identidad del modelo previsualizado; si desaparece o queda oculto por el filtro, el botón se desactiva.
 
@@ -323,3 +326,9 @@ Para ejecutar y leer el soak G9-04, consulta [la guía del soak](soak-g9.md). El
 
 
 Pruebas M9: [flujo real G9-06](g9-live.md) y [protocolo con cinco participantes G9-05](usability-g9/GUIA.md). Los datos humanos no se sustituyen por resultados del modelo.
+
+### Herramientas de Flow con Antigravity
+
+Con Antigravity, pide ejecutar comandos con `shell_exec` (expuesta como `mcp_isycode_shell_exec`). El conector la devuelve al owner interno `workspace_run`, conservando el historial y los permisos. La prohibición de comandos internos de Antigravity mantiene la ejecución en los owners de ISyCode. El conector indica las funciones declaradas en cada turno; Flow respeta las revocaciones explícitas. Una respuesta del modelo que diga «herramienta ausente» no equivale a un recibo de denegación. Si venías de una versión anterior, cierra y vuelve a abrir la TUI para cargar las instrucciones del conector actualizadas.
+
+Para una ruta relativa de un worktree, indica como `cwd` la carpeta desde la que abriste ISyCode: el `.isyroot` de un padre puede hacer que el workspace sea más amplio. Ejemplo: «Ejecuta `ziggrep -n MotionClock src/isycode/tui_widgets.py` con `shell_exec`, usando el launch dir como `cwd`». El adaptador ACP acorta solo las descripciones del catálogo; conserva todas las funciones y sus restricciones de esquema.

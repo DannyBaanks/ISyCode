@@ -31,7 +31,7 @@ def mark(identity: ToolIdentity, *, ascii_only: bool, frame: int | None = None) 
 
 
 def _outcome_style(presentation: Presentation) -> str:
-    if presentation.outcome in ("error", "timed_out"):
+    if presentation.outcome in ("error", "timed_out", "denied"):
         return RED
     if presentation.outcome in ("no_matches", "cancelled", "unknown", "running"):
         return MUTED
@@ -56,6 +56,15 @@ def _line(result: Text, number: int | None, width: int, text: str, spans, *,
     result.append(text[cursor:] + "\n", style=body_style)
 
 
+def _row(result: Text, bullet: str, text: str, *, accent: str) -> None:
+    """A list row (no line number): optional bullet in the accent, then the text."""
+    result.append("  ")
+    if bullet:
+        result.append(bullet, style=f"bold {accent}")
+        result.append(" ")
+    result.append(text + "\n", style=TEXT)
+
+
 def render_summary(presentation: Presentation) -> Text:
     """The one-line result: outcome in words, never colour alone."""
     return Text(presentation.summary, style=_outcome_style(presentation))
@@ -66,8 +75,14 @@ def render_collapsed(presentation: Presentation, *, ascii_only: bool) -> Text:
     result = render_summary(presentation)
     accent = presentation.identification.identity.accent
     first = next(((group, line) for group in presentation.groups for line in group.lines
-                  if line.number is not None and not line.context), None)
-    if first is not None:
+                  if (line.number is not None or line.bullet is not None) and not line.context), None)
+    if first is not None and first[1].number is None:
+        _, line = first
+        result.append("\n")
+        if line.bullet:
+            result.append(line.bullet + " ", style=f"bold {accent}")
+        result.append(line.text, style=TEXT)
+    elif first is not None:
         group, line = first
         result.append("\n" + group.path + ":" + str(line.number) + "  ", style=MUTED)
         cursor = 0
@@ -82,6 +97,8 @@ def render_collapsed(presentation: Presentation, *, ascii_only: bool) -> Text:
         result.append("\n" + presentation.groups[0].path, style=TEXT)
     elif presentation.diagnostics:
         result.append("\n" + presentation.diagnostics[0], style=YELLOW)
+    elif presentation.notes:
+        result.append("\n" + presentation.notes[0], style=MUTED)
     return result
 
 
@@ -91,13 +108,17 @@ def render_expanded(presentation: Presentation, *, ascii_only: bool) -> Text:
     result = render_summary(presentation)
     result.append("\n")
     for group in presentation.groups:
-        result.append("\n" + group.path, style=f"bold {TEXT}")
-        if group.count:
-            result.append("  " + str(group.count), style=MUTED)
+        if group.path:
+            result.append("\n" + group.path, style=f"bold {TEXT}")
+            if group.count:
+                result.append("  " + str(group.count), style=MUTED)
         result.append("\n")
         numbers = [line.number for line in group.lines if line.number is not None]
         width = len(str(max(numbers))) if numbers else 1
         for line in group.lines:
+            if line.number is None and line.bullet is not None:
+                _row(result, line.bullet, line.text, accent=accent)
+                continue
             _line(result, line.number, width, line.text, line.spans,
                   context=line.context, accent=accent, ascii_only=ascii_only)
         if group.hidden_lines:

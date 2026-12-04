@@ -161,6 +161,7 @@ from isycode.tui_widgets import (
     ChatArea,
     SelectableText,
     CommandOutputCard,
+    motion_tick,
 )
 from isycode.tui_composer import (
     IdeaBox,
@@ -2406,7 +2407,7 @@ class TUIApp(SessionMixin, RailMixin, ProviderMixin, GusMixin, AuthorityMixin, R
         timer = getattr(self, "_activity_timer", None)
         if timer is not None:
             timer.stop()
-        self._activity_timer = None if self._reduced_motion else self.set_interval(0.12, self._animate_activity)
+        self._activity_timer = None if self._reduced_motion else motion_tick(self, self._animate_activity)
         task = self._pin_task(coroutine)
         self._loop_task = task
         self._begin_lane_operation(
