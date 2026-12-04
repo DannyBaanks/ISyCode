@@ -7406,3 +7406,6 @@ msgstr "[ISHYP] {title} 已阻塞 · 相同故障 {count} 次"
 
 msgid "[ISHYP] {title} restarted"
 msgstr "[ISHYP] {title} 已重启"
+
+msgid "Command blocked · the orchestrator does not run PR commands · {value}"
+msgstr "命令已阻止 · 编排器不执行 PR 命令 · {value}"

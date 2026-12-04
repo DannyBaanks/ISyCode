@@ -7406,3 +7406,6 @@ msgstr "[ISHYP] {title} bloqueado · mismo fallo {count} veces"
 
 msgid "[ISHYP] {title} restarted"
 msgstr "[ISHYP] {title} reiniciado"
+
+msgid "Command blocked · the orchestrator does not run PR commands · {value}"
+msgstr "Comando bloqueado · el orquestador no ejecuta comandos de PR · {value}"

@@ -1440,3 +1440,55 @@ def test_restart_worker_clears_the_block_and_the_tile_offers_restart(tmp_path, m
 
     with capsys.disabled():
         asyncio.run(scenario())
+
+
+def test_ishyp_lane_kind_recognises_the_orchestrator_by_its_key():
+    from isycode.tui_app_workspace import ishyp_lane_kind
+
+    assert ishyp_lane_kind(SimpleNamespace(key="memory", ishyp_role=None)) is None
+    assert ishyp_lane_kind(SimpleNamespace(key="ishyp:w1", ishyp_role="fix")) == "fix"
+    assert ishyp_lane_kind(SimpleNamespace(key="ishyp:orq", ishyp_role="audit")) == "audit"
+    # The orchestrator lane clears its role on purpose: the key still identifies it.
+    assert ishyp_lane_kind(SimpleNamespace(key="ishyp:isycode-1-orq", ishyp_role=None)) == "audit"
+    assert ishyp_lane_kind(SimpleNamespace(key="ishyp:w3", ishyp_role=None)) == "fix"
+
+
+def test_ishyp_lanes_never_open_a_command_approval(tmp_path, monkeypatch):
+    import json
+
+    from isycode import tui_app_workspace
+    from isycode.tui_app_workspace import WorkspaceMixin
+
+    preview = SimpleNamespace(argv=["git", "status"], request=SimpleNamespace(), program="git")
+    monkeypatch.setattr(tui_app_workspace, "prepare_command", lambda owner, arguments: preview,
+                        raising=False)
+    reached = []
+
+    async def reject(screen):
+        reached.append(screen)
+        return False
+
+    def host(lane):
+        return SimpleNamespace(
+            _workspace_root=tmp_path,
+            _action_approvals=SimpleNamespace(issue=lambda *a, **k: None),
+            _workspace_authority=lambda root: None,
+            _command_tool_enabled=lambda: True,
+            _request_is_quiet=lambda request: False,
+            _active_lane=lambda: lane,
+            _lane_on_screen=lambda: True,
+            _append=lambda *a: None,
+            _await_screen=reject,
+            notify_semantic=lambda *a, **k: None,
+        )
+
+    orq = SimpleNamespace(key="ishyp:isycode-1-orq", ishyp_role=None)
+    result = json.loads(asyncio.run(WorkspaceMixin._run_workspace_command(
+        host(orq), {"argv": ["git", "status"]})))
+    assert result["status"] == "blocked_needs_user"
+
+    fixer = SimpleNamespace(key="ishyp:w1", ishyp_role="fix")
+    result = json.loads(asyncio.run(WorkspaceMixin._run_workspace_command(
+        host(fixer), {"argv": ["git", "status"]})))
+    assert result["status"] == "blocked_needs_orchestrator"
+    assert reached == []          # no approval screen ever reached the user

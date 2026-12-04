@@ -46,6 +46,26 @@ from isycode.workspace_setup import shared_root_warning
 from typing import Any
 
 
+def ishyp_lane_kind(lane) -> str | None:
+    """'fix' / 'audit' for a conversation lane owned by ISHYP, else None.
+
+    The orchestrator lane deliberately clears ishyp_role (it keeps the window's
+    mode for access requests), so the lane key is what identifies it: an ISHYP
+    lane must NEVER pop an approval screen on the user.
+    """
+    if lane is None:
+        return None
+    role = getattr(lane, "ishyp_role", None)
+    if role == "audit":
+        return "audit"
+    if role in {"fix", "any"}:
+        return "fix"
+    key = str(getattr(lane, "key", "") or "")
+    if key.startswith("ishyp:"):
+        return "audit" if "orq" in key else "fix"
+    return None
+
+
 class WorkspaceMixin:
     def _workspace_authority(self, root: Path | None = None) -> WorkspaceAuthority:
         """Build authority with the active ISHYP lane's ephemeral grants, if any."""
@@ -443,7 +463,16 @@ class WorkspaceMixin:
             self._append("  " + tr("Command · quiet {title} · {value}", title=self._workspace_mode().title(), value=shown[:160]), CYAN)
             approval = None
         else:
-            if getattr(lane, "ishyp_role", None) in {"fix", "any"}:
+            lane_kind = ishyp_lane_kind(lane)
+            if lane_kind == "audit":
+                # The orchestrator supervises; its lane never asks the user either.
+                self._append("  " + tr("Command blocked · the orchestrator does not run PR commands · {value}", value=shown[:160]), SECURITY)
+                return json.dumps({
+                    "status": "blocked_needs_user",
+                    "argv": list(preview.argv),
+                    "reason": "The orchestrator supervises the ishypers; PR commands belong to a worker. Ask the user explicitly if a host command is required.",
+                })
+            if lane_kind == "fix":
                 self._append("  " + tr("Command needs orchestrator approval · use ishyp_request_access · {value}", value=shown[:160]), SECURITY)
                 return json.dumps({
                     "status": "blocked_needs_orchestrator",
@@ -801,7 +830,7 @@ class WorkspaceMixin:
             delegated = False
             choice = True
         else:
-            if getattr(self._active_lane(), "ishyp_role", None) in {"fix", "any"}:
+            if ishyp_lane_kind(self._active_lane()) in {"fix", "audit"}:
                 # The write path is the one a sub-agent actually uses: without this
                 # guard the worker would pop the user's WriteApprovalScreen itself.
                 self._append("  " + tr("Write needs orchestrator approval · use ishyp_request_access · {path}", path=preview.path), SECURITY)
