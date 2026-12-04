@@ -490,7 +490,12 @@ async def _ishyp_cmd(app: "TUIApp", arg: str) -> None:
             app._append("  " + tr("ISHYP · nothing running here."), MUTED)
             return
         await runner.stop()
+        app._ishyp_host_session_id = None
+        app._ishyp_host_lane_key = None
         app._append("  " + tr("ISHYP · stopped; jobs in progress went back to the queue."), CYAN)
+        refresh_wl = getattr(app, "_refresh_work_list", None)
+        if callable(refresh_wl):
+            app.run_worker(refresh_wl(), group="work-list")
         return
     if word == "status":
         if runner is None or not runner.workers:
@@ -521,8 +526,13 @@ async def _ishyp_cmd(app: "TUIApp", arg: str) -> None:
     pair = lambda m: (m["provider"], m["model"]) if m else None
     runner = IshypRunner(app)
     app._ishyp_runner = runner
+    app._ishyp_host_session_id = getattr(app, "_active_chat_session_id", None)
+    app._ishyp_host_lane_key = getattr(app, "_foreground_key", None)
     runner.start(len(choice["workers"]) or DEFAULT_WORKERS, orchestrator=pair(choice["orchestrator"]),
                  models=[pair(m) for m in choice["workers"]])
+    refresh_wl = getattr(app, "_refresh_work_list", None)
+    if callable(refresh_wl):
+        app.run_worker(refresh_wl(), group="work-list")
     if mode != "flow":
         app._append("  " + tr("ISHYP · the orchestrator runs in this window's mode ({mode}); in Flow it reads "
                               "worktrees with git and gh without asking.",

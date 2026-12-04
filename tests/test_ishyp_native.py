@@ -527,3 +527,200 @@ def test_validate_access_run_fields():
         with pytest.raises(ValueError):
             ishyp.validate_access(bad)
     assert ishyp.validate_access(RUN)["argv"] == RUN["argv"]
+
+
+def test_quiet_ishyp_skips_modals_inside_worktree_when_window_is_flow(tmp_path):
+    from isycode.security import ActionRequest
+    from isycode.workspace_authority import WorkspaceAuthority
+    from isycode.workspace_trust import quiet_request
+
+    worktree = tmp_path / "pr-worktree"
+    worktree.mkdir()
+    target = str(worktree / "docs" / "PARITY.md")
+    write_req = ActionRequest("workspace.files.write", worktree, target, {"path": target},
+                              execution_owner="workspace_write")
+    # Quiet when ishyp_quiet=True (window in Flow) and role=fix
+    auth_quiet = WorkspaceAuthority(worktree, state_directory=tmp_path / "state",
+                                    ishyp_role="fix", ishyp_quiet=True)
+    assert quiet_request(auth_quiet, write_req) is True
+    # Not quiet when ishyp_quiet=False (window in Security/Classic) or role=audit
+    auth_modal = WorkspaceAuthority(worktree, state_directory=tmp_path / "state",
+                                    ishyp_role="fix", ishyp_quiet=False)
+    assert quiet_request(auth_modal, write_req) is False
+    auth_audit = WorkspaceAuthority(worktree, state_directory=tmp_path / "state",
+                                    ishyp_role="audit", ishyp_quiet=True)
+    assert quiet_request(auth_audit, write_req) is False
+    # Host execution commands are NEVER quiet for a sub-agent
+    host_cmd = ActionRequest("workspace.command.run", worktree, str(worktree),
+                             {"host_execution": True}, execution_owner="command_run")
+    assert quiet_request(auth_quiet, host_cmd) is False
+
+
+def test_stop_worker_and_notify_releases_job_and_informs_orchestrator_and_hive():
+    class FakeTask:
+        def __init__(self):
+            self.cancelled = False
+        def done(self):
+            return self.cancelled
+        def cancel(self):
+            self.cancelled = True
+
+    class FakeLane:
+        def __init__(self, key):
+            self.key = key
+            self.history = []
+            self.queued_messages = ["pending"]
+            self.loop_task = FakeTask()
+
+    class FakeApp:
+        def __init__(self):
+            self.posted = []
+            self.notes = []
+            self.notified = []
+        def _post_user_text(self, lane, text):
+            self.posted.append((lane.key, text))
+            return "started"
+        def _append(self, text, color=None):
+            self.notes.append(text)
+        def notify(self, msg, severity="information"):
+            self.notified.append((msg, severity))
+
+    app = FakeApp()
+    runner = ishyp.IshypRunner(app, binary="/bin/true", gh="")
+    orq_lane = FakeLane("ishyp:orq")
+    w_lane = FakeLane("ishyp:w1")
+    runner.workers["orq"] = ishyp.IshypWorker("orq", "ORQ", "ishyp:orq", role="audit",
+                                              state="sleeping", lane=orq_lane)
+    runner.workers["w1"] = ishyp.IshypWorker("w1", "ISHYP 1", "ishyp:w1", role="fix",
+                                             state="working", job=68, job_label="claude-dash#2",
+                                             lane=w_lane)
+    ran = []
+    async def fake_run(*args, timeout=60):
+        ran.append(args)
+        return 0, "released"
+    hive_calls = []
+    async def fake_exec(*argv, timeout=10):
+        hive_calls.append(argv)
+        return 0, "sent"
+    runner._run = fake_run
+    runner._exec = fake_exec
+
+    orig_which = ishyp.shutil.which
+    ishyp.shutil.which = lambda cmd: "/usr/local/bin/isymem" if cmd == "isymem" else orig_which(cmd)
+    try:
+        res = asyncio.run(runner.stop_worker_and_notify("w1"))
+    finally:
+        ishyp.shutil.which = orig_which
+
+    assert res["stopped"] is True
+    assert res["job"] == 68
+    assert res["notified_orchestrator"] is True
+    assert res["hive_notified"] is True
+    assert w_lane.loop_task.cancelled is True
+    assert w_lane.queued_messages == []
+    assert any(args[0] == "release" and args[1] == "68" for args in ran)
+    assert app.posted and app.posted[0][0] == "ishyp:orq"
+    assert "ISHYP 1" in app.posted[0][1] and "claude-dash#2" in app.posted[0][1]
+    assert hive_calls and hive_calls[0][1:3] == ("hive", "send") and "--type" in hive_calls[0]
+
+
+def test_ishyp_panel_links_and_escape_exits_without_cancelling(tmp_path, monkeypatch, capsys):
+    from isycode.ishyp_screen import IshypPanel
+    from isycode.tui import TUIApp
+    from isycode.user_defaults import UserDefaultsStore
+
+    from isycode.workspace_authority import WorkspaceAuthority
+    project = tmp_path / "panelproj"
+    project.mkdir()
+    monkeypatch.chdir(project)
+    monkeypatch.setenv("ISYCODE_STATE_HOME", str(tmp_path / "state"))
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "xdg"))
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "config"))
+    UserDefaultsStore().update(new_workspace="temporary", new_workspace_mode="classic", locale="en")
+    WorkspaceAuthority(project).set_mode("flow")
+
+    async def scenario():
+        app = TUIApp()
+        async with app.run_test(size=(140, 40)) as pilot:
+            await app.wait_for_ready()
+            await pilot.pause()
+
+            runner = ishyp.IshypRunner(app, binary="/bin/true", gh="")
+            worker = ishyp.IshypWorker("w1", "ISHYP 1", "ishyp:w1", role="fix", state="working",
+                                       job=68, job_label="claude-dash#2")
+            runner.workers["w1"] = worker
+            panel = IshypPanel(runner)
+            await app.mount(panel)
+            await pilot.pause()
+
+            rendered = panel.render()
+            plain = rendered.plain
+            assert "[Abrir]" in plain
+            assert "[Parar e informar al orquestador]" in plain
+
+            main_key = app._foreground_key
+            panel.action_open_worker("w1")
+            await pilot.pause()
+            assert app._foreground_key == "ishyp:w1"
+
+            # Simulate an active model turn on the worker lane; Esc MUST NOT cancel it
+            cancelled = False
+            async def dummy_turn():
+                nonlocal cancelled
+                try:
+                    await asyncio.sleep(60)
+                except asyncio.CancelledError:
+                    cancelled = True
+                    raise
+            turn_task = asyncio.create_task(dummy_turn())
+            worker.lane.loop_task = turn_task
+            await pilot.pause()
+
+            app.action_escape_to_chat()
+            await pilot.pause()
+            assert app._foreground_key == main_key
+            assert turn_task.done() is False
+            assert cancelled is False
+
+            turn_task.cancel()
+            await asyncio.gather(turn_task, return_exceptions=True)
+
+    with capsys.disabled():
+        asyncio.run(scenario())
+
+
+def test_work_list_marks_ishyp_conversation_in_row_and_side_detail():
+    from isycode.tui_app_sessions import SessionMixin
+    from isycode.work_list import WorkList
+
+    class FakeRunner:
+        running = True
+        def snapshot(self):
+            return (
+                [
+                    {"name": "orq", "title": "ORQ", "role": "audit", "state": "sleeping", "job_label": ""},
+                    {"name": "w1", "title": "ISHYP 1", "role": "fix", "state": "working", "job_label": "claude-dash#2"},
+                ],
+                [],
+            )
+
+    class FakeApp(SessionMixin):
+        _ishyp_runner = FakeRunner()
+        _ishyp_host_session_id = "sess-ishyp"
+        _ishyp_host_lane_key = None
+
+    rows = [
+        {"id": "sess-normal", "title": "Draft conversation", "model": "spur-glm-5-3", "status": "idle"},
+        {"id": "sess-ishyp", "title": "Draft conversation", "model": "spur-glm-5-3", "status": "idle"},
+    ]
+    FakeApp()._annotate_ishyp_work_rows(rows)
+
+    assert "ishyp_badge" not in rows[0]
+    assert rows[1]["ishyp_badge"] == "ISHYP"
+    assert "ORQ + 1 sub-agentes" in rows[1]["ishyp_summary"]
+    assert "claude-dash#2" in rows[1]["ishyp_summary"]
+    assert rows[1]["status"] == "background"
+
+    rendered = WorkList._row_text(rows[1], rows[1]["status"], 80, previews=False).plain
+    assert "[ISHYP]" in rendered
+    assert "Draft conversation" in rendered

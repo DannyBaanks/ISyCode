@@ -581,12 +581,18 @@ class RailMixin:
         self._file_path = logical_path
         self.query_one("#file-preview", Static).update(tr("Checking Workspace Authority and IsySentinel…"))
         try:
+            exec_owner = self._workspace_effective_read_owner()
             outcome = await asyncio.to_thread(
-                self._workspace_read_owner().execute, "workspace.files.list", {"path": logical_path})
-            if outcome.decision != "ALLOW" or outcome.receipt is None or not outcome.receipt.verify(
-                    self._workspace_request("workspace.files.list", logical_path), outcome.text):
-                raise WorkspaceUnavailable(
-                    "This folder cannot be enumerated. Grant workspace read access in Settings · Authority & Security.")
+                exec_owner.execute, "workspace.files.list", {"path": logical_path})
+            if outcome.decision != "ALLOW" or outcome.receipt is None:
+                raise WorkspaceUnavailable(self._workspace_read_unavailable_message(
+                    outcome,
+                    default_denied="This folder cannot be enumerated. Grant workspace read access in Settings · Authority & Security.",
+                    label="This folder cannot be enumerated",
+                ))
+            if not outcome.receipt.verify(
+                    self._workspace_request("workspace.files.list", logical_path, owner=exec_owner), outcome.text):
+                raise WorkspaceUnavailable("The local read receipt did not verify; folder listing was blocked.")
             payload = json.loads(outcome.text)
             entries = payload.get("entries", [])
         except (WorkspaceUnavailable, json.JSONDecodeError, OSError, ValueError) as exc:
@@ -646,14 +652,18 @@ class RailMixin:
         self.query_one("#file-preview", Static).update(tr("Checking Workspace Authority and IsySentinel…"))
         try:
             browser_root = self._workspace_read_owner().root
-            outcome = await asyncio.to_thread(self._workspace_read_owner().execute,
+            exec_owner = self._workspace_effective_read_owner()
+            outcome = await asyncio.to_thread(exec_owner.execute,
                 "workspace.files.search", {"path": str(browser_root), "query": query})
             if outcome.decision != "ALLOW" or outcome.receipt is None:
-                raise WorkspaceUnavailable(
-                    "Search is unavailable. Grant workspace read access in Settings · Authority & Security.")
+                raise WorkspaceUnavailable(self._workspace_read_unavailable_message(
+                    outcome,
+                    default_denied="Search is unavailable. Grant workspace read access in Settings · Authority & Security.",
+                    label="Search is unavailable",
+                ))
             payload = json.loads(outcome.text)
             if not outcome.receipt.verify(self._workspace_request(
-                    "workspace.files.search", str(browser_root), query=query), outcome.text):
+                    "workspace.files.search", str(browser_root), owner=exec_owner, query=query), outcome.text):
                 raise WorkspaceUnavailable("The local read receipt did not verify; results were blocked.")
         except (WorkspaceUnavailable, json.JSONDecodeError, OSError, ValueError) as exc:
             if generation == self._workspace_generation:
@@ -774,14 +784,18 @@ class RailMixin:
         self.query_one("#file-preview", Static).update(tr("Checking Workspace Authority and IsySentinel…"))
         try:
             browser_root = self._workspace_read_owner().root
-            read = await asyncio.to_thread(self._workspace_read_owner().execute,
+            exec_owner = self._workspace_effective_read_owner()
+            read = await asyncio.to_thread(exec_owner.execute,
                                            "workspace.files.read", {"path": uri})
             if generation != self._workspace_generation:
                 return
             if read.decision != "ALLOW" or read.receipt is None:
-                raise WorkspaceUnavailable(
-                    "File contents are unavailable. Grant workspace read access in Settings · Authority & Security.")
-            if not read.receipt.verify(self._workspace_request("workspace.files.read", uri), read.text):
+                raise WorkspaceUnavailable(self._workspace_read_unavailable_message(
+                    read,
+                    default_denied="File contents are unavailable. Grant workspace read access in Settings · Authority & Security.",
+                    label="File contents are unavailable",
+                ))
+            if not read.receipt.verify(self._workspace_request("workspace.files.read", uri, owner=exec_owner), read.text):
                 raise WorkspaceUnavailable("The local read receipt did not verify; contents were blocked.")
             result = json.loads(read.text)
             preview = result.get("text")
@@ -869,16 +883,30 @@ class RailMixin:
             self._conversation_files = tracker
         return tracker
 
+    def _workspace_read_unavailable_message(self, outcome, *, default_denied: str, label: str) -> str:
+        """Distinguish real missing/unreadable files and Flow mode from missing workspace grants."""
+        reason = (getattr(outcome, "reason", "") or "").strip()
+        decision = getattr(outcome, "decision", "")
+        in_flow = (
+            getattr(self, "_workspace_root", None) is not None
+            and self._workspace_mode(self._workspace_root) == "flow"
+        )
+        if decision != "DENY" or in_flow:
+            return f"{label}: {reason}" if reason else f"{label}."
+        return default_denied
+
     def _resolve_read_owner_for_path(self, raw_path: str):
         """Pick the authorized folder owner that contains ``raw_path`` (fail closed via owner)."""
         from isycode.action_runtime import LocalWorkspaceReadOwner
         default_owner = self._workspace_read_owner()
         candidate = Path(raw_path)
         if not candidate.is_absolute():
-            return default_owner, str(default_owner.root / candidate)
+            return self._workspace_effective_read_owner(default_owner), str(default_owner.root / candidate)
+        ws_root = getattr(self, "_workspace_root", None)
+        if ws_root is not None and self._workspace_mode(ws_root) == "flow":
+            return LocalWorkspaceReadOwner(Path(ws_root), WorkspaceAuthority(Path(ws_root))), str(candidate)
         seen_roots: set[str] = set()
         roots: list[Path] = [default_owner.root]
-        ws_root = getattr(self, "_workspace_root", None)
         if ws_root is not None:
             roots.append(Path(ws_root))
         try:
@@ -937,9 +965,11 @@ class RailMixin:
             if generation != self._workspace_generation:
                 return False
             if read.decision != "ALLOW" or read.receipt is None:
-                raise WorkspaceUnavailable(
-                    "File contents are unavailable. Grant workspace read access in Settings · Authority & Security."
-                )
+                raise WorkspaceUnavailable(self._workspace_read_unavailable_message(
+                    read,
+                    default_denied="File contents are unavailable. Grant workspace read access in Settings · Authority & Security.",
+                    label="File contents are unavailable",
+                ))
             if not read.receipt.verify(
                 self._workspace_request("workspace.files.read", target_path, owner=owner),
                 read.text,

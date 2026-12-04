@@ -348,7 +348,10 @@ def render_panel(workers: list[dict], recent: list[dict], frame: int, *,
     if recent:
         lines.append("Últimos trabajos")
         for r in recent[-RECENT_KEEP:][::-1]:
-            note = f" · {r['note'][:70]}" if r.get("note") else ""
+            raw_note = " ".join((r.get("note") or "").split())
+            if len(raw_note) > 400:
+                raw_note = raw_note[:399].rstrip() + "…"
+            note = f" · {raw_note}" if raw_note else ""
             lines.append(f"  [{RESULT_TAG.get(r['result'], r['result'].upper())}] {r['label']} · {r['title']}{note}")
     return "\n".join(lines)
 
@@ -365,12 +368,14 @@ class IshypWorker:
     job_label: str = ""
     jobs_closed: int = 0
     last_error: str = ""
+    stopped_by_user: bool = False
     task: asyncio.Task | None = None
     proc: asyncio.subprocess.Process | None = field(default=None, repr=False)
     lane: object | None = field(default=None, repr=False)
 
     def snapshot(self) -> dict:
-        return {"name": self.name, "title": self.title, "state": self.state, "role": self.role,
+        return {"name": self.name, "title": self.title, "lane_key": self.lane_key,
+                "state": self.state, "role": self.role,
                 "model": "/".join(self.model) if self.model else "", "job_label": self.job_label,
                 "error": self.last_error}
 
@@ -460,6 +465,67 @@ class IshypRunner:
                 await self._run("release", str(worker.job), "--note", "ISyCode se cerró o /ishyp stop")
             await self._run("leave", "--name", worker.name)
             worker.state, worker.job, worker.job_label = "stopped", None, ""
+
+    async def stop_worker_and_notify(self, name: str) -> dict:
+        """Stop one worker's active turn, release its job, and notify the orchestrator + hive."""
+        worker = self.workers.get(name)
+        if worker is None:
+            return {"stopped": False, "reason": "worker not found"}
+        job, job_label = worker.job, worker.job_label
+        lane = worker.lane
+        worker.stopped_by_user = True
+        if lane is not None:
+            lane.queued_messages.clear()
+            turn = getattr(lane, "loop_task", None)
+            if turn is not None and not turn.done():
+                turn.cancel()
+        if job is not None:
+            await self._run("release", str(job), "--note",
+                            f"{worker.name}: detenido manualmente por el usuario")
+            worker.job = None
+            worker.job_label = ""
+            self._remember(JobBrief(job=job), worker, "released", "detenido por el usuario")
+        worker.state = "sleeping"
+        job_info = f" en {job_label} (trabajo #{job})" if job is not None else " (en espera)"
+        notice = (
+            f"[ISHYP · PARADA MANUAL] El usuario detuvo manualmente a {worker.title} ({worker.name})"
+            f"{job_info}. El trabajo fue devuelto a la cola; revisa el estado o reasigna si hace falta."
+        )
+        notified_orq = False
+        orchestrator = next((w for w in self.workers.values()
+                             if w.role == "audit" and w.name != worker.name and w.state != "stopped"), None)
+        if orchestrator is not None and orchestrator.lane is not None:
+            post = getattr(self.app, "_post_user_text", None)
+            if callable(post):
+                post(orchestrator.lane, notice)
+                notified_orq = True
+        hive_sent = await self._notify_orchestrator_hive(worker, orchestrator, notice)
+        self._note(tr("[ISHYP] {title} stopped by user{extra}",
+                      title=worker.title,
+                      extra=" · orchestrator notified" if (notified_orq or hive_sent) else ""))
+        notify = getattr(self.app, "notify", None)
+        if callable(notify):
+            try:
+                notify(
+                    f"ISHYP: {worker.title} detenido"
+                    + (" · aviso enviado al orquestador" if (notified_orq or hive_sent) else ""),
+                    severity="warning",
+                )
+            except Exception:
+                pass
+        return {"stopped": True, "worker": worker.name, "job": job,
+                "notified_orchestrator": notified_orq, "hive_notified": hive_sent}
+
+    async def _notify_orchestrator_hive(self, worker: IshypWorker,
+                                        orchestrator: IshypWorker | None, notice: str) -> bool:
+        """Best-effort notification to the orchestrator's isymem hive mailbox."""
+        isymem = shutil.which("isymem")
+        if not isymem:
+            return False
+        presence = getattr(self.app, "_isymem_hive", None)
+        target = getattr(presence, "nick", None) or (orchestrator.name if orchestrator else f"isycode-{os.getpid():x}")
+        rc, _ = await self._exec(isymem, "hive", "send", target, notice, "--type", "notification", timeout=10)
+        return rc == 0
 
     async def request_access(self, lane, arguments) -> dict:
         """A sub-agent asks the orchestrator for something its mode blocks.
@@ -594,9 +660,13 @@ class IshypRunner:
             else:
                 lane.workspace_root_override, lane.ishyp_role = worktree, worker.role
             start = len(lane.history)
+            worker.stopped_by_user = False
             status = self.app._post_user_text(lane, prompt)
             self._announce(worker, brief_text, status)
             await self._until_idle(lane, worker)
+            if worker.stopped_by_user:
+                worker.stopped_by_user = False
+                continue
             worker.state = "closing"
             await self._close(worker, brief, last_verdict_text(lane.history, start))
 

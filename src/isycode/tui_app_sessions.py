@@ -928,7 +928,42 @@ class SessionMixin:
                     self._work_rows.insert(0, {"id": "memory", "workspace": self._workspace_root.name,
                                               "title": "Current conversation", "preview": "",
                                               "age": "", "status": "idle"})
+                self._annotate_ishyp_work_rows(self._work_rows)
                 self._paint_work_status()
+
+    def _annotate_ishyp_work_rows(self, rows: list[dict[str, Any]]) -> None:
+        """Tag the conversation hosting an active /ishyp runner so it stands out in the list and side detail."""
+        runner = getattr(self, "_ishyp_runner", None)
+        if runner is None or not getattr(runner, "running", False):
+            return
+        workers, _ = runner.snapshot()
+        alive = [w for w in workers if w.get("state") != "stopped"]
+        if not alive:
+            return
+        working = [w for w in alive if w.get("state") in {"working", "closing"}]
+        fixers = [w for w in alive if w.get("role") != "audit"]
+        has_orq = len(fixers) != len(alive)
+        head = (f"ORQ + {len(fixers)} sub-agentes" if has_orq else f"{len(fixers)} workers")
+        if working:
+            active_jobs = ", ".join(f"{w['title']}:{w['job_label']}" if w.get("job_label") else w["title"] for w in working)
+            summary = f"{head} · trabajando ({active_jobs})"
+        else:
+            summary = f"{head} · esperando PRs"
+        host_sid = getattr(self, "_ishyp_host_session_id", None)
+        host_key = getattr(self, "_ishyp_host_lane_key", None)
+        for row in rows:
+            row_id = row.get("id")
+            is_host = (
+                (host_sid is not None and row_id == host_sid)
+                or (host_sid is None and row_id == "memory")
+                or (host_key is not None and row_id == host_key)
+            )
+            if is_host:
+                row["ishyp_badge"] = "ISHYP"
+                row["ishyp_summary"] = summary
+                if working and row.get("status") == "idle":
+                    row["status"] = "background"
+                break
 
     async def _legacy_chat_sessions_menu(self) -> None:
         owner = self._chat_session_owner
