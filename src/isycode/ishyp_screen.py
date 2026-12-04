@@ -11,7 +11,7 @@ from rich.style import Style
 from rich.text import Text
 from textual.app import ComposeResult
 from textual.binding import Binding
-from textual.containers import Vertical
+from textual.containers import Grid, Vertical
 from textual.screen import ModalScreen
 from textual.widgets import Input, OptionList, Static
 from textual.widgets.option_list import Option
@@ -189,19 +189,210 @@ class IshypLaunchScreen(ModalScreen[dict | None]):
         self._paint()
 
 
-class IshypPanel(Static):
-    """Live /ishyp card in the chat. It animates only while a lane sleeps or works, honours
-    reduced motion, and its timer dies with the widget (unmount)."""
+def _fmt_elapsed(seconds: int | None) -> str:
+    if seconds is None:
+        return ""
+    mins, secs = divmod(max(0, int(seconds)), 60)
+    return f"{mins}m {secs:02d}s" if mins else f"{secs}s"
+
+
+def _ascii_pipe(direction: str, frame: int, *, width: int = 10, reduced: bool = False) -> str:
+    """Animated pure-ASCII transfer wire (no circles): 'out' (ORQ->worker), 'in' (worker->ORQ), 'idle'."""
+    if direction == "idle":
+        return "+" + "-" * (width - 1)
+    if reduced:
+        return ("+" + "-" * (width - 2) + ">") if direction == "out" else ("<" + "-" * (width - 2) + "+")
+    pos = frame % max(1, width - 2)
+    if direction == "out":
+        track = ["-"] * width
+        track[0] = "+"
+        track[-1] = ">"
+        idx = 1 + pos
+        if idx < width - 1:
+            track[idx] = ">"
+        if idx + 1 < width - 1:
+            track[idx + 1] = ">"
+        return "".join(track)
+    track = ["-"] * width
+    track[0] = "<"
+    track[-1] = "+"
+    idx = (width - 2) - pos
+    if idx > 0:
+        track[idx] = "<"
+    if idx - 1 > 0:
+        track[idx - 1] = "<"
+    return "".join(track)
+
+
+def _styled_activity_line(out: Text, line: str) -> None:
+    """Style one worker activity line with diff highlights and ASCII tool markers (no circles)."""
+    if line.startswith("+") and not line.startswith("+++"):
+        out.append(" " + line[:88] + " ", style=Style(color="#77d8b0", bgcolor="#103b1e"))
+    elif line.startswith("-") and not line.startswith("---"):
+        out.append(" " + line[:88] + " ", style=Style(color="#f87171", bgcolor="#4a1216"))
+    elif line.startswith(("Tool ", "Command ", "✓ ", "Bash(", "Edit(", "Read(", "Write(")):
+        out.append(">> ", style="#77d8b0")
+        out.append(line[:88], style="bold #edf1f5")
+    else:
+        out.append("| ", style="#718291")
+        out.append(line[:88], style="#c5d0dc")
+
+
+class _IshypWorkerTile(Static):
+    """One bordered live card inside the /ishyp mosaic."""
 
     DEFAULT_CSS = '''
-    IshypPanel { height: auto; margin: 0 2; padding: 0 1; border: round #3f4d59; color: #edf1f5; background: #000000; }
+    _IshypWorkerTile {
+        height: auto;
+        min-height: 5;
+        padding: 0 1;
+        border: round #3f4d59;
+        background: #14161c;
+        color: #edf1f5;
+    }
+    _IshypWorkerTile.-working { border: round #77d8b0; background: #151922; }
+    _IshypWorkerTile.-retrying { border: round #f5a97f; }
+    '''
+
+    def __init__(self, panel: "IshypPanel", worker_name: str):
+        super().__init__("", markup=False)
+        self._panel = panel
+        self.worker_name = worker_name
+        self._last_body = Text()
+
+    def action_open_worker(self, name: str) -> None:
+        self._panel.action_open_worker(name)
+
+    def action_stop_worker(self, name: str) -> None:
+        self._panel.action_stop_worker(name)
+
+    def paint_worker(self, w: dict, *, icon: str, link_dir: str = "idle",
+                     link_note: str = "", frame: int = 0, reduced: bool = False) -> None:
+        from isycode.ishyp_native import STATE_LABEL
+        state = w.get("state", "sleeping")
+        self.set_class(state in {"working", "closing"}, "-working")
+        self.set_class(state == "retrying", "-retrying")
+
+        title = Text()
+        title.append("* " if state in {"working", "closing"} else "z ",
+                     style="bold #f5a97f" if state in {"working", "closing"} else "#718291")
+        title.append(w["title"], style="bold #edf1f5")
+        if w.get("job_label"):
+            title.append("  " + w["job_label"], style="#bb8cff")
+        self.border_title = title
+
+        body = Text()
+        # Top ASCII link line showing flow between ORQ and this worker
+        wire = _ascii_pipe(link_dir, frame, width=9, reduced=reduced)
+        wire_style = (
+            "bold #38e1ee" if link_dir == "out"
+            else "bold #f5a97f" if link_dir == "in" and link_note.startswith("permiso")
+            else "bold #77d8b0" if link_dir == "in"
+            else "#3f4d59"
+        )
+        body.append("ORQ ", style="#38e1ee" if link_dir != "idle" else "#515d6b")
+        body.append(wire, style=wire_style)
+        body.append(" " + w["title"], style="bold #edf1f5" if link_dir != "idle" else "#718291")
+        if link_note:
+            body.append(f" [{link_note}]", style="#f5a97f" if link_note.startswith("permiso") else "#bb8cff")
+        body.append("\n")
+
+        activity = w.get("activity") or []
+        if state in {"working", "closing"} and activity:
+            for idx, ln in enumerate(activity[-3:]):
+                if idx:
+                    body.append("\n")
+                _styled_activity_line(body, ln)
+        elif state == "retrying" and w.get("error"):
+            body.append("! " + w["error"][:90], style="#f5a97f")
+        else:
+            model = w.get("model") or "modelo activo"
+            body.append(f"{icon.strip()} esperando PR · ", style="#718291")
+            body.append(model, style="#77d8b0")
+
+        body.append("\n")
+        state_lbl = STATE_LABEL.get(state, state.upper())
+        elapsed = _fmt_elapsed(w.get("elapsed"))
+        foot_color = "#77d8b0" if state in {"working", "closing"} else "#f5a97f" if state == "retrying" else "#718291"
+        body.append(f"{icon.strip()} {state_lbl}", style=foot_color)
+        if elapsed:
+            body.append(f" · {elapsed}", style="#e5c07b")
+        name = w["name"]
+        body.append("  ")
+        body.append("[Abrir]", style=Style(color="#38e1ee", underline=True, meta={"@click": f"open_worker({name!r})"}))
+        body.append(" ")
+        stop_label = "[Parar]" if w.get("role") == "audit" else "[Parar e informar al orquestador]"
+        body.append(stop_label, style=Style(color="#f5a97f", underline=True, meta={"@click": f"stop_worker({name!r})"}))
+        self._last_body = body
+        self.update(body)
+
+
+class _IshypHeader(Static):
+    """Top orchestrator bar of the /ishyp mosaic."""
+
+    DEFAULT_CSS = '''
+    _IshypHeader {
+        height: auto;
+        padding: 0 1;
+        margin-bottom: 1;
+        border: round #38e1ee;
+        background: #131820;
+        color: #edf1f5;
+    }
+    '''
+
+    def __init__(self, panel: "IshypPanel"):
+        super().__init__("", markup=False)
+        self._panel = panel
+
+    def action_open_worker(self, name: str) -> None:
+        self._panel.action_open_worker(name)
+
+    def action_stop_worker(self, name: str) -> None:
+        self._panel.action_stop_worker(name)
+
+
+class IshypPanel(Vertical):
+    """Live /ishyp mosaic dashboard: orchestrator header + animated ASCII wires + 2-column colored worker cards."""
+
+    DEFAULT_CSS = '''
+    IshypPanel {
+        height: auto;
+        margin: 1 2;
+        padding: 0 1;
+        border: round #514d5a;
+        background: #0d0f14;
+        color: #edf1f5;
+    }
+    #ishyp-mosaic-grid {
+        layout: grid;
+        grid-size: 2;
+        grid-gutter: 0 1;
+        height: auto;
+    }
+    #ishyp-mosaic-footer {
+        height: auto;
+        margin-top: 1;
+        padding: 0 1;
+        color: #a9b5c2;
+    }
     '''
 
     def __init__(self, runner):
-        super().__init__("", markup=False)
+        super().__init__()
         self.runner = runner
         self.frame = 0
         self.timer = None
+        self._header = _IshypHeader(self)
+        self._grid = Grid(id="ishyp-mosaic-grid")
+        self._footer = Static("", id="ishyp-mosaic-footer", markup=False)
+        self._tiles: dict[str, _IshypWorkerTile] = {}
+        self._last_summary_text = Text()
+
+    def compose(self) -> ComposeResult:
+        yield self._header
+        yield self._grid
+        yield self._footer
 
     def on_mount(self) -> None:
         self.repaint()
@@ -219,55 +410,118 @@ class IshypPanel(Static):
             self.frame += 1
         self.repaint()
 
+    def render(self) -> Text:
+        """Plain summary representation (also used by tests inspecting panel.render())."""
+        return self._last_summary_text
+
     def repaint(self) -> None:
         from isycode.ishyp_native import (
             RECENT_KEEP, RESULT_TAG, SLEEP_FRAMES, STATE_LABEL, STATIC_ICON,
-            WORK_FRAMES_ASCII, WORK_FRAMES_UNICODE,
+            WORK_FRAMES_ASCII,
         )
         workers, recent = self.runner.snapshot()
         reduced = bool(getattr(self.app, "_reduced_motion", False))
         working = sum(1 for w in workers if w["state"] in {"working", "closing"})
         alive = [w for w in workers if w["state"] != "stopped"]
-        fixers = [w for w in alive if w.get("role") != "audit"]
-        state = ("trabajando" if working else "esperando PRs") if alive else "parado"
+        orq = next((w for w in workers if w.get("role") == "audit"), None)
+        fixers = [w for w in workers if w is not orq]
+        state_word = ("trabajando" if working else "esperando PRs") if alive else "parado"
 
-        out = Text()
-        out.append(f"ISHYP · orquestador ISyCode · {state}\n")
-        out.append(
-            f"Sub-agentes {len(fixers)}"
-            + (" · orquestador audita" if len(fixers) != len(alive) else "")
-            + f" · Inferencia activa {working}"
-        )
-        open_style = Style(color="#38e1ee", underline=True)
-        stop_style = Style(color="#f5a97f", underline=True)
-        for w in workers:
+        pending_access = {
+            entry.get("worker"): entry
+            for entry in getattr(self.runner, "access_log", []) or []
+            if entry.get("decision") == "pending"
+        }
+
+        def _icon(w: dict) -> str:
             if w["state"] == "sleeping" and not reduced:
-                icon = SLEEP_FRAMES[self.frame % len(SLEEP_FRAMES)]
-            elif w["state"] in {"working", "closing"} and not reduced:
-                frames = WORK_FRAMES_UNICODE
-                icon = frames[self.frame % len(frames)].ljust(3)
-            else:
-                icon = STATIC_ICON.get(w["state"], "?? ")
-            job = f" · {w['job_label']}" if w.get("job_label") else ""
-            job += f" · {w['model']}" if w.get("model") and not w.get("job_label") else ""
-            err = f" · {w['error'][:60]}" if w.get("error") and w["state"] == "retrying" else ""
-            prefix = f"\n  {icon} {w['title']:<8} {STATE_LABEL.get(w['state'], w['state'].upper()):<12}{job}{err}".rstrip()
-            out.append(prefix)
+                return SLEEP_FRAMES[self.frame % len(SLEEP_FRAMES)]
+            if w["state"] in {"working", "closing"} and not reduced:
+                return WORK_FRAMES_ASCII[self.frame % len(WORK_FRAMES_ASCII)].ljust(3)
+            return STATIC_ICON.get(w["state"], "?? ")
+
+        # 1. Orchestrator / header bar (pure ASCII markers)
+        hdr = Text()
+        hdr.append("[*] ", style="bold #38e1ee")
+        hdr.append("ISHYP · orquestador ISyCode", style="bold #edf1f5")
+        hdr.append(f" · {state_word}", style="bold #77d8b0" if working else "#a9b5c2")
+        hdr.append(f" · {working}/{len(alive)} activos", style="#bb8cff")
+        if orq is not None:
+            o_icon = _icon(orq)
+            hdr.append("\n")
+            hdr.append(f"  {o_icon} {orq['title']} ", style="bold #38e1ee")
+            hdr.append(STATE_LABEL.get(orq["state"], orq["state"].upper()),
+                       style="#77d8b0" if orq["state"] in {"working", "closing"} else "#718291")
+            if orq.get("job_label"):
+                hdr.append(f" · {orq['job_label']}", style="#bb8cff")
+            elif orq.get("model"):
+                hdr.append(f" · {orq['model']}", style="#718291")
+            elapsed = _fmt_elapsed(orq.get("elapsed"))
+            if elapsed:
+                hdr.append(f" · {elapsed}", style="#e5c07b")
+            oname = orq["name"]
+            hdr.append("  ")
+            hdr.append("[Abrir]", style=Style(color="#38e1ee", underline=True, meta={"@click": f"open_worker({oname!r})"}))
+            hdr.append(" ")
+            hdr.append("[Parar]", style=Style(color="#f5a97f", underline=True, meta={"@click": f"stop_worker({oname!r})"}))
+            if orq.get("activity"):
+                hdr.append("\n  +-> ", style="#38e1ee")
+                hdr.append(orq["activity"][-1][:100], style="#c5d0dc")
+        self._header.update(hdr)
+
+        # 2. Worker mosaic tiles (2 columns) with animated ASCII transfer wires
+        tile_workers = fixers if fixers else workers
+        for w in tile_workers:
             name = w["name"]
-            out.append("  ")
-            out.append("[Abrir]", style=open_style + Style(meta={"@click": f"open_worker({name!r})"}))
-            out.append(" ")
-            stop_label = "[Parar]" if w.get("role") == "audit" else "[Parar e informar al orquestador]"
-            out.append(stop_label, style=stop_style + Style(meta={"@click": f"stop_worker({name!r})"}))
+            tile = self._tiles.get(name)
+            if tile is None:
+                tile = _IshypWorkerTile(self, name)
+                self._tiles[name] = tile
+                if self._grid.is_mounted:
+                    self._grid.mount(tile)
+            access = pending_access.get(w["title"])
+            if access is not None:
+                link_dir, link_note = "in", f"permiso:{access.get('kind', 'req')}"
+            elif w["state"] == "closing":
+                link_dir, link_note = "in", "entregando"
+            elif w["state"] == "working":
+                link_dir, link_note = "out", w.get("job_label") or "activo"
+            else:
+                link_dir, link_note = "idle", ""
+            tile.paint_worker(w, icon=_icon(w), link_dir=link_dir, link_note=link_note,
+                              frame=self.frame, reduced=reduced)
+
+        # 3. Footer with recent jobs (full summary, color-coded tags, pure ASCII status)
+        foot = Text()
+        foot.append("[*] " if working else "[z] ", style="#77d8b0" if working else "#718291")
+        foot.append(f"{working}/{len(alive)} corriendo", style="bold #edf1f5" if working else "#718291")
         if recent:
-            out.append("\nÚltimos trabajos")
+            foot.append("  ·  Últimos trabajos", style="#9aa3ad")
+            tag_colors = {"approved": "#77d8b0", "fixed": "#77d8b0", "changes": "#e5c07b",
+                          "blocked": "#f87171", "skipped": "#f5a97f", "released": "#9aa3ad"}
             for r in recent[-RECENT_KEEP:][::-1]:
                 raw_note = " ".join((r.get("note") or "").split())
                 if len(raw_note) > 400:
                     raw_note = raw_note[:399].rstrip() + "…"
-                note = f" · {raw_note}" if raw_note else ""
-                out.append(f"\n  [{RESULT_TAG.get(r['result'], r['result'].upper())}] {r['label']} · {r['title']}{note}")
-        self.update(out)
+                tag = RESULT_TAG.get(r["result"], r["result"].upper())
+                foot.append("\n  ")
+                foot.append(f"[{tag}]", style=f"bold {tag_colors.get(r['result'], '#edf1f5')}")
+                foot.append(f" {r['label']} · {r['title']}", style="bold #edf1f5")
+                if raw_note:
+                    foot.append(f" · {raw_note}", style="#c5d0dc")
+        self._footer.update(foot)
+
+        # Combined snapshot text for accessibility / test inspection
+        combined = Text()
+        combined.append_text(hdr)
+        for w in tile_workers:
+            combined.append("\n")
+            tile = self._tiles.get(w["name"])
+            if tile is not None:
+                combined.append_text(tile._last_body)
+        combined.append("\n")
+        combined.append_text(foot)
+        self._last_summary_text = combined
 
     def action_open_worker(self, name: str) -> None:
         from isycode.conversation_lane import open_lane

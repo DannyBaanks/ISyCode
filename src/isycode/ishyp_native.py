@@ -366,6 +366,7 @@ class IshypWorker:
     state: str = "starting"          # starting · sleeping · working · closing · retrying · stopped
     job: int | None = None
     job_label: str = ""
+    job_started_at: float | None = None
     jobs_closed: int = 0
     last_error: str = ""
     stopped_by_user: bool = False
@@ -373,10 +374,39 @@ class IshypWorker:
     proc: asyncio.subprocess.Process | None = field(default=None, repr=False)
     lane: object | None = field(default=None, repr=False)
 
+    def _recent_activity(self, limit: int = 4) -> list[str]:
+        lane = self.lane
+        if lane is None:
+            return []
+        collected: list[str] = []
+        for entry in reversed(getattr(lane, "lines", []) or []):
+            if isinstance(entry, tuple) and len(entry) >= 2:
+                kind, text = entry[0], entry[1]
+                if kind == "user":
+                    continue
+                for ln in reversed(str(text).splitlines()):
+                    s = ln.strip()
+                    if s:
+                        collected.append(s[:120])
+                        if len(collected) >= limit:
+                            break
+            if len(collected) >= limit:
+                break
+        if not collected:
+            partial = (getattr(lane, "partial", "") or "").strip()
+            if partial:
+                collected = [ln.strip()[:120] for ln in partial.splitlines() if ln.strip()][-limit:]
+                collected.reverse()
+        collected.reverse()
+        return collected
+
     def snapshot(self) -> dict:
+        elapsed = (max(0, int(time.monotonic() - self.job_started_at))
+                   if self.job_started_at is not None and self.state in {"working", "closing"} else None)
         return {"name": self.name, "title": self.title, "lane_key": self.lane_key,
                 "state": self.state, "role": self.role,
                 "model": "/".join(self.model) if self.model else "", "job_label": self.job_label,
+                "elapsed": elapsed, "activity": self._recent_activity(),
                 "error": self.last_error}
 
 
@@ -643,6 +673,7 @@ class IshypRunner:
                 continue
             worker.last_error = ""
             worker.job, worker.job_label, worker.state = brief.job, brief.label, "working"
+            worker.job_started_at = time.monotonic()
             context = await self._pr_context(brief)
             preamble = AUDIT_PREAMBLE if worker.role == "audit" else PREAMBLE
             prompt = preamble.format(name=worker.name) + brief_text.strip() + context
