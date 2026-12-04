@@ -52,7 +52,10 @@ async def shoot(name, size, title, raw, identification, presentation, views):
             if i:
                 await pilot.press("space")
             await pilot.pause()
-            app.save_screenshot(filename=f"{name}-{view}-{size[0]}x{size[1]}.svg", path=str(out))
+            target = out / f"{name}-{view}-{size[0]}x{size[1]}.svg"
+            app.save_screenshot(filename=target.name, path=str(out))
+            # Textual's SVG serializer emits whitespace-only lines; keep diffs clean.
+            target.write_text("\n".join(line.rstrip() for line in target.read_text().splitlines()) + "\n", encoding="utf-8")
 
 
 async def main():
