@@ -266,13 +266,15 @@ class _IshypWorkerTile(Vertical):
 
     DEFAULT_CSS = '''
     _IshypWorkerTile {
-        height: 1fr;
+        height: 100%;
+        width: 100%;
         min-height: 6;
         padding: 0 1;
         border: round #3f4d59;
         background: #14161c;
         color: #edf1f5;
     }
+    _IshypWorkerTile.-span-full { column-span: 2; }
     _IshypWorkerTile.-working { border: round #77d8b0; background: #151922; }
     _IshypWorkerTile.-retrying { border: round #f5a97f; }
     _IshypWorkerTile > .ishyp-tile-wire { height: 1; }
@@ -500,12 +502,15 @@ class IshypPanel(Vertical):
     #ishyp-mosaic-grid {
         layout: grid;
         grid-size: 2;
+        grid-columns: 1fr 1fr;
+        grid-rows: 1fr;
         grid-gutter: 0 1;
         height: 2fr;
         min-height: 6;
     }
     #ishyp-mosaic-grid.-single {
         grid-size: 1;
+        grid-columns: 1fr;
     }
     #ishyp-mosaic-footer {
         height: auto;
@@ -593,7 +598,8 @@ class IshypPanel(Vertical):
         # 2. Worker mosaic tiles (2 columns, or 1 if only 1 worker) with animated ASCII transfer wires
         tile_workers = fixers if fixers else workers
         self._grid.set_class(len(tile_workers) <= 1, "-single")
-        for w in tile_workers:
+        odd_last = len(tile_workers) > 1 and (len(tile_workers) % 2 == 1)
+        for idx, w in enumerate(tile_workers):
             name = w["name"]
             tile = self._tiles.get(name)
             if tile is None:
@@ -601,6 +607,7 @@ class IshypPanel(Vertical):
                 self._tiles[name] = tile
                 if self._grid.is_mounted:
                     self._grid.mount(tile)
+            tile.set_class(odd_last and idx == len(tile_workers) - 1, "-span-full")
             access = pending_access.get(w["title"])
             if access is not None:
                 link_dir, link_note = "in", f"permiso:{access.get('kind', 'req')}"

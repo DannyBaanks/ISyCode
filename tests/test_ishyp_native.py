@@ -795,6 +795,21 @@ def test_ishyp_fullscreen_mosaic_isolated_agent_boxes_and_cat_sync(tmp_path, mon
             assert "Salida exclusiva de ISHYP 1" in w1_text
             assert "Arreglando PR #200" not in w1_text
 
+            # Equal tile dimensions: sleeping ISHYP 1 matches busy ISHYP 2 exactly
+            t1_region = panel._tiles["w1"].region
+            t2_region = panel._tiles["w2"].region
+            assert t1_region.height == t2_region.height
+            assert abs(t1_region.width - t2_region.width) <= 1
+
+            # Odd 3rd worker spans full width of row 2 (no dead half-row gap)
+            w3_lane = open_lane(app, "ishyp:w3")
+            runner.workers["w3"] = ishyp.IshypWorker("w3", "ISHYP 3", "ishyp:w3", role="fix", state="sleeping", lane=w3_lane)
+            panel.repaint()
+            await pilot.pause()
+            assert panel._tiles["w3"].has_class("-span-full")
+            assert panel._tiles["w3"].region.width > panel._tiles["w1"].region.width
+            assert panel._tiles["w1"].region.height == panel._tiles["w2"].region.height
+
             # Cat walks when ORQ or any sub-agent is working
             assert app._cat_is_busy() is True
             assert app._activity_timer is not None
