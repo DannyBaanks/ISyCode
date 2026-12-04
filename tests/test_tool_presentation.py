@@ -244,7 +244,11 @@ def test_card_cycles_structured_raw_and_collapsed_views(size, unicode_glyphs):
             await pilot.press("space")
             assert card.view == "collapsed"
             assert card.copy_text() == output                      # copy is always the raw output
-            assert "Space view / raw / collapse" in str(card.border_subtitle) or size[0] == 80
+            assert "c copy" in str(card.border_subtitle) or size[0] == 80
+            await pilot.press("enter")
+            assert card.view == "structured"
+            await pilot.press("enter")
+            assert card.view == "collapsed"
 
     asyncio.run(run())
 

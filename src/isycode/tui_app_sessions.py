@@ -105,9 +105,11 @@ from isycode.conversation_lane import (
 from isycode.tui_widgets import (
     Collapsible,
     ChatArea,
+    CommandOutputCard,
     SelectableText,
     ThoughtBlock,
     ToolActivityGroup,
+    motion_tick,
 )
 from isycode.tui_composer import (
     QueuedBox,
@@ -141,6 +143,26 @@ def _bounded_note(value: object, limit: int) -> str:
     if len(text) <= limit:
         return text
     return text[:limit].rstrip() + f"\n… ({len(text) - limit} more chars in history, not shown)"
+
+
+MAX_RESTORED_SELLO_CARDS = 24
+
+
+def _restored_sello_notes(tool_history: list) -> dict:
+    """{1-based note index: RestoredCall} for the latest notes of ISyCo integrations."""
+    from isycode.command_runner import COMMAND_TOOL_NAME
+    from isycode.tool_presentation import restore_note
+    found = {}
+    for index in range(len(tool_history), 0, -1):
+        if len(found) >= MAX_RESTORED_SELLO_CARDS:
+            break
+        try:
+            restored_call = restore_note(tool_history[index - 1], command_tool=COMMAND_TOOL_NAME)
+        except Exception:  # a display bug never hides the generic history
+            restored_call = None
+        if restored_call is not None:
+            found[index] = restored_call
+    return dict(sorted(found.items()))
 
 
 def _tool_note_line(index: int, event: dict) -> str:
@@ -1587,7 +1609,7 @@ class SessionMixin:
             self._activity_label = lane.activity_message or "Chat · working"
             self._activity_frame = getattr(self, "_activity_frame", 0)
             if getattr(self, "_activity_timer", None) is None:
-                self._activity_timer = self.set_interval(0.12, self._animate_activity)
+                self._activity_timer = motion_tick(self, self._animate_activity)
             self._animate_activity()
             return
         timer = getattr(self, "_activity_timer", None)
@@ -1615,12 +1637,26 @@ class SessionMixin:
         index = 0
         while index < len(entries):
             kind, text, extra, *role = entries[index]
+            if kind == "tool" and isinstance(extra, dict) and extra.get("sello") is not None:
+                # Sello card of a native ISyCo call: rebuilt from the retained
+                # identity, result and parse (in memory only; never authority).
+                card = CommandOutputCard(extra["sello"].subject, identification=extra["sello"])
+                card.notes = str(extra.get("notes") or "")
+                extra["card"] = card
+                chat.mount(card)
+                if extra.get("state") != "Running":
+                    card.finish(str(extra.get("state") or "Completed"), output=str(extra.get("raw") or ""),
+                                presentation=extra.get("presentation"))
+                has_tool_timeline = True
+                index += 1
+                continue
             if kind == "tool":
                 operation = str(extra.get("operation") or "tool")
                 run = []
                 while index < len(entries):
                     next_kind, next_text, next_event, *_ = entries[index]
                     if (next_kind != "tool" or not isinstance(next_event, dict)
+                            or next_event.get("sello") is not None
                             or str(next_event.get("operation") or "tool") != operation):
                         break
                     run.append((next_text, next_event))
@@ -1677,19 +1713,30 @@ class SessionMixin:
             elif kind == "note":
                 chat.mount(SelectableText(Text(text, style=extra or TEXT), selection_text=text))
         if lane.tool_history and not has_tool_timeline:
-            history_text = (
-                "Earlier tool notes. They may be stale. No tool was run again.\n\n"
-                + "\n".join(
-                    _tool_note_line(index, event)
-                    for index, event in enumerate(lane.tool_history, start=1)
+            # Sello (phase F): a restored session repaints the saved notes of ISyCo
+            # integrations with their own card, rebuilt from the recorded call name
+            # and arguments only. Every other note stays in the generic history.
+            restored = _restored_sello_notes(lane.tool_history)
+            for restored_call in restored.values():
+                card = CommandOutputCard(restored_call.title,
+                                         identification=restored_call.identification)
+                card.add_class("sello-restored")
+                chat.mount(card)
+                card.finish("Earlier · not run again", output=restored_call.raw,
+                            presentation=restored_call.presentation)
+            remaining = [(index, event) for index, event in enumerate(lane.tool_history, start=1)
+                         if index not in restored]
+            if remaining:
+                history_text = (
+                    "Earlier tool notes. They may be stale. No tool was run again.\n\n"
+                    + "\n".join(_tool_note_line(index, event) for index, event in remaining)
                 )
-            )
-            chat.mount(Collapsible(
-                Static(Text(history_text, style=MUTED)),
-                title=tr("Earlier tools · {len} · not run again", len=len(lane.tool_history)),
-                collapsed=True,
-                classes="tool-history",
-            ))
+                chat.mount(Collapsible(
+                    Static(Text(history_text, style=MUTED)),
+                    title=tr("Earlier tools · {len} · not run again", len=len(remaining)),
+                    collapsed=True,
+                    classes="tool-history",
+                ))
         if partial_reason:
             lane.partial_reason = partial_reason
             block = ThoughtBlock()
