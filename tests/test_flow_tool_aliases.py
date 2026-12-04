@@ -57,9 +57,11 @@ def test_connector_explains_canonical_function_aliases_without_granting_missing_
 
 
 @pytest.mark.skipif(os.name == 'nt', reason='fake ACP executable uses a POSIX shebang')
-def test_antigravity_command_alias_returns_to_isycode_for_execution(tmp_path):
+def test_antigravity_command_alias_returns_to_isycode_for_execution(tmp_path, monkeypatch):
     from test_antigravity_connector import _make_fake_agy
     from isycode.command_runner import command_tool
+    monkeypatch.setenv('ISYCODE_STATE_HOME', str(tmp_path / 'state'))
+    monkeypatch.setenv('XDG_STATE_HOME', str(tmp_path / 'xdg-state'))
     fake = _make_fake_agy(tmp_path, 'isycode_command')
     async def scenario():
         async with AntigravityConnector(str(fake), tmp_path/'managed-home', timeout_s=10) as conn:
