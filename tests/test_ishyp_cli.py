@@ -2,7 +2,10 @@
 from __future__ import annotations
 
 import json
+import os
 from pathlib import Path
+
+import pytest
 
 from isycode import ishyp_cli
 from isycode.launcher import main as launcher_main
@@ -22,6 +25,7 @@ def _fake_ishyp_bin(tmp_path: Path) -> tuple[str, Path]:
     return str(script), log
 
 
+@pytest.mark.skipif(os.name == "nt", reason="POSIX executable fake script")
 def test_ishyp_cli_encender_with_models_and_apagar_off(tmp_path):
     cfg = tmp_path / "config.json"
     fake_bin, log = _fake_ishyp_bin(tmp_path)
@@ -56,6 +60,7 @@ def test_ishyp_cli_encender_with_models_and_apagar_off(tmp_path):
     assert any("APAGADO" in line for line in off_out)
 
 
+@pytest.mark.skipif(os.name == "nt", reason="POSIX executable fake script")
 def test_ishyp_cli_plain_wizard_selection(tmp_path):
     cfg = tmp_path / "config.json"
     fake_bin, _ = _fake_ishyp_bin(tmp_path)

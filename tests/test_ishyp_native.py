@@ -293,10 +293,13 @@ def test_ishyp_flow_never_widens_to_the_whole_host(tmp_path):
                    "workspace.command.run", "workspace.files.delete"):
         assert grants[action]["path_prefixes"] == [str(root.resolve())]
     assert "mcp.local.invoke" not in grants
-    # A normal Flow workspace keeps its host-wide prefixes.
+    # A normal Flow workspace keeps its host-wide prefixes (POSIX '/', Windows drives).
+    from isycode.host_paths import flow_path_prefixes
+
     host = WorkspaceAuthority(tmp_path, state_directory=tmp_path / "host-state")
     host.set_mode("flow")
-    assert "/" in host.effective_policy()["grants"]["workspace.files.write"]["path_prefixes"]
+    host_prefixes = set(flow_path_prefixes(tmp_path))
+    assert host_prefixes <= set(host.effective_policy()["grants"]["workspace.files.write"]["path_prefixes"])
 
 
 def test_ishyp_lane_never_gets_a_batch_write_review():
