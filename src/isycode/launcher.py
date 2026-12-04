@@ -16,6 +16,8 @@ Usage:
   isycode cli              Browse actions by semantic category
   isycode setup [SECTION]  Guided setup wizard (provider, workspace, MCP, Gateway, Telegram)
   isycode setup --status   Show local integration status without making network calls
+  isycode ishyp encender   Launch the model selector and run ISHYP PR workers in the background
+  isycode ishyp apagar     Stop background ISHYP PR workers (aliases: off, stop; status)
   isycode telegram --help  Configure or run the opt-in personal Telegram frontend
   isycode doctor [--json]  Inspect local dependencies/configuration; no network calls
   isycode sessions ...      List/show/search/rename/delete local conversations; add --json
@@ -104,6 +106,7 @@ def _run_tui(app) -> int:
         from isycode.isymem_hive import attach as attach_hive
 
         presence = attach_hive(app)
+        app._isymem_hive = presence
     except Exception:  # the hive is optional: never trade the TUI for it
         presence = None
     try:
@@ -128,6 +131,10 @@ def main(argv: list[str] | None = None) -> int:
         from isycode.setup_wizard import main as setup_main
 
         return setup_main(arguments[1:])
+    if arguments and arguments[0] == "ishyp":
+        from isycode.ishyp_cli import main as ishyp_cli_main
+
+        return ishyp_cli_main(arguments[1:])
     if arguments and arguments[0] == "telegram":
         from isycode.telegram.cli import main as telegram_main
 
