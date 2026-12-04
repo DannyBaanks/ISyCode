@@ -496,7 +496,11 @@ class SessionMixin:
         host_lane = getattr(self, "_ishyp_host_lane", None)
         fg_key = getattr(self, "_foreground_key", None)
         fg_lane = self._foreground_lane() if hasattr(self, "_foreground_lane") else None
-        active_sid = getattr(self, "_active_chat_session_id", None)
+        # _active_chat_session_id follows the saved-session bookkeeping, not the
+        # lane on screen: after [Abrir] it still named the host session, so the
+        # dashboard was re-shown and the worker conversation never appeared.
+        active_sid = (getattr(fg_lane, "session_id", None) if fg_lane is not None
+                      else getattr(self, "_active_chat_session_id", None))
         on_host_with_ishyp = bool(
             runner is not None and runner.running
             and (
