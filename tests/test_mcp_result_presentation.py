@@ -67,6 +67,17 @@ def test_nested_standard_mcp_content_and_bounds():
     assert present(shell(), truncated=True).output_truncated
 
 
+def test_mcp_content_items_over_parser_bound_are_reported_as_hidden_and_truncated():
+    found = tp.identify_call('mcp__example__list', {})
+    wrapped = {'content': [{'type': 'image'} for _ in range(201)]}
+    p = tp.present_call(found, json.dumps(wrapped))
+    assert p.output_truncated
+    # One item exceeds the parser's 200-item bound; the remaining displayed
+    # rows are also counted when the common group renderer applies its 40-row cap.
+    assert p.groups[0].hidden_lines == 161
+    assert p.notes
+
+
 def test_output_controls_and_markup_are_inert():
     p = present(shell(stdout='\x1b]52;c;c2VjcmV0\x07\x1b[31m[bold]literal[/bold]\u202e'))
     text = render_expanded(p, ascii_only=False).plain

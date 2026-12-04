@@ -52,6 +52,9 @@ def _content_rows(items) -> tuple[list, int, int]:
             hidden += more
         else:
             rows.append(row(tr("{kind} omitted", kind=line(kind, 30)), "▪"))
+    # Count each content item omitted by this parser bound so the card reports
+    # that its structured view is incomplete, even when all retained items fit.
+    hidden += max(0, len(items) - 200)
     return rows, hidden, chars
 
 
@@ -93,6 +96,7 @@ def parse_call(identification, result: str):
                             (group("", rows, hidden=hidden),) if rows else (),
                             output_truncated=(transport_truncated or bool(data.get("truncated"))))
     if isinstance(data.get("content"), list):
+        limited = len(data["content"]) > 200
         rows, hidden, _chars = _content_rows(data["content"])
         failed = (transport_error or bool(data.get("isError")))
         summary = (tr("Server returned an error") if failed
@@ -101,7 +105,9 @@ def parse_call(identification, result: str):
         if len(rows) > MAX_ROWS or hidden:
             notes = (tr("Large result: only the first lines are shown; raw view has all of it."),)
         return Presentation(identification, "error" if failed else "ok", summary,
-                            (group("", rows, hidden=hidden),) if rows else (), notes=notes)
+                            (group("", rows, hidden=hidden),) if rows else (),
+                            output_truncated=transport_truncated or bool(data.get("truncated")) or limited,
+                            notes=notes)
     if decoded:
         return json_fields(identification, data, failed=transport_error,
                            truncated=transport_truncated)
