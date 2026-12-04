@@ -326,3 +326,7 @@ Para ejecutar y leer el soak G9-04, consulta [la guía del soak](soak-g9.md). El
 
 
 Pruebas M9: [flujo real G9-06](g9-live.md) y [protocolo con cinco participantes G9-05](usability-g9/GUIA.md). Los datos humanos no se sustituyen por resultados del modelo.
+
+### Herramientas de Flow con Antigravity
+
+Los comandos de Flow se solicitan con la herramienta de ISyCode `workspace_run`; el conector la presenta a Antigravity con el alias `mcp_isycode_workspace_run`. La prohibición de comandos internos de Antigravity mantiene la ejecución en los owners de ISyCode. El conector indica las funciones declaradas en cada turno; Flow respeta las revocaciones explícitas. Una respuesta del modelo que diga «herramienta ausente» no equivale a un recibo de denegación. Si venías de una versión anterior, cierra y vuelve a abrir la TUI para cargar las instrucciones del conector actualizadas.
