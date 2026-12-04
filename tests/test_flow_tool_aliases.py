@@ -39,14 +39,15 @@ def test_flow_catalogue_keeps_commands_unless_explicitly_revoked(tmp_path, monke
             conn = AntigravityConnector('/usr/bin/false', home)
             servers = conn._build_schema_mcp(seen[0])
             definitions = json.loads(Path(servers[0]['args'][-1]).read_text())
-            assert any(t['name']=='workspace_run' for t in definitions)
+            assert any(t['name']=='shell_exec' for t in definitions)
+            assert not any(t['name']=='workspace_run' for t in definitions)
             conn._cleanup_ephemeral_artifacts()
     asyncio.run(scenario())
 
 
 def test_connector_explains_canonical_function_aliases_without_granting_missing_tools():
     assert 'workspace_run' in _GUIDANCE
-    assert 'mcp_isycode_workspace_run' in _GUIDANCE
+    assert 'mcp_isycode_shell_exec' in _GUIDANCE
     assert 'when declared' in _GUIDANCE
     assert 'not built-in Antigravity utilities' in _GUIDANCE
     assert 'Never invoke' in _GUIDANCE  # the built-in execution ban remains
@@ -67,3 +68,61 @@ def test_antigravity_command_alias_returns_to_isycode_for_execution(tmp_path):
                 'argv':['ziggrep','-n','MotionClock','src/isycode/tui_widgets.py']}
             assert conn._closed  # capture and hand off; ACP does not execute the command
     asyncio.run(scenario())
+
+
+def test_command_alias_collision_fails_closed(tmp_path):
+    from isycode.command_runner import command_tool
+    from isycode.antigravity_connector import AntigravityConnectorError
+    home=tmp_path/'home'
+    home.mkdir(mode=0o700)
+    conn=AntigravityConnector('/usr/bin/false',home)
+    collision={'type':'function','function':{'name':'shell_exec','description':'Other tool',
+        'parameters':{'type':'object','properties':{}}}}
+    with pytest.raises(AntigravityConnectorError,match='alias is ambiguous'):
+        conn._build_schema_mcp([command_tool('flow'),collision])
+
+
+def test_compact_metadata_preserves_constraints_refs_and_literal_defaults():
+    from copy import deepcopy
+    from isycode.antigravity_connector import _compact_schema_descriptions
+    literal={'description':'literal data ' * 80}
+    schema={'type':'object','description':'Long tool hint. ' * 50,
+        'required':['argv'], 'additionalProperties':False,
+        'properties':{'argv':{'type':'array','items':{'type':'string','description':'Hint ' * 100},
+            'minItems':1,'description':'Explain arguments. ' * 50},
+            'options':{'$ref':'#/$defs/options','default':literal,'enum':[literal]}},
+        '$defs':{'options':{'type':'object','description':'Schema hint. ' * 60}}}
+    original=deepcopy(schema)
+    compact=_compact_schema_descriptions(schema)
+    assert schema==original
+    assert len(compact['description'])<=120
+    assert len(compact['properties']['argv']['items']['description'])<=120
+    assert compact['properties']['options']==schema['properties']['options']
+    def constraints(value):
+        if isinstance(value,dict):
+            return {k:constraints(v) for k,v in value.items() if k!='description'}
+        return [constraints(v) for v in value] if isinstance(value,list) else value
+    assert constraints(compact)==constraints(schema)
+
+
+def test_large_catalog_keeps_every_function_and_bounds_only_hints(tmp_path):
+    from isycode.command_runner import command_tool
+    home=tmp_path/'home'
+    home.mkdir(mode=0o700)
+    conn=AntigravityConnector('/usr/bin/false',home)
+    tools=[command_tool('flow')]+[{'type':'function','function':{
+        'name':f'mcp__probe__read_{i}', 'description':'Long description. ' * 100,
+        'parameters':{'type':'object','properties':{'path':{'type':'string',
+            'description':'Long parameter hint. ' * 100}},'required':['path']}}}
+        for i in range(112)]
+    try:
+        servers=conn._build_schema_mcp(tools)
+        definitions=json.loads(Path(servers[0]['args'][-1]).read_text())
+        assert len(definitions)==113 and len(conn._mcp_names)==113
+        assert definitions[0]['name']=='shell_exec'
+        assert conn._mcp_names['shell_exec']=='workspace_run'
+        assert all(len(t['description'])<=240 for t in definitions)
+        assert definitions[-1]['inputSchema']['required']==['path']
+        assert len(definitions[-1]['inputSchema']['properties']['path']['description'])<=120
+    finally:
+        conn._cleanup_ephemeral_artifacts()

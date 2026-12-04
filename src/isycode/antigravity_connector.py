@@ -92,14 +92,44 @@ _GUIDANCE = (
     "execution owners decide authorization and perform them externally. Do not "
     "print tool-call JSON as a substitute for invoking a tool. Never invoke "
     "built-in shell, filesystem, web search, browser, or subagent tools. "
-    "Canonical ISyCode function names in the transcript are exposed here with the "
-    "mcp_isycode_ prefix: workspace_run maps to mcp_isycode_workspace_run when declared. "
+    "Canonical ISyCode function names in the transcript use the mcp_isycode_ prefix, "
+    "with one command alias: workspace_run maps to mcp_isycode_shell_exec when declared. "
     "These declared ISyCode functions are not built-in Antigravity utilities; the "
     "built-in ban does not forbid requesting them. Use the current declared tool "
     "manifest, not earlier assistant claims about missing tools. A canonical name "
     "without its MCP prefix is not evidence that the tool is missing. Never request "
     "an undeclared function; runtime authorization remains with ISyCode's owners."
 )
+
+def _tool_hint(text: str, limit: int) -> str:
+    """Short provider-facing metadata; execution policy never comes from hints."""
+    return text if len(text) <= limit else text[:limit - 1].rstrip() + "…"
+
+
+def _compact_schema_descriptions(schema: dict, depth: int = 0) -> dict:
+    """Preserve schema constraints and literal data; shorten only descriptions.
+
+    Walking only schema-valued keywords avoids changing a default/enum value
+    whose application data happens to have a key named 'description'.
+    """
+    if not isinstance(schema, dict) or depth > 16:
+        return schema
+    result = dict(schema)
+    if isinstance(result.get("description"), str):
+        result["description"] = _tool_hint(result["description"], 120)
+    for keyword in ("properties", "$defs", "definitions", "patternProperties", "dependentSchemas"):
+        if isinstance(result.get(keyword), dict):
+            result[keyword] = {name: _compact_schema_descriptions(value, depth + 1)
+                               for name, value in result[keyword].items()}
+    for keyword in ("items", "additionalProperties", "not", "if", "then", "else", "contains", "propertyNames"):
+        if isinstance(result.get(keyword), dict):
+            result[keyword] = _compact_schema_descriptions(result[keyword], depth + 1)
+    for keyword in ("anyOf", "allOf", "oneOf", "prefixItems"):
+        if isinstance(result.get(keyword), list):
+            result[keyword] = [_compact_schema_descriptions(value, depth + 1)
+                               for value in result[keyword]]
+    return result
+
 
 _DENY_ALL_HOOK_SCRIPT = (
     "#!/usr/bin/env python3\n"
@@ -527,6 +557,7 @@ class AntigravityConnector:
         self._event_bytes = 0
         self._session_id: str | None = None
         self._tools: dict[str, set[str]] = {}
+        self._mcp_names: dict[str, str] = {}
         self._next_id = 0
         self._failure: AntigravityConnectorError | None = None
         self._closed = False
@@ -1032,6 +1063,7 @@ class AntigravityConnector:
 
     def _build_schema_mcp(self, tools: list[dict] | None) -> list[dict[str, Any]]:
         self._tools.clear()
+        self._mcp_names.clear()
         if tools is None:
             return []
         if not isinstance(tools, list) or len(tools) > 128:
@@ -1053,11 +1085,17 @@ class AntigravityConnector:
                 raise AntigravityConnectorError("Antigravity tool schema is invalid")
             props = schema.get("properties")
             declared_keys = set(props.keys()) if isinstance(props, dict) else set()
+            # Keep canonical names for owners/history, use the familiar command
+            # verb at the provider boundary. No second execution path is added.
+            wire_name = "shell_exec" if name == "workspace_run" else name
+            if wire_name in self._mcp_names:
+                raise AntigravityConnectorError("Antigravity tool alias is ambiguous")
             self._tools[name] = declared_keys
+            self._mcp_names[wire_name] = name
             mcp_tools.append({
-                "name": name,
-                "description": description,
-                "inputSchema": schema,
+                "name": wire_name,
+                "description": _tool_hint(description, 240),
+                "inputSchema": _compact_schema_descriptions(schema),
             })
         if not mcp_tools:
             return []
@@ -1177,6 +1215,7 @@ class AntigravityConnector:
             finally:
                 self._events = None
                 self._tools.clear()
+                self._mcp_names.clear()
                 self._event_bytes = 0
 
     async def _complete(self, model: str, messages: list[dict], tools: list[dict] | None,
@@ -1218,8 +1257,8 @@ class AntigravityConnector:
         mcp_servers = self._build_schema_mcp(tools)
         # Names only, from validated schemas. Make current availability explicit
         # instead of relying on earlier assistant claims or canonical/ACP aliases.
-        manifest_note = ("\nCurrent declared ISyCode function names (call with the mcp_isycode_ prefix): "
-                         + (", ".join(sorted(self._tools)) if self._tools else "none") + ".")
+        manifest_note = ("\nCurrent declared MCP tool names (call with the mcp_isycode_ prefix): "
+                         + (", ".join(sorted(self._mcp_names)) if self._mcp_names else "none") + ".")
         transcript_messages = self._fit_acp_transcript(
             transcript_messages,
             budget_bytes=ACP_PROMPT_BUDGET_BYTES - len(manifest_note.encode("utf-8")))
@@ -1294,8 +1333,9 @@ class AntigravityConnector:
                         raw_name = update.get("name")
                         if not isinstance(raw_name, str) or not raw_name.startswith(ANTIGRAVITY_MCP_PREFIX):
                             raise AntigravityConnectorError("Antigravity requested an unauthorized built-in action")
-                        tool_name = raw_name[len(ANTIGRAVITY_MCP_PREFIX):]
-                        if tool_name not in self._tools:
+                        wire_name = raw_name[len(ANTIGRAVITY_MCP_PREFIX):]
+                        tool_name = self._mcp_names.get(wire_name)
+                        if tool_name is None or tool_name not in self._tools:
                             raise AntigravityConnectorError("Antigravity requested an undeclared tool")
                         call_id = _string(update.get("toolCallId"), 160)
                         raw_args = update.get("args")

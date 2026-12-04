@@ -1,0 +1,6 @@
+{"server": "playwright", "decision": "ALLOW"}
+{"server": "isymcp", "decision": "ALLOW"}
+{"server": "isymcp-hub", "decision": "ALLOW"}
+{"server": "flowsight", "decision": "ALLOW"}
+{"command_decision": "ALLOW", "exit_code": 0, "output": "534:    def __init__(self, clock: \"MotionClock\", callback) -> None:\n542:class MotionClock:\n585:        clock = MotionClock(app)\n", "receipt": true}
+{"count_sent": 113, "command_index": 27, "decision": "ALLOW", "reason": "provider response is bound to the authorized request digest", "result": {"text": "", "tool_calls": [{"id": "call_13941112944471100047", "type": "function", "function": {"name": "workspace_run", "arguments": "{\"argv\":[\"ziggrep\",\"-n\",\"MotionClock\",\"src/isycode/tui_widgets.py\"]}"}}], "usage": {"input_tokens": 34520}}}
