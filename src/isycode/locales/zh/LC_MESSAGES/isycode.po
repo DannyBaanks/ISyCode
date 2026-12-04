@@ -7381,3 +7381,6 @@ msgstr "写入需要编排器批准 · 请使用 ishyp_request_access · {path}"
 
 msgid "[ISHYP] {title} crashed · retrying"
 msgstr "[ISHYP] {title} 崩溃 · 正在重试"
+
+msgid "If it keeps failing, switch model."
+msgstr "如果持续失败，请切换模型。"

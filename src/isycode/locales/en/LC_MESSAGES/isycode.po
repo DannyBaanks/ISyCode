@@ -7381,3 +7381,6 @@ msgstr "Write needs orchestrator approval · use ishyp_request_access · {path}"
 
 msgid "[ISHYP] {title} crashed · retrying"
 msgstr "[ISHYP] {title} crashed · retrying"
+
+msgid "If it keeps failing, switch model."
+msgstr "If it keeps failing, switch model."

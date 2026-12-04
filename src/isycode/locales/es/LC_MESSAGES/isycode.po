@@ -7381,3 +7381,6 @@ msgstr "La escritura requiere aprobación del orquestador · usa ishyp_request_a
 
 msgid "[ISHYP] {title} crashed · retrying"
 msgstr "[ISHYP] {title} se cayó · reintentando"
+
+msgid "If it keeps failing, switch model."
+msgstr "Si sigue fallando, cambia de modelo."

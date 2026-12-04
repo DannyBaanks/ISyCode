@@ -1700,11 +1700,12 @@ class ChatMixin:
                         YELLOW)
                     self.notify_semantic(tr("Stream interrupted · use /resume"), kind="warning")
                     return
+                switch_hint = tr("If it keeps failing, switch model.")
                 if exc.status is not None:
-                    self._append(f"  {self._provider_failure(exc, 'Chat')} · {tr('Use /resume to retry.')}", RED)
+                    self._append(f"  {self._provider_failure(exc, 'Chat')} · {tr('Use /resume to retry.')} {switch_hint}", RED)
                 else:
                     self._append(
-                        "  " + tr("The stream failed before an answer ({transport_reason}). Use /resume to retry.", transport_reason=_transport_reason(exc)), RED)
+                        "  " + tr("The stream failed before an answer ({transport_reason}). Use /resume to retry.", transport_reason=_transport_reason(exc)) + " " + switch_hint, RED)
                 self.notify_semantic(tr("Stream interrupted · use /resume"), kind="warning")
                 return
 
