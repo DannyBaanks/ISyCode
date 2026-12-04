@@ -91,7 +91,14 @@ _GUIDANCE = (
     "declared mcp_isycode_* tools may be requested; ISyCode's IsySentinel and "
     "execution owners decide authorization and perform them externally. Do not "
     "print tool-call JSON as a substitute for invoking a tool. Never invoke "
-    "built-in shell, filesystem, web search, browser, or subagent tools."
+    "built-in shell, filesystem, web search, browser, or subagent tools. "
+    "Canonical ISyCode function names in the transcript are exposed here with the "
+    "mcp_isycode_ prefix: workspace_run maps to mcp_isycode_workspace_run when declared. "
+    "These declared ISyCode functions are not built-in Antigravity utilities; the "
+    "built-in ban does not forbid requesting them. Use the current declared tool "
+    "manifest, not earlier assistant claims about missing tools. A canonical name "
+    "without its MCP prefix is not evidence that the tool is missing. Never request "
+    "an undeclared function; runtime authorization remains with ISyCode's owners."
 )
 
 _DENY_ALL_HOOK_SCRIPT = (
@@ -1208,9 +1215,16 @@ class AntigravityConnector:
                 copied["content"] = "\n".join(text_parts)
             transcript_messages.append(copied)
 
-        transcript_messages = self._fit_acp_transcript(transcript_messages)
-        payload_text = _GUIDANCE + "\n\n" + _encode({"messages": transcript_messages}).decode("utf-8")
         mcp_servers = self._build_schema_mcp(tools)
+        # Names only, from validated schemas. Make current availability explicit
+        # instead of relying on earlier assistant claims or canonical/ACP aliases.
+        manifest_note = ("\nCurrent declared ISyCode function names (call with the mcp_isycode_ prefix): "
+                         + (", ".join(sorted(self._tools)) if self._tools else "none") + ".")
+        transcript_messages = self._fit_acp_transcript(
+            transcript_messages,
+            budget_bytes=ACP_PROMPT_BUDGET_BYTES - len(manifest_note.encode("utf-8")))
+        payload_text = (_GUIDANCE + manifest_note + "\n\n"
+                        + _encode({"messages": transcript_messages}).decode("utf-8"))
 
         session = await self._open_session(mcp_servers=mcp_servers)
         available = [item.get("modelId") for item in session.get("models", {}).get("availableModels", [])
