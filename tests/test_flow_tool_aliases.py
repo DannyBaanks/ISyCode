@@ -1,7 +1,9 @@
 """Flow command availability survives the Antigravity MCP naming boundary."""
 import asyncio
 import json
+import os
 from pathlib import Path
+import sys
 import pytest
 from isycode.tui import TUIApp
 from isycode.workspace_authority import WorkspaceAuthority
@@ -36,7 +38,7 @@ def test_flow_catalogue_keeps_commands_unless_explicitly_revoked(tmp_path, monke
         if not revoked:
             home = tmp_path/'connector-home'
             home.mkdir(mode=0o700)
-            conn = AntigravityConnector('/usr/bin/false', home)
+            conn = AntigravityConnector(sys.executable, home)
             servers = conn._build_schema_mcp(seen[0])
             definitions = json.loads(Path(servers[0]['args'][-1]).read_text())
             assert any(t['name']=='shell_exec' for t in definitions)
@@ -53,6 +55,7 @@ def test_connector_explains_canonical_function_aliases_without_granting_missing_
     assert 'Never invoke' in _GUIDANCE  # the built-in execution ban remains
 
 
+@pytest.mark.skipif(os.name == 'nt', reason='fake ACP executable uses a POSIX shebang')
 def test_antigravity_command_alias_returns_to_isycode_for_execution(tmp_path):
     from test_antigravity_connector import _make_fake_agy
     from isycode.command_runner import command_tool
@@ -75,7 +78,7 @@ def test_command_alias_collision_fails_closed(tmp_path):
     from isycode.antigravity_connector import AntigravityConnectorError
     home=tmp_path/'home'
     home.mkdir(mode=0o700)
-    conn=AntigravityConnector('/usr/bin/false',home)
+    conn=AntigravityConnector(sys.executable,home)
     collision={'type':'function','function':{'name':'shell_exec','description':'Other tool',
         'parameters':{'type':'object','properties':{}}}}
     with pytest.raises(AntigravityConnectorError,match='alias is ambiguous'):
@@ -109,7 +112,7 @@ def test_large_catalog_keeps_every_function_and_bounds_only_hints(tmp_path):
     from isycode.command_runner import command_tool
     home=tmp_path/'home'
     home.mkdir(mode=0o700)
-    conn=AntigravityConnector('/usr/bin/false',home)
+    conn=AntigravityConnector(sys.executable,home)
     tools=[command_tool('flow')]+[{'type':'function','function':{
         'name':f'mcp__probe__read_{i}', 'description':'Long description. ' * 100,
         'parameters':{'type':'object','properties':{'path':{'type':'string',
