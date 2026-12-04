@@ -2318,18 +2318,14 @@ class TUIApp(SessionMixin, RailMixin, ProviderMixin, GusMixin, AuthorityMixin, R
             return
         if board.has_class("startup-archived") != archived:
             return
-        if not board.is_mounted:
-            # The board's Mount event can still be pending when the paint
-            # scheduled by _mount_idle_board runs on a slow host, which left
-            # the splash blank until the first resize. Retry after the next
-            # refresh so the landscape is always there.
-            retries = getattr(self, "_idle_paint_retries", 0)
-            if retries < 3 and not getattr(self, "_shutting_down", False):
-                self._idle_paint_retries = retries + 1
-                self.call_after_refresh(self._paint_idle, archived)
-            return
-        self._idle_paint_retries = 0
-        width = board.content_size.width or self._idle_content_width()
+        # The paint scheduled by _mount_idle_board can run before the board's
+        # Mount event has set _is_mounted on a slow host. An unmounted board
+        # still takes the text (its refresh is deferred), and IdleBoard's
+        # Resize handler repaints it with the real cells once the layout is
+        # known, so skipping the paint here only left the splash blank until
+        # the first resize.
+        measured_width = board.content_size.width
+        width = measured_width if measured_width > 0 else self._idle_content_width()
         rows = board._painted_rows if archived else self._landscape_row_budget()
         if self._idle_shows_landscape(width, rows):
             board.styles.height = "auto"
