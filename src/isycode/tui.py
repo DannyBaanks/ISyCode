@@ -1358,6 +1358,7 @@ class TUIApp(SessionMixin, RailMixin, ProviderMixin, GusMixin, AuthorityMixin, R
             pass
         self.query_one("#chat").display = False
         stage.display = True
+        self._sync_terminal_title("ISHYP")
 
     def _hide_ishyp_dashboard(self) -> None:
         self._ishyp_selected_worker = None
@@ -1371,6 +1372,7 @@ class TUIApp(SessionMixin, RailMixin, ProviderMixin, GusMixin, AuthorityMixin, R
             self.query_one("#chat").display = True
         except (NoMatches, NoScreen):
             pass
+        self._sync_terminal_title()
 
     def action_toggle_commands_menu(self) -> None:
         self._update_slash_suggestions(force=True)
@@ -1835,7 +1837,12 @@ class TUIApp(SessionMixin, RailMixin, ProviderMixin, GusMixin, AuthorityMixin, R
 
     def _sync_terminal_title(self, explicit_title: str | None = None) -> str:
         """Keep the console tab title synced to ``ISyCode | <Session name>``."""
-        session_title = explicit_title if explicit_title is not None else self._current_session_title()
+        if explicit_title is not None:
+            session_title = explicit_title
+        elif hasattr(self, "_ishyp_dashboard_active") and self._ishyp_dashboard_active():
+            session_title = "ISHYP"
+        else:
+            session_title = self._current_session_title()
         workspace_name = self._workspace_root.name if getattr(self, "_workspace_root", None) else ""
         formatted = format_terminal_title(session_title, workspace_name)
         if formatted != getattr(self, "_last_terminal_title", ""):
@@ -1848,6 +1855,20 @@ class TUIApp(SessionMixin, RailMixin, ProviderMixin, GusMixin, AuthorityMixin, R
                     console.set_window_title(formatted)
             except (OSError, RuntimeError, AttributeError):
                 pass
+            if not getattr(self, "is_headless", False):
+                osc = f"\x1b]0;{formatted}\x07"
+                try:
+                    driver = getattr(self, "_driver", None)
+                    if driver is not None and callable(getattr(driver, "write", None)):
+                        driver.write(osc)
+                        flush = getattr(driver, "flush", None)
+                        if callable(flush):
+                            flush()
+                    elif sys.__stdout__ is not None and sys.__stdout__.isatty():
+                        sys.__stdout__.write(osc)
+                        sys.__stdout__.flush()
+                except (OSError, RuntimeError, AttributeError):
+                    pass
         return formatted
 
     async def _complete_accounted_chat(self, provider, messages, *, max_tokens: int | None = None,

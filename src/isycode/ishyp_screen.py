@@ -250,16 +250,14 @@ def _styled_activity_line(out: Text, line: str) -> None:
 class _IshypActionStatic(Static):
     """Static line that forwards [Abrir] / [Flow] / [Parar] link clicks to IshypPanel."""
 
-    DEFAULT_CSS = '''
-    _IshypActionStatic {
-        link-color: initial;
-        link-background: transparent;
-        link-color-hover: #ffffff;
-        link-background-hover: #1e324a;
-        link-style: underline;
-        link-style-hover: bold underline;
-    }
-    '''
+    @property
+    def link_style(self) -> Style:
+        """Keep each link's explicit foreground color (never overwrite with white or transparent)."""
+        return Style(underline=True)
+
+    @property
+    def link_style_hover(self) -> Style:
+        return Style(bold=True, underline=True, bgcolor="#1e324a")
 
     def __init__(self, panel: "IshypPanel", *args, **kwargs):
         super().__init__(*args, **kwargs)
@@ -365,7 +363,7 @@ class _IshypWorkerTile(Vertical):
         )
         wire_line.append("ORQ ", style="#38e1ee" if link_dir != "idle" else "#515d6b")
         wire_line.append(wire, style=wire_style)
-        wire_line.append(" " + display_name, style="bold #edf1f5" if link_dir != "idle" else "#718291")
+        wire_line.append(" " + w["title"], style="bold #edf1f5" if link_dir != "idle" else "#718291")
         if link_note:
             wire_line.append(f" [{link_note}]", style="#f5a97f" if link_note.startswith("permiso") else "#bb8cff")
         self._wire.update(wire_line)
@@ -381,9 +379,7 @@ class _IshypWorkerTile(Vertical):
         elif state == "retrying" and w.get("error"):
             log_text.append("! " + w["error"][:120], style="#f5a97f")
         else:
-            model_lbl = w.get("short_model") or w.get("model") or "modelo activo"
-            log_text.append(f"{icon.strip()} esperando PR · ", style="#718291")
-            log_text.append(model_lbl, style="#77d8b0")
+            log_text.append(f"{icon.strip()} esperando PR", style="#718291")
 
         log_sig = log_text.plain
         self._log.update(log_text)
@@ -416,6 +412,8 @@ class _IshypWorkerTile(Vertical):
         self._foot.update(foot_line)
 
         combined = Text()
+        combined.append_text(title)
+        combined.append("\n")
         combined.append_text(wire_line)
         combined.append("\n")
         combined.append_text(log_text)
@@ -522,9 +520,7 @@ class _IshypOrqBox(Vertical):
             elif orq.get("state") == "retrying" and orq.get("error"):
                 log_text.append("! " + orq["error"][:120], style="#f5a97f")
             else:
-                model_lbl = orq.get("short_model") or orq.get("model") or "modelo activo"
-                log_text.append(f"{icon.strip()} esperando auditoría · ", style="#718291")
-                log_text.append(model_lbl, style="#38e1ee")
+                log_text.append(f"{icon.strip()} esperando auditoría", style="#718291")
             sig = log_text.plain
             self._log.update(log_text)
             if sig != self._last_log_sig:
