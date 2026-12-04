@@ -67,6 +67,18 @@ def test_nested_standard_mcp_content_and_bounds():
     assert present(shell(), truncated=True).output_truncated
 
 
+def test_outer_mcp_error_is_preserved_for_nested_browser_read_payload():
+    found = tp.identify_call('mcp__isymcp__browser_read', {})
+    payload = {'browser_read': True, 'content': 'page text', 'is_error': False}
+    envelope = {'isError': True, 'content': [
+        {'type': 'text', 'text': json.dumps(payload)}]}
+
+    p = tp.present_call(found, json.dumps(envelope))
+
+    assert p.outcome == 'error'
+    assert 'page text' in render_expanded(p, ascii_only=False).plain
+
+
 def test_mcp_content_items_over_parser_bound_are_reported_as_hidden_and_truncated():
     found = tp.identify_call('mcp__example__list', {})
     wrapped = {'content': [{'type': 'image'} for _ in range(201)]}

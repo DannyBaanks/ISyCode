@@ -84,7 +84,9 @@ def parse_call(identification, result: str):
         content = data.get("content") if isinstance(data.get("content"), str) else data.get("text", "")
         rows, hidden = text_rows(content or "")
         summary = tr("page text · {count} characters", count=len(content or ""))
-        return Presentation(identification, "error" if data.get("is_error") else "ok", summary,
+        failed = (transport_error or bool(data.get("is_error"))
+                  or bool(data.get("isError")))
+        return Presentation(identification, "error" if failed else "ok", summary,
                             (group("", rows, hidden=hidden),) if rows else (),
                             output_truncated=(transport_truncated or bool(data.get("truncated"))))
     if isinstance(data.get("text"), str) and "is_error" in data:
