@@ -30,6 +30,7 @@ from rich.cells import cell_len
 import inspect
 from isycode.tui_theme import (
     MUTED,
+    TEXT,
     _fit_cells,
     _elapsed_label,
     _semantic_box_title,
@@ -155,6 +156,9 @@ class ActivityStatus(Static):
 
 class IdleBoard(Static):
     """One-time ASCII landscape and integration status in the chat history."""
+
+    _painted_width = 0
+    _painted_rows = 0
 
     def on_mount(self) -> None:
         self.styles.height = "auto"
@@ -1008,7 +1012,8 @@ class CommandOutputCard(VerticalScroll, inherit_bindings=False):
     CommandOutputCard.-expanded .command-output-body { text-wrap: wrap; text-overflow: clip; }
     """
 
-    def __init__(self, command: str) -> None:
+    def __init__(self, command: str, *, argv: tuple[str, ...] | None = None,
+                 program: str | None = None) -> None:
         super().__init__()
         self.command = command
         self.output = ""
@@ -1016,20 +1021,60 @@ class CommandOutputCard(VerticalScroll, inherit_bindings=False):
         self.receipt = ""
         self.output_truncated = False
         self.expanded = False
+        # "collapsed" | "structured" | "raw"; structured only exists for a recognised ISyCo tool.
+        self.view = "collapsed"
         self._spinner_idx = 0
         self._spinner_timer = None
+        self._started: float | None = None
+        self._duration: float | None = None
+        # Display-only identity of an ISyCo tool, from the approved argv and the
+        # resolved program; None keeps the generic card for every other command.
+        from isycode.tool_presentation import identify
+        self.identification = identify(argv, program) if argv else None
+        self.presentation = None
         self._body = SelectableText(classes="command-output-body")
-        self.border_title = Text(command, style=CYAN)
+        self._paint_title()
         self._paint_output()
+
+    def _paint_title(self) -> None:
+        if self.identification is None:
+            self.title_text = Text(self.command, style=CYAN)
+            self.border_title = self.title_text
+            return
+        from isycode.tool_presentation.render import mark
+        from isycode.tui_theme import ascii_only
+        running = self.status == "Running" and not self._motion_reduced()
+        title = mark(self.identification.identity, ascii_only=ascii_only(),
+                     frame=self._spinner_idx // 3 if running else None)
+        title.append("  " + self.command, style=TEXT)
+        self.title_text = title
+        self.border_title = title
+
+    def _motion_reduced(self) -> bool:
+        try:
+            return bool(getattr(self.app, "_reduced_motion", False))
+        except Exception:  # not attached to an app yet (constructed before mount)
+            return False
+
+    def mark_started(self) -> None:
+        """The execution owner started the command (time spent queued is not counted)."""
+        self._started = _time.monotonic()
+
+    def present(self, output: str, exit_code: int | None, *, truncated: bool = False):
+        """Bounded parse of the finished output; safe to call off the UI thread."""
+        if self.identification is None:
+            return None
+        from isycode.tool_presentation import present
+        return present(self.identification, output, exit_code, truncated=truncated)
 
     def on_mount(self) -> None:
         self._check_spinner()
 
     def _check_spinner(self) -> None:
-        if (self.status == "Running" and not getattr(self.app, "_reduced_motion", False)
+        if (self.status == "Running" and not self._motion_reduced()
                 and self._spinner_timer is None):
             self._spinner_timer = self.set_interval(0.12, self._tick_spinner)
-        elif self.status != "Running" or getattr(self.app, "_reduced_motion", False):
+        elif self.status != "Running" or self._motion_reduced():
             self._stop_spinner()
         self._paint_output()
 
@@ -1045,13 +1090,16 @@ class CommandOutputCard(VerticalScroll, inherit_bindings=False):
             self._spinner_timer = None
 
     def _tick_spinner(self) -> None:
-        if self.status != "Running" or getattr(self.app, "_reduced_motion", False):
+        if self.status != "Running" or self._motion_reduced():
             self._stop_spinner()
             self._paint_output()
             return
         from isycode.tui_theme import ascii_only
         frames = SPINNER_FRAMES_ASCII if ascii_only() else SPINNER_FRAMES
-        self._spinner_idx = (self._spinner_idx + 1) % len(frames)
+        # A common multiple of the spinner lengths and the 3-frame glyph pulse.
+        self._spinner_idx = (self._spinner_idx + 1) % (len(frames) * 3 * len(SPINNER_FRAMES_ASCII))
+        if self.identification is not None:
+            self._paint_title()
         self._paint_output()
 
     def compose(self) -> ComposeResult:
@@ -1062,9 +1110,15 @@ class CommandOutputCard(VerticalScroll, inherit_bindings=False):
         self._paint_output()
 
     def finish(self, status: str, *, output: str | None = None,
-               receipt: str = "", truncated: bool = False) -> None:
+               receipt: str = "", truncated: bool = False, presentation=None) -> None:
         self.status = status
         self._stop_spinner()
+        if self._started is not None:
+            self._duration = _time.monotonic() - self._started
+        self.presentation = presentation
+        if presentation is None and self.view == "structured":
+            self.view = "raw"
+        self._paint_title()
         if output is not None:
             self.output = output
         self.receipt = receipt
@@ -1075,11 +1129,16 @@ class CommandOutputCard(VerticalScroll, inherit_bindings=False):
         note = " · " + tr("output limit reached") if self.output_truncated else ""
         from isycode.tui_theme import ascii_only
         frames = SPINNER_FRAMES_ASCII if ascii_only() else SPINNER_FRAMES
-        frame = frames[self._spinner_idx]
-        spinner_prefix = (f"{frame} " if self.status == "Running"
-                          and not getattr(self.app, "_reduced_motion", False) else "")
+        frame = frames[self._spinner_idx % len(frames)]
+        spinner_prefix = (f"{frame} " if self.status == "Running" and self.identification is None
+                          and not self._motion_reduced() else "")
         status = f"{spinner_prefix}{tr(self.status)}{note}"
-        hint = tr("Space expand / collapse · double-click copy")
+        if self._duration is not None:
+            status += " · " + _elapsed_label(self._duration)
+        if self.presentation is not None:
+            hint = tr("Space view / raw / collapse · double-click copy")
+        else:
+            hint = tr("Space expand / collapse · double-click copy")
         full_subtitle = f"{status} · {hint}"
         width = self.size.width or self.content_size.width
         if width <= 0:
@@ -1095,6 +1154,12 @@ class CommandOutputCard(VerticalScroll, inherit_bindings=False):
             else:
                 subtitle = ""
         self.border_subtitle = Text(subtitle, style=MUTED)
+        if self.presentation is not None and self.view != "raw":
+            from isycode.tool_presentation.render import render_collapsed, render_expanded
+            rendered = (render_expanded if self.view == "structured" else render_collapsed)(
+                self.presentation, ascii_only=ascii_only())
+            self._body.set_selectable_content(rendered, rendered.plain)
+            return
         if self.expanded:
             shown = self.output or tr("No output.")
             if self.receipt:
@@ -1105,7 +1170,7 @@ class CommandOutputCard(VerticalScroll, inherit_bindings=False):
             shown = "\n".join(self.output.splitlines()[-2:])
             if not shown:
                 shown = (f"{frame} " + tr("Waiting for output…")
-                         if self.status == "Running" and not getattr(self.app, "_reduced_motion", False)
+                         if self.status == "Running" and not self._motion_reduced()
                          else tr("Waiting for output…") if self.status == "Running" else tr("No output."))
         app = getattr(self, "app", None)
         self._body.set_selectable_content(
@@ -1115,7 +1180,12 @@ class CommandOutputCard(VerticalScroll, inherit_bindings=False):
         return self.output
 
     def action_toggle_output(self) -> None:
-        self.expanded = not self.expanded
+        if self.presentation is not None:
+            order = ("collapsed", "structured", "raw")
+            self.view = order[(order.index(self.view) + 1) % len(order)]
+        else:
+            self.view = "collapsed" if self.view != "collapsed" else "raw"
+        self.expanded = self.view != "collapsed"
         self.set_class(self.expanded, "-expanded")
         self._paint_output()
         self.scroll_home(animate=False)

@@ -1,0 +1,7 @@
+a.txt-1-alpha
+a.txt:2:foo bar
+a.txt-3-baz
+a.txt:4:foo foo
+--
+sub/b-1.txt-1-nothing
+sub/b-1.txt:2:foo:9:x

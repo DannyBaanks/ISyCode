@@ -429,7 +429,8 @@ class WorkspaceMixin:
             approval = self._action_approvals.issue(preview.request, ttl_seconds=60)
         self._dismiss_idle()
         chat = self.query_one(ChatArea)
-        card = CommandOutputCard(shown)
+        card = CommandOutputCard(shown, argv=tuple(preview.argv),
+                                 program=getattr(preview, "program", None))
         chat.mount(card)
         chat.follow_tail()
         job_id = "process-" + str(len(self._shell_jobs) + 1)
@@ -440,6 +441,7 @@ class WorkspaceMixin:
             try:
                 async with self._command_run_lock:
                     job["status"] = "running"
+                    card.mark_started()
                     self._paint_shell_box()
 
                     def show_output(chunk):
@@ -453,9 +455,20 @@ class WorkspaceMixin:
                     job["status"] = (tr("stopped after the time limit") if result["timed_out"]
                                      else tr("exit code {code}", code=result["exit_code"]))
                     job["output"] = result["output"]
+                    truncated = result.get("output_truncated", False)
+                    # Display only: a bounded parse for a recognised ISyCo tool, off the UI
+                    # thread. The output, receipt and the agent's result stay untouched.
+                    presentation = None
+                    if card.identification is not None and not result["timed_out"]:
+                        try:
+                            presentation = await asyncio.to_thread(
+                                card.present, result["output"], result.get("exit_code"),
+                                truncated=truncated)
+                        except Exception:  # a display bug never changes the command's outcome
+                            presentation = None
                     card.finish(job["status"], output=result["output"],
                                 receipt=outcome.receipt.receipt_id if outcome.receipt else "",
-                                truncated=result.get("output_truncated", False))
+                                truncated=truncated, presentation=presentation)
                 else:
                     job["status"] = outcome.decision
                     job["output"] = outcome.reason
