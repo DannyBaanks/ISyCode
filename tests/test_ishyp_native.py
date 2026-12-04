@@ -873,6 +873,11 @@ def test_short_model_name_parser():
     assert ishyp.short_model_name("chatgpt/gpt-6-luna") == "GPT 6 Luna"
     assert ishyp.short_model_name("anthropic/claude-sonnet-4-5") == "Claude Sonnet 4.5"
     assert ishyp.short_model_name("deepseek/deepseek-r1") == "DeepSeek R1"
+    # Local combo catalog: "provider|model" must never leak the provider tag.
+    assert ishyp.short_model_name("antigravity|gemini-4-neon-medium") == "Gemini 4 Neon Medium"
+    assert ishyp.short_model_name("antigravity|gemini-4-neon-high") == "Gemini 4 Neon High"
+    assert ishyp.short_model_name("antigravity|google/gemini-4-neon-medium") == "Gemini 4 Neon Medium"
+    assert ishyp.short_model_name("spur|spur-glm-5-3") == "GLM 5.3"
     assert ishyp.short_model_name("") == ""
 
 

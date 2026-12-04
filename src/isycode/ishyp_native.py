@@ -118,14 +118,24 @@ _KEEP_PROVIDER_PREFIX = frozenset({"deepseek", "qwen", "claude", "gemini", "mist
 
 
 def short_model_name(raw: str) -> str:
-    """Turn 'google/gemini-3.8-flash' -> 'Gemini 3.8 Flash', 'spur/spur-glm-5-3' -> 'GLM 5.3'."""
+    """Turn 'google/gemini-3.8-flash' -> 'Gemini 3.8 Flash', 'spur/spur-glm-5-3' -> 'GLM 5.3'.
+
+    Provider combos arrive in two shapes: ``vendor/model`` (OpenRouter) and
+    ``provider|model`` (the local combo catalog, e.g. ``antigravity|gemini-4-neon-medium``).
+    Neither prefix may leak into the label.
+    """
     text = (raw or "").strip()
     if not text:
         return ""
     provider = ""
-    if "/" in text:
-        provider, slug = text.split("/", 1)
+    if "|" in text:
+        provider, text = text.split("|", 1)
         provider = provider.strip().lower()
+        text = text.strip()
+    if "/" in text:
+        vendor, slug = text.split("/", 1)
+        if not provider:
+            provider = vendor.strip().lower()
         slug = slug.rsplit("/", 1)[-1].strip()
     else:
         slug = text
