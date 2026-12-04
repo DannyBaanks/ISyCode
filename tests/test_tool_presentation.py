@@ -131,6 +131,22 @@ def test_files_mode_counts_groups_beyond_the_display_limit():
     assert p.hidden_groups == 5
 
 
+@pytest.mark.parametrize("argv, output", [
+    (("ziggrep", "-n", "foo", "."),
+     "\n".join(f"src/file-{i:03}.txt:1:foo" for i in range(205))),
+    (("ziggrep", "-c", "foo", "."),
+     "\n".join(f"src/file-{i:03}.txt:1" for i in range(205))),
+])
+def test_numbered_and_count_modes_report_groups_beyond_display_limit(argv, output):
+    p = present(identify(argv, None), output, 0)
+    assert p is not None
+    assert p.summary == "205 matching lines · 205 files"
+    assert len(p.groups) == 200
+    assert p.hidden_groups == 5
+    expanded = render_expanded(p, ascii_only=False)
+    assert "5 more" in expanded.plain
+
+
 def test_output_without_line_numbers_is_ambiguous_so_generic():
     assert _present("plain") is None
 

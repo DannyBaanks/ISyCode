@@ -126,17 +126,27 @@ class _Collector:
         self.diagnostics: list[str] = []
 
     def group(self, path: str) -> dict:
-        if path not in self.groups:
-            self.groups[path] = {"lines": [], "count": 0, "hidden": 0}
+        if path in self.groups:
+            return self.groups[path]
+        if len(self.groups) >= MAX_GROUPS:
+            if path not in self._omitted_groups:
+                self._omitted_groups.add(path)
+                self.hidden_groups += 1
+            return {"lines": [], "count": 0, "hidden": 0}
+        self.groups[path] = {"lines": [], "count": 0, "hidden": 0}
         return self.groups[path]
 
     def add(self, path: str, number: int | None, text: str, spans=(), *, context=False) -> None:
         group = self.group(path)
         if not context:
-            group["count"] += 1
             self.total += 1
-        if (len(group["lines"]) >= MAX_LINES_PER_GROUP or self.kept >= MAX_LINES_TOTAL
-                or len(self.groups) > MAX_GROUPS):
+            if path in self.groups:
+                group["count"] += 1
+        elif path not in self.groups:
+            return
+        if path not in self.groups:
+            return
+        if len(group["lines"]) >= MAX_LINES_PER_GROUP or self.kept >= MAX_LINES_TOTAL:
             group["hidden"] += 1
             return
         shown, cut = clip(clean(text))
@@ -313,8 +323,9 @@ def _parse_json(lines: list[str], out: _Collector) -> bool:
         # One line with several matches still counts every match.
         extra = entry["matches"] - 1
         if extra > 0:
-            out.groups[label]["count"] += extra
             out.total += extra
+            if label in out.groups:
+                out.groups[label]["count"] += extra
     return True
 
 
@@ -351,8 +362,11 @@ def _parse_counts(lines: list[str], opts: _Options, out: _Collector) -> bool:
             path = opts.operands[0] if len(opts.operands) == 1 else "(stdin)"
         count = int(number)
         if count:
-            out.group(_label(path))["count"] += count
             out.total += count
+            label = _label(path)
+            group = out.group(label)
+            if label in out.groups:
+                group["count"] += count
     return True
 
 
@@ -415,7 +429,7 @@ def parse(identification, output: str, exit_code: int | None, truncated: bool):
         summary = tr("match found") if exit_code == 0 else tr("no matches")
     elif out.total:
         outcome = "counts" if counts_mode else "matches"
-        summary = _lines(out.total) + " · " + _files(len(out.groups))
+        summary = _lines(out.total) + " · " + _files(len(out.groups) + out.hidden_groups)
     else:
         outcome, summary = "no_matches", tr("no matches")
     if cut and outcome not in ("error", "running"):
