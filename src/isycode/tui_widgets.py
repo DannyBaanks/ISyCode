@@ -1016,9 +1016,12 @@ class CommandOutputCard(VerticalScroll, inherit_bindings=False):
     """
 
     def __init__(self, command: str, *, argv: tuple[str, ...] | None = None,
-                 program: str | None = None) -> None:
+                 program: str | None = None, identification=None) -> None:
         super().__init__()
         self.command = command
+        # Notes the owner wrote while a native tool call ran (receipts, grants);
+        # shown under the raw result, never parsed.
+        self.notes = ""
         self.output = ""
         self.status = "Running"
         self.receipt = ""
@@ -1033,7 +1036,9 @@ class CommandOutputCard(VerticalScroll, inherit_bindings=False):
         # Display-only identity of an ISyCo tool, from the approved argv and the
         # resolved program; None keeps the generic card for every other command.
         from isycode.tool_presentation import identify
-        self.identification = identify(argv, program) if argv else None
+        # A native tool call arrives already identified (``identify_call``).
+        self.identification = (identification if identification is not None
+                               else identify(argv, program) if argv else None)
         self.presentation = None
         self._body = SelectableText(classes="command-output-body")
         self._paint_title()
@@ -1167,6 +1172,8 @@ class CommandOutputCard(VerticalScroll, inherit_bindings=False):
             shown = self.output or tr("No output.")
             if self.receipt:
                 shown += "\n\n" + tr("Receipt · {receipt_id}", receipt_id=self.receipt)
+            if self.notes:
+                shown += "\n\n" + self.notes
             if self.output_truncated:
                 shown += "\n" + tr("Output reached the execution owner's limit; more bytes were not retained.")
         else:
