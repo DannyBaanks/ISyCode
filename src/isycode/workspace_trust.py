@@ -100,7 +100,7 @@ def quiet_ishyp(authority, request) -> bool:
             return False
         if request.action_id not in QUIET_ISHYP_ACTIONS:
             return False
-        if request.workspace_root != authority.root:
+        if Path(request.workspace_root) != authority.root:
             return False
         if request.action_id == "workspace.command.run":
             if (request.parameters or {}).get("host_execution"):
@@ -130,7 +130,7 @@ def quiet_flow(authority, request) -> bool:
     try:
         if request.action_id not in QUIET_FLOW_ACTIONS:
             return False
-        if request.workspace_root != authority.root:
+        if Path(request.workspace_root) != authority.root:
             return False
         if authority.mode() != "flow":
             return False
@@ -159,7 +159,7 @@ def quiet_gus(authority, request) -> bool:
         from isycode.gus_l0 import gus_turn_active, on_gus_branch
         if request.action_id not in QUIET_FLOW_ACTIONS:
             return False
-        if request.workspace_root != authority.root:
+        if Path(request.workspace_root) != authority.root:
             return False
         if not gus_turn_active(authority.root):
             return False
@@ -185,7 +185,7 @@ def quiet_classic(authority, request) -> bool:
         action_id = request.action_id
         if action_id not in QUIET_CLASSIC_ACTIONS:
             return False
-        if request.workspace_root != authority.root:
+        if Path(request.workspace_root) != authority.root:
             return False
         if authority.mode() != "classic":
             return False

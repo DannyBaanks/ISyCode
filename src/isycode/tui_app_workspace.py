@@ -443,6 +443,13 @@ class WorkspaceMixin:
             self._append("  " + tr("Command · quiet {title} · {value}", title=self._workspace_mode().title(), value=shown[:160]), CYAN)
             approval = None
         else:
+            if getattr(lane, "ishyp_role", None) in {"fix", "any"}:
+                self._append("  " + tr("Command needs orchestrator approval · use ishyp_request_access · {value}", value=shown[:160]), SECURITY)
+                return json.dumps({
+                    "status": "blocked_needs_orchestrator",
+                    "argv": list(preview.argv),
+                    "reason": "ISHYP sub-agents cannot prompt the user; call ishyp_request_access(kind='run', argv=..., target=..., reason=...) so the orchestrator decides.",
+                })
             self._append("  " + tr("Command requested · {value} · review it", value=shown[:160]), CYAN)
             if not await self._await_screen(CommandApprovalScreen(preview)):
                 self._append("  " + tr("Command rejected · nothing ran"), MUTED)
@@ -612,6 +619,14 @@ class WorkspaceMixin:
             self._append("  " + tr("Tool · quiet {title} · {action} · {path}", title=self._workspace_mode().title(), action=action, path=preview.path), CYAN)
             approval = None
         else:
+            lane_now = self._active_lane() if hasattr(self, "_active_lane") else None
+            if getattr(lane_now, "ishyp_role", None) in {"fix", "any"}:
+                self._append("  " + tr("Write needs orchestrator approval · use ishyp_request_access · {path}", path=preview.path), SECURITY)
+                return json.dumps({
+                    "status": "blocked_needs_orchestrator",
+                    "path": preview.path,
+                    "reason": "ISHYP sub-agents cannot prompt the user; call ishyp_request_access(kind='write', target=..., reason=...) so the orchestrator decides.",
+                })
             self._append("  " + tr("Tool requested · {action} · {path} · review it", action=action, path=preview.path), CYAN)
             if not await self._await_screen(WriteApprovalScreen(preview)):
                 self._append("  " + tr("✗ You rejected · {path} · nothing changed", path=preview.path), MUTED)

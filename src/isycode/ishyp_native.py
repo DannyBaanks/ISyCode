@@ -825,6 +825,11 @@ class IshypRunner:
                 self._sync_cat()
                 await asyncio.sleep(RETRY_SECONDS)
                 continue
+            if not await self._pr_is_open(brief):
+                await self._run("done", str(brief.job), "--verdict", "skipped",
+                                "--note", "PR ya cerrado o fusionado en GitHub")
+                self._remember(brief, worker, "skipped", "PR ya cerrado/fusionado")
+                continue
             worker.last_error = ""
             worker.job, worker.job_label, worker.state = brief.job, brief.label, "working"
             worker.job_started_at = time.monotonic()
@@ -885,6 +890,18 @@ class IshypRunner:
         self.recent.append({"label": brief.label, "title": worker.title, "result": result,
                             "note": note, "at": time.time()})
         del self.recent[:-RECENT_KEEP]
+
+    async def _pr_is_open(self, brief: JobBrief) -> bool:
+        """Skip jobs whose PR is already CLOSED or MERGED on GitHub without spending tokens."""
+        if not self.gh or not brief.repo or not brief.number:
+            return True
+        rc, out = await self._exec(
+            self.gh, "pr", "view", str(brief.number), "-R", brief.repo,
+            "--json", "state", "-q", ".state", timeout=20,
+        )
+        if rc == 0 and out.strip().upper() in {"CLOSED", "MERGED"}:
+            return False
+        return True
 
     async def _pr_context(self, brief: JobBrief) -> str:
         """What the worker would otherwise fetch with gh: changed files, failed CI log, last comments.

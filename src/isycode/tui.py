@@ -2586,7 +2586,7 @@ class TUIApp(SessionMixin, RailMixin, ProviderMixin, GusMixin, AuthorityMixin, R
             else:
                 lane.activity_message = tr("Chat ready")
                 lane.activity_color = MUTED
-        if not cancelled and not followed:
+        if not cancelled and not followed and not str(lane.key).startswith("ishyp:"):
             self.notify("A conversation failed" if failed is not None else "A conversation finished")
         self.run_worker(self._refresh_work_list(), group="work-list")
 
