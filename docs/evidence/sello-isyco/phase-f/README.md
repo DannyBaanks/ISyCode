@@ -45,8 +45,8 @@ Ver `measurements.json` (medianas en `*_median`); reloj sin timer tras terminar
 
 - Prueba en la TUI completa con un **agente real** ejecutando ZiGrep, ISyMem e ISyMCP:
   NOT_DEMONSTRATED (la medición usa Textual headless, no un proveedor real).
-- Atajos Enter/`c` en la tarjeta: no implementados; pendiente de decisión de Danny.
-- Glifos MCP `⬡` y Bridge `⇄`: pendientes de aprobación de Danny.
+- Danny aprobó Enter/`c` el 2026-12-03. Implementados para la tarjeta Sello o su texto enfocado: Enter abre/cierra, Space conserva el ciclo estructurada/cruda/cerrada, c solicita copiar la salida cruda completa por el owner habitual. Sin prioridad global ni captura del editor.
+- Danny aprobó los glifos MCP `⬡` y Bridge `⇄` el 2026-12-03; se conservan sus alternativas ASCII.
 
 ## Pruebas
 

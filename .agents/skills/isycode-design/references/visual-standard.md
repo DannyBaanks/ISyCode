@@ -48,7 +48,7 @@ The comparator uses DejaVu Sans Mono for symbols absent from Ubuntu, with browse
 
 ## Behavior targets
 
-Content-box expansion uses **Space only** on a focused, non-editable content box. Space in an editable field inserts a space. Double-click opens the copy menu without expanding or copying immediately. Selection copy uses only the mouse-selected characters; whole-box copy is an explicit separate option. Enter continues to activate real controls and menu choices.
+Content-box expansion uses **Space only** on a focused, non-editable content box. Exception approved by Danny on 2026-12-03 for Sello ISyCo tool cards: Enter toggles expanded/collapsed, Space retains the structured/raw/collapsed cycle, and c explicitly copies the retained raw output through ClipboardOwner. These non-priority shortcuts apply only when the card or its read-only body has focus; editable fields, real controls and generic cards keep their keys. Space in an editable field inserts a space. Double-click opens the copy menu without expanding or copying immediately. Selection copy uses only the mouse-selected characters; whole-box copy is an explicit separate option. Enter continues to activate real controls and menu choices.
 
 Workspace Authority, IsySentinel, execution owners and the journal retain their contracts. A new icon, animated check or selected row must not imply a grant or successful action. Permissions UX follows the repository's existing Classic/Security roadmap gates.
 

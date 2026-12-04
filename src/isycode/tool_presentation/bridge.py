@@ -6,7 +6,7 @@ the agent's own argument and the peers list is the bridge's data: both are
 sanitized and shown inert. The decision and the receipt id come from the
 owner's result, never from here.
 
-Glyph ``⇄ [brg]`` is PROVISIONAL (no mark was approved for hive/bridge).
+Glyph ``⇄ [brg]`` approved by Danny on 2026-12-03; ASCII fallback retained.
 """
 from __future__ import annotations
 

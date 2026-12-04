@@ -7354,3 +7354,6 @@ msgstr "节省 {tokens} 个 token（{percent}%）"
 
 msgid "Earlier · not run again"
 msgstr "较早 · 不会再次运行"
+
+msgid "Enter expand / collapse · Space view / raw · c copy"
+msgstr "Enter 展开 / 折叠 · Space 视图 / 原始 · c 复制"
