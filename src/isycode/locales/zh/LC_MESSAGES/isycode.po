@@ -7384,3 +7384,7 @@ msgstr "[ISHYP] {title} 崩溃 · 正在重试"
 
 msgid "If it keeps failing, switch model."
 msgstr "如果持续失败，请切换模型。"
+
+
+msgid "ISHYP · {title} model · {label}"
+msgstr "ISHYP · {title} 模型 · {label}"

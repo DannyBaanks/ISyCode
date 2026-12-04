@@ -177,7 +177,8 @@ def test_orchestrator_lane_audits_and_cannot_fix(tmp_path):
     answer = "ISHYP-VEREDICTO: fixed\nISHYP-ARCHIVOS: a.py\nISHYP-COMMIT: x\nISHYP-NOTA: n"
     runner, app, calls = run_one_job(tmp_path, answer, orchestrator=("anthropic", "orq-model"))
     roles = {c.split("--role ")[1].split()[0] for c in calls if c.startswith("wait")}
-    assert roles <= {"audit", "fix"} and "audit" in roles
+    # The orchestrator supervises and never waits for a PR: only fixers claim jobs.
+    assert roles == {"fix"}
     orq = next(w for w in runner.workers.values() if w.role == "audit")
     assert orq.model == ("anthropic", "orq-model") and orq.title == "ORQ"
     # whichever lane got the brief: an auditor saying "fixed" is not accepted
@@ -1251,3 +1252,80 @@ def test_ishyp_boxes_wrap_long_lines_instead_of_clipping_them(tmp_path, monkeypa
 
     with capsys.disabled():
         asyncio.run(scenario())
+
+
+def test_orchestrator_supervises_instead_of_taking_prs(tmp_path, monkeypatch, capsys):
+    """The ORQ lane never runs `ishyp wait`: no PR jobs, only supervision + access."""
+    from isycode.ishyp_screen import IshypPanel
+    from isycode.tui import TUIApp
+    from isycode.user_defaults import UserDefaultsStore
+    from isycode.workspace_authority import WorkspaceAuthority
+
+    project = tmp_path / "superviseproj"
+    project.mkdir()
+    monkeypatch.chdir(project)
+    monkeypatch.setenv("ISYCODE_STATE_HOME", str(tmp_path / "state"))
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "xdg"))
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "config"))
+    UserDefaultsStore().update(new_workspace="temporary", new_workspace_mode="classic", locale="en")
+    WorkspaceAuthority(project).set_mode("flow")
+
+    async def scenario():
+        app = TUIApp()
+        async with app.run_test(size=(140, 40)) as pilot:
+            await app.wait_for_ready()
+            await pilot.pause()
+            runner = ishyp.IshypRunner(app, binary="/bin/true", gh="")
+            calls = {"waited": [], "prompts": []}
+
+            async def fake_wait(worker):
+                calls["waited"].append(worker.name)
+                await asyncio.sleep(3600)
+                return 0, ""
+
+            runner._wait = fake_wait
+            monkeypatch.setattr(ishyp, "SUPERVISE_POLL_SECONDS", 0.01)
+            app._ishyp_runner = runner
+            started = runner.start(1, orchestrator=("spur", "spur-glm-5-3"))
+            await asyncio.sleep(0.15)
+            orq = next(w for w in started if w.role == "audit")
+            fixer = next(w for w in started if w.role != "audit")
+            try:
+                assert orq.name not in calls["waited"], "the orchestrator must not ask the monitor for a job"
+                assert fixer.name in calls["waited"], "the fixers do wait for PRs"
+                assert orq.lane is not None and fixer.lane is not None
+
+                # A fixer closing a job leaves a supervision line in the ORQ box.
+                runner.recent.append({"label": "sandbox#3", "title": "ISHYP 1",
+                                      "result": "fixed", "note": "dividía por new"})
+                fixer.jobs_closed += 1
+                await asyncio.sleep(0.1)
+                assert any("SUPERVISIÓN" in str(entry[1]) for entry in orq.lane.lines)
+
+                # [Supervisar] posts one supervision turn with the current state.
+                app._post_user_text = lambda lane, text: (
+                    calls["prompts"].append((lane.key, text)) or "posted")
+                runner.supervise_now()
+                assert calls["prompts"] and "SUPERVISIÓN" in calls["prompts"][0][1]
+                assert "ISHYP 1" in calls["prompts"][0][1]
+
+                app._show_ishyp_dashboard(runner)
+                await pilot.pause()
+                panel = app.query_one("#ishyp-stage").query_one(IshypPanel)
+                assert "[Supervisar]" in panel._orq_box._top.render().plain
+                assert "[Modelo]" in panel._tiles[fixer.name]._foot.render().plain
+            finally:
+                for worker in started:
+                    if worker.task is not None:
+                        worker.task.cancel()
+                await asyncio.gather(*(w.task for w in started if w.task), return_exceptions=True)
+
+    with capsys.disabled():
+        asyncio.run(scenario())
+
+
+def test_a_pure_audit_brief_is_marked_for_peer_audit():
+    audit = ishyp.parse_brief(BRIEF.replace("qué hace falta:", "reasons:  audit\nqué hace falta:"))
+    assert audit.is_audit and audit.reasons == ("audit",)
+    fix = ishyp.parse_brief(BRIEF.replace("qué hace falta:", "reasons:  audit,ci_failed\nqué hace falta:"))
+    assert not fix.is_audit and fix.reasons == ("audit", "ci_failed")

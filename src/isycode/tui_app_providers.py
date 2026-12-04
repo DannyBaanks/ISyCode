@@ -1850,9 +1850,53 @@ class ProviderMixin:
         self.run_worker(self._check_model(), exclusive=False)
         return
 
+    def _ishyp_change_model(self, name: str) -> None:
+        """Open the provider model menu to retarget one ISHYP lane (history untouched)."""
+        runner = getattr(self, "_ishyp_runner", None)
+        worker = runner.workers.get(name) if runner is not None else None
+        if worker is None:
+            return
+        provider = (worker.model or (None, ""))[0] or selected_provider_name()
+        self._ishyp_model_target = name
+        self._open_scoped_models(provider)
+
+    def _apply_ishyp_model(self, name: str, provider_name: str, model_name: str) -> None:
+        """Switch one worker's model in place: the lane keeps its whole history."""
+        from isycode.ishyp_native import short_model_name
+        runner = getattr(self, "_ishyp_runner", None)
+        worker = runner.workers.get(name) if runner is not None else None
+        if worker is None:
+            return
+        worker.model = (provider_name, model_name)
+        label = short_model_name(f"{provider_name}/{model_name}")
+        lane = worker.lane
+        if lane is not None:
+            lane.model_override = (provider_name, model_name)
+            lane.lines.append(("note", f"MODELO · {worker.title} ahora usa {label}", "#bb8cff"))
+            if runner._lane_busy(lane) and len(lane.pending_steering) < 8:
+                lane.pending_steering.append(
+                    f"[ISHYP · MODELO CAMBIADO] A partir de tu próximo turno usas {label}. "
+                    "Conserva el contexto y termina el trabajo en curso.")
+        try:
+            from isycode.ishyp_screen import IshypPanel
+            self.query_one("#ishyp-stage").query_one(IshypPanel).repaint()
+        except (NoMatches, NoScreen, ScreenStackError):
+            pass
+        self._set_activity(tr("ISHYP · {title} model · {label}", title=worker.title, label=label), MUTED)
+
     def _menu_model(self, entry: dict[str, str | bool]) -> None:
         value = entry["value"]
         provider_name, model_name = value.split("|", 1)
+        target = getattr(self, "_ishyp_model_target", None)
+        if target:
+            self._ishyp_model_target = None
+            self._models_scope = None
+            level = entry.get("reasoning")
+            if isinstance(level, str) and level not in ("", "default"):
+                from isycode.reasoning_options import select_reasoning
+                select_reasoning(provider_name, model_name, level)
+            self._apply_ishyp_model(target, provider_name, model_name)
+            return
         if getattr(self, "_models_target", "chat") == "gus":
             self._models_target = "chat"
             self._models_scope = None

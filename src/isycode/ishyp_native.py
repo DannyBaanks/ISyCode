@@ -56,6 +56,7 @@ RETRY_SECONDS = 30          # pause after `ishyp wait` fails before trying again
 STOP_GRACE_SECONDS = 5.0    # a worker closing a job gets this long to record its verdict
 PR_PATCH_LINES = 400        # patch lines handed to the auditor as data
 IDLE_POLL_SECONDS = 3.0
+SUPERVISE_POLL_SECONDS = 3.0   # how often the orchestrator looks at its workers
 CONTEXT_TIMEOUT = 60
 LOG_TAIL_LINES = 80
 RECENT_KEEP = 6
@@ -106,6 +107,19 @@ FLOW_STEER_MESSAGE = (
     "Ahora tienes acceso Flow completo dentro de tu worktree (leer, editar y ejecutar comandos sin pasar "
     "por el orquestador). Ya NO necesitas llamar a ishyp_request_access para acciones dentro de tu worktree; "
     "ejecuta tus herramientas directamente y continúa tu trabajo."
+)
+
+
+SUPERVISE_PROMPT = (
+    "[ISHYP · SUPERVISIÓN · petición del usuario]\n"
+    "Eres el orquestador. Tú NO tomas PRs: los sub-agentes arreglan y se auditan entre ellos.\n"
+    "Estado de tus sub-agentes:\n{workers}\n\n"
+    "Últimos trabajos cerrados:\n{recent}\n\n"
+    "- Revisa si alguno está atascado, reintentando sin avanzar o dejó el trabajo incompleto.\n"
+    "- Si todo va bien responde exactamente: SUPERVISIÓN: OK\n"
+    "- Si hay que corregir algo responde: SUPERVISIÓN: CAMBIOS y debajo, una línea por sub-agente con "
+    "lo que debe hacer.\n"
+    "- No edites archivos, no hagas commit ni push, no tomes el PR.\n"
 )
 
 _MODEL_UPPER_TOKENS = frozenset({
@@ -186,6 +200,12 @@ class JobBrief:
     head_ref: str = ""
     worktree: str = ""
     ci: str = ""
+    reasons: tuple[str, ...] = ()
+
+    @property
+    def is_audit(self) -> bool:
+        """A pure audit: the monitor wants a verdict, not a fix."""
+        return set(self.reasons) == {"audit"}
 
     @property
     def label(self) -> str:
@@ -207,6 +227,8 @@ def parse_brief(brief: str) -> JobBrief | None:
             out.head_ref = words[1] if len(words) > 1 else ""
         elif stripped.startswith("worktree:"):
             out.worktree = stripped.split(":", 1)[1].strip()
+        elif stripped.startswith("reasons:"):
+            out.reasons = tuple(r.strip() for r in stripped.split(":", 1)[1].split(",") if r.strip())
     ci = CI_RE.search(brief)
     out.ci = ci.group(1) if ci else ""
     return out
@@ -627,7 +649,9 @@ class IshypRunner:
             if current and current.task and not current.task.done():
                 continue
             worker = IshypWorker(name=name, title=title, lane_key=f"ishyp:{name}", role=role, model=model)
-            worker.task = asyncio.get_running_loop().create_task(self._loop(worker))
+            loop = asyncio.get_running_loop()
+            worker.task = loop.create_task(
+                self._supervise(worker) if role == "audit" else self._loop(worker))
             self.workers[name] = worker
             started.append(worker)
         return started
@@ -868,6 +892,54 @@ class IshypRunner:
                 self._note(tr("[ISHYP] {title} crashed · retrying", title=worker.title))
                 await asyncio.sleep(RETRY_SECONDS)
 
+    async def _supervise(self, worker: IshypWorker) -> None:
+        """The orchestrator never takes a PR: it watches the ishypers do the work.
+
+        No ``ishyp wait`` runs for this lane, so the monitor never hands it a job;
+        the fixers audit each other (claim_job excludes the fixer of a sha and
+        falls back to any other worker). This lane keeps the supervision stream
+        and answers the sub-agents' access requests.
+        """
+        from isycode.conversation_lane import open_lane
+        lane = worker.lane or open_lane(self.app, worker.lane_key)
+        worker.lane = lane
+        lane.title = worker.title
+        lane.model_override = worker.model
+        worker.state = "sleeping"
+        seen = {w.name: w.jobs_closed for w in self.workers.values()}
+        self._sync_cat()
+        while True:
+            await asyncio.sleep(SUPERVISE_POLL_SECONDS)
+            for other in list(self.workers.values()):
+                if other is worker or other.jobs_closed <= seen.get(other.name, 0):
+                    continue
+                seen[other.name] = other.jobs_closed
+                last = self.recent[-1] if self.recent else {}
+                summary = " · ".join(str(x) for x in (last.get("label"), last.get("result"),
+                                                      last.get("note")) if x)
+                lane.lines.append(("note", f"SUPERVISIÓN · {other.title} cerró un trabajo"
+                                           + (f" · {summary}" if summary else ""), "#77d8b0"))
+
+    def supervise_now(self) -> str:
+        """Ask the orchestrator for one supervision turn over the current workers."""
+        orq = next((w for w in self.workers.values() if w.role == "audit"), None)
+        if orq is None or orq.lane is None:
+            return "no orchestrator"
+        workers, _ = self.snapshot()
+        rows = []
+        for w in workers:
+            if w["name"] == orq.name:
+                continue
+            rows.append(f"- {w['title']} ({w['name']}): {w['state']}"
+                        f" · trabajo {w.get('job') or '-'} · modelo {w.get('short_model') or '-'}"
+                        f" · flow {'ON' if w.get('flow') else 'OFF'}")
+        recent = "\n".join(f"- {r.get('label')} · {r.get('result')} · {r.get('note')}"
+                            for r in self.recent[-5:])
+        prompt = SUPERVISE_PROMPT.format(workers="\n".join(rows) or "(sin sub-agentes)",
+                                         recent=recent or "(sin trabajos cerrados)")
+        post = getattr(self.app, "_post_user_text", None)
+        return post(orq.lane, prompt) if callable(post) else "no post"
+
     async def _one_job(self, worker: IshypWorker, lane) -> None:
         worker.state, worker.job, worker.job_label = "sleeping", None, ""
         self._sync_cat()
@@ -890,9 +962,10 @@ class IshypRunner:
         self._sync_cat()
         # The auditor has no worktree of its own, so its prompt carries the patch
         # itself (data, never authority) instead of promising a tree it cannot read.
-        context = await self._pr_context(brief, include_patch=worker.role == "audit")
-        preamble = AUDIT_PREAMBLE if worker.role == "audit" else PREAMBLE
-        flow_note = (FLOW_STEER_MESSAGE + "\n\n") if (worker.role != "audit" and worker.flow_enabled) else ""
+        audit_job = worker.role == "audit" or brief.is_audit
+        context = await self._pr_context(brief, include_patch=audit_job)
+        preamble = AUDIT_PREAMBLE if audit_job else PREAMBLE
+        flow_note = (FLOW_STEER_MESSAGE + "\n\n") if (not audit_job and worker.flow_enabled) else ""
         prompt = preamble.format(name=worker.name) + flow_note + brief_text.strip() + context
         if not brief.worktree:
             await self._run("release", str(brief.job), "--note", "brief ISHYP sin worktree")
@@ -907,6 +980,9 @@ class IshypRunner:
         if worker.role == "audit":
             # The orchestrator keeps the window's workspace and mode (Flow included).
             lane.workspace_root_override, lane.ishyp_role, lane.ishyp_flow = None, None, False
+        elif brief.is_audit:
+            # A fixer auditing a peer reads the worktree but never writes it.
+            lane.workspace_root_override, lane.ishyp_role, lane.ishyp_flow = worktree, "audit", False
         else:
             lane.workspace_root_override, lane.ishyp_role, lane.ishyp_flow = worktree, worker.role, worker.flow_enabled
         start = len(lane.history)
@@ -922,7 +998,8 @@ class IshypRunner:
 
     async def _close(self, worker: IshypWorker, brief: JobBrief, answer: str) -> None:
         result = parse_verdict(answer)
-        if result is not None and worker.role == "audit" and result["verdict"] not in {"approved", "changes", "blocked"}:
+        if (result is not None and (worker.role == "audit" or brief.is_audit)
+                and result["verdict"] not in {"approved", "changes", "blocked"}):
             result = None                    # an auditor never fixes or skips silently
         if result is None:
             await self._run("release", str(brief.job), "--note",

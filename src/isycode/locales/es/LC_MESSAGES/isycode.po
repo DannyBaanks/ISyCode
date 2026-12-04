@@ -7384,3 +7384,7 @@ msgstr "[ISHYP] {title} se cayó · reintentando"
 
 msgid "If it keeps failing, switch model."
 msgstr "Si sigue fallando, cambia de modelo."
+
+
+msgid "ISHYP · {title} model · {label}"
+msgstr "ISHYP · modelo de {title} · {label}"

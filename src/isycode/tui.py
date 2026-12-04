@@ -2073,6 +2073,7 @@ class TUIApp(SessionMixin, RailMixin, ProviderMixin, GusMixin, AuthorityMixin, R
         self._menu_mode = ""
         self._models_scope = None
         self._models_target = "chat"
+        self._ishyp_model_target = None
         self._models_return_settings = False
         self.query_one("#prompt-input", PromptArea).focus()
         # Esc used to close the menu silently; say where the keyboard is now so

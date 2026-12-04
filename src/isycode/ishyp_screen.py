@@ -266,6 +266,12 @@ class _IshypActionStatic(Static):
     def action_open_worker(self, name: str) -> None:
         self._panel.action_open_worker(name)
 
+    def action_change_model(self, name: str) -> None:
+        self._panel.action_change_model(name)
+
+    def action_supervise(self) -> None:
+        self._panel.action_supervise()
+
     def action_stop_worker(self, name: str) -> None:
         self._panel.action_stop_worker(name)
 
@@ -400,6 +406,8 @@ class _IshypWorkerTile(Vertical):
         name = w["name"]
         foot_line.append("  ")
         foot_line.append("[Abrir]", style=Style(color="#38e1ee", underline=True, meta={"@click": f"open_worker({name!r})"}))
+        foot_line.append(" ")
+        foot_line.append("[Modelo]", style=Style(color="#bb8cff", underline=True, meta={"@click": f"change_model({name!r})"}))
         if w.get("role") != "audit":
             foot_line.append(" ")
             flow_on = bool(w.get("flow"))
@@ -504,6 +512,10 @@ class _IshypOrqBox(Vertical):
             oname = orq["name"]
             top.append("  ")
             top.append("[Abrir]", style=Style(color="#38e1ee", underline=True, meta={"@click": f"open_worker({oname!r})"}))
+            top.append(" ")
+            top.append("[Modelo]", style=Style(color="#bb8cff", underline=True, meta={"@click": f"change_model({oname!r})"}))
+            top.append(" ")
+            top.append("[Supervisar]", style=Style(color="#77d8b0", underline=True, meta={"@click": "supervise()"}))
             top.append(" ")
             top.append("[Parar]", style=Style(color="#f5a97f", underline=True, meta={"@click": f"stop_worker({oname!r})"}))
         else:
@@ -755,6 +767,18 @@ class IshypPanel(Vertical):
                 f"ISHYP · {worker.title} · Esc vuelve al chat (no cancela al agente)",
                 CYAN,
             )
+
+    def action_change_model(self, name: str) -> None:
+        if name not in self.runner.workers:
+            return
+        change = getattr(self.app, "_ishyp_change_model", None)
+        if callable(change):
+            change(name)
+
+    def action_supervise(self) -> None:
+        check = getattr(self.runner, "supervise_now", None)
+        if callable(check):
+            check()
 
     def action_stop_worker(self, name: str) -> None:
         if name not in self.runner.workers:
