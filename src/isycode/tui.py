@@ -1268,6 +1268,12 @@ class TUIApp(SessionMixin, RailMixin, ProviderMixin, GusMixin, AuthorityMixin, R
         if getattr(self, "_rail_visible", False) and self._focus_in_side_panel():
             self._close_rail_to_composer()
             return
+        # Inside an /ishyp worker conversation, Esc exits back to the main chat
+        # without cancelling the worker's active turn; stopping happens only via
+        # the explicit [Parar e informar al orquestador] control.
+        if getattr(self, "_foreground_key", "").startswith("ishyp:"):
+            self._exit_ishyp_lane()
+            return
         if self._review_request_task and not self._review_request_task.done():
             self._review_request_task.cancel()
             self._set_activity(tr("Stopping external review…"), YELLOW)
@@ -1295,6 +1301,25 @@ class TUIApp(SessionMixin, RailMixin, ProviderMixin, GusMixin, AuthorityMixin, R
             self._show_chat_again()
         if self.focused is not prompt:
             prompt.focus()
+
+    def _exit_ishyp_lane(self) -> None:
+        """Leave an /ishyp worker conversation back to the prior non-ISHYP chat without cancelling the worker."""
+        from isycode.conversation_lane import open_lane
+        return_key = getattr(self, "_ishyp_return_lane_key", None)
+        target = self._lanes.get(return_key) if return_key and not return_key.startswith("ishyp:") else None
+        if target is None:
+            target = next(
+                (lane for key, lane in self._lanes.items() if not key.startswith("ishyp:")),
+                None,
+            )
+        if target is None:
+            target = open_lane(self, None)
+        self._show_lane(target)
+        self._set_activity(tr("ISHYP · back to main chat (worker keeps running)"), MUTED)
+        try:
+            self.query_one("#prompt-input", PromptArea).focus()
+        except (NoMatches, NoScreen):
+            pass
 
     def action_toggle_commands_menu(self) -> None:
         self._update_slash_suggestions(force=True)

@@ -120,7 +120,7 @@ class WorkspaceAuthority:
     MAX_POLICY_BYTES = 256 * 1024
 
     def __init__(self, workspace_root: Path, *, state_directory: Path | None = None,
-                 ishyp_role: str | None = None):
+                 ishyp_role: str | None = None, ishyp_quiet: bool = False):
         try:
             self.root = workspace_root.expanduser().resolve(strict=True)
         except (OSError, RuntimeError) as exc:
@@ -140,6 +140,7 @@ class WorkspaceAuthority:
         self.root_id = __import__("hashlib").sha256(str(self.root).encode()).hexdigest()[:32]
         self.policy_path = self.state_directory / f"grants-{self.root_id}.json"
         self.ishyp_role = ishyp_role if ishyp_role in {"audit", "fix", "any"} else None
+        self.ishyp_quiet = bool(ishyp_quiet) and self.ishyp_role in {"fix", "any"}
 
     def policy(self) -> dict[str, Any]:
         try:

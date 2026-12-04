@@ -44,6 +44,16 @@ QUIET_CLASSIC_ACTIONS = frozenset({
 # interactive confirmation prompts; configured local MCPs run cleanly too.
 QUIET_FLOW_ACTIONS = QUIET_CLASSIC_ACTIONS | {"workspace.turn.undo", "mcp.local.start", "mcp.local.invoke"}
 
+# Isolated ISHYP fix sub-agents: when the host window is in Flow, ordinary
+# edits inside the PR worktree and sandboxed tests run without interrupting
+# the user with per-action modals. Host access and unsandboxed commands stay
+# blocked and must go through `ishyp_request_access` to the orchestrator.
+QUIET_ISHYP_ACTIONS = frozenset({
+    "workspace.files.write",
+    "workspace.files.transaction",
+    "workspace.command.run",
+})
+
 
 def onboarding_brief(*, root: Path, mode: str, provider: str,
                      sends_workspace_context: bool) -> str:
@@ -78,7 +88,28 @@ def quiet_request(authority, request) -> bool:
     mismatch says no, so the per-action approval stays.
     """
     return (quiet_classic(authority, request) or quiet_flow(authority, request)
-            or quiet_gus(authority, request))
+            or quiet_gus(authority, request) or quiet_ishyp(authority, request))
+
+
+def quiet_ishyp(authority, request) -> bool:
+    """Whether an isolated ISHYP fix sub-agent skips per-action modals inside its worktree."""
+    try:
+        if not getattr(authority, "ishyp_quiet", False):
+            return False
+        if getattr(authority, "ishyp_role", None) not in {"fix", "any"}:
+            return False
+        if request.action_id not in QUIET_ISHYP_ACTIONS:
+            return False
+        if request.workspace_root != authority.root:
+            return False
+        if request.action_id == "workspace.command.run":
+            if (request.parameters or {}).get("host_execution"):
+                return False
+            if not _sandboxed_default_stage(request):
+                return False
+        return True
+    except Exception:
+        return False
 
 
 def _sandboxed_default_stage(request) -> bool:

@@ -7,6 +7,7 @@ the ISHYP lanes this launch opens.
 """
 from __future__ import annotations
 
+from rich.style import Style
 from rich.text import Text
 from textual.app import ComposeResult
 from textual.binding import Binding
@@ -219,7 +220,81 @@ class IshypPanel(Static):
         self.repaint()
 
     def repaint(self) -> None:
-        from isycode.ishyp_native import render_panel
+        from isycode.ishyp_native import (
+            RECENT_KEEP, RESULT_TAG, SLEEP_FRAMES, STATE_LABEL, STATIC_ICON,
+            WORK_FRAMES_ASCII, WORK_FRAMES_UNICODE,
+        )
         workers, recent = self.runner.snapshot()
         reduced = bool(getattr(self.app, "_reduced_motion", False))
-        self.update(Text(render_panel(workers, recent, self.frame, reduced=reduced)))
+        working = sum(1 for w in workers if w["state"] in {"working", "closing"})
+        alive = [w for w in workers if w["state"] != "stopped"]
+        fixers = [w for w in alive if w.get("role") != "audit"]
+        state = ("trabajando" if working else "esperando PRs") if alive else "parado"
+
+        out = Text()
+        out.append(f"ISHYP · orquestador ISyCode · {state}\n")
+        out.append(
+            f"Sub-agentes {len(fixers)}"
+            + (" · orquestador audita" if len(fixers) != len(alive) else "")
+            + f" · Inferencia activa {working}"
+        )
+        open_style = Style(color="#38e1ee", underline=True)
+        stop_style = Style(color="#f5a97f", underline=True)
+        for w in workers:
+            if w["state"] == "sleeping" and not reduced:
+                icon = SLEEP_FRAMES[self.frame % len(SLEEP_FRAMES)]
+            elif w["state"] in {"working", "closing"} and not reduced:
+                frames = WORK_FRAMES_UNICODE
+                icon = frames[self.frame % len(frames)].ljust(3)
+            else:
+                icon = STATIC_ICON.get(w["state"], "?? ")
+            job = f" · {w['job_label']}" if w.get("job_label") else ""
+            job += f" · {w['model']}" if w.get("model") and not w.get("job_label") else ""
+            err = f" · {w['error'][:60]}" if w.get("error") and w["state"] == "retrying" else ""
+            prefix = f"\n  {icon} {w['title']:<8} {STATE_LABEL.get(w['state'], w['state'].upper()):<12}{job}{err}".rstrip()
+            out.append(prefix)
+            name = w["name"]
+            out.append("  ")
+            out.append("[Abrir]", style=open_style + Style(meta={"@click": f"open_worker({name!r})"}))
+            out.append(" ")
+            stop_label = "[Parar]" if w.get("role") == "audit" else "[Parar e informar al orquestador]"
+            out.append(stop_label, style=stop_style + Style(meta={"@click": f"stop_worker({name!r})"}))
+        if recent:
+            out.append("\nÚltimos trabajos")
+            for r in recent[-RECENT_KEEP:][::-1]:
+                raw_note = " ".join((r.get("note") or "").split())
+                if len(raw_note) > 400:
+                    raw_note = raw_note[:399].rstrip() + "…"
+                note = f" · {raw_note}" if raw_note else ""
+                out.append(f"\n  [{RESULT_TAG.get(r['result'], r['result'].upper())}] {r['label']} · {r['title']}{note}")
+        self.update(out)
+
+    def action_open_worker(self, name: str) -> None:
+        from isycode.conversation_lane import open_lane
+        worker = self.runner.workers.get(name)
+        if worker is None:
+            return
+        app = self.app
+        current_key = getattr(app, "_foreground_key", "")
+        if current_key and not current_key.startswith("ishyp:"):
+            app._ishyp_return_lane_key = current_key
+        lane = worker.lane or open_lane(app, worker.lane_key)
+        worker.lane = lane
+        lane.title = worker.title
+        app._show_lane(lane)
+        set_activity = getattr(app, "_set_activity", None)
+        if callable(set_activity):
+            from isycode.tui_theme import CYAN
+            set_activity(
+                f"ISHYP · {worker.title} · Esc vuelve al chat (no cancela al agente)",
+                CYAN,
+            )
+
+    def action_stop_worker(self, name: str) -> None:
+        if name not in self.runner.workers:
+            return
+        self.app.run_worker(
+            self.runner.stop_worker_and_notify(name),
+            group=f"ishyp-stop-{name}",
+            exclusive=True,
+        )

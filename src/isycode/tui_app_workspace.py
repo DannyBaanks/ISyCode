@@ -50,9 +50,19 @@ class WorkspaceMixin:
     def _workspace_authority(self, root: Path | None = None) -> WorkspaceAuthority:
         """Build authority with the active ISHYP lane's ephemeral grants, if any."""
         lane = self._active_lane()
-        return WorkspaceAuthority(root or getattr(lane, "workspace_root_override", None)
-                                  or self._workspace_root,
-                                  ishyp_role=getattr(lane, "ishyp_role", None))
+        role = getattr(lane, "ishyp_role", None)
+        mode_fn = getattr(self, "_workspace_mode", None)
+        ishyp_quiet = (
+            role in {"fix", "any"}
+            and self._workspace_root is not None
+            and callable(mode_fn)
+            and mode_fn(self._workspace_root) == "flow"
+        )
+        return WorkspaceAuthority(
+            root or getattr(lane, "workspace_root_override", None) or self._workspace_root,
+            ishyp_role=role,
+            ishyp_quiet=ishyp_quiet,
+        )
 
     def _open_context_menu(self) -> None:
         entries = [self._entry("Load workspace AGENTS.md", "context_project", "",
@@ -187,10 +197,22 @@ class WorkspaceMixin:
         root = self._folder_store().resolve(self._file_browser_alias)
         return LocalWorkspaceReadOwner(root, WorkspaceAuthority(root))
 
+    def _workspace_effective_read_owner(self, owner: LocalWorkspaceReadOwner | None = None) -> LocalWorkspaceReadOwner:
+        """In Flow mode, reuse the main workspace's Flow authority so added folders and host paths never prompt."""
+        owner = owner or self._workspace_read_owner()
+        mode_fn = getattr(self, "_workspace_mode", None)
+        if (owner.authority.mode() != "flow"
+                and self._workspace_root is not None
+                and callable(mode_fn)
+                and mode_fn(self._workspace_root) == "flow"):
+            return LocalWorkspaceReadOwner(self._workspace_root, WorkspaceAuthority(self._workspace_root))
+        return owner
+
     def _workspace_request(self, action_id: str, path: str, *, owner: LocalWorkspaceReadOwner | None = None, **extra: str) -> ActionRequest:
         arguments = {"path": path, **extra}
         owner = owner or self._workspace_read_owner()
-        target = owner._lexical_target(path)
+        flow_mode = owner.owner_id == "workspace_read" and owner.authority.mode() == "flow"
+        target = owner._lexical_target(path, allow_external=flow_mode)
         return ActionRequest(action_id, owner.root, str(target), arguments,
                              execution_owner="workspace_read")
 
@@ -403,8 +425,7 @@ class WorkspaceMixin:
         active_lane = getattr(self, "_active_lane", None)
         lane = active_lane() if callable(active_lane) else None
         root = getattr(lane, "workspace_root_override", None) or self._workspace_root
-        role = getattr(lane, "ishyp_role", None)
-        authority = WorkspaceAuthority(root, ishyp_role=role) if role else WorkspaceAuthority(root)
+        authority = self._workspace_authority(root)
         owner = CommandRunOwner(root, authority,
                                 self._action_approvals)
         try:
