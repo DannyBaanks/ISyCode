@@ -306,7 +306,8 @@ class _IshypWorkerTile(Vertical):
         scrollbar-size-vertical: 1;
         background: transparent;
     }
-    _IshypWorkerTile > .ishyp-tile-foot { height: 1; }
+    _IshypWorkerTile > .ishyp-tile-scroll > Static { width: 100%; height: auto; }
+    _IshypWorkerTile > .ishyp-tile-foot { height: 1; width: 100%; }
     '''
 
     def __init__(self, panel: "IshypPanel", worker_name: str):
@@ -439,13 +440,14 @@ class _IshypOrqBox(Vertical):
     _IshypOrqBox.-working { border: round #77d8b0; background: #141c24; }
     _IshypOrqBox.-selected { border: heavy #38bdf8; background: #122136; }
     _IshypOrqBox.-compact { height: auto; min-height: 3; max-height: 4; }
-    _IshypOrqBox > .ishyp-orq-top { height: 1; }
+    _IshypOrqBox > .ishyp-orq-top { height: 1; width: 100%; }
     _IshypOrqBox > .ishyp-orq-scroll {
         height: 1fr;
         min-height: 2;
         scrollbar-size-vertical: 1;
         background: transparent;
     }
+    _IshypOrqBox > .ishyp-orq-scroll > Static { width: 100%; height: auto; }
     '''
 
     def __init__(self, panel: "IshypPanel"):

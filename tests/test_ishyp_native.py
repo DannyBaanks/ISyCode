@@ -1136,3 +1136,118 @@ def test_pr_context_hands_the_auditor_the_patch():
         assert "Diff del PR" in with_patch and "+linea nueva" in with_patch
 
     asyncio.run(scenario())
+
+
+def test_open_worker_hides_the_dashboard_even_with_production_session_bookkeeping(
+        tmp_path, monkeypatch, capsys):
+    """[Abrir] must open the worker conversation, not re-show the mosaic.
+
+    _active_chat_session_id keeps naming the host session after a lane switch;
+    reading that stale value made _show_chat_again believe the host was still on
+    screen, so the dashboard came right back.
+    """
+    from isycode.conversation_lane import open_lane
+    from isycode.ishyp_screen import IshypPanel
+    from isycode.tui import TUIApp
+    from isycode.user_defaults import UserDefaultsStore
+    from isycode.workspace_authority import WorkspaceAuthority
+
+    project = tmp_path / "openproj"
+    project.mkdir()
+    monkeypatch.chdir(project)
+    monkeypatch.setenv("ISYCODE_STATE_HOME", str(tmp_path / "state"))
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "xdg"))
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "config"))
+    UserDefaultsStore().update(new_workspace="temporary", new_workspace_mode="classic", locale="en")
+    WorkspaceAuthority(project).set_mode("flow")
+
+    async def scenario():
+        app = TUIApp()
+        async with app.run_test(size=(140, 40)) as pilot:
+            await app.wait_for_ready()
+            await pilot.pause()
+            host_lane = open_lane(app, "sess-host")
+            app._show_lane(host_lane)
+            await pilot.pause()
+
+            runner = ishyp.IshypRunner(app, binary="/bin/true", gh="")
+            worker_lane = open_lane(app, "ishyp:w1")
+            worker = ishyp.IshypWorker("w1", "ISHYP 1", "ishyp:w1", role="fix",
+                                       state="sleeping", lane=worker_lane)
+            runner.workers["w1"] = worker
+            app._ishyp_runner = runner
+            app._ishyp_host_lane = host_lane
+            app._ishyp_host_lane_key = "sess-host"
+            app._ishyp_host_session_id = "sess-host"
+            app._active_chat_session_id = "sess-host"
+            # A live worker task is what makes IshypRunner.running true in production.
+            dummy_task = asyncio.create_task(asyncio.sleep(60))
+            worker.task = dummy_task
+
+            app._show_ishyp_dashboard(runner)
+            await pilot.pause()
+            stage = app.query_one("#ishyp-stage")
+            chat = app.query_one("#chat")
+            assert stage.display is True and chat.display is False
+
+            panel = stage.query_one(IshypPanel)
+            panel.action_open_worker("w1")
+            await pilot.pause()
+            assert app._foreground_key == "ishyp:w1"
+            assert stage.display is False, "the dashboard must hide to show the conversation"
+            assert chat.display is True
+
+            # Esc returns to the host chat, and there the dashboard is back.
+            app.action_escape_to_chat()
+            await pilot.pause()
+            assert app._foreground_key == "sess-host"
+            assert stage.display is True and chat.display is False
+            dummy_task.cancel()
+            await asyncio.gather(dummy_task, return_exceptions=True)
+
+    with capsys.disabled():
+        asyncio.run(scenario())
+
+
+def test_ishyp_boxes_wrap_long_lines_instead_of_clipping_them(tmp_path, monkeypatch, capsys):
+    from isycode.ishyp_screen import IshypPanel
+    from isycode.tui import TUIApp
+    from isycode.user_defaults import UserDefaultsStore
+
+    project = tmp_path / "wrapproj"
+    project.mkdir()
+    monkeypatch.chdir(project)
+    monkeypatch.setenv("ISYCODE_STATE_HOME", str(tmp_path / "state"))
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "xdg"))
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "config"))
+    UserDefaultsStore().update(new_workspace="temporary", new_workspace_mode="classic", locale="en")
+    from isycode.workspace_authority import WorkspaceAuthority
+    WorkspaceAuthority(project).set_mode("flow")
+
+    async def scenario():
+        app = TUIApp()
+        async with app.run_test(size=(120, 40)) as pilot:
+            await app.wait_for_ready()
+            await pilot.pause()
+            runner = ishyp.IshypRunner(app, binary="/bin/true", gh="")
+            runner.workers["orq"] = ishyp.IshypWorker("orq", "ORQ", "ishyp:orq",
+                                                       role="audit", state="working")
+            app._ishyp_runner = runner
+            app._show_ishyp_dashboard(runner)
+            await pilot.pause()
+            stage = app.query_one("#ishyp-stage")
+            panel = stage.query_one(IshypPanel)
+
+            long_line = "El orquestador explica con detalle " * 12
+            orq = {"name": "orq", "title": "ORQ", "short_model": "", "model": "",
+                   "state": "working", "flow": False, "job_label": "", "elapsed": 3,
+                   "activity": [long_line], "error": ""}
+            panel._orq_box.paint_orq(orq, icon="*", state_word="trabajando",
+                                     working=1, alive_count=1)
+            await pilot.pause()
+            log = panel._orq_box._log
+            assert log.size.width <= panel._orq_box._scroll.content_size.width
+            assert log.size.height >= 2, "a long line must wrap, not be clipped"
+
+    with capsys.disabled():
+        asyncio.run(scenario())
