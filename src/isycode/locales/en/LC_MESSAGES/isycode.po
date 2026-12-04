@@ -7354,3 +7354,6 @@ msgstr "{tokens} tokens saved ({percent}%)"
 
 msgid "Earlier · not run again"
 msgstr "Earlier · not run again"
+
+msgid "Enter expand / collapse · Space view / raw · c copy"
+msgstr "Enter expand / collapse · Space view / raw · c copy"

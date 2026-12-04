@@ -8,8 +8,8 @@ bounded, images/resources are named but never shown, and an oversized text is
 cut with an explicit note. Results this module does not recognise keep the
 generic tool card.
 
-Glyph: ``⬡ [mcp]`` is PROVISIONAL until Danny approves the ISyMCP mark
-(plan ``sello-isyco-fases-b-f`` M2/M3); changing it is this one constant.
+Glyph: ``⬡ [mcp]`` approved by Danny on 2026-12-03.
+The ASCII fallback remains available.
 """
 from __future__ import annotations
 

@@ -1064,10 +1064,14 @@ class SelectableText(Static):
 
 
 class CommandOutputCard(VerticalScroll, inherit_bindings=False):
-    """Two visible output rows; Space opens the retained command output."""
+    """Two output rows; Sello cards add focused Enter/c alongside Space."""
 
     can_focus = True
-    BINDINGS = [Binding("space", "toggle_output", "Expand output", show=False)]
+    BINDINGS = [
+        Binding("space", "toggle_output", "Expand output", show=False),
+        Binding("enter", "toggle_sello", "Expand / collapse", show=False),
+        Binding("c", "copy_sello", "Copy output", show=False),
+    ]
     DEFAULT_CSS = """
     CommandOutputCard { height: 4; width: 100%; padding: 0 1; margin: 1 0; border: round #414650; background: #17191f; }
     CommandOutputCard:focus-within { border: round #bb8cff; }
@@ -1204,7 +1208,9 @@ class CommandOutputCard(VerticalScroll, inherit_bindings=False):
         status = f"{spinner_prefix}{tr(self.status)}{note}"
         if self._duration is not None:
             status += " · " + _elapsed_label(self._duration)
-        if self.presentation is not None:
+        if self.identification is not None:
+            hint = tr("Enter expand / collapse · Space view / raw · c copy")
+        elif self.presentation is not None:
             hint = tr("Space view / raw / collapse · double-click copy")
         else:
             hint = tr("Space expand / collapse · double-click copy")
@@ -1249,6 +1255,31 @@ class CommandOutputCard(VerticalScroll, inherit_bindings=False):
 
     def copy_text(self) -> str:
         return self.output
+
+    def check_action(self, action: str, parameters: tuple[object, ...]) -> bool | None:
+        if action in {"toggle_sello", "copy_sello"}:
+            # No priority binding: editable fields and real controls retain keys.
+            return (self.identification is not None
+                    and self.screen.focused in (self, self._body))
+        return super().check_action(action, parameters)
+
+    def action_toggle_sello(self) -> None:
+        if not self.check_action("toggle_sello", ()):
+            return
+        if self.expanded:
+            self.view = "collapsed"
+        else:
+            self.view = "structured" if self.presentation is not None else "raw"
+        self.expanded = self.view != "collapsed"
+        self.set_class(self.expanded, "-expanded")
+        self._paint_output()
+        self.scroll_home(animate=False)
+
+    def action_copy_sello(self) -> None:
+        if self.check_action("copy_sello", ()) and self.copy_text():
+            self.app.run_worker(
+                self.app._request_clipboard_copy(self.copy_text(), "content_box"),
+                group="clipboard-user")
 
     def action_toggle_output(self) -> None:
         if self.presentation is not None:
