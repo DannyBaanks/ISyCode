@@ -41,7 +41,7 @@ def test_flow_catalogue_keeps_commands_unless_explicitly_revoked(tmp_path, monke
             storage.ensure_directory(home)
             conn = AntigravityConnector(sys.executable, home)
             servers = conn._build_schema_mcp(seen[0])
-            definitions = json.loads(Path(servers[0]['args'][-1]).read_text())
+            definitions = json.loads(Path(servers[0]['args'][-1]).read_text(encoding='utf-8'))
             assert any(t['name']=='shell_exec' for t in definitions)
             assert not any(t['name']=='workspace_run' for t in definitions)
             conn._cleanup_ephemeral_artifacts()
@@ -123,7 +123,7 @@ def test_large_catalog_keeps_every_function_and_bounds_only_hints(tmp_path):
         for i in range(112)]
     try:
         servers=conn._build_schema_mcp(tools)
-        definitions=json.loads(Path(servers[0]['args'][-1]).read_text())
+        definitions=json.loads(Path(servers[0]['args'][-1]).read_text(encoding='utf-8'))
         assert len(definitions)==113 and len(conn._mcp_names)==113
         assert definitions[0]['name']=='shell_exec'
         assert conn._mcp_names['shell_exec']=='workspace_run'

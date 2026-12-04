@@ -222,6 +222,14 @@ def _auth_url(value: Any) -> str:
     return url
 
 
+def _private_temp_dir(parent: Path, prefix: str) -> Path:
+    """Create a fresh private scratch directory with an explicit, owned DACL."""
+    parent = Path(parent).resolve()
+    path = parent / (prefix + secrets.token_hex(8))
+    storage.ensure_directory(path)
+    return path.resolve()
+
+
 def _write_private_text(path: Path, text: str, *, executable: bool = False) -> None:
     if path.is_symlink():
         raise AntigravityConnectorError("Antigravity managed file must not be a symlink")
@@ -464,10 +472,9 @@ class _MemoryOAuthCapture:
         self._server = await asyncio.start_server(handle, "127.0.0.1", 0)
         self.port = self._server.sockets[0].getsockname()[1]
 
-        mkdtemp_kwargs = {"dir": str(base_dir)} if base_dir is not None else {}
-        shim_dir = Path(tempfile.mkdtemp(prefix=".isycode-agy-login-", **mkdtemp_kwargs)).resolve()
+        shim_parent = Path(base_dir) if base_dir is not None else Path(tempfile.gettempdir())
+        shim_dir = _private_temp_dir(shim_parent, ".isycode-agy-login-")
         self._shim_dir = shim_dir
-        storage.ensure_directory(shim_dir, repair=True)
         helper = shim_dir / "capture_url.py"
         helper_code = (
             "import os, socket, sys\n"
@@ -1100,9 +1107,8 @@ class AntigravityConnector:
         if not mcp_tools:
             return []
         _encode(mcp_tools)
-        temp_dir = Path(tempfile.mkdtemp(prefix=".isycode-agy-mcp-", dir=str(self.home))).resolve()
+        temp_dir = _private_temp_dir(self.home, ".isycode-agy-mcp-")
         self._temp_dirs.append(temp_dir)
-        storage.ensure_directory(temp_dir, repair=True)
         schema_file = temp_dir / "tools.json"
         server_file = temp_dir / "schema_mcp.py"
         _write_private_text(schema_file, json.dumps(mcp_tools, ensure_ascii=False))

@@ -30,7 +30,6 @@ import re
 import secrets
 import shutil
 import sys
-import tempfile
 from typing import Any, Callable
 from urllib.parse import urlsplit
 
@@ -470,7 +469,8 @@ class ClaudeConnector:
             mcp_tools.append({"name": name, "description": description, "inputSchema": schema})
         if not mcp_tools:
             return None
-        temp_dir = Path(tempfile.mkdtemp(prefix=".isycode-claude-mcp-", dir=str(self.home))).resolve()
+        from isycode.antigravity_connector import _private_temp_dir
+        temp_dir = _private_temp_dir(self.home, ".isycode-claude-mcp-")
         self._temp_dirs.append(temp_dir)
         schema_file, server_file, config_file = (temp_dir / "tools.json", temp_dir / "schema_mcp.py",
                                                  temp_dir / "mcp.json")
