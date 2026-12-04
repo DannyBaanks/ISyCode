@@ -41,7 +41,7 @@ Ver `measurements.json` (medianas en `*_median`); reloj sin timer tras terminar
 (`clock_timer_after_finish: false`). Repintado de sesión restaurada con 24 notas:
 `restore_repaint` — genérico 74.6 ms, sello 114.6 ms (mediana; máx 237.7 ms en la primera pasada) (genérico = un colapsable; sello = 24 tarjetas con parseo acotado).
 
-## Pendiente / NOT_DEMONSTRATED
+## Alcance y decisiones
 
 - Prueba en la TUI completa con un **agente real** ejecutando ZiGrep, ISyMem e ISyMCP:
   NOT_DEMONSTRATED (la medición usa Textual headless, no un proveedor real).
