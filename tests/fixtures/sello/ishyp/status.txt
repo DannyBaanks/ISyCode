@@ -1,0 +1,13 @@
+monitor: corriendo pid 4113514 · owners=['DannyBaanks']
+despacho: d-luna=codex:gpt-6-luna, d-sol=codex:gpt-6-sol · máx 2 a la vez
+
+WORKERS
+
+PRs ABIERTOS
+  blocked           DannyBaanks/ISyCode#146   CI=PENDING  MERGEABLE   audit  feat(sello): fase A — ZiGrep con su propia salida 
+
+TRABAJOS ACTIVOS
+
+ÚLTIMOS CERRADOS
+  #32   fixed     DannyBaanks/ISyCode#146   d-luna: Limité groups a MAX_GROUPS y añadí conteo de rutas ocultas
+  #31   changes   DannyBaanks/ISyCode#146   d-sol: Auditoría independiente @98b4543: regresión en tool_presentation

@@ -105,6 +105,7 @@ from isycode.conversation_lane import (
 from isycode.tui_widgets import (
     Collapsible,
     ChatArea,
+    CommandOutputCard,
     SelectableText,
     ThoughtBlock,
     ToolActivityGroup,
@@ -1615,12 +1616,26 @@ class SessionMixin:
         index = 0
         while index < len(entries):
             kind, text, extra, *role = entries[index]
+            if kind == "tool" and isinstance(extra, dict) and extra.get("sello") is not None:
+                # Sello card of a native ISyCo call: rebuilt from the retained
+                # identity, result and parse (in memory only; never authority).
+                card = CommandOutputCard(extra["sello"].subject, identification=extra["sello"])
+                card.notes = str(extra.get("notes") or "")
+                extra["card"] = card
+                chat.mount(card)
+                if extra.get("state") != "Running":
+                    card.finish(str(extra.get("state") or "Completed"), output=str(extra.get("raw") or ""),
+                                presentation=extra.get("presentation"))
+                has_tool_timeline = True
+                index += 1
+                continue
             if kind == "tool":
                 operation = str(extra.get("operation") or "tool")
                 run = []
                 while index < len(entries):
                     next_kind, next_text, next_event, *_ = entries[index]
                     if (next_kind != "tool" or not isinstance(next_event, dict)
+                            or next_event.get("sello") is not None
                             or str(next_event.get("operation") or "tool") != operation):
                         break
                     run.append((next_text, next_event))

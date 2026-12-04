@@ -1,0 +1,83 @@
+EVO_RESULT=EVO_RESULT
+crosscheck=python.bootstrap_runtime
+primary=zig
+python.action=execute
+python.echo.operation=bootstrap.execute
+python.echo.root=/home/user/Development/ISyCo
+python.integrity_status=RUN
+python.law_result=PASS
+python.protocol=bridge.protocol/1
+python.raw_stdout={"protocol": "bridge.protocol/1", "status": "OK", "runtime": "Python", "law_result": "PASS", "integrity_status": "RUN", "action": "execute", "echo": {"operation": "bootstrap.execute", "root": "/home/user/Development/ISyCo"}, "registry": {"capabilities": ["cap.boot_wizard"], "operations": ["registry.discover", "registry.register", "bootstrap.execute", "capability.execute"]}}
+
+python.registry=null
+python.runtime=Python
+python.status=OK
+python_contract_status=OK
+python_status=OK
+status=OK
+zig.count=0
+zig.raw=COEV_RESULT 0.1
+status=OK
+sentinel=ALLOW
+project=context_vivo
+frontend=vivo_4d
+template=context_vivo
+backend=zig.native
+authority=local
+records_in=45
+records_out=10
+sum_score=1427
+ids=36,37,38,39,40,41,42,43,44,45
+trace_steps=8
+error=
+
+
+zig.status=true
+zig.sum_score=0
+zig_status=OK
+
+
+─── EVO · python.bootstrap ───
+$ python /home/user/Development/ISyCo/CoEvoLang/examples/../../bridge_core/runtimes/windows/python/engine/bootstrap/bootstrap_runtime.py
+
+├─ stdout
+action=execute
+echo.operation=bootstrap.execute
+echo.root=/home/user/Development/ISyCo
+integrity_status=RUN
+law_result=PASS
+protocol=bridge.protocol/1
+registry.capabilities.0=cap.boot_wizard
+registry.operations.0=registry.discover
+registry.operations.1=registry.register
+registry.operations.2=bootstrap.execute
+registry.operations.3=capability.execute
+runtime=Python
+status=OK
+
+
+└─ EXIT 0 · 46ms
+
+
+─── EVO · zig ───
+$ zig run /home/user/Development/ISyCo/CoEvoLang/runtime/zig_native_backend.zig -- /home/user/Development/ISyCo/CoEvoLang/examples/context_vivo.coev
+
+├─ stdout
+COEV_RESULT 0.1
+status=OK
+sentinel=ALLOW
+project=context_vivo
+frontend=vivo_4d
+template=context_vivo
+backend=zig.native
+authority=local
+records_in=45
+records_out=10
+sum_score=1427
+ids=36,37,38,39,40,41,42,43,44,45
+trace_steps=8
+error=
+
+
+└─ EXIT 0 · 740ms
+
