@@ -570,7 +570,10 @@ class WorkspaceMixin:
             return json.dumps({"error": "command did not run", "decision": outcome.decision,
                                "reason": outcome.reason[:300]})
         result = json.loads(outcome.text)
-        chat.follow_tail()
+        # The lane may have gone off screen (ISHYP dashboard) while the command
+        # ran: there is no chat card to follow, and chat is None.
+        if chat is not None and self._lane_on_screen():
+            chat.follow_tail()
         from isycode.human_shell import is_sudo_or_tty_error
         if (not getattr(self, "is_headless", False)
                 and is_sudo_or_tty_error(result.get("exit_code"), result.get("output", ""))):

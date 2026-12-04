@@ -544,7 +544,7 @@ class IshypWorker:
                 "model": model_str, "short_model": short_model_name(model_str),
                 "flow": self.flow_enabled, "job_label": self.job_label,
                 "elapsed": elapsed, "activity": self._recent_activity(),
-                "error": self.last_error}
+                "error": self.last_error, "stopped": self.stopped_by_user}
 
 
 def _signal_group(proc, sig) -> None:
@@ -614,6 +614,20 @@ class IshypRunner:
             lane.lines.append(("note", "Flow DESACTIVADO · vuelve al aislamiento estándar de sub-agente", MUTED))
             self._note(f"[ISHYP] Flow desactivado en {worker.title}")
         return worker.flow_enabled
+
+    def restart_worker(self, name: str) -> bool:
+        """Clear a stopped/blocked worker so it waits for a new job again."""
+        worker = self.workers.get(name)
+        if worker is None:
+            return False
+        worker.stopped_by_user = False
+        worker.consecutive_failures = 0
+        worker.last_failure = ""
+        worker.last_error = ""
+        worker.state = "sleeping"
+        self._sync_cat()
+        self._note(tr("[ISHYP] {title} restarted", title=worker.title))
+        return True
 
     def send_user_message(self, name: str, text: str) -> str:
         """Send a direct user message from the bottom composer to the selected ISHYP agent."""

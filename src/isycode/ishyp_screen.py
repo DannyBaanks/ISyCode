@@ -269,6 +269,9 @@ class _IshypActionStatic(Static):
     def action_change_model(self, name: str) -> None:
         self._panel.action_change_model(name)
 
+    def action_restart_worker(self, name: str) -> None:
+        self._panel.action_restart_worker(name)
+
     def action_supervise(self) -> None:
         self._panel.action_supervise()
 
@@ -304,6 +307,7 @@ class _IshypWorkerTile(Vertical):
     _IshypWorkerTile.-span-full { column-span: 2; }
     _IshypWorkerTile.-working { border: round #77d8b0; background: #151922; }
     _IshypWorkerTile.-retrying { border: round #f5a97f; }
+    _IshypWorkerTile.-blocked { border: round #f56c6c; }
     _IshypWorkerTile.-selected { border: heavy #38bdf8; background: #122136; }
     _IshypWorkerTile > .ishyp-tile-wire { height: 1; }
     _IshypWorkerTile > .ishyp-tile-scroll {
@@ -344,6 +348,7 @@ class _IshypWorkerTile(Vertical):
         state = w.get("state", "sleeping")
         self.set_class(state in {"working", "closing"}, "-working")
         self.set_class(state == "retrying", "-retrying")
+        self.set_class(state == "blocked", "-blocked")
         self.set_class(selected, "-selected")
 
         display_name = _agent_display_title(w)
@@ -408,6 +413,10 @@ class _IshypWorkerTile(Vertical):
         foot_line.append("[Abrir]", style=Style(color="#38e1ee", underline=True, meta={"@click": f"open_worker({name!r})"}))
         foot_line.append(" ")
         foot_line.append("[Modelo]", style=Style(color="#bb8cff", underline=True, meta={"@click": f"change_model({name!r})"}))
+        if w.get("stopped") or state == "blocked":
+            foot_line.append(" ")
+            foot_line.append("[Reiniciar]", style=Style(color="#77d8b0", bold=True, underline=True,
+                                                        meta={"@click": f"restart_worker({name!r})"}))
         if w.get("role") != "audit":
             foot_line.append(" ")
             flow_on = bool(w.get("flow"))
@@ -774,6 +783,12 @@ class IshypPanel(Vertical):
         change = getattr(self.app, "_ishyp_change_model", None)
         if callable(change):
             change(name)
+
+    def action_restart_worker(self, name: str) -> None:
+        if name not in self.runner.workers:
+            return
+        self.runner.restart_worker(name)
+        self.repaint()
 
     def action_supervise(self) -> None:
         check = getattr(self.runner, "supervise_now", None)

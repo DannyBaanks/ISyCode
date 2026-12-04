@@ -1395,3 +1395,48 @@ def test_supervision_changes_are_steered_to_the_named_workers():
     assert sent == 2
     assert any("arregla el test de windows" in text for _key, text in posted)
     assert any(key == "ishyp:w2" for key, _text in posted)
+
+
+def test_restart_worker_clears_the_block_and_the_tile_offers_restart(tmp_path, monkeypatch, capsys):
+    from isycode.ishyp_screen import IshypPanel
+    from isycode.tui import TUIApp
+    from isycode.user_defaults import UserDefaultsStore
+    from isycode.workspace_authority import WorkspaceAuthority
+
+    project = tmp_path / "restartproj"
+    project.mkdir()
+    monkeypatch.chdir(project)
+    monkeypatch.setenv("ISYCODE_STATE_HOME", str(tmp_path / "state"))
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "xdg"))
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "config"))
+    UserDefaultsStore().update(new_workspace="temporary", new_workspace_mode="classic", locale="en")
+    WorkspaceAuthority(project).set_mode("flow")
+
+    async def scenario():
+        app = TUIApp()
+        async with app.run_test(size=(140, 40)) as pilot:
+            await app.wait_for_ready()
+            await pilot.pause()
+            runner = ishyp.IshypRunner(app, binary="/bin/true", gh="")
+            worker = ishyp.IshypWorker("w1", "ISHYP 1", "ishyp:w1", role="fix",
+                                       state="blocked", stopped_by_user=True)
+            worker.consecutive_failures = 3
+            worker.last_error = "PermissionError: denied"
+            runner.workers["w1"] = worker
+            app._ishyp_runner = runner
+            app._show_ishyp_dashboard(runner)
+            await pilot.pause()
+            panel = app.query_one("#ishyp-stage").query_one(IshypPanel)
+            panel.repaint()
+            await pilot.pause()
+            assert "[Reiniciar]" in panel._tiles["w1"]._foot.render().plain
+            assert panel._tiles["w1"].has_class("-blocked")
+
+            panel.action_restart_worker("w1")
+            await pilot.pause()
+            assert worker.state == "sleeping" and worker.stopped_by_user is False
+            assert worker.consecutive_failures == 0 and worker.last_error == ""
+            assert "[Reiniciar]" not in panel._tiles["w1"]._foot.render().plain
+
+    with capsys.disabled():
+        asyncio.run(scenario())

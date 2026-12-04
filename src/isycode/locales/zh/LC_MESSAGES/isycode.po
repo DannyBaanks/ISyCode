@@ -7403,3 +7403,6 @@ msgstr "[ISHYP] 主管未及时回复"
 
 msgid "[ISHYP] {title} blocked · same failure {count} times"
 msgstr "[ISHYP] {title} 已阻塞 · 相同故障 {count} 次"
+
+msgid "[ISHYP] {title} restarted"
+msgstr "[ISHYP] {title} 已重启"

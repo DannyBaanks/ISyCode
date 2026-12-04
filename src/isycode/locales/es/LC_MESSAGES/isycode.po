@@ -7403,3 +7403,6 @@ msgstr "[ISHYP] el supervisor no respondió a tiempo"
 
 msgid "[ISHYP] {title} blocked · same failure {count} times"
 msgstr "[ISHYP] {title} bloqueado · mismo fallo {count} veces"
+
+msgid "[ISHYP] {title} restarted"
+msgstr "[ISHYP] {title} reiniciado"
