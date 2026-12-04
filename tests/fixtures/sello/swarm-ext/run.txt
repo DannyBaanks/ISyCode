@@ -1,0 +1,3 @@
+[swarm-ext] w1: codex:gpt-6-luna new session=4f1c cwd=/home/user/repo
+[swarm-ext] log: /home/user/.local/state/isyco/swarm-ext/w1.log
+Hecho: añadí el test y pasa (3 passed).

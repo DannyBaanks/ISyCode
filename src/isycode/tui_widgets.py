@@ -523,6 +523,67 @@ class SidePanel(Vertical):
         self.query_one("#file-open-tab").display = False
 
 
+class _MotionSubscription:
+    """A widget's place on the shared motion clock; ``stop()`` gives it back."""
+
+    __slots__ = ("clock", "callback")
+
+    def __init__(self, clock: "MotionClock", callback) -> None:
+        self.clock = clock
+        self.callback = callback
+
+    def stop(self) -> None:
+        self.clock._drop(self)
+
+
+class MotionClock:
+    """One shared, cancellable timer for every animated glyph and spinner.
+
+    Each running card used to own a 0.12 s interval, so ten tool calls in
+    flight meant ten timers waking the event loop. The clock owns a single
+    interval while anything subscribes and none at all once the last
+    subscriber stops: an idle TUI has no animation timer.
+    """
+
+    INTERVAL = 0.12
+
+    def __init__(self, app) -> None:
+        self.app = app
+        self.subscribers: list[_MotionSubscription] = []
+        self.timer = None
+
+    def subscribe(self, callback) -> _MotionSubscription:
+        subscription = _MotionSubscription(self, callback)
+        self.subscribers.append(subscription)
+        if self.timer is None:
+            self.timer = self.app.set_interval(self.INTERVAL, self._fire)
+        return subscription
+
+    def _drop(self, subscription: _MotionSubscription) -> None:
+        if subscription in self.subscribers:
+            self.subscribers.remove(subscription)
+        if not self.subscribers and self.timer is not None:
+            self.timer.stop()
+            self.timer = None
+
+    def _fire(self) -> None:
+        for subscription in list(self.subscribers):
+            # A callback may stop itself or another subscriber during this pass.
+            if subscription in self.subscribers:
+                subscription.callback()
+
+
+def motion_tick(widget, callback):
+    """Subscribe ``callback`` to the app's shared motion clock (one timer for all)."""
+    from textual.app import App
+    app = widget if isinstance(widget, App) else widget.app
+    clock = getattr(app, "_motion_clock", None)
+    if clock is None:
+        clock = MotionClock(app)
+        app._motion_clock = clock
+    return clock.subscribe(callback)
+
+
 class ToolActivityGroup(ExpandableBox):
     """Consecutive identical operations form one parent with retained branches."""
 
@@ -547,7 +608,7 @@ class ToolActivityGroup(ExpandableBox):
         reduced = bool(getattr(self.app, "_reduced_motion", False))
         if self._running_leaves and not reduced:
             if self._spinner_timer is None:
-                self._spinner_timer = self.set_interval(0.12, self._tick_spinner)
+                self._spinner_timer = motion_tick(self, self._tick_spinner)
             return
         self._stop_spinner()
         if self._running_leaves and reduced:
@@ -1000,10 +1061,14 @@ class SelectableText(Static):
 
 
 class CommandOutputCard(VerticalScroll, inherit_bindings=False):
-    """Two visible output rows; Space opens the retained command output."""
+    """Two output rows; Sello cards add focused Enter/c alongside Space."""
 
     can_focus = True
-    BINDINGS = [Binding("space", "toggle_output", "Expand output", show=False)]
+    BINDINGS = [
+        Binding("space", "toggle_output", "Expand output", show=False),
+        Binding("enter", "toggle_sello", "Expand / collapse", show=False),
+        Binding("c", "copy_sello", "Copy output", show=False),
+    ]
     DEFAULT_CSS = """
     CommandOutputCard { height: 4; width: 100%; padding: 0 1; margin: 1 0; border: round #414650; background: #17191f; }
     CommandOutputCard:focus-within { border: round #bb8cff; }
@@ -1013,9 +1078,12 @@ class CommandOutputCard(VerticalScroll, inherit_bindings=False):
     """
 
     def __init__(self, command: str, *, argv: tuple[str, ...] | None = None,
-                 program: str | None = None) -> None:
+                 program: str | None = None, identification=None) -> None:
         super().__init__()
         self.command = command
+        # Notes the owner wrote while a native tool call ran (receipts, grants);
+        # shown under the raw result, never parsed.
+        self.notes = ""
         self.output = ""
         self.status = "Running"
         self.receipt = ""
@@ -1031,7 +1099,9 @@ class CommandOutputCard(VerticalScroll, inherit_bindings=False):
         # resolved program; None keeps the generic card for every other command.
         from isycode.tool_presentation import identify
         self._argv = tuple(argv) if argv else ()
-        self.identification = identify(argv, program) if argv else None
+        # A native tool call arrives already identified (``identify_call``).
+        self.identification = (identification if identification is not None
+                               else identify(argv, program) if argv else None)
         self.presentation = None
         self._body = SelectableText(classes="command-output-body")
         self._paint_title()
@@ -1090,7 +1160,7 @@ class CommandOutputCard(VerticalScroll, inherit_bindings=False):
     def _check_spinner(self) -> None:
         if (self.status == "Running" and not self._motion_reduced()
                 and self._spinner_timer is None):
-            self._spinner_timer = self.set_interval(0.12, self._tick_spinner)
+            self._spinner_timer = motion_tick(self, self._tick_spinner)
         elif self.status != "Running" or self._motion_reduced():
             self._stop_spinner()
         self._paint_output()
@@ -1152,7 +1222,9 @@ class CommandOutputCard(VerticalScroll, inherit_bindings=False):
         status = f"{spinner_prefix}{tr(self.status)}{note}"
         if self._duration is not None:
             status += " · " + _elapsed_label(self._duration)
-        if self.presentation is not None:
+        if self.identification is not None:
+            hint = tr("Enter expand / collapse · Space view / raw · c copy")
+        elif self.presentation is not None:
             hint = tr("Space view / raw / collapse · double-click copy")
         else:
             hint = tr("Space expand / collapse · double-click copy")
@@ -1189,6 +1261,8 @@ class CommandOutputCard(VerticalScroll, inherit_bindings=False):
             shown = self.output or tr("No output.")
             if self.receipt:
                 shown += "\n\n" + tr("Receipt · {receipt_id}", receipt_id=self.receipt)
+            if self.notes:
+                shown += "\n\n" + self.notes
             if self.output_truncated:
                 shown += "\n" + tr("Output reached the execution owner's limit; more bytes were not retained.")
         else:
@@ -1203,6 +1277,31 @@ class CommandOutputCard(VerticalScroll, inherit_bindings=False):
 
     def copy_text(self) -> str:
         return self.output
+
+    def check_action(self, action: str, parameters: tuple[object, ...]) -> bool | None:
+        if action in {"toggle_sello", "copy_sello"}:
+            # No priority binding: editable fields and real controls retain keys.
+            return (self.identification is not None
+                    and self.screen.focused in (self, self._body))
+        return super().check_action(action, parameters)
+
+    def action_toggle_sello(self) -> None:
+        if not self.check_action("toggle_sello", ()):
+            return
+        if self.expanded:
+            self.view = "collapsed"
+        else:
+            self.view = "structured" if self.presentation is not None else "raw"
+        self.expanded = self.view != "collapsed"
+        self.set_class(self.expanded, "-expanded")
+        self._paint_output()
+        self.scroll_home(animate=False)
+
+    def action_copy_sello(self) -> None:
+        if self.check_action("copy_sello", ()) and self.copy_text():
+            self.app.run_worker(
+                self.app._request_clipboard_copy(self.copy_text(), "content_box"),
+                group="clipboard-user")
 
     def action_toggle_output(self) -> None:
         if self.presentation is not None:

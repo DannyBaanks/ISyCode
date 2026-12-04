@@ -15,6 +15,7 @@ from textual.widgets import Button, OptionList, Static
 from isycode.tui_theme import CYAN, GREEN, MUTED, RED, TEXT, YELLOW
 from isycode.tui_widgets import (
     ChatArea, CommandOutputCard, ExpandableBox, SelectableText, ToolActivityGroup,
+    motion_tick,
 )
 from isycode.config import ConfigurationError
 from isycode.catalog import ISYCODE_AGENTS, ISYCODE_SUBAGENTS, ISYCO_MOTORS
@@ -892,7 +893,7 @@ class MenuMixin:
             timer.stop()
             self._activity_timer = None
         elif not self._reduced_motion and timer is None and self._loop_task is not None and not self._loop_task.done():
-            self._activity_timer = self.set_interval(0.12, self._animate_activity)
+            self._activity_timer = motion_tick(self, self._animate_activity)
         for screen in self.screen_stack:
             for box in screen.query(ExpandableBox):
                 if self._reduced_motion and box._marquee_enabled:

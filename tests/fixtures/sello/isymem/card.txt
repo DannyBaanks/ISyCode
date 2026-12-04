@@ -1,0 +1,8 @@
+PROYECTO isycode — ISyCode: TUI, móvil y pulido
+  hub: /home/user/memory/hub-isycode.md
+  abiertos: 6 todo · 7 fail  → isymem isycode --open   (reglas: --rules · estado: --state)
+  memorias (lee solo la que aplique: isymem show <slug>):
+    isycode-sello-isyco-fases-b-f-20261203 [project, 0d] Relevo READY: canal de tool calls + ISyMem/RTK, ISyMCP/MCP, ISHYP/hive
+    isycode-sello-isyco-tool-presentation-20261203 [project, 0d] Registro visual común, render seguro y fases ZiGrep/ISyMem/RTK/ISHYP
+    isycode-merge-authorized             [feedback, 6d] Mergear PRs de ISyCode al pasar CI
+  vecinos (grafo por [[links]]): general(3), agents(3)
