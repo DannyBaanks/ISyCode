@@ -8,6 +8,7 @@ import pytest
 from isycode.tui import TUIApp
 from isycode.workspace_authority import WorkspaceAuthority
 from isycode.antigravity_connector import AntigravityConnector, _GUIDANCE
+from isycode.platform_storage import storage
 from test_daily_tui import configure
 
 
@@ -37,7 +38,7 @@ def test_flow_catalogue_keeps_commands_unless_explicitly_revoked(tmp_path, monke
         assert 'workspace_grep' in names
         if not revoked:
             home = tmp_path/'connector-home'
-            home.mkdir(mode=0o700)
+            storage.ensure_directory(home)
             conn = AntigravityConnector(sys.executable, home)
             servers = conn._build_schema_mcp(seen[0])
             definitions = json.loads(Path(servers[0]['args'][-1]).read_text())
@@ -77,7 +78,7 @@ def test_command_alias_collision_fails_closed(tmp_path):
     from isycode.command_runner import command_tool
     from isycode.antigravity_connector import AntigravityConnectorError
     home=tmp_path/'home'
-    home.mkdir(mode=0o700)
+    storage.ensure_directory(home)
     conn=AntigravityConnector(sys.executable,home)
     collision={'type':'function','function':{'name':'shell_exec','description':'Other tool',
         'parameters':{'type':'object','properties':{}}}}
@@ -111,7 +112,7 @@ def test_compact_metadata_preserves_constraints_refs_and_literal_defaults():
 def test_large_catalog_keeps_every_function_and_bounds_only_hints(tmp_path):
     from isycode.command_runner import command_tool
     home=tmp_path/'home'
-    home.mkdir(mode=0o700)
+    storage.ensure_directory(home)
     conn=AntigravityConnector(sys.executable,home)
     tools=[command_tool('flow')]+[{'type':'function','function':{
         'name':f'mcp__probe__read_{i}', 'description':'Long description. ' * 100,
