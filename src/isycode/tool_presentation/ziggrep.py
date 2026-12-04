@@ -121,6 +121,8 @@ class _Collector:
         self.groups: OrderedDict[str, dict] = OrderedDict()
         self.total = 0
         self.kept = 0
+        self.hidden_groups = 0
+        self._omitted_groups: set[str] = set()
         self.diagnostics: list[str] = []
 
     def group(self, path: str) -> dict:
@@ -323,8 +325,14 @@ def _parse_files(lines: list[str], out: _Collector) -> bool:
         if raw.startswith(_DIAG):
             out.diagnostics.append(clip(clean(raw))[0])
             continue
-        if len(out.groups) < MAX_GROUPS:
-            out.group(_label(raw))
+        path = _label(raw)
+        if path in out.groups:
+            pass
+        elif len(out.groups) < MAX_GROUPS:
+            out.group(path)
+        elif path not in out._omitted_groups:
+            out._omitted_groups.add(path)
+            out.hidden_groups += 1
         out.total += 1
     return True
 
@@ -394,7 +402,7 @@ def parse(identification, output: str, exit_code: int | None, truncated: bool):
         ResultGroup(path, tuple(ResultLine(n, t, s, c) for n, t, s, c in data["lines"]),
                     data["count"], data["hidden"])
         for path, data in list(out.groups.items())[:MAX_GROUPS])
-    hidden_groups = max(0, len(out.groups) - MAX_GROUPS)
+    hidden_groups = out.hidden_groups
     if exit_code is None:
         outcome, summary = "running", tr("running")
     elif exit_code >= 2:

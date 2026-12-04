@@ -119,6 +119,18 @@ def test_files_mode_none_and_error_are_distinct_outcomes():
     assert error.diagnostics == ("zgrep: /nope: FileNotFound",)
 
 
+def test_files_mode_counts_groups_beyond_the_display_limit():
+    output = "\n".join(f"src/file-{i:03}.txt" for i in range(205))
+    argv = ("ziggrep", "-l", "foo", ".")
+    p = present(identify(argv, None), output, 0)
+    assert p is not None
+    assert p.summary == "205 files"
+    assert len(p.groups) == 200
+    assert p.groups[0].path == "src/file-000.txt"
+    assert p.groups[-1].path == "src/file-199.txt"
+    assert p.hidden_groups == 5
+
+
 def test_output_without_line_numbers_is_ambiguous_so_generic():
     assert _present("plain") is None
 
