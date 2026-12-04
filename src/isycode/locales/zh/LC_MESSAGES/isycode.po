@@ -7357,3 +7357,9 @@ msgstr "较早 · 不会再次运行"
 
 msgid "Enter expand / collapse · Space view / raw · c copy"
 msgstr "Enter 展开 / 折叠 · Space 视图 / 原始 · c 复制"
+
+msgid "Not executed"
+msgstr "未执行"
+
+msgid "Exit status unavailable"
+msgstr "退出状态不可用"

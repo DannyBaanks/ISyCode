@@ -60,6 +60,12 @@ def parse_call(identification, result: str):
     data = json_object(result)
     if data is None:
         return None
+    from isycode.tool_presentation._mcp_payload import unwrap, shell_result, json_fields
+    data, transport_error, transport_truncated, decoded = unwrap(data)
+    shell = shell_result(identification, data, failed=transport_error,
+                         truncated=transport_truncated)
+    if shell is not None:
+        return shell
     status = data.get("status")
     if status in ("rejected_by_user", "declined"):
         return Presentation(identification, "cancelled", tr("Declined · nothing was sent"))
@@ -77,18 +83,18 @@ def parse_call(identification, result: str):
         summary = tr("page text · {count} characters", count=len(content or ""))
         return Presentation(identification, "error" if data.get("is_error") else "ok", summary,
                             (group("", rows, hidden=hidden),) if rows else (),
-                            output_truncated=bool(data.get("truncated")))
+                            output_truncated=(transport_truncated or bool(data.get("truncated"))))
     if isinstance(data.get("text"), str) and "is_error" in data:
         rows, hidden = text_rows(data["text"])
-        failed = bool(data.get("is_error"))
+        failed = (transport_error or bool(data.get("is_error")))
         summary = (tr("Server returned an error") if failed
                    else tr("Result · {lines}", lines=lines_summary(len(rows) + hidden)))
         return Presentation(identification, "error" if failed else "ok", summary,
                             (group("", rows, hidden=hidden),) if rows else (),
-                            output_truncated=bool(data.get("truncated")))
+                            output_truncated=(transport_truncated or bool(data.get("truncated"))))
     if isinstance(data.get("content"), list):
         rows, hidden, _chars = _content_rows(data["content"])
-        failed = bool(data.get("isError"))
+        failed = (transport_error or bool(data.get("isError")))
         summary = (tr("Server returned an error") if failed
                    else tr("Result · {lines}", lines=lines_summary(len(rows) + hidden)))
         notes = ()
@@ -96,6 +102,9 @@ def parse_call(identification, result: str):
             notes = (tr("Large result: only the first lines are shown; raw view has all of it."),)
         return Presentation(identification, "error" if failed else "ok", summary,
                             (group("", rows, hidden=hidden),) if rows else (), notes=notes)
+    if decoded:
+        return json_fields(identification, data, failed=transport_error,
+                           truncated=transport_truncated)
     return None
 
 

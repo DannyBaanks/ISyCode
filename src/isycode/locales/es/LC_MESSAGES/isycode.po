@@ -7357,3 +7357,9 @@ msgstr "Anterior · no se vuelve a ejecutar"
 
 msgid "Enter expand / collapse · Space view / raw · c copy"
 msgstr "Enter expandir / contraer · Espacio vista / salida · c copiar"
+
+msgid "Not executed"
+msgstr "No ejecutado"
+
+msgid "Exit status unavailable"
+msgstr "Estado de salida desconocido"
