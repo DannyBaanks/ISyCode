@@ -1,0 +1,207 @@
+Sanitized derivative of local test logs; workstation prefix replaced with <home>.
+
+=== sello-f-pytest.log ===
+........................................................................ [  2%]
+........................................................................ [  4%]
+........................................................................ [  6%]
+.................................ss.s................................... [  8%]
+........................................................................ [ 10%]
+........................................................................ [ 13%]
+.........ssssssssssss................................................... [ 15%]
+.........................................s.............................. [ 17%]
+........................................................................ [ 19%]
+........................................................................ [ 21%]
+........................................................................ [ 24%]
+......................................................................ss [ 26%]
+ss..s................................................................... [ 28%]
+........................................................................ [ 30%]
+........................................................................ [ 32%]
+........................................................................ [ 34%]
+............................................s........................... [ 37%]
+........................................................................ [ 39%]
+......ss................................................................ [ 41%]
+........................................................................ [ 43%]
+......................................ss................................ [ 45%]
+........................................................................ [ 48%]
+........................................................................ [ 50%]
+.......................................................s.s.s.s.s.ssssss. [ 52%]
+......s........................ssssss.s..........s.sssss................ [ 54%]
+........................................................................ [ 56%]
+........................................................................ [ 58%]
+........................................................................ [ 61%]
+........................................................................ [ 63%]
+........................................................................ [ 65%]
+........................................................................ [ 67%]
+........................................................................ [ 69%]
+........................................................................ [ 72%]
+........................................................................ [ 74%]
+........................................................................ [ 76%]
+........................................................................ [ 78%]
+.............................................................s.......... [ 80%]
+........................................................................ [ 82%]
+........................................................................ [ 85%]
+..................................................ssssssssssssssssssssss [ 87%]
+ssssssssssssssssssssssssssssssssssssssssssssssssssssssssss.............. [ 89%]
+.........sssssssssssssssssssssssssssssssssssssssss...................... [ 91%]
+........................................................................ [ 93%]
+........................................................................ [ 96%]
+........................................................................ [ 98%]
+..........................................................               [100%]
+=============================== warnings summary ===============================
+tests/test_effect_ledger.py::test_eight_workers_share_one_cap
+tests/test_effect_ledger.py::test_eight_workers_share_one_cap
+tests/test_effect_ledger.py::test_eight_workers_share_one_cap
+tests/test_effect_ledger.py::test_eight_workers_share_one_cap
+tests/test_effect_ledger.py::test_eight_workers_share_one_cap
+tests/test_effect_ledger.py::test_eight_workers_share_one_cap
+tests/test_effect_ledger.py::test_eight_workers_share_one_cap
+tests/test_effect_ledger.py::test_eight_workers_share_one_cap
+  /usr/lib/python3.12/multiprocessing/popen_fork.py:66: DeprecationWarning: This process (pid=1159739) is multi-threaded, use of fork() may lead to deadlocks in the child.
+    self.pid = os.fork()
+
+tests/test_idea_note_window.py::test_full_idea_note_opens_updates_and_closes_without_resizing_box[size0]
+tests/test_model_catalog_auto.py::test_open_models_discovers_concrete_catalog_and_model_effort
+  <home>/.local/lib/python3.12/site-packages/_pytest/unraisableexception.py:67: PytestUnraisableExceptionWarning: Exception ignored in: <function BaseSubprocessTransport.__del__ at 0x70dfadb91bc0>
+  
+  Traceback (most recent call last):
+    File "/usr/lib/python3.12/asyncio/base_subprocess.py", line 126, in __del__
+      self.close()
+    File "/usr/lib/python3.12/asyncio/base_subprocess.py", line 104, in close
+      proto.pipe.close()
+    File "/usr/lib/python3.12/asyncio/unix_events.py", line 767, in close
+      self.write_eof()
+    File "/usr/lib/python3.12/asyncio/unix_events.py", line 753, in write_eof
+      self._loop.call_soon(self._call_connection_lost, None)
+    File "/usr/lib/python3.12/asyncio/base_events.py", line 795, in call_soon
+      self._check_closed()
+    File "/usr/lib/python3.12/asyncio/base_events.py", line 541, in _check_closed
+      raise RuntimeError('Event loop is closed')
+  RuntimeError: Event loop is closed
+  
+  Enable tracemalloc to get traceback where the object was allocated.
+  See https://docs.pytest.org/en/stable/how-to/capture-warnings.html#resource-warnings for more info.
+    warnings.warn(pytest.PytestUnraisableExceptionWarning(msg))
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+3125 passed, 173 skipped, 10 warnings in 1196.08s (0:19:56)
+rc=0
+
+=== sello-shortcuts-final.log ===
+....................................................                     [100%]
+52 passed in 68.12s (0:01:08)
+
+=== sello-shortcuts-related.log ===
+........................................................................ [ 40%]
+........................................................................ [ 80%]
+................................F.                                       [100%]
+=================================== FAILURES ===================================
+_______________ test_providers_arrow_keys_skip_section_headings ________________
+
+tmp_path = PosixPath('/tmp/pytest-of-danny/pytest-128/test_providers_arrow_keys_skip0')
+monkeypatch = <_pytest.monkeypatch.MonkeyPatch object at 0x71abb01ac830>
+
+    def test_providers_arrow_keys_skip_section_headings(tmp_path, monkeypatch):
+        configure(tmp_path, monkeypatch)
+    
+        async def scenario():
+            app = TUIApp()
+            async with app.run_test(size=(120, 40)) as pilot:
+                await pilot.pause()
+                app._open_provider_menu()
+                await pilot.pause()
+                await pilot.pause()
+                options = app.query_one("#action-list", OptionList)
+                assert app.focused is options
+                headings = [i for i, e in enumerate(app._menu_filtered) if e.get("kind") == "section"]
+                assert headings, "the provider list is grouped under headings"
+                for index in headings:
+                    assert options.get_option_at_index(index).disabled, index
+                # The headings still read as bold headings, not as greyed-out choices:
+                # the disabled state must not repaint them with the muted option colour.
+                # Checked before walking, while the first heading is still on screen.
+                from isycode.tui_theme import TEXT
+                first = options.get_option_at_index(headings[0])
+                heading = first.prompt.plain.strip()
+                assert heading, first.prompt
+                painted = [segment for strip in app.screen._compositor.render_strips()
+                           for segment in strip if getattr(segment, "text", "") == heading]
+                assert painted, heading
+                for segment in painted:
+                    assert segment.style.bold is True, segment.style
+                    from textual.color import Color
+                    color = (segment.style.color.rgb if hasattr(segment.style.color, "rgb")
+                             else Color.from_rich_color(segment.style.color).rgb)
+                    assert color == Color.parse(TEXT).rgb, (color, TEXT)
+                seen = []
+                for _ in range(len(app._menu_filtered)):
+                    await pilot.press("down")
+                    await pilot.pause()
+                    seen.append(app._menu_filtered[options.highlighted].get("kind"))
+                assert "section" not in seen, [k for k in seen if k == "section"]
+                for _ in range(len(app._menu_filtered)):
+                    await pilot.press("up")
+                    await pilot.pause()
+                    assert app._menu_filtered[options.highlighted].get("kind") != "section"
+    
+>       asyncio.run(scenario())
+
+<home>/Development/ISyCo Git/ISyCode branches/sello-shortcuts-finish/tests/test_tui_ux_adv_fixes.py:612: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+/usr/lib/python3.12/asyncio/runners.py:194: in run
+    return runner.run(main)
+           ^^^^^^^^^^^^^^^^
+/usr/lib/python3.12/asyncio/runners.py:118: in run
+    return self._loop.run_until_complete(task)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/usr/lib/python3.12/asyncio/base_events.py:687: in run_until_complete
+    return future.result()
+           ^^^^^^^^^^^^^^^
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+
+    async def scenario():
+        app = TUIApp()
+        async with app.run_test(size=(120, 40)) as pilot:
+            await pilot.pause()
+            app._open_provider_menu()
+            await pilot.pause()
+            await pilot.pause()
+            options = app.query_one("#action-list", OptionList)
+            assert app.focused is options
+            headings = [i for i, e in enumerate(app._menu_filtered) if e.get("kind") == "section"]
+            assert headings, "the provider list is grouped under headings"
+            for index in headings:
+                assert options.get_option_at_index(index).disabled, index
+            # The headings still read as bold headings, not as greyed-out choices:
+            # the disabled state must not repaint them with the muted option colour.
+            # Checked before walking, while the first heading is still on screen.
+            from isycode.tui_theme import TEXT
+            first = options.get_option_at_index(headings[0])
+            heading = first.prompt.plain.strip()
+            assert heading, first.prompt
+            painted = [segment for strip in app.screen._compositor.render_strips()
+                       for segment in strip if getattr(segment, "text", "") == heading]
+            assert painted, heading
+            for segment in painted:
+                assert segment.style.bold is True, segment.style
+                from textual.color import Color
+                color = (segment.style.color.rgb if hasattr(segment.style.color, "rgb")
+                         else Color.from_rich_color(segment.style.color).rgb)
+>               assert color == Color.parse(TEXT).rgb, (color, TEXT)
+E               AssertionError: ((240, 240, 240), '#edf1f5')
+E               assert (240, 240, 240) == (237, 241, 245)
+E                 
+E                 At index 0 diff: 240 != 237
+E                 Use -v to get more diff
+
+<home>/Development/ISyCo Git/ISyCode branches/sello-shortcuts-finish/tests/test_tui_ux_adv_fixes.py:600: AssertionError
+=========================== short test summary info ============================
+FAILED tests/test_tui_ux_adv_fixes.py::test_providers_arrow_keys_skip_section_headings
+1 failed, 177 passed in 214.32s (0:03:34)
+
+=== sello-focus-truecolor.log ===
+.                                                                        [100%]
+1 passed in 21.83s
+
+=== sello-ux-truecolor.log ===
+..........................                                               [100%]
+26 passed in 80.68s (0:01:20)
