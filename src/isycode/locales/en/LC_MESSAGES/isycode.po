@@ -7357,3 +7357,9 @@ msgstr "Earlier · not run again"
 
 msgid "Enter expand / collapse · Space view / raw · c copy"
 msgstr "Enter expand / collapse · Space view / raw · c copy"
+
+msgid "Not executed"
+msgstr "Not executed"
+
+msgid "Exit status unavailable"
+msgstr "Exit status unavailable"
