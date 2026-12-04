@@ -260,31 +260,39 @@ class WorkspaceAuthority:
                 current[key] = sorted(set(current.get(key, [])) | set(values or []))
 
         is_flow = policy.get("mode") == "flow"
+        # Flow's implicit grants cover the whole host. An isolated ISHYP lane may
+        # switch Flow on for its own worktree, but the host-wide preset must never
+        # be unioned into that lane's grants: a worker only ever sees the worktree
+        # this authority was created for (the worktree prefixes come from
+        # _ishyp_policy, not from here).
+        lane_scoped_flow = getattr(self, "ishyp_role", None) is not None
+        host_flow = is_flow and not lane_scoped_flow
         from isycode.host_paths import flow_path_prefixes
-        host_prefixes = flow_path_prefixes(self.root) if is_flow else ()
+        host_prefixes = flow_path_prefixes(self.root) if host_flow else ()
         for action in CLASSIC_PATH_ACTIONS:
             if is_flow and action != "workspace.turn.undo":
                 merge(action, "path_prefixes", [*host_prefixes, str(self.root)])
             else:
                 merge(action, "path_prefixes", [str(self.root)])
         if is_flow:
-            for action in FLOW_PATH_ACTIONS:
-                merge(action, "path_prefixes", [*host_prefixes, str(self.root)])
-            try:
-                from isycode.mcp_local import load_config as load_mcp_config, resolve_executable
-                mcp_configs = load_mcp_config()
-            except (ImportError, OSError, ValueError):
-                mcp_configs = {}
-            if mcp_configs:
-                executables: list[str] = []
-                for server_config in mcp_configs.values():
-                    try:
-                        executables.append(resolve_executable(server_config.argv[0]))
-                    except (OSError, ValueError):
-                        continue
-                if executables:
-                    merge("mcp.local.start", "executables", executables)
-                merge("mcp.local.invoke", "targets", list(mcp_configs.keys()))
+            if host_flow:
+                for action in FLOW_PATH_ACTIONS:
+                    merge(action, "path_prefixes", [*host_prefixes, str(self.root)])
+                try:
+                    from isycode.mcp_local import load_config as load_mcp_config, resolve_executable
+                    mcp_configs = load_mcp_config()
+                except (ImportError, OSError, ValueError):
+                    mcp_configs = {}
+                if mcp_configs:
+                    executables: list[str] = []
+                    for server_config in mcp_configs.values():
+                        try:
+                            executables.append(resolve_executable(server_config.argv[0]))
+                        except (OSError, ValueError):
+                            continue
+                    if executables:
+                        merge("mcp.local.start", "executables", executables)
+                    merge("mcp.local.invoke", "targets", list(mcp_configs.keys()))
         for action in CLASSIC_GRANTED_ACTIONS:
             merge(action)
         services = _known_services()

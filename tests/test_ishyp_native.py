@@ -278,6 +278,41 @@ def test_new_ishyp_worktree_gets_only_role_scoped_ephemeral_authority(tmp_path):
     assert "web.fetch" not in fix_grants
 
 
+def test_ishyp_flow_never_widens_to_the_whole_host(tmp_path):
+    from isycode.workspace_authority import WorkspaceAuthority
+
+    root = tmp_path / "flow-worktree"
+    root.mkdir()
+    worker = WorkspaceAuthority(root, state_directory=tmp_path / "state",
+                                ishyp_role="fix", ishyp_flow=True)
+    grants = worker.effective_policy()["grants"]
+    # Flow stays available to the worker, but only over its own worktree: the
+    # host-wide preset must never be unioned into an isolated lane's grants.
+    assert worker.mode() == "flow"
+    for action in ("workspace.files.read", "workspace.files.write",
+                   "workspace.command.run", "workspace.files.delete"):
+        assert grants[action]["path_prefixes"] == [str(root.resolve())]
+    assert "mcp.local.invoke" not in grants
+    # A normal Flow workspace keeps its host-wide prefixes.
+    host = WorkspaceAuthority(tmp_path, state_directory=tmp_path / "host-state")
+    host.set_mode("flow")
+    assert "/" in host.effective_policy()["grants"]["workspace.files.write"]["path_prefixes"]
+
+
+def test_ishyp_lane_never_gets_a_batch_write_review():
+    import asyncio
+
+    from isycode.tui_app_chat import ChatMixin
+
+    class Host(ChatMixin):
+        def _active_lane(self):
+            return SimpleNamespace(ishyp_role="fix")
+
+    calls = [{"id": "c1", "function": {"name": "workspace_write", "arguments": "{}"}},
+             {"id": "c2", "function": {"name": "workspace_edit", "arguments": "{}"}}]
+    assert asyncio.run(Host()._review_write_batch(calls)) == {}
+
+
 def test_fix_lane_writes_to_a_fresh_worktree_through_its_real_owner(tmp_path, monkeypatch):
     from isycode.approvals import ActionApprovalStore
     from isycode.tui_app_workspace import WorkspaceMixin

@@ -2739,7 +2739,9 @@ class TUIApp(SessionMixin, RailMixin, ProviderMixin, GusMixin, AuthorityMixin, R
             return
         if self._cat_is_busy():
             if not self._reduced_motion and getattr(self, "_activity_timer", None) is None:
-                self._activity_timer = self.set_interval(0.12, self._animate_activity)
+                # One shared motion clock for the whole app (main's MotionClock);
+                # a per-lane interval reintroduces the timer storm it removed.
+                self._activity_timer = motion_tick(self, self._animate_activity)
             self._animate_activity()
             return
         timer = getattr(self, "_activity_timer", None)

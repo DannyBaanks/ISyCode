@@ -500,7 +500,7 @@ class WorkspaceMixin:
                     # Display only: a bounded parse for a recognised ISyCo tool, off the UI
                     # thread. The output, receipt and the agent's result stay untouched.
                     presentation = None
-                    if card is not None and card.identification is not None and not result["timed_out"]:
+                    if card is not None and not result["timed_out"]:
                         try:
                             presentation = await asyncio.to_thread(
                                 card.present, result["output"], result.get("exit_code"),
@@ -798,6 +798,15 @@ class WorkspaceMixin:
             delegated = False
             choice = True
         else:
+            if getattr(self._active_lane(), "ishyp_role", None) in {"fix", "any"}:
+                # The write path is the one a sub-agent actually uses: without this
+                # guard the worker would pop the user's WriteApprovalScreen itself.
+                self._append("  " + tr("Write needs orchestrator approval · use ishyp_request_access · {path}", path=preview.path), SECURITY)
+                return json.dumps({
+                    "status": "blocked_needs_orchestrator",
+                    "path": str(preview.path),
+                    "reason": "ISHYP sub-agents cannot prompt the user; call ishyp_request_access(kind='write', target=..., reason=...) so the orchestrator decides.",
+                })
             self._append("  " + tr("Tool requested · {verb} · {path} · review the diff{value}", verb=verb, path=preview.path, value=" · " + tr("matched ignoring {match}", match=preview.match) if preview.match != "exact" else ""),
                          CYAN)
             try:

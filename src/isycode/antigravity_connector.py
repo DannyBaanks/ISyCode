@@ -307,7 +307,11 @@ def parse_antigravity_usage(raw_stdout: str) -> dict[str, Any]:
         return {"ok": False, "buckets": [], "families": {}, "min_pct": None}
 
     buckets: list[dict[str, Any]] = []
-    groups = data.get("command", {}).get("data", {}).get("groups", [])
+    # A payload may spell the nesting out and still send null: .get(k, {}) only
+    # covers a missing key, so each level is checked before it is dereferenced.
+    command = data.get("command")
+    block = command.get("data") if isinstance(command, dict) else None
+    groups = block.get("groups", []) if isinstance(block, dict) else []
     if isinstance(groups, list) and groups:
         for grp in groups:
             if not isinstance(grp, dict):
@@ -387,9 +391,14 @@ def format_reset_countdown(reset_time: str, *, now: dt.datetime | None = None) -
         return ""
     try:
         target = dt.datetime.fromisoformat(reset_time.replace("Z", "+00:00"))
-    except ValueError:
+    except (TypeError, ValueError):
         return ""
+    if target.tzinfo is None:
+        # ISO-8601 without an offset is still a valid reset instant; agy reports UTC.
+        target = target.replace(tzinfo=dt.timezone.utc)
     current = now or dt.datetime.now(dt.timezone.utc)
+    if current.tzinfo is None:
+        current = current.replace(tzinfo=dt.timezone.utc)
     delta_s = int((target - current).total_seconds())
     if delta_s <= 0:
         return "now"

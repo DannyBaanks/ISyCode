@@ -527,6 +527,10 @@ class ChatMixin:
         two candidates) stays out of the map and follows the per-call flow.
         The approval binds to the previewed digest: drift re-opens the modal.
         """
+        if getattr(self._active_lane(), "ishyp_role", None) in {"fix", "any"}:
+            # A sub-agent never gets a batch review of its own: the per-call path
+            # returns blocked_needs_orchestrator instead of prompting the user.
+            return {}
         candidates: list[tuple[str, object]] = []
         seen_paths: set[str] = set()
         for call in calls:
