@@ -51,8 +51,9 @@ class WorkspaceMixin:
         """Build authority with the active ISHYP lane's ephemeral grants, if any."""
         lane = self._active_lane()
         role = getattr(lane, "ishyp_role", None)
+        ishyp_flow = bool(getattr(lane, "ishyp_flow", False)) and role in {"fix", "any"}
         mode_fn = getattr(self, "_workspace_mode", None)
-        ishyp_quiet = (
+        ishyp_quiet = ishyp_flow or (
             role in {"fix", "any"}
             and self._workspace_root is not None
             and callable(mode_fn)
@@ -62,6 +63,7 @@ class WorkspaceMixin:
             root or getattr(lane, "workspace_root_override", None) or self._workspace_root,
             ishyp_role=role,
             ishyp_quiet=ishyp_quiet,
+            ishyp_flow=ishyp_flow,
         )
 
     def _open_context_menu(self) -> None:

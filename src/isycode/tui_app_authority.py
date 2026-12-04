@@ -64,12 +64,13 @@ class AuthorityMixin:
         lane = self._active_lane()
         role = getattr(lane, "ishyp_role", None)
         if role in {"fix", "any"}:
-            if self._workspace_root is None or self._workspace_mode(self._workspace_root) != "flow":
+            ishyp_flow = bool(getattr(lane, "ishyp_flow", False))
+            if not ishyp_flow and (self._workspace_root is None or self._workspace_mode(self._workspace_root) != "flow"):
                 return False
             try:
                 from isycode.workspace_trust import quiet_request
                 return bool(quiet_request(
-                    WorkspaceAuthority(request.workspace_root, ishyp_role=role, ishyp_quiet=True),
+                    WorkspaceAuthority(request.workspace_root, ishyp_role=role, ishyp_quiet=True, ishyp_flow=ishyp_flow),
                     request,
                 ))
             except Exception:

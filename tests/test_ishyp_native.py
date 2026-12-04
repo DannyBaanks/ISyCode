@@ -864,3 +864,102 @@ def test_ishyp_fullscreen_mosaic_isolated_agent_boxes_and_cat_sync(tmp_path, mon
 
     with capsys.disabled():
         asyncio.run(scenario())
+
+
+def test_short_model_name_parser():
+    assert ishyp.short_model_name("google/gemini-3.8-flash") == "Gemini 3.8 Flash"
+    assert ishyp.short_model_name("spur/spur-glm-5-3") == "GLM 5.3"
+    assert ishyp.short_model_name("spur/spur-glm-5.3") == "GLM 5.3"
+    assert ishyp.short_model_name("chatgpt/gpt-6-luna") == "GPT 6 Luna"
+    assert ishyp.short_model_name("anthropic/claude-sonnet-4-5") == "Claude Sonnet 4.5"
+    assert ishyp.short_model_name("deepseek/deepseek-r1") == "DeepSeek R1"
+    assert ishyp.short_model_name("") == ""
+
+
+def test_ishyp_select_box_direct_message_and_worker_flow_toggle(tmp_path, monkeypatch, capsys):
+    from isycode.conversation_lane import open_lane
+    from isycode.ishyp_screen import IshypPanel
+    from isycode.tui import TUIApp
+    from isycode.tui_composer import PromptArea
+    from isycode.user_defaults import UserDefaultsStore
+    from isycode.workspace_authority import WorkspaceAuthority
+
+    project = tmp_path / "flowselectproj"
+    project.mkdir()
+    worktree = tmp_path / "wt-pr200"
+    worktree.mkdir()
+    monkeypatch.chdir(project)
+    monkeypatch.setenv("ISYCODE_STATE_HOME", str(tmp_path / "state"))
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "xdg"))
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "config"))
+    UserDefaultsStore().update(new_workspace="temporary", new_workspace_mode="classic", locale="en")
+    WorkspaceAuthority(project).set_mode("flow")
+
+    async def scenario():
+        app = TUIApp()
+        async with app.run_test(size=(140, 42)) as pilot:
+            await app.wait_for_ready()
+            await pilot.pause()
+
+            runner = ishyp.IshypRunner(app, binary="/bin/true", gh="")
+            w1_lane = open_lane(app, "ishyp:w1")
+            w2_lane = open_lane(app, "ishyp:w2")
+            w2_lane.workspace_root_override = worktree
+            w2_lane.ishyp_role = "fix"
+
+            w1 = ishyp.IshypWorker("w1", "ISHYP 1", "ishyp:w1", role="fix",
+                                   model=("google", "gemini-3.8-flash"), state="sleeping", lane=w1_lane)
+            w2 = ishyp.IshypWorker("w2", "ISHYP 2", "ishyp:w2", role="fix",
+                                   model=("spur", "spur-glm-5-3"), state="working",
+                                   job=78, job_label="ISyCode#200", lane=w2_lane)
+            runner.workers = {"w1": w1, "w2": w2}
+            app._ishyp_runner = runner
+            app._ishyp_host_lane_key = app._foreground_key
+            app._ishyp_host_lane = app._foreground_lane()
+
+            app._show_ishyp_dashboard(runner)
+            await pilot.pause()
+            panel = app.query_one("#ishyp-stage").query_one(IshypPanel)
+
+            # Parsed model names appear next to ISHYP in titles
+            assert "ISHYP 1 - Gemini 3.8 Flash" in panel._tiles["w1"]._last_body.plain
+            assert "ISHYP 2 - GLM 5.3" in panel._tiles["w2"]._last_body.plain
+            assert "[Flow: OFF]" in panel._tiles["w2"]._last_body.plain
+
+            # Selecting w2 marks it blue (-selected) and routes bottom composer text to w2
+            busy_task = asyncio.create_task(asyncio.sleep(60))
+            w2_lane.loop_task = busy_task
+            try:
+                panel.select_worker("w2")
+                await pilot.pause()
+                assert panel._tiles["w2"].has_class("-selected")
+                assert not panel._tiles["w1"].has_class("-selected")
+
+                prompt = app.query_one("#prompt-input", PromptArea)
+                app._accept_prompt(prompt, "revisa tambien el test de windows")
+                await pilot.pause()
+                assert "revisa tambien el test de windows" in w2_lane.pending_steering
+                assert any("revisa tambien el test de windows" in str(x[1]) for x in w2_lane.lines)
+                assert not w1_lane.pending_steering
+
+                # Toggle Flow ON for w2 -> worktree gets Flow authority + steer sent
+                panel.action_toggle_flow("w2")
+                await pilot.pause()
+                assert w2.flow_enabled is True
+                assert w2_lane.ishyp_flow is True
+                assert "[Flow: ON]" in panel._tiles["w2"]._last_body.plain
+                assert any("FLOW ACTIVADO" in s for s in w2_lane.pending_steering)
+
+                auth = WorkspaceAuthority(worktree, ishyp_role="fix", ishyp_flow=True)
+                assert auth.mode() == "flow"
+                pol = auth.policy()
+                assert pol["mode"] == "flow"
+                assert pol["grants"]["workspace.command.run"]["enabled"] is True
+                assert "executables" not in pol["grants"]["workspace.command.run"]
+            finally:
+                busy_task.cancel()
+                await asyncio.gather(busy_task, return_exceptions=True)
+                w2_lane.loop_task = None
+
+    with capsys.disabled():
+        asyncio.run(scenario())

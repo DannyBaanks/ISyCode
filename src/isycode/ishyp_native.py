@@ -98,6 +98,60 @@ AUDIT_PREAMBLE = (
 )
 
 
+FLOW_STEER_MESSAGE = (
+    "[ISHYP · FLOW ACTIVADO] El usuario activó el modo Flow directamente para tu sesión y tu worktree. "
+    "Ahora tienes acceso Flow completo dentro de tu worktree (leer, editar y ejecutar comandos sin pasar "
+    "por el orquestador). Ya NO necesitas llamar a ishyp_request_access para acciones dentro de tu worktree; "
+    "ejecuta tus herramientas directamente y continúa tu trabajo."
+)
+
+_MODEL_UPPER_TOKENS = frozenset({
+    "glm", "gpt", "o1", "o3", "o4", "r1", "v2", "v3", "v4", "vl", "xl", "ai", "qwq", "oss",
+})
+_MODEL_BRAND_CASE = {
+    "deepseek": "DeepSeek",
+    "codellama": "CodeLlama",
+    "devstral": "Devstral",
+    "codestral": "Codestral",
+}
+_KEEP_PROVIDER_PREFIX = frozenset({"deepseek", "qwen", "claude", "gemini", "mistral", "llama"})
+
+
+def short_model_name(raw: str) -> str:
+    """Turn 'google/gemini-3.8-flash' -> 'Gemini 3.8 Flash', 'spur/spur-glm-5-3' -> 'GLM 5.3'."""
+    text = (raw or "").strip()
+    if not text:
+        return ""
+    provider = ""
+    if "/" in text:
+        provider, slug = text.split("/", 1)
+        provider = provider.strip().lower()
+        slug = slug.rsplit("/", 1)[-1].strip()
+    else:
+        slug = text
+    low = slug.lower()
+    if provider and provider not in _KEEP_PROVIDER_PREFIX and low.startswith(provider + "-"):
+        slug = slug[len(provider) + 1:]
+        low = slug.lower()
+    if low.startswith("spur-") and len(slug) > 5:
+        slug = slug[5:]
+    # Join hyphen/underscore numeric pairs like 5-3 or 4-5 into 5.3 / 4.5
+    slug = re.sub(r"(?<=\d)[-_](?=\d)", ".", slug)
+    parts = [p for p in re.split(r"[-_\s]+", slug) if p]
+    out: list[str] = []
+    for tok in parts:
+        tl = tok.lower()
+        if tl in _MODEL_UPPER_TOKENS or re.fullmatch(r"\d+[bmkt]", tl):
+            out.append(tok.upper())
+        elif tl in _MODEL_BRAND_CASE:
+            out.append(_MODEL_BRAND_CASE[tl])
+        elif re.fullmatch(r"\d+(?:\.\d+)*", tok):
+            out.append(tok)
+        else:
+            out.append(tok.capitalize())
+    return " ".join(out)
+
+
 def ishyp_binary() -> str | None:
     return os.environ.get("ISYCODE_ISHYP") or shutil.which("ishyp")
 
@@ -370,6 +424,7 @@ class IshypWorker:
     jobs_closed: int = 0
     last_error: str = ""
     stopped_by_user: bool = False
+    flow_enabled: bool = False
     task: asyncio.Task | None = None
     proc: asyncio.subprocess.Process | None = field(default=None, repr=False)
     lane: object | None = field(default=None, repr=False)
@@ -430,9 +485,11 @@ class IshypWorker:
     def snapshot(self) -> dict:
         elapsed = (max(0, int(time.monotonic() - self.job_started_at))
                    if self.job_started_at is not None and self.state in {"working", "closing"} else None)
+        model_str = "/".join(self.model) if self.model else ""
         return {"name": self.name, "title": self.title, "lane_key": self.lane_key,
                 "state": self.state, "role": self.role,
-                "model": "/".join(self.model) if self.model else "", "job_label": self.job_label,
+                "model": model_str, "short_model": short_model_name(model_str),
+                "flow": self.flow_enabled, "job_label": self.job_label,
                 "elapsed": elapsed, "activity": self._recent_activity(),
                 "error": self.last_error}
 
@@ -471,6 +528,61 @@ class IshypRunner:
         fn = getattr(self.app, "_sync_ishyp_cat_activity", None)
         if callable(fn):
             fn()
+
+    def toggle_worker_flow(self, name: str) -> bool:
+        """Toggle Flow access on one sub-agent's worktree and steer it immediately when enabled."""
+        worker = self.workers.get(name)
+        if worker is None or worker.role == "audit":
+            return False
+        from isycode.conversation_lane import open_lane
+        from isycode.tui_theme import CYAN, MUTED
+        worker.flow_enabled = not worker.flow_enabled
+        lane = worker.lane or open_lane(self.app, worker.lane_key)
+        worker.lane = lane
+        lane.title = worker.title
+        lane.ishyp_flow = worker.flow_enabled
+        if worker.flow_enabled:
+            lane.lines.append(("note", "Flow ACTIVADO · acceso Flow directo en tu worktree (steer enviado)", CYAN))
+            if self._lane_busy(lane):
+                if len(lane.pending_steering) < 8:
+                    lane.pending_steering.append(FLOW_STEER_MESSAGE)
+                req = getattr(lane, "chat_request_task", None)
+                if req is not None and not req.done():
+                    req.cancel()
+            elif getattr(lane, "history", None):
+                post = getattr(self.app, "_post_user_text", None)
+                if callable(post):
+                    post(lane, FLOW_STEER_MESSAGE)
+            self._note(f"[ISHYP] Flow activado en {worker.title} (worktree en modo Flow + steer enviado)")
+        else:
+            lane.lines.append(("note", "Flow DESACTIVADO · vuelve al aislamiento estándar de sub-agente", MUTED))
+            self._note(f"[ISHYP] Flow desactivado en {worker.title}")
+        return worker.flow_enabled
+
+    def send_user_message(self, name: str, text: str) -> str:
+        """Send a direct user message from the bottom composer to the selected ISHYP agent."""
+        worker = self.workers.get(name)
+        if worker is None or not (text or "").strip():
+            return "missing"
+        from isycode.conversation_lane import open_lane
+        from isycode.tui_theme import CYAN
+        clean = text.strip()
+        lane = worker.lane or open_lane(self.app, worker.lane_key)
+        worker.lane = lane
+        lane.title = worker.title
+        lane.model_override = worker.model
+        lane.lines.append(("note", f"Tú -> {worker.title}: {clean}", CYAN))
+        if self._lane_busy(lane):
+            if len(lane.pending_steering) < 8:
+                lane.pending_steering.append(clean)
+                req = getattr(lane, "chat_request_task", None)
+                if req is not None and not req.done():
+                    req.cancel()
+                return "steered"
+            post = getattr(self.app, "_post_user_text", None)
+            return post(lane, clean) if callable(post) else "queued"
+        post = getattr(self.app, "_post_user_text", None)
+        return post(lane, clean) if callable(post) else "posted"
 
     # ------------------------------------------------------------ public
     @property
@@ -719,7 +831,8 @@ class IshypRunner:
             self._sync_cat()
             context = await self._pr_context(brief)
             preamble = AUDIT_PREAMBLE if worker.role == "audit" else PREAMBLE
-            prompt = preamble.format(name=worker.name) + brief_text.strip() + context
+            flow_note = (FLOW_STEER_MESSAGE + "\n\n") if (worker.role != "audit" and worker.flow_enabled) else ""
+            prompt = preamble.format(name=worker.name) + flow_note + brief_text.strip() + context
             if not brief.worktree:
                 await self._run("release", str(brief.job), "--note", "brief ISHYP sin worktree"); continue
             try:
@@ -730,9 +843,9 @@ class IshypRunner:
                 await self._run("release", str(brief.job), "--note", "worktree ISHYP unavailable"); continue
             if worker.role == "audit":
                 # The orchestrator keeps the window's workspace and mode (Flow included).
-                lane.workspace_root_override, lane.ishyp_role = None, None
+                lane.workspace_root_override, lane.ishyp_role, lane.ishyp_flow = None, None, False
             else:
-                lane.workspace_root_override, lane.ishyp_role = worktree, worker.role
+                lane.workspace_root_override, lane.ishyp_role, lane.ishyp_flow = worktree, worker.role, worker.flow_enabled
             start = len(lane.history)
             worker.stopped_by_user = False
             status = self.app._post_user_text(lane, prompt)

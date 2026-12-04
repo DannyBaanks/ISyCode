@@ -248,7 +248,18 @@ def _styled_activity_line(out: Text, line: str) -> None:
 
 
 class _IshypActionStatic(Static):
-    """Static line that forwards [Abrir] / [Parar] link clicks to IshypPanel."""
+    """Static line that forwards [Abrir] / [Flow] / [Parar] link clicks to IshypPanel."""
+
+    DEFAULT_CSS = '''
+    _IshypActionStatic {
+        link-color: initial;
+        link-background: transparent;
+        link-color-hover: #ffffff;
+        link-background-hover: #1e324a;
+        link-style: underline;
+        link-style-hover: bold underline;
+    }
+    '''
 
     def __init__(self, panel: "IshypPanel", *args, **kwargs):
         super().__init__(*args, **kwargs)
@@ -259,6 +270,18 @@ class _IshypActionStatic(Static):
 
     def action_stop_worker(self, name: str) -> None:
         self._panel.action_stop_worker(name)
+
+    def action_toggle_flow(self, name: str) -> None:
+        self._panel.action_toggle_flow(name)
+
+
+def _agent_display_title(w: dict) -> str:
+    """'ISHYP 1 - GLM 5.3' or 'ORQ - GPT 6 Luna' (falls back to title when no model)."""
+    short = (w.get("short_model") or "").strip()
+    if not short and w.get("model"):
+        from isycode.ishyp_native import short_model_name
+        short = short_model_name(w["model"])
+    return f"{w['title']} - {short}" if short else w["title"]
 
 
 class _IshypWorkerTile(Vertical):
@@ -277,6 +300,7 @@ class _IshypWorkerTile(Vertical):
     _IshypWorkerTile.-span-full { column-span: 2; }
     _IshypWorkerTile.-working { border: round #77d8b0; background: #151922; }
     _IshypWorkerTile.-retrying { border: round #f5a97f; }
+    _IshypWorkerTile.-selected { border: heavy #38bdf8; background: #122136; }
     _IshypWorkerTile > .ishyp-tile-wire { height: 1; }
     _IshypWorkerTile > .ishyp-tile-scroll {
         height: 1fr;
@@ -303,19 +327,31 @@ class _IshypWorkerTile(Vertical):
         yield self._scroll
         yield self._foot
 
+    def on_click(self, event) -> None:
+        if getattr(event, "style", None) and event.style.meta.get("@click"):
+            return
+        self._panel.select_worker(self.worker_name)
+
     def paint_worker(self, w: dict, *, icon: str, link_dir: str = "idle",
-                     link_note: str = "", frame: int = 0, reduced: bool = False) -> None:
+                     link_note: str = "", frame: int = 0, reduced: bool = False,
+                     selected: bool = False) -> None:
         from isycode.ishyp_native import STATE_LABEL
         state = w.get("state", "sleeping")
         self.set_class(state in {"working", "closing"}, "-working")
         self.set_class(state == "retrying", "-retrying")
+        self.set_class(selected, "-selected")
 
+        display_name = _agent_display_title(w)
         title = Text()
         title.append("* " if state in {"working", "closing"} else "z ",
                      style="bold #f5a97f" if state in {"working", "closing"} else "#718291")
-        title.append(w["title"], style="bold #edf1f5")
+        title.append(display_name, style="bold #38bdf8" if selected else "bold #edf1f5")
+        if w.get("flow"):
+            title.append("  [FLOW]", style="bold #77d8b0")
         if w.get("job_label"):
             title.append("  " + w["job_label"], style="#bb8cff")
+        if selected:
+            title.append("  [SELECCIONADO]", style="bold #38bdf8")
         self.border_title = title
 
         # 1. Top animated ASCII wire strip
@@ -329,7 +365,7 @@ class _IshypWorkerTile(Vertical):
         )
         wire_line.append("ORQ ", style="#38e1ee" if link_dir != "idle" else "#515d6b")
         wire_line.append(wire, style=wire_style)
-        wire_line.append(" " + w["title"], style="bold #edf1f5" if link_dir != "idle" else "#718291")
+        wire_line.append(" " + display_name, style="bold #edf1f5" if link_dir != "idle" else "#718291")
         if link_note:
             wire_line.append(f" [{link_note}]", style="#f5a97f" if link_note.startswith("permiso") else "#bb8cff")
         self._wire.update(wire_line)
@@ -345,9 +381,9 @@ class _IshypWorkerTile(Vertical):
         elif state == "retrying" and w.get("error"):
             log_text.append("! " + w["error"][:120], style="#f5a97f")
         else:
-            model = w.get("model") or "modelo activo"
+            model_lbl = w.get("short_model") or w.get("model") or "modelo activo"
             log_text.append(f"{icon.strip()} esperando PR · ", style="#718291")
-            log_text.append(model, style="#77d8b0")
+            log_text.append(model_lbl, style="#77d8b0")
 
         log_sig = log_text.plain
         self._log.update(log_text)
@@ -367,6 +403,13 @@ class _IshypWorkerTile(Vertical):
         name = w["name"]
         foot_line.append("  ")
         foot_line.append("[Abrir]", style=Style(color="#38e1ee", underline=True, meta={"@click": f"open_worker({name!r})"}))
+        if w.get("role") != "audit":
+            foot_line.append(" ")
+            flow_on = bool(w.get("flow"))
+            flow_lbl = "[Flow: ON]" if flow_on else "[Flow: OFF]"
+            flow_color = "#77d8b0" if flow_on else "#a9b5c2"
+            foot_line.append(flow_lbl, style=Style(color=flow_color, bold=flow_on, underline=True,
+                                                   meta={"@click": f"toggle_flow({name!r})"}))
         foot_line.append(" ")
         stop_label = "[Parar]" if w.get("role") == "audit" else "[Parar e informar al orquestador]"
         foot_line.append(stop_label, style=Style(color="#f5a97f", underline=True, meta={"@click": f"stop_worker({name!r})"}))
@@ -396,6 +439,7 @@ class _IshypOrqBox(Vertical):
         color: #edf1f5;
     }
     _IshypOrqBox.-working { border: round #77d8b0; background: #141c24; }
+    _IshypOrqBox.-selected { border: heavy #38bdf8; background: #122136; }
     _IshypOrqBox.-compact { height: auto; min-height: 3; max-height: 4; }
     _IshypOrqBox > .ishyp-orq-top { height: 1; }
     _IshypOrqBox > .ishyp-orq-scroll {
@@ -409,6 +453,7 @@ class _IshypOrqBox(Vertical):
     def __init__(self, panel: "IshypPanel"):
         super().__init__()
         self._panel = panel
+        self._orq_name: str | None = None
         self._top = _IshypActionStatic(panel, "", markup=False, classes="ishyp-orq-top")
         self._log = Static("", markup=False)
         self._scroll = VerticalScroll(self._log, classes="ishyp-orq-scroll")
@@ -419,29 +464,40 @@ class _IshypOrqBox(Vertical):
         yield self._top
         yield self._scroll
 
+    def on_click(self, event) -> None:
+        if getattr(event, "style", None) and event.style.meta.get("@click"):
+            return
+        if self._orq_name:
+            self._panel.select_worker(self._orq_name)
+
     def paint_orq(self, orq: dict | None, *, icon: str, state_word: str,
-                  working: int, alive_count: int) -> None:
+                  working: int, alive_count: int, selected: bool = False) -> None:
         from isycode.ishyp_native import STATE_LABEL
+        self._orq_name = orq["name"] if orq is not None else None
         self.set_class(orq is None, "-compact")
         is_working = bool(orq and orq.get("state") in {"working", "closing"})
         self.set_class(is_working, "-working")
+        self.set_class(selected and orq is not None, "-selected")
 
         title = Text()
         title.append("[*] ", style="bold #38e1ee")
-        title.append("ISHYP · orquestador ISyCode", style="bold #edf1f5")
+        if orq is not None:
+            title.append(f"ISHYP · {_agent_display_title(orq)}", style="bold #38bdf8" if selected else "bold #edf1f5")
+        else:
+            title.append("ISHYP · orquestador ISyCode", style="bold #edf1f5")
         title.append(f" · {state_word}", style="bold #77d8b0" if working else "#a9b5c2")
         title.append(f" · {working}/{alive_count} activos", style="#bb8cff")
+        if selected and orq is not None:
+            title.append("  [SELECCIONADO]", style="bold #38bdf8")
         self.border_title = title
 
         top = Text()
         if orq is not None:
-            top.append(f"{icon} {orq['title']} ", style="bold #38e1ee")
+            top.append(f"{icon} {_agent_display_title(orq)} ", style="bold #38e1ee")
             top.append(STATE_LABEL.get(orq["state"], orq["state"].upper()),
                        style="#77d8b0" if is_working else "#718291")
             if orq.get("job_label"):
                 top.append(f" · {orq['job_label']}", style="#bb8cff")
-            elif orq.get("model"):
-                top.append(f" · {orq['model']}", style="#718291")
             elapsed = _fmt_elapsed(orq.get("elapsed"))
             if elapsed:
                 top.append(f" · {elapsed}", style="#e5c07b")
@@ -466,9 +522,9 @@ class _IshypOrqBox(Vertical):
             elif orq.get("state") == "retrying" and orq.get("error"):
                 log_text.append("! " + orq["error"][:120], style="#f5a97f")
             else:
-                model = orq.get("model") or "modelo activo"
+                model_lbl = orq.get("short_model") or orq.get("model") or "modelo activo"
                 log_text.append(f"{icon.strip()} esperando auditoría · ", style="#718291")
-                log_text.append(model, style="#38e1ee")
+                log_text.append(model_lbl, style="#38e1ee")
             sig = log_text.plain
             self._log.update(log_text)
             if sig != self._last_log_sig:
@@ -530,6 +586,7 @@ class IshypPanel(Vertical):
         self._grid = Grid(id="ishyp-mosaic-grid")
         self._footer = Static("", id="ishyp-mosaic-footer", markup=False)
         self._tiles: dict[str, _IshypWorkerTile] = {}
+        self.selected_worker: str | None = None
         self._last_summary_text = Text()
 
     def compose(self) -> ComposeResult:
@@ -593,6 +650,7 @@ class IshypPanel(Vertical):
             state_word=state_word,
             working=working,
             alive_count=len(alive),
+            selected=bool(orq is not None and self.selected_worker == orq["name"]),
         )
 
         # 2. Worker mosaic tiles (2 columns, or 1 if only 1 worker) with animated ASCII transfer wires
@@ -618,15 +676,22 @@ class IshypPanel(Vertical):
             else:
                 link_dir, link_note = "idle", ""
             tile.paint_worker(w, icon=_icon(w), link_dir=link_dir, link_note=link_note,
-                              frame=self.frame, reduced=reduced)
+                              frame=self.frame, reduced=reduced,
+                              selected=(self.selected_worker == name))
 
-        # 3. Compact footer with recent jobs / latest event
+        # 3. Compact footer with selected target, recent jobs & latest event
         foot = Text()
         foot.append("[*] " if working else "[z] ", style="#77d8b0" if working else "#718291")
         foot.append(f"{working}/{len(alive)} corriendo", style="bold #edf1f5" if working else "#718291")
-        events = getattr(self.runner, "events", None) or []
-        if events:
-            foot.append("  ·  " + events[-1][:110], style="#38e1ee")
+        sel_w = next((w for w in workers if w["name"] == self.selected_worker), None)
+        if sel_w is not None:
+            foot.append("  ·  Destino: ", style="#a9b5c2")
+            foot.append(_agent_display_title(sel_w), style="bold #38bdf8")
+            foot.append(" (escribe abajo para enviarle mensaje · Esc deselecciona)", style="#718291")
+        else:
+            events = getattr(self.runner, "events", None) or []
+            if events:
+                foot.append("  ·  " + events[-1][:110], style="#38e1ee")
         if recent:
             tag_colors = {"approved": "#77d8b0", "fixed": "#77d8b0", "changes": "#e5c07b",
                           "blocked": "#f87171", "skipped": "#f5a97f", "released": "#9aa3ad"}
@@ -653,6 +718,24 @@ class IshypPanel(Vertical):
         combined.append("\n")
         combined.append_text(foot)
         self._last_summary_text = combined
+
+    def select_worker(self, name: str | None) -> None:
+        if name is not None and name not in self.runner.workers:
+            return
+        self.selected_worker = name
+        self.app._ishyp_selected_worker = name
+        self.repaint()
+        try:
+            from isycode.tui_composer import PromptArea
+            self.app.query_one("#prompt-input", PromptArea).focus()
+        except Exception:
+            pass
+
+    def action_toggle_flow(self, name: str) -> None:
+        if name not in self.runner.workers:
+            return
+        self.runner.toggle_worker_flow(name)
+        self.repaint()
 
     def action_open_worker(self, name: str) -> None:
         from isycode.conversation_lane import open_lane

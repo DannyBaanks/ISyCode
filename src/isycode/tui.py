@@ -1275,6 +1275,13 @@ class TUIApp(SessionMixin, RailMixin, ProviderMixin, GusMixin, AuthorityMixin, R
         if getattr(self, "_foreground_key", "").startswith("ishyp:"):
             self._exit_ishyp_lane()
             return
+        if self._ishyp_dashboard_active() and getattr(self, "_ishyp_selected_worker", None):
+            from isycode.ishyp_screen import IshypPanel
+            try:
+                self.query_one("#ishyp-stage").query_one(IshypPanel).select_worker(None)
+            except (NoMatches, NoScreen):
+                self._ishyp_selected_worker = None
+            return
         if self._review_request_task and not self._review_request_task.done():
             self._review_request_task.cancel()
             self._set_activity(tr("Stopping external review…"), YELLOW)
@@ -1353,6 +1360,7 @@ class TUIApp(SessionMixin, RailMixin, ProviderMixin, GusMixin, AuthorityMixin, R
         stage.display = True
 
     def _hide_ishyp_dashboard(self) -> None:
+        self._ishyp_selected_worker = None
         try:
             stage = self.query_one("#ishyp-stage")
             stage.remove_children()
@@ -3281,6 +3289,19 @@ class TUIApp(SessionMixin, RailMixin, ProviderMixin, GusMixin, AuthorityMixin, R
         # plugin… would act on the workspace or history under the running turn,
         # so they keep the "Still working" answer below.
         _plugin, cmd, arg = self._plugins.route(text)
+        if (cmd is None and not self._is_slash_command_input(text)
+                and self._ishyp_dashboard_active()):
+            selected = getattr(self, "_ishyp_selected_worker", None)
+            runner = getattr(self, "_ishyp_runner", None)
+            if selected and runner is not None and selected in runner.workers:
+                prompt.load_text("") if isinstance(prompt, PromptArea) else setattr(prompt, "value", "")
+                runner.send_user_message(selected, text)
+                from isycode.ishyp_screen import IshypPanel
+                try:
+                    self.query_one("#ishyp-stage").query_one(IshypPanel).repaint()
+                except (NoMatches, NoScreen):
+                    pass
+                return
         if (self._loop_task and not self._loop_task.done()
                 and cmd is not None and cmd.handler in self._view_command_handlers()):
             prompt.load_text("") if isinstance(prompt, PromptArea) else setattr(prompt, "value", "")

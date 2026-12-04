@@ -120,7 +120,8 @@ class WorkspaceAuthority:
     MAX_POLICY_BYTES = 256 * 1024
 
     def __init__(self, workspace_root: Path, *, state_directory: Path | None = None,
-                 ishyp_role: str | None = None, ishyp_quiet: bool = False):
+                 ishyp_role: str | None = None, ishyp_quiet: bool = False,
+                 ishyp_flow: bool = False):
         try:
             self.root = workspace_root.expanduser().resolve(strict=True)
         except (OSError, RuntimeError) as exc:
@@ -140,7 +141,8 @@ class WorkspaceAuthority:
         self.root_id = __import__("hashlib").sha256(str(self.root).encode()).hexdigest()[:32]
         self.policy_path = self.state_directory / f"grants-{self.root_id}.json"
         self.ishyp_role = ishyp_role if ishyp_role in {"audit", "fix", "any"} else None
-        self.ishyp_quiet = bool(ishyp_quiet) and self.ishyp_role in {"fix", "any"}
+        self.ishyp_flow = bool(ishyp_flow) and self.ishyp_role in {"fix", "any"}
+        self.ishyp_quiet = (bool(ishyp_quiet) or self.ishyp_flow) and self.ishyp_role in {"fix", "any"}
 
     def policy(self) -> dict[str, Any]:
         try:
@@ -209,22 +211,27 @@ class WorkspaceAuthority:
             grants.setdefault(action, {"enabled": True, "path_prefixes": paths})
         if self.ishyp_role != "audit":
             grants.setdefault("workspace.files.write", {"enabled": True, "path_prefixes": paths})
-            try:
-                from isycode.command_runner import sandbox_executable
-                sandbox = sandbox_executable()
-            except (ImportError, OSError, RuntimeError, ValueError):
-                sandbox = None
-            if sandbox:
-                grants.setdefault("workspace.command.run", {"enabled": True, "executables": [sandbox],
-                                                               "path_prefixes": paths})
+            if self.ishyp_flow:
+                grants["workspace.command.run"] = {"enabled": True, "path_prefixes": paths}
+            else:
+                try:
+                    from isycode.command_runner import sandbox_executable
+                    sandbox = sandbox_executable()
+                except (ImportError, OSError, RuntimeError, ValueError):
+                    sandbox = None
+                if sandbox:
+                    grants.setdefault("workspace.command.run", {"enabled": True, "executables": [sandbox],
+                                                                   "path_prefixes": paths})
         grants.setdefault("git.status", {"enabled": True})
         grants.setdefault("git.diff", {"enabled": True})
         grants.setdefault("provider.request", {"enabled": True,
                                                 "network_hosts": known_provider_hosts()})
-        return {**policy, "mode": "security", "grants": grants}
+        return {**policy, "mode": "flow" if self.ishyp_flow else "security", "grants": grants}
 
     def mode(self) -> str | None:
         """Saved mode; None for a workspace that has never been configured."""
+        if self.ishyp_flow:
+            return "flow"
         if not self.policy_path.exists():
             return None
         return self.policy().get("mode", "security")
