@@ -18,6 +18,8 @@ existing generic rendering of the untouched output.
 """
 from __future__ import annotations
 
+import json
+import shlex
 from dataclasses import dataclass, field
 from pathlib import PurePath
 from typing import Callable, Literal, Sequence
@@ -212,6 +214,71 @@ def present_call(identification: Identification, result: str) -> Presentation | 
         return spec.parse_call(identification, result)
     except (ValueError, TypeError, KeyError, IndexError, AttributeError, RecursionError):
         return None
+
+
+@dataclass(frozen=True)
+class RestoredCall:
+    """A saved tool note that can be repainted with its Sello card (display only)."""
+
+    identification: Identification
+    title: str                       # what the card's title names
+    raw: str                         # the text the raw view shows
+    presentation: Presentation | None
+
+
+MAX_RESTORED_RESULT = 262144
+
+
+def restore_note(note, *, command_tool: str = "workspace_run") -> RestoredCall | None:
+    """Rebuild the Sello identity of a saved ``tool_history`` note, or None.
+
+    The identity comes only from what the note recorded about the call that
+    really ran: the provider function name and its arguments (for the command
+    tool, the approved argv). Nothing is inferred from the output, and an
+    unknown, malformed or ambiguous note keeps the generic history. The
+    resolved program is not stored, so a command is identified by its argv
+    alone; ``identify`` still refuses shells, interpreters and wrappers.
+    Nothing here runs again or grants anything: the card is a picture of the
+    stored result.
+    """
+    if not isinstance(note, dict):
+        return None
+    name, arguments, result = note.get("name"), note.get("arguments"), note.get("result")
+    if not isinstance(name, str) or not isinstance(arguments, str) or not isinstance(result, str):
+        return None
+    if len(result) > MAX_RESTORED_RESULT:
+        return None
+    try:
+        args = json.loads(arguments or "{}")
+    except (ValueError, RecursionError):
+        return None
+    if not isinstance(args, dict):
+        return None
+    if name == command_tool:
+        argv = args.get("argv")
+        if not isinstance(argv, list) or not argv or not all(isinstance(a, str) for a in argv):
+            return None
+        identification = identify(tuple(argv), None)
+        if identification is None:
+            return None
+        try:
+            material = json.loads(result)
+        except (ValueError, RecursionError):
+            return None
+        if not isinstance(material, dict) or not isinstance(material.get("output"), str):
+            return None
+        code = material.get("exit_code")
+        output = material["output"]
+        presentation = None
+        if not material.get("timed_out"):
+            presentation = present(identification, output, code if type(code) is int else None,
+                                   truncated=bool(material.get("output_truncated")))
+        return RestoredCall(identification, shlex.join(argv), output, presentation)
+    identification = identify_call(name, args)
+    if identification is None:
+        return None
+    return RestoredCall(identification, identification.subject or name, result,
+                        present_call(identification, result))
 
 
 # Registration of the built-in tools: phase A ZiGrep; B ISyMem + RTK; C MCP;

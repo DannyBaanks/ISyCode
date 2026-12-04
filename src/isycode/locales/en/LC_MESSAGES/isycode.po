@@ -7351,3 +7351,6 @@ msgstr "{kind} omitted"
 
 msgid "{tokens} tokens saved ({percent}%)"
 msgstr "{tokens} tokens saved ({percent}%)"
+
+msgid "Earlier · not run again"
+msgstr "Earlier · not run again"
