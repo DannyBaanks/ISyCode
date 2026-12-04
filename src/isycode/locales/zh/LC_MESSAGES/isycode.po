@@ -7378,3 +7378,6 @@ msgstr "命令需要编排器批准 · 请使用 ishyp_request_access · {value}
 
 msgid "Write needs orchestrator approval · use ishyp_request_access · {path}"
 msgstr "写入需要编排器批准 · 请使用 ishyp_request_access · {path}"
+
+msgid "[ISHYP] {title} crashed · retrying"
+msgstr "[ISHYP] {title} 崩溃 · 正在重试"

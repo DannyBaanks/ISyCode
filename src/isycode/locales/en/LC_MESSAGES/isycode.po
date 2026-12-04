@@ -7378,3 +7378,6 @@ msgstr "Command needs orchestrator approval · use ishyp_request_access · {valu
 
 msgid "Write needs orchestrator approval · use ishyp_request_access · {path}"
 msgstr "Write needs orchestrator approval · use ishyp_request_access · {path}"
+
+msgid "[ISHYP] {title} crashed · retrying"
+msgstr "[ISHYP] {title} crashed · retrying"

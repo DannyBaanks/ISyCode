@@ -1003,3 +1003,133 @@ def test_ishyp_select_box_direct_message_and_worker_flow_toggle(tmp_path, monkey
 
     with capsys.disabled():
         asyncio.run(scenario())
+
+
+def test_stop_never_waits_for_a_stuck_closing_worker(monkeypatch):
+    async def scenario():
+        runner = ishyp.IshypRunner(SimpleNamespace(), binary="", gh="")
+        calls = []
+
+        async def fake_run(*args, **kwargs):
+            calls.append(args)
+            return 0, ""
+
+        runner._run = fake_run
+        worker = ishyp.IshypWorker("w", "ISHYP 1", "ishyp:w", role="fix", state="closing")
+        worker.job = 77
+        stuck = asyncio.create_task(asyncio.sleep(60))
+        worker.task = stuck
+        runner.workers = {"w": worker}
+        monkeypatch.setattr(ishyp, "STOP_GRACE_SECONDS", 0.1)
+        loop = asyncio.get_running_loop()
+        started = loop.time()
+        await runner.stop()
+        assert loop.time() - started < 5     # the old code waited up to 600 s
+        assert stuck.cancelled() or stuck.done()
+        assert worker.state == "stopped" and worker.job is None
+        assert any(call[0] == "release" and call[1] == "77" for call in calls)
+        assert any(call[0] == "leave" for call in calls)
+
+    asyncio.run(scenario())
+
+
+def test_worker_loop_survives_a_crash_and_keeps_the_tile_honest(monkeypatch, tmp_path):
+    import isycode.conversation_lane as lanes
+
+    worktree = tmp_path / "pr-2"
+    worktree.mkdir()
+    brief_text = BRIEF.replace(
+        "/home/x/.local/state/isyco/ishyp/work/DannyBaanks__ishyp-sandbox/pr-2", str(worktree))
+
+    async def scenario():
+        runner = ishyp.IshypRunner(SimpleNamespace(), binary="", gh="")
+        lane = SimpleNamespace(key="ishyp:w", title="", model_override=None, history=[],
+                               lines=[], queued_messages=[], loop_task=None,
+                               pending_steering=[], workspace_root_override=None,
+                               ishyp_role=None, ishyp_flow=False, chat_request_task=None)
+        monkeypatch.setattr(lanes, "open_lane", lambda app, key: lane)
+        monkeypatch.setattr(ishyp, "RETRY_SECONDS", 0.01)
+        calls = []
+        seen = {"waits": 0}
+
+        async def fake_run(*args, **kwargs):
+            calls.append(args)
+            return 0, ""
+
+        async def fake_wait(_worker):
+            seen["waits"] += 1
+            if seen["waits"] == 1:
+                return 0, brief_text
+            await asyncio.Event().wait()
+            return 0, ""
+
+        def boom(_lane, _text):
+            raise RuntimeError("boom")
+
+        async def fake_open(_brief):
+            return True
+
+        async def fake_ctx(_brief, **_kwargs):
+            return ""
+
+        runner._run = fake_run
+        runner._wait = fake_wait
+        runner._pr_is_open = fake_open
+        runner._pr_context = fake_ctx
+        runner.app._post_user_text = boom
+        worker = ishyp.IshypWorker("w", "ISHYP 1", "ishyp:w", role="fix", state="sleeping")
+        runner.workers = {"w": worker}
+        task = asyncio.create_task(runner._loop(worker))
+        worker.task = task
+        for _ in range(200):
+            if worker.last_error:
+                break
+            await asyncio.sleep(0.01)
+        assert worker.last_error == "RuntimeError: boom"
+        assert worker.job is None
+        assert any(call[0] == "release" and call[1] == "12" for call in calls)
+        assert not task.done()               # the worker kept running instead of dying silently
+        task.cancel()
+        await asyncio.gather(task, return_exceptions=True)
+
+    asyncio.run(scenario())
+
+
+def test_flow_toggle_on_an_idle_worker_never_starts_a_turn():
+    posted = []
+    app = SimpleNamespace(
+        _post_user_text=lambda lane, text: posted.append((lane, text)),
+        _ishyp_dashboard_active=lambda: True)
+    runner = ishyp.IshypRunner(app, binary="", gh="")
+    lane = SimpleNamespace(key="ishyp:w", title="", model_override=None, history=[{"role": "user"}],
+                           lines=[], queued_messages=[], loop_task=None,
+                           pending_steering=[], workspace_root_override=None,
+                           ishyp_role="fix", ishyp_flow=False, chat_request_task=None)
+    worker = ishyp.IshypWorker("w", "ISHYP 1", "ishyp:w", role="fix", state="sleeping", lane=lane)
+    runner.workers = {"w": worker}
+    assert runner.toggle_worker_flow("w") is True
+    assert worker.flow_enabled is True and lane.ishyp_flow is True
+    assert posted == []                      # a mode toggle never burns a model turn
+    assert not lane.pending_steering
+    assert any("próximo turno" in str(entry[1]) for entry in lane.lines)
+
+
+def test_pr_context_hands_the_auditor_the_patch():
+    async def scenario():
+        runner = ishyp.IshypRunner(SimpleNamespace(), binary="", gh="gh")
+
+        async def fake_exec(*argv, timeout=60):
+            if "diff" in argv and "--name-only" in argv:
+                return 0, "isycode/x.py"
+            if "diff" in argv:
+                return 0, "diff --git a/x b/x\n+linea nueva"
+            return 0, ""
+
+        runner._exec = fake_exec
+        brief = ishyp.parse_brief(BRIEF)
+        plain = await runner._pr_context(brief)
+        with_patch = await runner._pr_context(brief, include_patch=True)
+        assert "Diff del PR" not in plain
+        assert "Diff del PR" in with_patch and "+linea nueva" in with_patch
+
+    asyncio.run(scenario())
