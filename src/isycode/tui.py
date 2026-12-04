@@ -481,6 +481,7 @@ class TUIApp(SessionMixin, RailMixin, ProviderMixin, GusMixin, AuthorityMixin, R
         with Horizontal(id="workspace-layout"):
             with Vertical(id="main"):
                 yield WorkList(id="work-list")
+                yield Vertical(id="ishyp-stage")
                 yield ChatArea(id="chat")
                 yield TasksPanel("", id="agent-tasks")
                 with Vertical(id="composer"):
@@ -1269,6 +1270,19 @@ class TUIApp(SessionMixin, RailMixin, ProviderMixin, GusMixin, AuthorityMixin, R
         if getattr(self, "_rail_visible", False) and self._focus_in_side_panel():
             self._close_rail_to_composer()
             return
+        # Inside an /ishyp worker conversation, Esc exits back to the main chat
+        # without cancelling the worker's active turn; stopping happens only via
+        # the explicit [Parar e informar al orquestador] control.
+        if getattr(self, "_foreground_key", "").startswith("ishyp:"):
+            self._exit_ishyp_lane()
+            return
+        if self._ishyp_dashboard_active() and getattr(self, "_ishyp_selected_worker", None):
+            from isycode.ishyp_screen import IshypPanel
+            try:
+                self.query_one("#ishyp-stage").query_one(IshypPanel).select_worker(None)
+            except (NoMatches, NoScreen):
+                self._ishyp_selected_worker = None
+            return
         if self._review_request_task and not self._review_request_task.done():
             self._review_request_task.cancel()
             self._set_activity(tr("Stopping external review…"), YELLOW)
@@ -1296,6 +1310,70 @@ class TUIApp(SessionMixin, RailMixin, ProviderMixin, GusMixin, AuthorityMixin, R
             self._show_chat_again()
         if self.focused is not prompt:
             prompt.focus()
+
+    def _exit_ishyp_lane(self) -> None:
+        """Leave an /ishyp worker conversation back to the prior non-ISHYP chat without cancelling the worker."""
+        from isycode.conversation_lane import open_lane
+        target = getattr(self, "_ishyp_host_lane", None)
+        if target is None:
+            return_key = getattr(self, "_ishyp_return_lane_key", None)
+            target = self._lanes.get(return_key) if return_key and not return_key.startswith("ishyp:") else None
+        if target is None:
+            target = next(
+                (lane for key, lane in self._lanes.items() if not key.startswith("ishyp:")),
+                None,
+            )
+        if target is None:
+            target = open_lane(self, None)
+        self._show_lane(target)
+        self._set_activity(tr("ISHYP · back to dashboard (worker keeps running)"), MUTED)
+        try:
+            self.query_one("#prompt-input", PromptArea).focus()
+        except (NoMatches, NoScreen):
+            pass
+
+    def _ishyp_dashboard_active(self) -> bool:
+        try:
+            stage = self.query_one("#ishyp-stage")
+            return bool(stage.display and list(stage.children))
+        except (NoMatches, NoScreen):
+            return False
+
+    def _show_ishyp_dashboard(self, runner) -> None:
+        from isycode.ishyp_screen import IshypPanel
+        try:
+            stage = self.query_one("#ishyp-stage")
+        except (NoMatches, NoScreen):
+            self.query_one(ChatArea).mount(IshypPanel(runner))
+            self.query_one(ChatArea).follow_tail()
+            return
+        existing = next((c for c in stage.children if isinstance(c, IshypPanel) and c.runner is runner), None)
+        if existing is None:
+            stage.remove_children()
+            stage.mount(IshypPanel(runner))
+        else:
+            existing.repaint()
+        try:
+            self.query_one("#work-list").display = False
+        except (NoMatches, NoScreen):
+            pass
+        self.query_one("#chat").display = False
+        stage.display = True
+        self._sync_terminal_title("ISHYP")
+
+    def _hide_ishyp_dashboard(self) -> None:
+        self._ishyp_selected_worker = None
+        try:
+            stage = self.query_one("#ishyp-stage")
+            stage.remove_children()
+            stage.display = False
+        except (NoMatches, NoScreen):
+            pass
+        try:
+            self.query_one("#chat").display = True
+        except (NoMatches, NoScreen):
+            pass
+        self._sync_terminal_title()
 
     def action_toggle_commands_menu(self) -> None:
         self._update_slash_suggestions(force=True)
@@ -1760,7 +1838,12 @@ class TUIApp(SessionMixin, RailMixin, ProviderMixin, GusMixin, AuthorityMixin, R
 
     def _sync_terminal_title(self, explicit_title: str | None = None) -> str:
         """Keep the console tab title synced to ``ISyCode | <Session name>``."""
-        session_title = explicit_title if explicit_title is not None else self._current_session_title()
+        if explicit_title is not None:
+            session_title = explicit_title
+        elif hasattr(self, "_ishyp_dashboard_active") and self._ishyp_dashboard_active():
+            session_title = "ISHYP"
+        else:
+            session_title = self._current_session_title()
         workspace_name = self._workspace_root.name if getattr(self, "_workspace_root", None) else ""
         formatted = format_terminal_title(session_title, workspace_name)
         if formatted != getattr(self, "_last_terminal_title", ""):
@@ -1773,6 +1856,20 @@ class TUIApp(SessionMixin, RailMixin, ProviderMixin, GusMixin, AuthorityMixin, R
                     console.set_window_title(formatted)
             except (OSError, RuntimeError, AttributeError):
                 pass
+            if not getattr(self, "is_headless", False):
+                osc = f"\x1b]0;{formatted}\x07"
+                try:
+                    driver = getattr(self, "_driver", None)
+                    if driver is not None and callable(getattr(driver, "write", None)):
+                        driver.write(osc)
+                        flush = getattr(driver, "flush", None)
+                        if callable(flush):
+                            flush()
+                    elif sys.__stdout__ is not None and sys.__stdout__.isatty():
+                        sys.__stdout__.write(osc)
+                        sys.__stdout__.flush()
+                except (OSError, RuntimeError, AttributeError):
+                    pass
         return formatted
 
     async def _complete_accounted_chat(self, provider, messages, *, max_tokens: int | None = None,
@@ -2462,10 +2559,11 @@ class TUIApp(SessionMixin, RailMixin, ProviderMixin, GusMixin, AuthorityMixin, R
         if foreground:
             self._play_notification_sound(
                 "warning" if cancelled else "error" if failed is not None else "done")
-            timer = getattr(self, "_activity_timer", None)
-            if timer is not None:
-                timer.stop()
-                self._activity_timer = None
+            if not self._cat_is_busy():
+                timer = getattr(self, "_activity_timer", None)
+                if timer is not None:
+                    timer.stop()
+                    self._activity_timer = None
             if cancelled:
                 self._set_activity(tr("Interrupted"), YELLOW)
             elif failed is not None:
@@ -2489,7 +2587,7 @@ class TUIApp(SessionMixin, RailMixin, ProviderMixin, GusMixin, AuthorityMixin, R
             else:
                 lane.activity_message = tr("Chat ready")
                 lane.activity_color = MUTED
-        if not cancelled and not followed:
+        if not cancelled and not followed and not str(lane.key).startswith("ishyp:"):
             self.notify("A conversation failed" if failed is not None else "A conversation finished")
         self.run_worker(self._refresh_work_list(), group="work-list")
 
@@ -2627,11 +2725,40 @@ class TUIApp(SessionMixin, RailMixin, ProviderMixin, GusMixin, AuthorityMixin, R
         descendants.extend(screen.query("*"))
         return await future
 
+    def _ishyp_working(self) -> bool:
+        runner = getattr(self, "_ishyp_runner", None)
+        return bool(runner is not None and runner.has_active_worker())
+
+    def _cat_is_busy(self) -> bool:
+        if self._loop_task is not None and not self._loop_task.done():
+            return True
+        return self._ishyp_working()
+
+    def _sync_ishyp_cat_activity(self) -> None:
+        if getattr(self, "_shutting_down", False) or not self.is_mounted:
+            return
+        if self._cat_is_busy():
+            if not self._reduced_motion and getattr(self, "_activity_timer", None) is None:
+                # One shared motion clock for the whole app (main's MotionClock);
+                # a per-lane interval reintroduces the timer storm it removed.
+                self._activity_timer = motion_tick(self, self._animate_activity)
+            self._animate_activity()
+            return
+        timer = getattr(self, "_activity_timer", None)
+        if timer is not None:
+            timer.stop()
+            self._activity_timer = None
+        if self._ishyp_dashboard_active():
+            self._set_activity(tr("ISHYP · asleep"), MUTED)
+        else:
+            self._set_activity(getattr(self, "_activity_message", tr("Chat ready")),
+                               getattr(self, "_activity_color", MUTED))
+
     def _animate_activity(self) -> None:
-        if self._reduced_motion or self._loop_task is None or self._loop_task.done():
+        if self._reduced_motion or not self._cat_is_busy():
             return
         from isycode.cat_activity import walking_cat
-        self._activity_frame += 1
+        self._activity_frame = getattr(self, "_activity_frame", 0) + 1
         try:
             status = self.query_one("#activity-status", Static)
             status.update(walking_cat(status.content_size.width, self._activity_frame,
@@ -2662,7 +2789,7 @@ class TUIApp(SessionMixin, RailMixin, ProviderMixin, GusMixin, AuthorityMixin, R
         if self.is_mounted:
             try:
                 status = self.query_one("#activity-status", Static)
-                if self._loop_task is not None and not self._loop_task.done():
+                if self._cat_is_busy():
                     return
                 from isycode.cat_activity import sleeping_cat
                 if self.query_one("#idea-box-row").has_class("idea-collapsed"):
@@ -3186,6 +3313,19 @@ class TUIApp(SessionMixin, RailMixin, ProviderMixin, GusMixin, AuthorityMixin, R
         # plugin… would act on the workspace or history under the running turn,
         # so they keep the "Still working" answer below.
         _plugin, cmd, arg = self._plugins.route(text)
+        if (cmd is None and not self._is_slash_command_input(text)
+                and self._ishyp_dashboard_active()):
+            selected = getattr(self, "_ishyp_selected_worker", None)
+            runner = getattr(self, "_ishyp_runner", None)
+            if selected and runner is not None and selected in runner.workers:
+                prompt.load_text("") if isinstance(prompt, PromptArea) else setattr(prompt, "value", "")
+                runner.send_user_message(selected, text)
+                from isycode.ishyp_screen import IshypPanel
+                try:
+                    self.query_one("#ishyp-stage").query_one(IshypPanel).repaint()
+                except (NoMatches, NoScreen):
+                    pass
+                return
         if (self._loop_task and not self._loop_task.done()
                 and cmd is not None and cmd.handler in self._view_command_handlers()):
             prompt.load_text("") if isinstance(prompt, PromptArea) else setattr(prompt, "value", "")

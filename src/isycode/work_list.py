@@ -328,6 +328,8 @@ class WorkList(Vertical):
         """Line 1: state · model · title … context · age [×]. Line 2: last message."""
         line = Text()
         line.append(status_glyph(status) + " ", style=_STATUS_COLORS.get(status, "#6d7580"))
+        if row.get("ishyp_badge"):
+            line.append(f"[{row['ishyp_badge']}] ", style="bold #38e1ee")
         if row.get("session_kind") == "iterative":
             line.append("↻ Iterative · ", style="#77d8b0")
         if row.get("model"):
@@ -379,9 +381,14 @@ class WorkList(Vertical):
     def _render_detail(self, row):
         detail = Text(style="#e0e0e0")
         detail.append(row.get("title") or "Untitled", style="bold #d7a9ff")
+        if row.get("ishyp_badge"):
+            detail.append(f"  [{row['ishyp_badge']}]", style="bold #38e1ee")
         status = row.get("status", "idle")
         detail.append("\n" + status_glyph(status) + " " + tr(STATUS_LABELS.get(status, status)),
                       style=_STATUS_COLORS.get(status, "#77d8b0"))
+        if row.get("ishyp_summary"):
+            detail.append("\n\nISHYP\n", style="#9aa3ad")
+            detail.append(str(row["ishyp_summary"]), style="bold #38e1ee")
         detail.append("\n\nWorkspace\n", style="#9aa3ad")
         detail.append(str(row.get("workspace") or "Unknown"), style="#e0e0e0")
         detail.append("\n\nUpdated\n", style="#9aa3ad")

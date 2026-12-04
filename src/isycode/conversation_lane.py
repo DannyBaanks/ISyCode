@@ -80,6 +80,8 @@ class ConversationLane:
         # job worktree instead of the visible window's workspace.
         self.workspace_root_override = None
         self.ishyp_role = None
+        self.ishyp_flow = False
+        self.live_command: dict | None = None
 
     def record_operational(self, text: str) -> None:
         """Keep one bounded, non-transcript event for /log."""

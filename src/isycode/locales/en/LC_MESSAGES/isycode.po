@@ -7363,3 +7363,21 @@ msgstr "Not executed"
 
 msgid "Exit status unavailable"
 msgstr "Exit status unavailable"
+
+msgid "[ISHYP] {title} stopped by user{extra}"
+msgstr "[ISHYP] {title} stopped by user{extra}"
+
+msgid "ISHYP · back to dashboard (worker keeps running)"
+msgstr "ISHYP · back to dashboard (worker keeps running)"
+
+msgid "ISHYP · asleep"
+msgstr "ISHYP · asleep"
+
+msgid "Command needs orchestrator approval · use ishyp_request_access · {value}"
+msgstr "Command needs orchestrator approval · use ishyp_request_access · {value}"
+
+msgid "Write needs orchestrator approval · use ishyp_request_access · {path}"
+msgstr "Write needs orchestrator approval · use ishyp_request_access · {path}"
+
+msgid "[ISHYP] {title} crashed · retrying"
+msgstr "[ISHYP] {title} crashed · retrying"

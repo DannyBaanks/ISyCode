@@ -406,3 +406,53 @@ def test_files_n_chooser_new_side_chat_sober_tree_and_compact_spanish_layout(
 
     with capsys.disabled():
         asyncio.run(scenario())
+
+
+def test_flow_mode_opens_external_files_and_never_prompts_workspace_read_grant(
+    tmp_path, monkeypatch, capsys
+):
+    project = tmp_path / "flowproj"
+    project.mkdir()
+    outside_dir = tmp_path / "external_worktree"
+    outside_dir.mkdir()
+    outside_file = outside_dir / "GUIA.md"
+    outside_file.write_text("# Guia externa\nContenido de prueba\n", encoding="utf-8")
+
+    monkeypatch.chdir(project)
+    monkeypatch.setenv("ISYCODE_STATE_HOME", str(tmp_path / "state"))
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "xdg"))
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "config"))
+    UserDefaultsStore().update(new_workspace="temporary", new_workspace_mode="classic", locale="en")
+    WorkspaceAuthority(project).set_mode("flow")
+
+    async def scenario():
+        app = TUIApp()
+        notifications: list[str] = []
+        orig_notify = app.notify
+
+        def capture_notify(message, *args, **kwargs):
+            notifications.append(str(message))
+            return orig_notify(message, *args, **kwargs)
+
+        app.notify = capture_notify
+        async with app.run_test(size=(140, 40)) as pilot:
+            await app.wait_for_ready()
+            await pilot.pause()
+
+            # External host file opens directly in Flow mode with verified receipt
+            opened = await app._open_sidebar_document(str(outside_file))
+            assert opened is True
+            tab = app._sidebar_tabs_state().active_tab
+            assert tab is not None
+            assert tab.title == "GUIA.md"
+            assert "Contenido de prueba" in tab.content
+
+            # Missing file in Flow mode reports the real error, never a workspace grant prompt
+            notifications.clear()
+            missing_opened = await app._open_sidebar_document(str(project / "MISSING.md"))
+            assert missing_opened is False
+            assert notifications
+            assert "Grant workspace read access" not in notifications[-1]
+
+    with capsys.disabled():
+        asyncio.run(scenario())

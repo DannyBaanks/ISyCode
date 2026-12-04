@@ -6,7 +6,7 @@ _select_provider untouched.
 """
 import pytest
 
-from isycode.model_presentation import OTHER_FAMILY, model_family
+from isycode.model_presentation import OTHER_FAMILY, model_display_name, model_family
 
 
 def test_model_family_groups_real_ids():
@@ -19,12 +19,25 @@ def test_model_family_groups_real_ids():
     assert model_family("qwen3-coder") == "Qwen"
     assert model_family("llama-4-maverick") == "Llama"
     assert model_family("kimi-k2") == "Kimi"
+    # Antigravity's real catalog: every Gemini/Claude variant belongs to its brand.
+    assert model_family("gemini-4-neon-high") == "Gemini"
+    assert model_family("gemini-4-neon-medium") == "Gemini"
+    assert model_family("google/gemini-4-neon-high") == "Gemini"
+    assert model_family("antigravity|gemini-4-neon-medium") == "Gemini"
+    assert model_family("claude-sonnet-4-5") == "Claude"
 
 
 def test_model_family_falls_back_to_otros():
     assert model_family("auto") == OTHER_FAMILY
     assert model_family("mistral-large-3") == OTHER_FAMILY
     assert model_family("") == OTHER_FAMILY
+
+
+def test_model_display_name_joins_versions_and_brands():
+    assert model_display_name("claude-sonnet-4-5") == "Claude Sonnet 4.5"
+    assert model_display_name("glm-5-3") == "GLM 5.3"
+    assert model_display_name("gemini-4-neon-high") == "Gemini 4 Neon High"
+    assert model_display_name("gpt-6-luna") == "GPT 6 Luna"
 
 
 @pytest.mark.asyncio

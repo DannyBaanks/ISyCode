@@ -490,7 +490,35 @@ class SessionMixin:
 
     def _show_chat_again(self) -> None:
         self.query_one("#work-list").display = False
-        self.query_one("#chat").display = True
+        runner = getattr(self, "_ishyp_runner", None)
+        host_key = getattr(self, "_ishyp_host_lane_key", None)
+        host_sid = getattr(self, "_ishyp_host_session_id", None)
+        host_lane = getattr(self, "_ishyp_host_lane", None)
+        fg_key = getattr(self, "_foreground_key", None)
+        fg_lane = self._foreground_lane() if hasattr(self, "_foreground_lane") else None
+        active_sid = getattr(self, "_active_chat_session_id", None)
+        on_host_with_ishyp = bool(
+            runner is not None and runner.running
+            and (
+                (host_lane is not None and fg_lane is host_lane)
+                or (host_key is not None and fg_key == host_key)
+                or (host_sid is not None and active_sid == host_sid)
+            )
+        )
+        try:
+            stage = self.query_one("#ishyp-stage")
+        except NoMatches:
+            stage = None
+        if on_host_with_ishyp and stage is not None:
+            if not list(stage.children):
+                from isycode.ishyp_screen import IshypPanel
+                stage.mount(IshypPanel(runner))
+            stage.display = True
+            self.query_one("#chat").display = False
+        else:
+            if stage is not None:
+                stage.display = False
+            self.query_one("#chat").display = True
 
     def _conversation_row(self, session, limits: dict | None = None) -> dict[str, Any]:
         """One list row from a SessionSummary (or, from older owners, a ChatSession)."""
@@ -561,6 +589,10 @@ class SessionMixin:
 
     async def _show_chat_sessions(self) -> None:
         self.query_one("#chat").display = False
+        try:
+            self.query_one("#ishyp-stage").display = False
+        except NoMatches:
+            pass
         self.query_one("#work-list", WorkList).display = True
         await self._refresh_work_list()
         self.query_one("#work-conversations", OptionList).focus()
@@ -950,7 +982,42 @@ class SessionMixin:
                     self._work_rows.insert(0, {"id": "memory", "workspace": self._workspace_root.name,
                                               "title": "Current conversation", "preview": "",
                                               "age": "", "status": "idle"})
+                self._annotate_ishyp_work_rows(self._work_rows)
                 self._paint_work_status()
+
+    def _annotate_ishyp_work_rows(self, rows: list[dict[str, Any]]) -> None:
+        """Tag the conversation hosting an active /ishyp runner so it stands out in the list and side detail."""
+        runner = getattr(self, "_ishyp_runner", None)
+        if runner is None or not getattr(runner, "running", False):
+            return
+        workers, _ = runner.snapshot()
+        alive = [w for w in workers if w.get("state") != "stopped"]
+        if not alive:
+            return
+        working = [w for w in alive if w.get("state") in {"working", "closing"}]
+        fixers = [w for w in alive if w.get("role") != "audit"]
+        has_orq = len(fixers) != len(alive)
+        head = (f"ORQ + {len(fixers)} sub-agentes" if has_orq else f"{len(fixers)} workers")
+        if working:
+            active_jobs = ", ".join(f"{w['title']}:{w['job_label']}" if w.get("job_label") else w["title"] for w in working)
+            summary = f"{head} · trabajando ({active_jobs})"
+        else:
+            summary = f"{head} · esperando PRs"
+        host_sid = getattr(self, "_ishyp_host_session_id", None)
+        host_key = getattr(self, "_ishyp_host_lane_key", None)
+        for row in rows:
+            row_id = row.get("id")
+            is_host = (
+                (host_sid is not None and row_id == host_sid)
+                or (host_sid is None and row_id == "memory")
+                or (host_key is not None and row_id == host_key)
+            )
+            if is_host:
+                row["ishyp_badge"] = "ISHYP"
+                row["ishyp_summary"] = summary
+                if working and row.get("status") == "idle":
+                    row["status"] = "background"
+                break
 
     async def _legacy_chat_sessions_menu(self) -> None:
         owner = self._chat_session_owner
@@ -1604,11 +1671,12 @@ class SessionMixin:
         self._sync_visible_activity(lane)
 
     def _sync_visible_activity(self, lane) -> None:
-        live = lane.loop_task is not None and not lane.loop_task.done()
+        live = (lane.loop_task is not None and not lane.loop_task.done()) or self._ishyp_working()
         if live:
             self._activity_label = lane.activity_message or "Chat · working"
             self._activity_frame = getattr(self, "_activity_frame", 0)
-            if getattr(self, "_activity_timer", None) is None:
+            if (not self._reduced_motion
+                    and getattr(self, "_activity_timer", None) is None):
                 self._activity_timer = motion_tick(self, self._animate_activity)
             self._animate_activity()
             return

@@ -60,7 +60,21 @@ class AuthorityMixin:
             return "security"
 
     def _request_is_quiet(self, request) -> bool:
-        """Trusted Classic or Flow covers this request, so the per-action modal stays closed."""
+        """Trusted Classic, Flow, or an isolated ISHYP fix worker (when the window is in Flow) skips per-action modals."""
+        lane = self._active_lane()
+        role = getattr(lane, "ishyp_role", None)
+        if role in {"fix", "any"}:
+            ishyp_flow = bool(getattr(lane, "ishyp_flow", False))
+            if not ishyp_flow and (self._workspace_root is None or self._workspace_mode(self._workspace_root) != "flow"):
+                return False
+            try:
+                from isycode.workspace_trust import quiet_request
+                return bool(quiet_request(
+                    WorkspaceAuthority(request.workspace_root, ishyp_role=role, ishyp_quiet=True, ishyp_flow=ishyp_flow),
+                    request,
+                ))
+            except Exception:
+                return False
         if self._workspace_mode() not in {"classic", "flow"}:
             return False
         try:

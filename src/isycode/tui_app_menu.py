@@ -491,14 +491,30 @@ async def _ishyp_cmd(app: "TUIApp", arg: str) -> None:
             app._append("  " + tr("ISHYP · nothing running here."), MUTED)
             return
         await runner.stop()
+        app._ishyp_host_session_id = None
+        app._ishyp_host_lane_key = None
+        app._ishyp_host_lane = None
+        hide_dash = getattr(app, "_hide_ishyp_dashboard", None)
+        if callable(hide_dash):
+            hide_dash()
+        sync_cat = getattr(app, "_sync_ishyp_cat_activity", None)
+        if callable(sync_cat):
+            sync_cat()
         app._append("  " + tr("ISHYP · stopped; jobs in progress went back to the queue."), CYAN)
+        refresh_wl = getattr(app, "_refresh_work_list", None)
+        if callable(refresh_wl):
+            app.run_worker(refresh_wl(), group="work-list")
         return
     if word == "status":
         if runner is None or not runner.workers:
             app._append("  " + tr("ISHYP · no workers here. /ishyp [1-4] starts them."), MUTED)
             return
-        app.query_one(ChatArea).mount(IshypPanel(runner))
-        app.query_one(ChatArea).follow_tail()
+        show_dash = getattr(app, "_show_ishyp_dashboard", None)
+        if callable(show_dash):
+            show_dash(runner)
+        else:
+            app.query_one(ChatArea).mount(IshypPanel(runner))
+            app.query_one(ChatArea).follow_tail()
         return
     if word and not (word.isdigit() and 1 <= int(word) <= MAX_WORKERS):
         app._append("  " + tr("Use /ishyp [1-{max}], /ishyp stop or /ishyp status.", max=MAX_WORKERS), YELLOW)
@@ -512,8 +528,12 @@ async def _ishyp_cmd(app: "TUIApp", arg: str) -> None:
         app._append("  " + tr("ISHYP · no configured provider model is available."), YELLOW)
         return
     if runner is not None and runner.running:
-        app._append("  " + tr("ISHYP · already running here; /ishyp stop first to change models."), MUTED)
-        app.query_one(ChatArea).mount(IshypPanel(runner))
+        show_dash = getattr(app, "_show_ishyp_dashboard", None)
+        if callable(show_dash):
+            show_dash(runner)
+        else:
+            app._append("  " + tr("ISHYP · already running here; /ishyp stop first to change models."), MUTED)
+            app.query_one(ChatArea).mount(IshypPanel(runner))
         return
     choice = await app._await_screen(IshypLaunchScreen(models, int(word) if word else None))
     if choice is None:
@@ -522,14 +542,24 @@ async def _ishyp_cmd(app: "TUIApp", arg: str) -> None:
     pair = lambda m: (m["provider"], m["model"]) if m else None
     runner = IshypRunner(app)
     app._ishyp_runner = runner
+    app._ishyp_host_session_id = getattr(app, "_active_chat_session_id", None)
+    app._ishyp_host_lane_key = getattr(app, "_foreground_key", None)
+    app._ishyp_host_lane = app._foreground_lane() if hasattr(app, "_foreground_lane") else None
     runner.start(len(choice["workers"]) or DEFAULT_WORKERS, orchestrator=pair(choice["orchestrator"]),
                  models=[pair(m) for m in choice["workers"]])
-    if mode != "flow":
-        app._append("  " + tr("ISHYP · the orchestrator runs in this window's mode ({mode}); in Flow it reads "
-                              "worktrees with git and gh without asking.",
-                              mode=app._MODE_NAMES.get(mode, mode)), MUTED)
-    app.query_one(ChatArea).mount(IshypPanel(runner))
-    app.query_one(ChatArea).follow_tail()
+    refresh_wl = getattr(app, "_refresh_work_list", None)
+    if callable(refresh_wl):
+        app.run_worker(refresh_wl(), group="work-list")
+    show_dash = getattr(app, "_show_ishyp_dashboard", None)
+    if callable(show_dash):
+        show_dash(runner)
+    else:
+        if mode != "flow":
+            app._append("  " + tr("ISHYP · the orchestrator runs in this window's mode ({mode}); in Flow it reads "
+                                  "worktrees with git and gh without asking.",
+                                  mode=app._MODE_NAMES.get(mode, mode)), MUTED)
+        app.query_one(ChatArea).mount(IshypPanel(runner))
+        app.query_one(ChatArea).follow_tail()
 
 
 async def _isymem_cmd(app: "TUIApp", arg: str) -> None:

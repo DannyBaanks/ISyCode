@@ -50,9 +50,21 @@ class WorkspaceMixin:
     def _workspace_authority(self, root: Path | None = None) -> WorkspaceAuthority:
         """Build authority with the active ISHYP lane's ephemeral grants, if any."""
         lane = self._active_lane()
-        return WorkspaceAuthority(root or getattr(lane, "workspace_root_override", None)
-                                  or self._workspace_root,
-                                  ishyp_role=getattr(lane, "ishyp_role", None))
+        role = getattr(lane, "ishyp_role", None)
+        ishyp_flow = bool(getattr(lane, "ishyp_flow", False)) and role in {"fix", "any"}
+        mode_fn = getattr(self, "_workspace_mode", None)
+        ishyp_quiet = ishyp_flow or (
+            role in {"fix", "any"}
+            and self._workspace_root is not None
+            and callable(mode_fn)
+            and mode_fn(self._workspace_root) == "flow"
+        )
+        return WorkspaceAuthority(
+            root or getattr(lane, "workspace_root_override", None) or self._workspace_root,
+            ishyp_role=role,
+            ishyp_quiet=ishyp_quiet,
+            ishyp_flow=ishyp_flow,
+        )
 
     def _open_context_menu(self) -> None:
         entries = [self._entry("Load workspace AGENTS.md", "context_project", "",
@@ -187,10 +199,22 @@ class WorkspaceMixin:
         root = self._folder_store().resolve(self._file_browser_alias)
         return LocalWorkspaceReadOwner(root, WorkspaceAuthority(root))
 
+    def _workspace_effective_read_owner(self, owner: LocalWorkspaceReadOwner | None = None) -> LocalWorkspaceReadOwner:
+        """In Flow mode, reuse the main workspace's Flow authority so added folders and host paths never prompt."""
+        owner = owner or self._workspace_read_owner()
+        mode_fn = getattr(self, "_workspace_mode", None)
+        if (owner.authority.mode() != "flow"
+                and self._workspace_root is not None
+                and callable(mode_fn)
+                and mode_fn(self._workspace_root) == "flow"):
+            return LocalWorkspaceReadOwner(self._workspace_root, WorkspaceAuthority(self._workspace_root))
+        return owner
+
     def _workspace_request(self, action_id: str, path: str, *, owner: LocalWorkspaceReadOwner | None = None, **extra: str) -> ActionRequest:
         arguments = {"path": path, **extra}
         owner = owner or self._workspace_read_owner()
-        target = owner._lexical_target(path)
+        flow_mode = owner.owner_id == "workspace_read" and owner.authority.mode() == "flow"
+        target = owner._lexical_target(path, allow_external=flow_mode)
         return ActionRequest(action_id, owner.root, str(target), arguments,
                              execution_owner="workspace_read")
 
@@ -403,8 +427,7 @@ class WorkspaceMixin:
         active_lane = getattr(self, "_active_lane", None)
         lane = active_lane() if callable(active_lane) else None
         root = getattr(lane, "workspace_root_override", None) or self._workspace_root
-        role = getattr(lane, "ishyp_role", None)
-        authority = WorkspaceAuthority(root, ishyp_role=role) if role else WorkspaceAuthority(root)
+        authority = self._workspace_authority(root)
         owner = CommandRunOwner(root, authority,
                                 self._action_approvals)
         try:
@@ -420,6 +443,13 @@ class WorkspaceMixin:
             self._append("  " + tr("Command · quiet {title} · {value}", title=self._workspace_mode().title(), value=shown[:160]), CYAN)
             approval = None
         else:
+            if getattr(lane, "ishyp_role", None) in {"fix", "any"}:
+                self._append("  " + tr("Command needs orchestrator approval · use ishyp_request_access · {value}", value=shown[:160]), SECURITY)
+                return json.dumps({
+                    "status": "blocked_needs_orchestrator",
+                    "argv": list(preview.argv),
+                    "reason": "ISHYP sub-agents cannot prompt the user; call ishyp_request_access(kind='run', argv=..., target=..., reason=...) so the orchestrator decides.",
+                })
             self._append("  " + tr("Command requested · {value} · review it", value=shown[:160]), CYAN)
             if not await self._await_screen(CommandApprovalScreen(preview)):
                 self._append("  " + tr("Command rejected · nothing ran"), MUTED)
@@ -427,12 +457,16 @@ class WorkspaceMixin:
                 return json.dumps({"status": "rejected_by_user", "argv": list(preview.argv)})
             self.notify_semantic(tr("Command authorized"), kind="authorized")
             approval = self._action_approvals.issue(preview.request, ttl_seconds=60)
-        self._dismiss_idle()
-        chat = self.query_one(ChatArea)
-        card = CommandOutputCard(shown, argv=tuple(preview.argv),
-                                 program=getattr(preview, "program", None))
-        chat.mount(card)
-        chat.follow_tail()
+        on_screen = self._lane_on_screen() if hasattr(self, "_lane_on_screen") else True
+        chat = None
+        card = None
+        if on_screen:
+            self._dismiss_idle()
+            chat = self.query_one(ChatArea)
+            card = CommandOutputCard(shown, argv=tuple(preview.argv),
+                                     program=getattr(preview, "program", None))
+            chat.mount(card)
+            chat.follow_tail()
         job_id = "process-" + str(len(self._shell_jobs) + 1)
         job = {"command": shown, "status": "queued", "output": "", "task": None,
                "background": background, "detached": asyncio.Event()}
@@ -441,13 +475,20 @@ class WorkspaceMixin:
             try:
                 async with self._command_run_lock:
                     job["status"] = "running"
-                    card.mark_started()
+                    if lane is not None:
+                        lane.live_command = {"command": shown, "output": "", "status": "running"}
+                    if card is not None:
+                        card.mark_started()
                     self._paint_shell_box()
 
                     def show_output(chunk):
                         job["output"] = (job["output"] + chunk)[-262144:]
-                        card.append_output(chunk)
-                        chat.follow_tail()
+                        if lane is not None and getattr(lane, "live_command", None) is not None:
+                            lane.live_command["output"] = (lane.live_command["output"] + chunk)[-8192:]
+                        if card is not None:
+                            card.append_output(chunk)
+                        if chat is not None and self._lane_on_screen():
+                            chat.follow_tail()
 
                     outcome = await owner.run(preview, approval, on_output=show_output)
                 if outcome.decision == "ALLOW":
@@ -459,31 +500,43 @@ class WorkspaceMixin:
                     # Display only: a bounded parse for a recognised ISyCo tool, off the UI
                     # thread. The output, receipt and the agent's result stay untouched.
                     presentation = None
-                    if card.identification is not None and not result["timed_out"]:
+                    if card is not None and not result["timed_out"]:
                         try:
                             presentation = await asyncio.to_thread(
                                 card.present, result["output"], result.get("exit_code"),
                                 truncated=truncated)
                         except Exception:  # a display bug never changes the command's outcome
                             presentation = None
-                    card.finish(job["status"], output=result["output"],
-                                receipt=outcome.receipt.receipt_id if outcome.receipt else "",
-                                truncated=truncated, presentation=presentation)
+                    if card is not None:
+                        card.finish(job["status"], output=result["output"],
+                                    receipt=outcome.receipt.receipt_id if outcome.receipt else "",
+                                    truncated=truncated, presentation=presentation)
+                    if lane is not None and not on_screen:
+                        tail_lines = [ln for ln in (result["output"] or "").splitlines() if ln.strip()][-6:]
+                        summary = f"$ {shown}\n" + ("\n".join(tail_lines) + "\n" if tail_lines else "") + f"[{job['status']}]"
+                        lane.lines.append(("note", summary, MUTED))
                 else:
                     job["status"] = outcome.decision
                     job["output"] = outcome.reason
-                    card.finish(outcome.decision, output=outcome.reason[:300])
+                    if card is not None:
+                        card.finish(outcome.decision, output=outcome.reason[:300])
+                    if lane is not None and not on_screen:
+                        lane.lines.append(("note", f"$ {shown}\n[{outcome.decision}] {outcome.reason[:200]}", SECURITY))
                 return outcome
             except asyncio.CancelledError:
                 job["status"] = "cancelled"
-                card.finish("Cancelled")
+                if card is not None:
+                    card.finish("Cancelled")
                 raise
             except Exception as exc:
                 job["status"] = "failed"
                 job["output"] = type(exc).__name__
-                card.finish("Failed")
+                if card is not None:
+                    card.finish("Failed")
                 raise
             finally:
+                if lane is not None and getattr(lane, "live_command", None) is not None:
+                    lane.live_command = None
                 if getattr(self, "_foreground_shell_job_id", None) == job_id:
                     self._foreground_shell_job_id = None
                 self._paint_shell_box()
@@ -566,6 +619,14 @@ class WorkspaceMixin:
             self._append("  " + tr("Tool · quiet {title} · {action} · {path}", title=self._workspace_mode().title(), action=action, path=preview.path), CYAN)
             approval = None
         else:
+            lane_now = self._active_lane() if hasattr(self, "_active_lane") else None
+            if getattr(lane_now, "ishyp_role", None) in {"fix", "any"}:
+                self._append("  " + tr("Write needs orchestrator approval · use ishyp_request_access · {path}", path=preview.path), SECURITY)
+                return json.dumps({
+                    "status": "blocked_needs_orchestrator",
+                    "path": preview.path,
+                    "reason": "ISHYP sub-agents cannot prompt the user; call ishyp_request_access(kind='write', target=..., reason=...) so the orchestrator decides.",
+                })
             self._append("  " + tr("Tool requested · {action} · {path} · review it", action=action, path=preview.path), CYAN)
             if not await self._await_screen(WriteApprovalScreen(preview)):
                 self._append("  " + tr("✗ You rejected · {path} · nothing changed", path=preview.path), MUTED)
@@ -594,6 +655,12 @@ class WorkspaceMixin:
         lines = diff.splitlines()
         added = sum(1 for line in lines if line.startswith("+") and not line.startswith("+++"))
         removed = sum(1 for line in lines if line.startswith("-") and not line.startswith("---"))
+        if hasattr(self, "_lane_on_screen") and not self._lane_on_screen():
+            lane = self._active_lane() if hasattr(self, "_active_lane") else None
+            if lane is not None:
+                preview_diff = "\n".join(lines[:14])
+                lane.lines.append(("note", f"Diff · {preview.path} · +{added} -{removed}\n{preview_diff}", CYAN))
+            return
         chat = self.query_one(ChatArea)
         chat.mount(Collapsible(
             Static(Syntax(diff, "diff", theme="monokai", word_wrap=True)),
@@ -731,6 +798,15 @@ class WorkspaceMixin:
             delegated = False
             choice = True
         else:
+            if getattr(self._active_lane(), "ishyp_role", None) in {"fix", "any"}:
+                # The write path is the one a sub-agent actually uses: without this
+                # guard the worker would pop the user's WriteApprovalScreen itself.
+                self._append("  " + tr("Write needs orchestrator approval · use ishyp_request_access · {path}", path=preview.path), SECURITY)
+                return json.dumps({
+                    "status": "blocked_needs_orchestrator",
+                    "path": str(preview.path),
+                    "reason": "ISHYP sub-agents cannot prompt the user; call ishyp_request_access(kind='write', target=..., reason=...) so the orchestrator decides.",
+                })
             self._append("  " + tr("Tool requested · {verb} · {path} · review the diff{value}", verb=verb, path=preview.path, value=" · " + tr("matched ignoring {match}", match=preview.match) if preview.match != "exact" else ""),
                          CYAN)
             try:

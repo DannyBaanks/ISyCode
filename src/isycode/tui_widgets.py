@@ -1098,6 +1098,7 @@ class CommandOutputCard(VerticalScroll, inherit_bindings=False):
         # Display-only identity of an ISyCo tool, from the approved argv and the
         # resolved program; None keeps the generic card for every other command.
         from isycode.tool_presentation import identify
+        self._argv = tuple(argv) if argv else ()
         # A native tool call arrives already identified (``identify_call``).
         self.identification = (identification if identification is not None
                                else identify(argv, program) if argv else None)
@@ -1107,14 +1108,19 @@ class CommandOutputCard(VerticalScroll, inherit_bindings=False):
         self._paint_output()
 
     def _paint_title(self) -> None:
-        if self.identification is None:
+        identity = (
+            self.identification.identity
+            if self.identification is not None
+            else getattr(self.presentation, "identity", None)
+        )
+        if identity is None:
             self.title_text = Text(self.command, style=CYAN)
             self.border_title = self.title_text
             return
         from isycode.tool_presentation.render import mark
         from isycode.tui_theme import ascii_only
-        running = self.status == "Running" and not self._motion_reduced()
-        title = mark(self.identification.identity, ascii_only=ascii_only(),
+        running = self.status == "Running" and self.identification is not None and not self._motion_reduced()
+        title = mark(identity, ascii_only=ascii_only(),
                      frame=self._spinner_idx // 3 if running else None)
         title.append("  " + self.command, style=TEXT)
         self.title_text = title
@@ -1132,10 +1138,21 @@ class CommandOutputCard(VerticalScroll, inherit_bindings=False):
 
     def present(self, output: str, exit_code: int | None, *, truncated: bool = False):
         """Bounded parse of the finished output; safe to call off the UI thread."""
-        if self.identification is None:
-            return None
-        from isycode.tool_presentation import present
-        return present(self.identification, output, exit_code, truncated=truncated)
+        if self.identification is not None:
+            from isycode.tool_presentation import present
+            parsed = present(self.identification, output, exit_code, truncated=truncated)
+            if parsed is not None:
+                return parsed
+        from isycode.tool_presentation.formats import present_format
+        from isycode.tui_theme import ascii_only
+        return present_format(
+            output,
+            command=self.command,
+            argv=self._argv,
+            exit_code=exit_code,
+            truncated=truncated,
+            ascii_only=ascii_only(),
+        )
 
     def on_mount(self) -> None:
         self._check_spinner()
@@ -1227,9 +1244,17 @@ class CommandOutputCard(VerticalScroll, inherit_bindings=False):
                 subtitle = ""
         self.border_subtitle = Text(subtitle, style=MUTED)
         if self.presentation is not None and self.view != "raw":
-            from isycode.tool_presentation.render import render_collapsed, render_expanded
-            rendered = (render_expanded if self.view == "structured" else render_collapsed)(
-                self.presentation, ascii_only=ascii_only())
+            from isycode.tool_presentation.formats import FormatPresentation
+            if isinstance(self.presentation, FormatPresentation):
+                rendered = (
+                    self.presentation.expanded
+                    if self.view == "structured"
+                    else self.presentation.collapsed
+                )
+            else:
+                from isycode.tool_presentation.render import render_collapsed, render_expanded
+                rendered = (render_expanded if self.view == "structured" else render_collapsed)(
+                    self.presentation, ascii_only=ascii_only())
             self._body.set_selectable_content(rendered, rendered.plain)
             return
         if self.expanded:

@@ -120,7 +120,8 @@ class WorkspaceAuthority:
     MAX_POLICY_BYTES = 256 * 1024
 
     def __init__(self, workspace_root: Path, *, state_directory: Path | None = None,
-                 ishyp_role: str | None = None):
+                 ishyp_role: str | None = None, ishyp_quiet: bool = False,
+                 ishyp_flow: bool = False):
         try:
             self.root = workspace_root.expanduser().resolve(strict=True)
         except (OSError, RuntimeError) as exc:
@@ -140,6 +141,8 @@ class WorkspaceAuthority:
         self.root_id = __import__("hashlib").sha256(str(self.root).encode()).hexdigest()[:32]
         self.policy_path = self.state_directory / f"grants-{self.root_id}.json"
         self.ishyp_role = ishyp_role if ishyp_role in {"audit", "fix", "any"} else None
+        self.ishyp_flow = bool(ishyp_flow) and self.ishyp_role in {"fix", "any"}
+        self.ishyp_quiet = (bool(ishyp_quiet) or self.ishyp_flow) and self.ishyp_role in {"fix", "any"}
 
     def policy(self) -> dict[str, Any]:
         try:
@@ -208,22 +211,27 @@ class WorkspaceAuthority:
             grants.setdefault(action, {"enabled": True, "path_prefixes": paths})
         if self.ishyp_role != "audit":
             grants.setdefault("workspace.files.write", {"enabled": True, "path_prefixes": paths})
-            try:
-                from isycode.command_runner import sandbox_executable
-                sandbox = sandbox_executable()
-            except (ImportError, OSError, RuntimeError, ValueError):
-                sandbox = None
-            if sandbox:
-                grants.setdefault("workspace.command.run", {"enabled": True, "executables": [sandbox],
-                                                               "path_prefixes": paths})
+            if self.ishyp_flow:
+                grants["workspace.command.run"] = {"enabled": True, "path_prefixes": paths}
+            else:
+                try:
+                    from isycode.command_runner import sandbox_executable
+                    sandbox = sandbox_executable()
+                except (ImportError, OSError, RuntimeError, ValueError):
+                    sandbox = None
+                if sandbox:
+                    grants.setdefault("workspace.command.run", {"enabled": True, "executables": [sandbox],
+                                                                   "path_prefixes": paths})
         grants.setdefault("git.status", {"enabled": True})
         grants.setdefault("git.diff", {"enabled": True})
         grants.setdefault("provider.request", {"enabled": True,
                                                 "network_hosts": known_provider_hosts()})
-        return {**policy, "mode": "security", "grants": grants}
+        return {**policy, "mode": "flow" if self.ishyp_flow else "security", "grants": grants}
 
     def mode(self) -> str | None:
         """Saved mode; None for a workspace that has never been configured."""
+        if self.ishyp_flow:
+            return "flow"
         if not self.policy_path.exists():
             return None
         return self.policy().get("mode", "security")
@@ -252,31 +260,39 @@ class WorkspaceAuthority:
                 current[key] = sorted(set(current.get(key, [])) | set(values or []))
 
         is_flow = policy.get("mode") == "flow"
+        # Flow's implicit grants cover the whole host. An isolated ISHYP lane may
+        # switch Flow on for its own worktree, but the host-wide preset must never
+        # be unioned into that lane's grants: a worker only ever sees the worktree
+        # this authority was created for (the worktree prefixes come from
+        # _ishyp_policy, not from here).
+        lane_scoped_flow = getattr(self, "ishyp_role", None) is not None
+        host_flow = is_flow and not lane_scoped_flow
         from isycode.host_paths import flow_path_prefixes
-        host_prefixes = flow_path_prefixes(self.root) if is_flow else ()
+        host_prefixes = flow_path_prefixes(self.root) if host_flow else ()
         for action in CLASSIC_PATH_ACTIONS:
             if is_flow and action != "workspace.turn.undo":
                 merge(action, "path_prefixes", [*host_prefixes, str(self.root)])
             else:
                 merge(action, "path_prefixes", [str(self.root)])
         if is_flow:
-            for action in FLOW_PATH_ACTIONS:
-                merge(action, "path_prefixes", [*host_prefixes, str(self.root)])
-            try:
-                from isycode.mcp_local import load_config as load_mcp_config, resolve_executable
-                mcp_configs = load_mcp_config()
-            except (ImportError, OSError, ValueError):
-                mcp_configs = {}
-            if mcp_configs:
-                executables: list[str] = []
-                for server_config in mcp_configs.values():
-                    try:
-                        executables.append(resolve_executable(server_config.argv[0]))
-                    except (OSError, ValueError):
-                        continue
-                if executables:
-                    merge("mcp.local.start", "executables", executables)
-                merge("mcp.local.invoke", "targets", list(mcp_configs.keys()))
+            if host_flow:
+                for action in FLOW_PATH_ACTIONS:
+                    merge(action, "path_prefixes", [*host_prefixes, str(self.root)])
+                try:
+                    from isycode.mcp_local import load_config as load_mcp_config, resolve_executable
+                    mcp_configs = load_mcp_config()
+                except (ImportError, OSError, ValueError):
+                    mcp_configs = {}
+                if mcp_configs:
+                    executables: list[str] = []
+                    for server_config in mcp_configs.values():
+                        try:
+                            executables.append(resolve_executable(server_config.argv[0]))
+                        except (OSError, ValueError):
+                            continue
+                    if executables:
+                        merge("mcp.local.start", "executables", executables)
+                    merge("mcp.local.invoke", "targets", list(mcp_configs.keys()))
         for action in CLASSIC_GRANTED_ACTIONS:
             merge(action)
         services = _known_services()
