@@ -1492,3 +1492,22 @@ def test_ishyp_lanes_never_open_a_command_approval(tmp_path, monkeypatch):
         host(fixer), {"argv": ["git", "status"]})))
     assert result["status"] == "blocked_needs_orchestrator"
     assert reached == []          # no approval screen ever reached the user
+
+
+def test_ishyp_lane_commands_are_quiet_in_the_sandbox():
+    from isycode.tui_app_workspace import ishyp_sandbox_command_is_quiet
+
+    def request(**parameters):
+        return SimpleNamespace(action_id="workspace.command.run",
+                               parameters=parameters, target="/w")
+
+    orq = SimpleNamespace(key="ishyp:isycode-1-orq", ishyp_role=None)
+    fixer = SimpleNamespace(key="ishyp:w1", ishyp_role="fix")
+    normal = SimpleNamespace(key="memory", ishyp_role=None)
+    assert ishyp_sandbox_command_is_quiet(orq, request()) is True
+    assert ishyp_sandbox_command_is_quiet(fixer, request()) is True
+    assert ishyp_sandbox_command_is_quiet(normal, request()) is False
+    # Host execution keeps the normal approval path unless that lane has Flow ON.
+    assert ishyp_sandbox_command_is_quiet(orq, request(host_execution=True)) is False
+    flow_worker = SimpleNamespace(key="ishyp:w2", ishyp_role="fix", ishyp_flow=True)
+    assert ishyp_sandbox_command_is_quiet(flow_worker, request(host_execution=True)) is True

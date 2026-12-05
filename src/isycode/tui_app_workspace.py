@@ -66,6 +66,23 @@ def ishyp_lane_kind(lane) -> str | None:
     return None
 
 
+def ishyp_sandbox_command_is_quiet(lane, request) -> bool:
+    """An ISHYP lane's command never stops production with a modal.
+
+    Sandboxed commands always run quietly. Host execution only runs quietly when
+    that lane has Flow ON (the toggle the user flipped): without Flow a host
+    command still needs the normal approval path or the lane guard.
+    """
+    try:
+        if ishyp_lane_kind(lane) is None or request.action_id != "workspace.command.run":
+            return False
+        if not (request.parameters or {}).get("host_execution"):
+            return True
+        return bool(getattr(lane, "ishyp_flow", False))
+    except AttributeError:
+        return False
+
+
 class WorkspaceMixin:
     def _workspace_authority(self, root: Path | None = None) -> WorkspaceAuthority:
         """Build authority with the active ISHYP lane's ephemeral grants, if any."""
