@@ -31,14 +31,16 @@ class RetryPolicy:
     retry_after_cap_s: float = 0.0  # 0: Retry-After is not consulted
 
 
-# Delays are interactive: long enough for a dropped stream, cold-start timeout,
-# or 5xx blip to clear without stopping long agentic turns prematurely.
+# Delays are interactive: a dropped stream, cold-start timeout or 5xx blip gets a
+# 2-3 minute budget (5-10 s between attempts) before the turn gives up and tells
+# the user to switch model. AUTHORITY, QUOTA and the rest stay terminal: retrying
+# a DENY or an exhausted quota just burns minutes without changing the outcome.
 POLICIES: dict[str, RetryPolicy] = {
-    "STREAM": RetryPolicy("STREAM", 1.0, 10),
-    "NETWORK": RetryPolicy("NETWORK", 2.0, 10),
-    "TIMEOUT": RetryPolicy("TIMEOUT", 3.0, 10),
-    "PROVIDER": RetryPolicy("PROVIDER", 3.0, 8, retry_after_cap_s=30.0),
-    "RATE_LIMIT": RetryPolicy("RATE_LIMIT", 7.0, 8, retry_after_cap_s=30.0),
+    "STREAM": RetryPolicy("STREAM", 5.0, 30),       # 150 s
+    "NETWORK": RetryPolicy("NETWORK", 6.0, 28),     # 168 s
+    "TIMEOUT": RetryPolicy("TIMEOUT", 8.0, 20),     # 160 s
+    "PROVIDER": RetryPolicy("PROVIDER", 8.0, 20, retry_after_cap_s=30.0),
+    "RATE_LIMIT": RetryPolicy("RATE_LIMIT", 10.0, 18, retry_after_cap_s=60.0),
 }
 # Everything else (APIKEY, QUOTA, PERMISSION, CONFIG, MODEL, REQUEST, AUTHORITY,
 # IMAGES, STEER, PROTOCOL, UNKNOWN) is terminal: retrying cannot fix it or would guess.

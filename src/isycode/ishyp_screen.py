@@ -266,6 +266,15 @@ class _IshypActionStatic(Static):
     def action_open_worker(self, name: str) -> None:
         self._panel.action_open_worker(name)
 
+    def action_change_model(self, name: str) -> None:
+        self._panel.action_change_model(name)
+
+    def action_restart_worker(self, name: str) -> None:
+        self._panel.action_restart_worker(name)
+
+    def action_supervise(self) -> None:
+        self._panel.action_supervise()
+
     def action_stop_worker(self, name: str) -> None:
         self._panel.action_stop_worker(name)
 
@@ -298,6 +307,7 @@ class _IshypWorkerTile(Vertical):
     _IshypWorkerTile.-span-full { column-span: 2; }
     _IshypWorkerTile.-working { border: round #77d8b0; background: #151922; }
     _IshypWorkerTile.-retrying { border: round #f5a97f; }
+    _IshypWorkerTile.-blocked { border: round #f56c6c; }
     _IshypWorkerTile.-selected { border: heavy #38bdf8; background: #122136; }
     _IshypWorkerTile > .ishyp-tile-wire { height: 1; }
     _IshypWorkerTile > .ishyp-tile-scroll {
@@ -306,7 +316,8 @@ class _IshypWorkerTile(Vertical):
         scrollbar-size-vertical: 1;
         background: transparent;
     }
-    _IshypWorkerTile > .ishyp-tile-foot { height: 1; }
+    _IshypWorkerTile > .ishyp-tile-scroll > Static { width: 100%; height: auto; }
+    _IshypWorkerTile > .ishyp-tile-foot { height: 1; width: 100%; }
     '''
 
     def __init__(self, panel: "IshypPanel", worker_name: str):
@@ -337,6 +348,7 @@ class _IshypWorkerTile(Vertical):
         state = w.get("state", "sleeping")
         self.set_class(state in {"working", "closing"}, "-working")
         self.set_class(state == "retrying", "-retrying")
+        self.set_class(state == "blocked", "-blocked")
         self.set_class(selected, "-selected")
 
         display_name = _agent_display_title(w)
@@ -399,6 +411,12 @@ class _IshypWorkerTile(Vertical):
         name = w["name"]
         foot_line.append("  ")
         foot_line.append("[Abrir]", style=Style(color="#38e1ee", underline=True, meta={"@click": f"open_worker({name!r})"}))
+        foot_line.append(" ")
+        foot_line.append("[Modelo]", style=Style(color="#bb8cff", underline=True, meta={"@click": f"change_model({name!r})"}))
+        if w.get("stopped") or state == "blocked":
+            foot_line.append(" ")
+            foot_line.append("[Reiniciar]", style=Style(color="#77d8b0", bold=True, underline=True,
+                                                        meta={"@click": f"restart_worker({name!r})"}))
         if w.get("role") != "audit":
             foot_line.append(" ")
             flow_on = bool(w.get("flow"))
@@ -439,13 +457,14 @@ class _IshypOrqBox(Vertical):
     _IshypOrqBox.-working { border: round #77d8b0; background: #141c24; }
     _IshypOrqBox.-selected { border: heavy #38bdf8; background: #122136; }
     _IshypOrqBox.-compact { height: auto; min-height: 3; max-height: 4; }
-    _IshypOrqBox > .ishyp-orq-top { height: 1; }
+    _IshypOrqBox > .ishyp-orq-top { height: 1; width: 100%; }
     _IshypOrqBox > .ishyp-orq-scroll {
         height: 1fr;
         min-height: 2;
         scrollbar-size-vertical: 1;
         background: transparent;
     }
+    _IshypOrqBox > .ishyp-orq-scroll > Static { width: 100%; height: auto; }
     '''
 
     def __init__(self, panel: "IshypPanel"):
@@ -502,6 +521,10 @@ class _IshypOrqBox(Vertical):
             oname = orq["name"]
             top.append("  ")
             top.append("[Abrir]", style=Style(color="#38e1ee", underline=True, meta={"@click": f"open_worker({oname!r})"}))
+            top.append(" ")
+            top.append("[Modelo]", style=Style(color="#bb8cff", underline=True, meta={"@click": f"change_model({oname!r})"}))
+            top.append(" ")
+            top.append("[Supervisar]", style=Style(color="#77d8b0", underline=True, meta={"@click": "supervise()"}))
             top.append(" ")
             top.append("[Parar]", style=Style(color="#f5a97f", underline=True, meta={"@click": f"stop_worker({oname!r})"}))
         else:
@@ -753,6 +776,24 @@ class IshypPanel(Vertical):
                 f"ISHYP · {worker.title} · Esc vuelve al chat (no cancela al agente)",
                 CYAN,
             )
+
+    def action_change_model(self, name: str) -> None:
+        if name not in self.runner.workers:
+            return
+        change = getattr(self.app, "_ishyp_change_model", None)
+        if callable(change):
+            change(name)
+
+    def action_restart_worker(self, name: str) -> None:
+        if name not in self.runner.workers:
+            return
+        self.runner.restart_worker(name)
+        self.repaint()
+
+    def action_supervise(self) -> None:
+        check = getattr(self.runner, "supervise_now", None)
+        if callable(check):
+            check()
 
     def action_stop_worker(self, name: str) -> None:
         if name not in self.runner.workers:

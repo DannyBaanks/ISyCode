@@ -46,6 +46,93 @@ from isycode.workspace_setup import shared_root_warning
 from typing import Any
 
 
+def ishyp_lane_kind(lane) -> str | None:
+    """'fix' / 'audit' for a conversation lane owned by ISHYP, else None.
+
+    The orchestrator lane deliberately clears ishyp_role (it keeps the window's
+    mode for access requests), so the lane key is what identifies it: an ISHYP
+    lane must NEVER pop an approval screen on the user.
+    """
+    if lane is None:
+        return None
+    role = getattr(lane, "ishyp_role", None)
+    if role == "audit":
+        return "audit"
+    if role in {"fix", "any"}:
+        return "fix"
+    key = str(getattr(lane, "key", "") or "")
+    if key.startswith("ishyp:"):
+        return "audit" if "orq" in key else "fix"
+    return None
+
+
+_READONLY_PROGRAMS = frozenset({
+    "grep", "rg", "ls", "cat", "head", "tail", "wc", "find", "file", "stat",
+    "diff", "sort", "uniq", "cut", "tr",
+})
+_GIT_READONLY = frozenset({"log", "status", "diff", "show", "rev-parse", "ls-files",
+                           "blame", "describe", "show-ref", "cat-file"})
+
+
+def _git_subcommand(argv: list[str]) -> str | None:
+    index = 1
+    while index < len(argv):
+        argument = argv[index]
+        if argument in {"-C", "-c", "--git-dir", "--work-tree"}:
+            index += 2
+            continue
+        if argument.startswith("-"):
+            index += 1
+            continue
+        return argument
+    return None
+
+
+def readonly_argv(argv) -> bool:
+    """True for an inspection command that cannot modify anything.
+
+    This is the deterministic half of the ISHYP permission policy: a grep, a
+    `git log` or a `cat` is decided by code, never by a model turn.
+    """
+    try:
+        argv = [str(item) for item in (argv or ())]
+        if not argv:
+            return False
+        from pathlib import PurePath
+        program = PurePath(argv[0]).name
+        if program in _READONLY_PROGRAMS:
+            if program == "find" and any(a in {"-delete", "-exec", "-execdir", "-ok"} for a in argv):
+                return False
+            return True
+        if program == "git":
+            if _git_subcommand(argv) not in _GIT_READONLY:
+                return False
+            return not any(a in {"-o", "--output", "--ext-diff"} for a in argv)
+    except (TypeError, ValueError, OSError):
+        return False
+    return False
+
+
+def ishyp_sandbox_command_is_quiet(lane, request) -> bool:
+    """An ISHYP lane's command never stops production with a modal.
+
+    Sandboxed commands always run quietly. Host execution only runs quietly when
+    that lane has Flow ON (the toggle the user flipped): without Flow a host
+    command still needs the normal approval path or the lane guard.
+    """
+    try:
+        if ishyp_lane_kind(lane) is None or request.action_id != "workspace.command.run":
+            return False
+        parameters = request.parameters or {}
+        if readonly_argv(parameters.get("argv")):
+            return True        # inspection never waits for a model decision
+        if not parameters.get("host_execution"):
+            return True
+        return bool(getattr(lane, "ishyp_flow", False))
+    except AttributeError:
+        return False
+
+
 class WorkspaceMixin:
     def _workspace_authority(self, root: Path | None = None) -> WorkspaceAuthority:
         """Build authority with the active ISHYP lane's ephemeral grants, if any."""
@@ -443,7 +530,16 @@ class WorkspaceMixin:
             self._append("  " + tr("Command · quiet {title} · {value}", title=self._workspace_mode().title(), value=shown[:160]), CYAN)
             approval = None
         else:
-            if getattr(lane, "ishyp_role", None) in {"fix", "any"}:
+            lane_kind = ishyp_lane_kind(lane)
+            if lane_kind == "audit":
+                # The orchestrator supervises; its lane never asks the user either.
+                self._append("  " + tr("Command blocked · the orchestrator does not run PR commands · {value}", value=shown[:160]), SECURITY)
+                return json.dumps({
+                    "status": "blocked_needs_user",
+                    "argv": list(preview.argv),
+                    "reason": "The orchestrator supervises the ishypers; PR commands belong to a worker. Ask the user explicitly if a host command is required.",
+                })
+            if lane_kind == "fix":
                 self._append("  " + tr("Command needs orchestrator approval · use ishyp_request_access · {value}", value=shown[:160]), SECURITY)
                 return json.dumps({
                     "status": "blocked_needs_orchestrator",
@@ -570,7 +666,10 @@ class WorkspaceMixin:
             return json.dumps({"error": "command did not run", "decision": outcome.decision,
                                "reason": outcome.reason[:300]})
         result = json.loads(outcome.text)
-        chat.follow_tail()
+        # The lane may have gone off screen (ISHYP dashboard) while the command
+        # ran: there is no chat card to follow, and chat is None.
+        if chat is not None and self._lane_on_screen():
+            chat.follow_tail()
         from isycode.human_shell import is_sudo_or_tty_error
         if (not getattr(self, "is_headless", False)
                 and is_sudo_or_tty_error(result.get("exit_code"), result.get("output", ""))):
@@ -798,7 +897,7 @@ class WorkspaceMixin:
             delegated = False
             choice = True
         else:
-            if getattr(self._active_lane(), "ishyp_role", None) in {"fix", "any"}:
+            if ishyp_lane_kind(self._active_lane()) in {"fix", "audit"}:
                 # The write path is the one a sub-agent actually uses: without this
                 # guard the worker would pop the user's WriteApprovalScreen itself.
                 self._append("  " + tr("Write needs orchestrator approval · use ishyp_request_access · {path}", path=preview.path), SECURITY)

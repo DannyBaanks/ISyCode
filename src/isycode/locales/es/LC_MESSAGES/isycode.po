@@ -7381,3 +7381,31 @@ msgstr "La escritura requiere aprobación del orquestador · usa ishyp_request_a
 
 msgid "[ISHYP] {title} crashed · retrying"
 msgstr "[ISHYP] {title} se cayó · reintentando"
+
+msgid "If it keeps failing, switch model."
+msgstr "Si sigue fallando, cambia de modelo."
+
+
+msgid "ISHYP · {title} model · {label}"
+msgstr "ISHYP · modelo de {title} · {label}"
+
+msgid "[ISHYP] supervisor queue is full"
+msgstr "[ISHYP] la cola del supervisor está llena"
+
+msgid "[ISHYP] supervisor: all good"
+msgstr "[ISHYP] supervisor: todo bien"
+
+msgid "[ISHYP] supervisor asked for changes if needed"
+msgstr "[ISHYP] el supervisor no pidió cambios"
+
+msgid "[ISHYP] supervisor did not answer in time"
+msgstr "[ISHYP] el supervisor no respondió a tiempo"
+
+msgid "[ISHYP] {title} blocked · same failure {count} times"
+msgstr "[ISHYP] {title} bloqueado · mismo fallo {count} veces"
+
+msgid "[ISHYP] {title} restarted"
+msgstr "[ISHYP] {title} reiniciado"
+
+msgid "Command blocked · the orchestrator does not run PR commands · {value}"
+msgstr "Comando bloqueado · el orquestador no ejecuta comandos de PR · {value}"

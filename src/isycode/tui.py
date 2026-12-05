@@ -1719,6 +1719,16 @@ class TUIApp(SessionMixin, RailMixin, ProviderMixin, GusMixin, AuthorityMixin, R
     def _request_is_quiet(self, request) -> bool:
         if request.parameters.get("rtk", {}).get("decision") == "ask":
             return False
+        # An ISHYP lane (orchestrator included) never stops production with a
+        # modal: its sandboxed commands run quietly. A host command still takes
+        # the normal path, and the lane guards block the ones that need a human.
+        try:
+            from isycode.tui_app_workspace import ishyp_sandbox_command_is_quiet
+            lane = self._active_lane() if hasattr(self, "_active_lane") else None
+            if ishyp_sandbox_command_is_quiet(lane, request):
+                return True
+        except (AttributeError, ImportError):
+            pass
         return super()._request_is_quiet(request)
 
     def _context_meter_messages(self) -> list[dict]:
@@ -2073,6 +2083,7 @@ class TUIApp(SessionMixin, RailMixin, ProviderMixin, GusMixin, AuthorityMixin, R
         self._menu_mode = ""
         self._models_scope = None
         self._models_target = "chat"
+        self._ishyp_model_target = None
         self._models_return_settings = False
         self.query_one("#prompt-input", PromptArea).focus()
         # Esc used to close the menu silently; say where the keyboard is now so
