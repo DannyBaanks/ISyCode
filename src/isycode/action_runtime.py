@@ -99,9 +99,15 @@ CHAT_WORKSPACE_TOOLS = [
         }, "additionalProperties": False},
     }},
     {"type": "function", "function": {
-        "name": "workspace_read", "description": "Read one authorized UTF-8 text file up to 128 KiB.",
+        "name": "workspace_read", "description": (
+            "Read one authorized UTF-8 text file. Up to 128 KiB is returned whole; a larger file "
+            "is read in byte windows with offset and limit (default window 16 KiB)."),
         "parameters": {"type": "object", "properties": {
             "path": {"type": "string", "description": "Workspace-relative file path."},
+            "offset": {"type": "integer", "minimum": 0,
+                       "description": "Byte offset to start at (optional; use it to page through a big file)."},
+            "limit": {"type": "integer", "minimum": 1, "maximum": 131072,
+                      "description": "Max bytes to return (optional, default 16384). Keep <= 24576 to fit one answer."},
         }, "required": ["path"], "additionalProperties": False},
     }},
     {"type": "function", "function": {
@@ -204,6 +210,7 @@ def _is_skipped_scan_directory(name: str) -> bool:
             or folded.startswith((".venv-", ".venv_", "venv-", "venv_"))
             or folded.endswith(".egg-info"))
 MAX_FILE_BYTES = 128 * 1024
+READ_WINDOW_BYTES = 16 * 1024   # default byte window when paging through a big file
 # A hard link is one inode under several names, and only one name has to be in
 # the workspace: the other may be any file the user can read. The path checks
 # cannot see the other names, so chat reads refuse a file that has more than one.
@@ -3024,7 +3031,15 @@ class LocalWorkspaceReadOwner:
                              else CONFIG_MAX_BYTES)
                     result = self._read(target, max_bytes=limit, flow_mode=False)
                 else:
-                    result = self._read(target, flow_mode=flow_mode)
+                    offset = arguments.get("offset", 0)
+                    limit = arguments.get("limit")
+                    if type(offset) is not int or not 0 <= offset <= 1 << 30:
+                        raise ValueError("offset must be a non-negative integer")
+                    if limit is not None and (type(limit) is not int
+                                              or not 1 <= limit <= MAX_FILE_BYTES):
+                        raise ValueError(f"limit must be between 1 and {MAX_FILE_BYTES} bytes")
+                    result = self._read(target, flow_mode=flow_mode, offset=offset, limit=limit,
+                                        windowed=("offset" in arguments or "limit" in arguments))
             else:
                 query = arguments.get("query", "")
                 if not isinstance(query, str) or not query.strip() or len(query) > 256:
@@ -3217,7 +3232,8 @@ class LocalWorkspaceReadOwner:
         self.gate.persist_receipt(request, receipt)
         return ActionOutcome(payload, "ALLOW", receipt, ""), mime, data
 
-    def _read(self, target: str, *, max_bytes: int = MAX_FILE_BYTES, flow_mode: bool = False) -> str:
+    def _read(self, target: str, *, max_bytes: int = MAX_FILE_BYTES, flow_mode: bool = False,
+              offset: int = 0, limit: int | None = None, windowed: bool = False) -> str:
         path = Path(target)
         descriptor = self._open_file(path, flow_mode=flow_mode)
         with os.fdopen(descriptor, "rb") as stream:
@@ -3226,8 +3242,22 @@ class LocalWorkspaceReadOwner:
                 raise ValueError("selected path is not a regular file")
             if info.st_nlink > 1:
                 raise ValueError(HARDLINK_READ_REASON)
+            if windowed:
+                # Byte window: a big file is paged, never refused for its size.
+                size = info.st_size
+                if offset > size:
+                    raise ValueError("offset is past the end of the file")
+                window = min(limit if limit is not None else READ_WINDOW_BYTES, max_bytes)
+                stream.seek(offset)
+                data = stream.read(window)
+                text = data.decode("utf-8", errors="replace")
+                return json.dumps({"path": self._display_path(path), "text": text,
+                                   "offset": offset, "bytes": len(data), "size": size,
+                                   "truncated": offset + len(data) < size},
+                                  ensure_ascii=False)
             if info.st_size > max_bytes:
-                raise ValueError(f"file exceeds the {max_bytes // 1024} KiB read limit")
+                raise ValueError(f"file exceeds the {max_bytes // 1024} KiB read limit; "
+                                 f"use offset/limit to page through it")
             data = stream.read(max_bytes + 1)
         if len(data) > max_bytes:
             raise ValueError(f"file grew past the {max_bytes // 1024} KiB read limit")
