@@ -237,16 +237,27 @@ def parse_brief(brief: str) -> JobBrief | None:
     return out
 
 
-SUPERVISION_RE = re.compile(r"SUPERVISI[ÓO]N\s*:\s*(OK|CAMBIOS)\b(.*)", re.IGNORECASE | re.DOTALL)
+SUPERVISION_RE = re.compile(r"SUPERVISI[ÓO]N\s*:\s*(OK|CAMBIOS)\b(.*)", re.IGNORECASE)
 
 
 def parse_supervision(text: str) -> tuple[str, str] | None:
-    """("ok"|"changes", note) from the orchestrator's supervision answer."""
-    match = SUPERVISION_RE.search(text or "")
-    if not match:
+    """("ok"|"changes", note) from the orchestrator's supervision answer.
+
+    The last occurrence wins, like parse_verdict: SUPERVISE_PROMPT spells out
+    both markers, so an answer that echoes the prompt before its real verdict
+    must not turn a genuine CAMBIOS into "all good" (and its steers be lost).
+    The pattern stops at end of line (no re.DOTALL) so finditer sees every
+    marker; the note is everything after the final marker, keeping a
+    multi-line CAMBIOS list intact.
+    """
+    text = text or ""
+    match = None
+    for match in SUPERVISION_RE.finditer(text):
+        pass
+    if match is None:
         return None
     kind = "ok" if match.group(1).upper() == "OK" else "changes"
-    return kind, match.group(2).strip()[:4000]
+    return kind, text[match.start(2):].strip()[:4000]
 
 
 def parse_verdict(text: str) -> dict | None:
@@ -481,6 +492,7 @@ class IshypWorker:
     task: asyncio.Task | None = None
     proc: asyncio.subprocess.Process | None = field(default=None, repr=False)
     lane: object | None = field(default=None, repr=False)
+    cooldown_event: asyncio.Event | None = field(default=None, repr=False)  # wakes a cooldown
 
     def _recent_activity(self, limit: int = 40) -> list[str]:
         lane = self.lane
@@ -625,6 +637,10 @@ class IshypRunner:
         worker.last_failure = ""
         worker.last_error = ""
         worker.state = "sleeping"
+        # Wake the loop if it is still cooling down after a blocked streak:
+        # the tile already says DORMIDO, so the worker must take work now.
+        if worker.cooldown_event is not None:
+            worker.cooldown_event.set()
         self._sync_cat()
         self._note(tr("[ISHYP] {title} restarted", title=worker.title))
         return True
@@ -949,7 +965,17 @@ class IshypRunner:
                 # just burns a model call every 30 s.
                 if worker.last_error:
                     if self._tick_failure(worker):
-                        await asyncio.sleep(BLOCKED_COOLDOWN_SECONDS)
+                        # Interruptible cooldown: restart_worker sets the event so a
+                        # user-restarted worker takes work at once instead of
+                        # showing DORMIDO while it sleeps out the full 120 s.
+                        if worker.cooldown_event is None:
+                            worker.cooldown_event = asyncio.Event()
+                        try:
+                            await asyncio.wait_for(worker.cooldown_event.wait(),
+                                                   timeout=BLOCKED_COOLDOWN_SECONDS)
+                        except asyncio.TimeoutError:
+                            pass
+                        worker.cooldown_event = None
                 else:
                     worker.consecutive_failures = 0
                     worker.last_failure = ""
@@ -1000,6 +1026,11 @@ class IshypRunner:
         prompt = SUPERVISE_PROMPT.format(workers="\n".join(rows) or "(sin sub-agentes)",
                                          recent=recent or "(sin trabajos cerrados)")
         loop = asyncio.get_running_loop()
+        # One supervision at a time per window: two concurrent _run_supervision
+        # over the same lane could duplicate steers or consume each other's answer.
+        previous = getattr(self, "_supervision_task", None)
+        if previous is not None and not previous.done():
+            previous.cancel()
         self._supervision_task = loop.create_task(self._run_supervision(orq, prompt))
         return "posted"
 

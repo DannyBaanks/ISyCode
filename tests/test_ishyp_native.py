@@ -1373,6 +1373,20 @@ def test_parse_supervision_reads_ok_and_changes():
     assert ishyp.parse_supervision("sin bloque") is None
 
 
+def test_parse_supervision_ignores_a_prompt_echo_before_the_real_verdict():
+    """SUPERVISE_PROMPT spells both markers, so an answer that quotes it before
+    the real verdict must not swallow a genuine CAMBIOS (last marker wins)."""
+    prompt = ishyp.SUPERVISE_PROMPT.format(workers="- ISHYP 1 (w1): sleeping",
+                                            recent="(sin trabajos cerrados)")
+    assert "SUPERVISIÓN: OK" in prompt and "SUPERVISIÓN: CAMBIOS" in prompt
+    changes = (f"Recuerdo las instrucciones:\n{prompt}\n"
+               "SUPERVISIÓN: CAMBIOS\n- ISHYP 2: arregla el test de windows")
+    kind, note = ishyp.parse_supervision(changes)
+    assert kind == "changes" and "arregla el test" in note
+    ok = f"Recuerdo las instrucciones:\n{prompt}\nSUPERVISIÓN: OK"
+    assert ishyp.parse_supervision(ok) == ("ok", "")
+
+
 def test_supervision_changes_are_steered_to_the_named_workers():
     posted = []
 
@@ -1395,6 +1409,97 @@ def test_supervision_changes_are_steered_to_the_named_workers():
     assert sent == 2
     assert any("arregla el test de windows" in text for _key, text in posted)
     assert any(key == "ishyp:w2" for key, _text in posted)
+
+
+def test_supervise_now_cancels_a_supervision_still_in_flight(monkeypatch):
+    """Two concurrent _run_supervision over the same lane could duplicate steers
+    or consume each other's answer: a new click must cancel the live one."""
+
+    async def scenario():
+        posted = []
+
+        def post(lane, text):
+            posted.append(text)
+            return "posted"
+
+        app = SimpleNamespace(_post_user_text=post)
+        runner = ishyp.IshypRunner(app, binary="", gh="")
+        orq_lane = SimpleNamespace(key="ishyp:orq", title="", model_override=None, lines=[],
+                                   queued_messages=[], loop_task=None, pending_steering=[],
+                                   chat_request_task=None, history=[])
+        orq = ishyp.IshypWorker("orq", "ORQ", "ishyp:orq", role="audit", lane=orq_lane)
+        worker_lane = SimpleNamespace(key="ishyp:w1", title="", model_override=None, lines=[],
+                                      queued_messages=[], loop_task=None, pending_steering=[],
+                                      chat_request_task=None, history=[])
+        w1 = ishyp.IshypWorker("w1", "ISHYP 1", "ishyp:w1", role="fix", lane=worker_lane)
+        runner.workers = {"orq": orq, "w1": w1}
+        monkeypatch.setattr(ishyp, "SUPERVISION_TIMEOUT_SECONDS", 0.5)
+        assert runner.supervise_now() == "posted"
+        first = runner._supervision_task
+        assert first is not None and not first.done()
+        await asyncio.sleep(0.02)      # the first supervision is now waiting for an answer
+        assert runner.supervise_now() == "posted"
+        second = runner._supervision_task
+        assert second is not first and not second.done()
+        await asyncio.sleep(0.02)
+        assert first.cancelled() or first.done(), "the live supervision was cancelled"
+        for task in (first, second):
+            task.cancel()
+        await asyncio.gather(first, second, return_exceptions=True)
+
+    asyncio.run(scenario())
+
+
+def test_restart_worker_wakes_a_blocked_cooldown_at_once(monkeypatch):
+    """restart_worker clears the blocked state; the loop must not keep sleeping
+    out the full 120 s cooldown while the tile already says DORMIDO."""
+    import isycode.conversation_lane as lanes
+
+    async def scenario():
+        lane = SimpleNamespace(key="ishyp:w", title="", model_override=None, history=[],
+                               lines=[], queued_messages=[], loop_task=None,
+                               pending_steering=[], workspace_root_override=None,
+                               ishyp_role=None, ishyp_flow=False, chat_request_task=None)
+        monkeypatch.setattr(lanes, "open_lane", lambda app, key: lane)
+        runner = ishyp.IshypRunner(SimpleNamespace(), binary="", gh="")
+        worker = ishyp.IshypWorker("w", "ISHYP 1", "ishyp:w", role="fix", state="sleeping")
+        runner.workers = {"w": worker}
+        monkeypatch.setattr(ishyp, "RETRY_SECONDS", 0.01)
+        monkeypatch.setattr(ishyp, "BLOCKED_COOLDOWN_SECONDS", 30)
+        seen = {"waits": 0}
+
+        async def fake_wait(_worker):
+            seen["waits"] += 1
+            if seen["waits"] <= 3:
+                return 1, "ishyp: sin trabajo todavía"      # a failure ticks _tick_failure
+            await asyncio.Event().wait()
+            return 0, ""
+
+        runner._wait = fake_wait
+
+        async def fake_run(*_args, **_kwargs):
+            return 0, ""
+
+        runner._run = fake_run
+        task = asyncio.create_task(runner._loop(worker))
+        worker.task = task
+        for _ in range(400):
+            if worker.state == "blocked" and worker.cooldown_event is not None:
+                break
+            await asyncio.sleep(0.01)
+        assert worker.state == "blocked" and worker.cooldown_event is not None
+        assert seen["waits"] == 3                          # cooling down, not taking work
+        assert runner.restart_worker("w") is True
+        for _ in range(400):
+            if seen["waits"] >= 4:
+                break
+            await asyncio.sleep(0.01)
+        assert seen["waits"] >= 4, "restart_worker must interrupt the cooldown"
+        assert worker.state in {"sleeping", "retrying"}
+        task.cancel()
+        await asyncio.gather(task, return_exceptions=True)
+
+    asyncio.run(scenario())
 
 
 def test_restart_worker_clears_the_block_and_the_tile_offers_restart(tmp_path, monkeypatch, capsys):
