@@ -66,6 +66,53 @@ def ishyp_lane_kind(lane) -> str | None:
     return None
 
 
+_READONLY_PROGRAMS = frozenset({
+    "grep", "rg", "ls", "cat", "head", "tail", "wc", "find", "file", "stat",
+    "diff", "sort", "uniq", "cut", "tr",
+})
+_GIT_READONLY = frozenset({"log", "status", "diff", "show", "rev-parse", "ls-files",
+                           "blame", "describe", "show-ref", "cat-file"})
+
+
+def _git_subcommand(argv: list[str]) -> str | None:
+    index = 1
+    while index < len(argv):
+        argument = argv[index]
+        if argument in {"-C", "-c", "--git-dir", "--work-tree"}:
+            index += 2
+            continue
+        if argument.startswith("-"):
+            index += 1
+            continue
+        return argument
+    return None
+
+
+def readonly_argv(argv) -> bool:
+    """True for an inspection command that cannot modify anything.
+
+    This is the deterministic half of the ISHYP permission policy: a grep, a
+    `git log` or a `cat` is decided by code, never by a model turn.
+    """
+    try:
+        argv = [str(item) for item in (argv or ())]
+        if not argv:
+            return False
+        from pathlib import PurePath
+        program = PurePath(argv[0]).name
+        if program in _READONLY_PROGRAMS:
+            if program == "find" and any(a in {"-delete", "-exec", "-execdir", "-ok"} for a in argv):
+                return False
+            return True
+        if program == "git":
+            if _git_subcommand(argv) not in _GIT_READONLY:
+                return False
+            return not any(a in {"-o", "--output", "--ext-diff"} for a in argv)
+    except (TypeError, ValueError, OSError):
+        return False
+    return False
+
+
 def ishyp_sandbox_command_is_quiet(lane, request) -> bool:
     """An ISHYP lane's command never stops production with a modal.
 
@@ -76,7 +123,10 @@ def ishyp_sandbox_command_is_quiet(lane, request) -> bool:
     try:
         if ishyp_lane_kind(lane) is None or request.action_id != "workspace.command.run":
             return False
-        if not (request.parameters or {}).get("host_execution"):
+        parameters = request.parameters or {}
+        if readonly_argv(parameters.get("argv")):
+            return True        # inspection never waits for a model decision
+        if not parameters.get("host_execution"):
             return True
         return bool(getattr(lane, "ishyp_flow", False))
     except AttributeError:

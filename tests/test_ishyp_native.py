@@ -1511,3 +1511,76 @@ def test_ishyp_lane_commands_are_quiet_in_the_sandbox():
     assert ishyp_sandbox_command_is_quiet(orq, request(host_execution=True)) is False
     flow_worker = SimpleNamespace(key="ishyp:w2", ishyp_role="fix", ishyp_flow=True)
     assert ishyp_sandbox_command_is_quiet(flow_worker, request(host_execution=True)) is True
+    # A read-only inspection is decided by policy, never by the orchestrator.
+    for argv in (["grep", "-n", "x", "a.py"], ["git", "-C", "/w", "log", "--oneline"],
+                 ["git", "status"], ["ls", "-la"], ["cat", "README.md"]):
+        assert ishyp_sandbox_command_is_quiet(orq, request(argv=argv, host_execution=True)) is True, argv
+    for argv in (["git", "commit", "-m", "x"], ["rm", "-rf", "x"], ["find", ".", "-delete"]):
+        assert ishyp_sandbox_command_is_quiet(orq, request(argv=argv, host_execution=True)) is False, argv
+
+
+def test_orchestrator_tile_shows_working_while_it_answers(monkeypatch):
+    async def scenario():
+        runner = ishyp.IshypRunner(SimpleNamespace(), binary="", gh="")
+        lane = SimpleNamespace(key="ishyp:orq", title="", model_override=None, lines=[],
+                               queued_messages=[], loop_task=None, pending_steering=[],
+                               chat_request_task=None, history=[])
+        orq = ishyp.IshypWorker("orq", "ORQ", "ishyp:orq", role="audit", lane=lane)
+        runner.workers = {"orq": orq}
+        monkeypatch.setattr(ishyp, "SUPERVISE_POLL_SECONDS", 0.01)
+        task = asyncio.create_task(runner._supervise(orq))
+        try:
+            await asyncio.sleep(0.05)
+            assert orq.state == "sleeping"
+            turn = asyncio.create_task(asyncio.sleep(30))
+            lane.loop_task = turn
+            await asyncio.sleep(0.05)
+            assert orq.state == "working"
+            lane.loop_task = None
+            turn.cancel()
+            await asyncio.gather(turn, return_exceptions=True)
+            await asyncio.sleep(0.05)
+            assert orq.state == "sleeping"
+        finally:
+            task.cancel()
+            await asyncio.gather(task, return_exceptions=True)
+
+    asyncio.run(scenario())
+
+
+def test_permission_request_takes_priority_over_a_slow_orchestrator_turn(monkeypatch):
+    async def scenario():
+        posted = []
+
+        def post(lane, text):
+            posted.append((lane.key, text))
+            return "full"          # the queue is full: request_access answers deny
+
+        app = SimpleNamespace(_post_user_text=post)
+        runner = ishyp.IshypRunner(app, binary="", gh="")
+        orq_lane = SimpleNamespace(key="ishyp:orq", title="", model_override=None, lines=[],
+                                   queued_messages=[], loop_task=None, pending_steering=[],
+                                   chat_request_task=None, history=[])
+        slow_turn = asyncio.create_task(asyncio.sleep(30))
+        orq_lane.loop_task = slow_turn
+        slow = asyncio.create_task(asyncio.sleep(30))
+        orq_lane.chat_request_task = slow
+        orq = ishyp.IshypWorker("orq", "ORQ", "ishyp:orq", role="audit", lane=orq_lane)
+        worker_lane = SimpleNamespace(key="ishyp:w1", title="", model_override=None, lines=[],
+                                      queued_messages=[], loop_task=None, pending_steering=[],
+                                      chat_request_task=None, history=[])
+        worker = ishyp.IshypWorker("w1", "ISHYP 1", "ishyp:w1", role="fix",
+                                   state="working", lane=worker_lane)
+        runner.workers = {"orq": orq, "w1": worker}
+        answer = await runner.request_access(worker_lane, {
+            "kind": "run", "target": "git status", "reason": "revisar",
+            "argv": ["git", "status"]})
+        assert answer["decision"] == "deny"          # queue full path
+        await asyncio.sleep(0.05)                    # let the cancellation settle
+        assert slow.cancelled() or slow.done()       # the slow turn was cut
+        assert posted and "PETICIÓN DE COMANDO" in posted[0][1]
+        for task in (slow, slow_turn):
+            task.cancel()
+        await asyncio.gather(slow, slow_turn, return_exceptions=True)
+
+    asyncio.run(scenario())
