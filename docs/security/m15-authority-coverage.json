@@ -2530,14 +2530,14 @@
     },
     {
       "file": "isycode/tui_app_sessions.py",
-      "line": 1281,
+      "line": 1285,
       "callable": "isycode.tui_app_sessions.SessionMixin._delete_chat_session",
       "action": "session.delete",
       "owner": "session_delete"
     },
     {
       "file": "isycode/tui_app_sessions.py",
-      "line": 1326,
+      "line": 1330,
       "callable": "isycode.tui_app_sessions.SessionMixin._delete_iteration_session",
       "action": "session.delete",
       "owner": "session_delete"
@@ -2551,14 +2551,14 @@
     },
     {
       "file": "isycode/tui_app_workspace.py",
-      "line": 124,
+      "line": 211,
       "callable": "isycode.tui_app_workspace.WorkspaceMixin._confirm_and_load_external_context",
       "action": "workspace.context.inject",
       "owner": "workspace_read"
     },
     {
       "file": "isycode/tui_app_workspace.py",
-      "line": 218,
+      "line": 305,
       "callable": "isycode.tui_app_workspace.WorkspaceMixin._workspace_request",
       "action": null,
       "owner": "workspace_read"
@@ -2700,7 +2700,7 @@
     },
     {
       "file": "isycode/tui_app_workspace.py",
-      "line": 218,
+      "line": 305,
       "callable": "isycode.tui_app_workspace.WorkspaceMixin._workspace_request",
       "action": null,
       "owner": "workspace_read"
