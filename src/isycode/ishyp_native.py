@@ -842,6 +842,15 @@ class IshypRunner:
         else:
             prompt = ACCESS_PROMPT.format(rid=rid, title=worker.title, label=worker.job_label or "-",
                                           worktree=worktree, **request)
+        # A permission request is a short decision and the worker is blocked on
+        # it: it takes priority over a long supervision/audit turn. Cancelling the
+        # in-flight request ends that turn (its prompt stays in history) so the
+        # queued access prompt starts next, instead of waiting minutes for a slow
+        # provider to finish.
+        if self._lane_busy(orq_lane):
+            pending = getattr(orq_lane, "chat_request_task", None)
+            if pending is not None and not pending.done():
+                pending.cancel()
         status = self.app._post_user_text(orq_lane, prompt)
         entry = {"id": rid, "worker": worker.title, **request, "decision": "pending", "at": time.time()}
         self.access_log.append(entry)
@@ -998,6 +1007,13 @@ class IshypRunner:
         self._sync_cat()
         while True:
             await asyncio.sleep(SUPERVISE_POLL_SECONDS)
+            # The orchestrator looks like a sleeping tile while it answers a
+            # permission or supervision turn: reflect its lane honestly.
+            if not worker.stopped_by_user:
+                wanted = "working" if self._lane_busy(lane) else "sleeping"
+                if worker.state != wanted:
+                    worker.state = wanted
+                    self._sync_cat()
             for other in list(self.workers.values()):
                 if other is worker or other.jobs_closed <= seen.get(other.name, 0):
                     continue
