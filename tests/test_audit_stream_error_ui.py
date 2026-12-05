@@ -11,6 +11,10 @@ from test_daily_tui import configure
 @pytest.mark.parametrize("partial", [False, True])
 def test_stream_error_details_are_not_rendered(tmp_path, monkeypatch, partial):
     configure(tmp_path, monkeypatch)
+    # The product retries a stream failure for 2-3 minutes by design; this test
+    # only checks that provider details never reach the UI, so the wait is stubbed.
+    from isycode import continuity_recovery
+    monkeypatch.setattr(continuity_recovery, "wait_fixed", lambda _delay: asyncio.sleep(0))
 
     async def fail(provider, messages, **kwargs):
         if partial:
