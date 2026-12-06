@@ -496,7 +496,11 @@ class SessionMixin:
         host_lane = getattr(self, "_ishyp_host_lane", None)
         fg_key = getattr(self, "_foreground_key", None)
         fg_lane = self._foreground_lane() if hasattr(self, "_foreground_lane") else None
-        active_sid = getattr(self, "_active_chat_session_id", None)
+        # _active_chat_session_id follows the saved-session bookkeeping, not the
+        # lane on screen: after [Abrir] it still named the host session, so the
+        # dashboard was re-shown and the worker conversation never appeared.
+        active_sid = (getattr(fg_lane, "session_id", None) if fg_lane is not None
+                      else getattr(self, "_active_chat_session_id", None))
         on_host_with_ishyp = bool(
             runner is not None and runner.running
             and (
@@ -1934,6 +1938,8 @@ class SessionMixin:
     def _post_user_text(self, lane, text: str) -> str:
         live = lane.loop_task is not None and not lane.loop_task.done()
         if live:
+            if text in lane.queued_messages:
+                return "duplicate"       # the same brief twice is never two turns
             if len(lane.queued_messages) >= 8:
                 return "full"
             lane.queued_messages.append(text)

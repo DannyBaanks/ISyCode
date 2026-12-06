@@ -177,7 +177,8 @@ def test_orchestrator_lane_audits_and_cannot_fix(tmp_path):
     answer = "ISHYP-VEREDICTO: fixed\nISHYP-ARCHIVOS: a.py\nISHYP-COMMIT: x\nISHYP-NOTA: n"
     runner, app, calls = run_one_job(tmp_path, answer, orchestrator=("anthropic", "orq-model"))
     roles = {c.split("--role ")[1].split()[0] for c in calls if c.startswith("wait")}
-    assert roles <= {"audit", "fix"} and "audit" in roles
+    # The orchestrator supervises and never waits for a PR: only fixers claim jobs.
+    assert roles == {"fix"}
     orq = next(w for w in runner.workers.values() if w.role == "audit")
     assert orq.model == ("anthropic", "orq-model") and orq.title == "ORQ"
     # whichever lane got the brief: an auditor saying "fixed" is not accepted
@@ -1134,5 +1135,557 @@ def test_pr_context_hands_the_auditor_the_patch():
         with_patch = await runner._pr_context(brief, include_patch=True)
         assert "Diff del PR" not in plain
         assert "Diff del PR" in with_patch and "+linea nueva" in with_patch
+
+    asyncio.run(scenario())
+
+
+def test_open_worker_hides_the_dashboard_even_with_production_session_bookkeeping(
+        tmp_path, monkeypatch, capsys):
+    """[Abrir] must open the worker conversation, not re-show the mosaic.
+
+    _active_chat_session_id keeps naming the host session after a lane switch;
+    reading that stale value made _show_chat_again believe the host was still on
+    screen, so the dashboard came right back.
+    """
+    from isycode.conversation_lane import open_lane
+    from isycode.ishyp_screen import IshypPanel
+    from isycode.tui import TUIApp
+    from isycode.user_defaults import UserDefaultsStore
+    from isycode.workspace_authority import WorkspaceAuthority
+
+    project = tmp_path / "openproj"
+    project.mkdir()
+    monkeypatch.chdir(project)
+    monkeypatch.setenv("ISYCODE_STATE_HOME", str(tmp_path / "state"))
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "xdg"))
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "config"))
+    UserDefaultsStore().update(new_workspace="temporary", new_workspace_mode="classic", locale="en")
+    WorkspaceAuthority(project).set_mode("flow")
+
+    async def scenario():
+        app = TUIApp()
+        async with app.run_test(size=(140, 40)) as pilot:
+            await app.wait_for_ready()
+            await pilot.pause()
+            host_lane = open_lane(app, "sess-host")
+            app._show_lane(host_lane)
+            await pilot.pause()
+
+            runner = ishyp.IshypRunner(app, binary="/bin/true", gh="")
+            worker_lane = open_lane(app, "ishyp:w1")
+            worker = ishyp.IshypWorker("w1", "ISHYP 1", "ishyp:w1", role="fix",
+                                       state="sleeping", lane=worker_lane)
+            runner.workers["w1"] = worker
+            app._ishyp_runner = runner
+            app._ishyp_host_lane = host_lane
+            app._ishyp_host_lane_key = "sess-host"
+            app._ishyp_host_session_id = "sess-host"
+            app._active_chat_session_id = "sess-host"
+            # A live worker task is what makes IshypRunner.running true in production.
+            dummy_task = asyncio.create_task(asyncio.sleep(60))
+            worker.task = dummy_task
+
+            app._show_ishyp_dashboard(runner)
+            await pilot.pause()
+            stage = app.query_one("#ishyp-stage")
+            chat = app.query_one("#chat")
+            assert stage.display is True and chat.display is False
+
+            panel = stage.query_one(IshypPanel)
+            panel.action_open_worker("w1")
+            await pilot.pause()
+            assert app._foreground_key == "ishyp:w1"
+            assert stage.display is False, "the dashboard must hide to show the conversation"
+            assert chat.display is True
+
+            # Esc returns to the host chat, and there the dashboard is back.
+            app.action_escape_to_chat()
+            await pilot.pause()
+            assert app._foreground_key == "sess-host"
+            assert stage.display is True and chat.display is False
+            dummy_task.cancel()
+            await asyncio.gather(dummy_task, return_exceptions=True)
+
+    with capsys.disabled():
+        asyncio.run(scenario())
+
+
+def test_ishyp_boxes_wrap_long_lines_instead_of_clipping_them(tmp_path, monkeypatch, capsys):
+    from isycode.ishyp_screen import IshypPanel
+    from isycode.tui import TUIApp
+    from isycode.user_defaults import UserDefaultsStore
+
+    project = tmp_path / "wrapproj"
+    project.mkdir()
+    monkeypatch.chdir(project)
+    monkeypatch.setenv("ISYCODE_STATE_HOME", str(tmp_path / "state"))
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "xdg"))
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "config"))
+    UserDefaultsStore().update(new_workspace="temporary", new_workspace_mode="classic", locale="en")
+    from isycode.workspace_authority import WorkspaceAuthority
+    WorkspaceAuthority(project).set_mode("flow")
+
+    async def scenario():
+        app = TUIApp()
+        async with app.run_test(size=(120, 40)) as pilot:
+            await app.wait_for_ready()
+            await pilot.pause()
+            runner = ishyp.IshypRunner(app, binary="/bin/true", gh="")
+            runner.workers["orq"] = ishyp.IshypWorker("orq", "ORQ", "ishyp:orq",
+                                                       role="audit", state="working")
+            app._ishyp_runner = runner
+            app._show_ishyp_dashboard(runner)
+            await pilot.pause()
+            stage = app.query_one("#ishyp-stage")
+            panel = stage.query_one(IshypPanel)
+
+            long_line = "El orquestador explica con detalle " * 12
+            orq = {"name": "orq", "title": "ORQ", "short_model": "", "model": "",
+                   "state": "working", "flow": False, "job_label": "", "elapsed": 3,
+                   "activity": [long_line], "error": ""}
+            panel._orq_box.paint_orq(orq, icon="*", state_word="trabajando",
+                                     working=1, alive_count=1)
+            await pilot.pause()
+            log = panel._orq_box._log
+            assert log.size.width <= panel._orq_box._scroll.content_size.width
+            assert log.size.height >= 2, "a long line must wrap, not be clipped"
+
+    with capsys.disabled():
+        asyncio.run(scenario())
+
+
+def test_orchestrator_supervises_instead_of_taking_prs(tmp_path, monkeypatch, capsys):
+    """The ORQ lane never runs `ishyp wait`: no PR jobs, only supervision + access."""
+    from isycode.ishyp_screen import IshypPanel
+    from isycode.tui import TUIApp
+    from isycode.user_defaults import UserDefaultsStore
+    from isycode.workspace_authority import WorkspaceAuthority
+
+    project = tmp_path / "superviseproj"
+    project.mkdir()
+    monkeypatch.chdir(project)
+    monkeypatch.setenv("ISYCODE_STATE_HOME", str(tmp_path / "state"))
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "xdg"))
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "config"))
+    UserDefaultsStore().update(new_workspace="temporary", new_workspace_mode="classic", locale="en")
+    WorkspaceAuthority(project).set_mode("flow")
+
+    async def scenario():
+        app = TUIApp()
+        async with app.run_test(size=(140, 40)) as pilot:
+            await app.wait_for_ready()
+            await pilot.pause()
+            runner = ishyp.IshypRunner(app, binary="/bin/true", gh="")
+            calls = {"waited": [], "prompts": []}
+
+            async def fake_wait(worker):
+                calls["waited"].append(worker.name)
+                await asyncio.sleep(3600)
+                return 0, ""
+
+            runner._wait = fake_wait
+            monkeypatch.setattr(ishyp, "SUPERVISE_POLL_SECONDS", 0.01)
+            app._ishyp_runner = runner
+            started = runner.start(1, orchestrator=("spur", "spur-glm-5-3"))
+            await asyncio.sleep(0.15)
+            orq = next(w for w in started if w.role == "audit")
+            fixer = next(w for w in started if w.role != "audit")
+            try:
+                assert orq.name not in calls["waited"], "the orchestrator must not ask the monitor for a job"
+                assert fixer.name in calls["waited"], "the fixers do wait for PRs"
+                assert orq.lane is not None and fixer.lane is not None
+
+                # A fixer closing a job leaves a supervision line in the ORQ box.
+                runner.recent.append({"label": "sandbox#3", "title": "ISHYP 1",
+                                      "result": "fixed", "note": "dividía por new"})
+                fixer.jobs_closed += 1
+                await asyncio.sleep(0.1)
+                assert any("SUPERVISIÓN" in str(entry[1]) for entry in orq.lane.lines)
+
+                # [Supervisar] posts one supervision turn with the current state.
+                app._post_user_text = lambda lane, text: (
+                    calls["prompts"].append((lane.key, text)) or "posted")
+                runner.supervise_now()
+                await asyncio.sleep(0.05)      # the supervision runs in its own task
+                assert calls["prompts"] and "SUPERVISIÓN" in calls["prompts"][0][1]
+                assert "ISHYP 1" in calls["prompts"][0][1]
+
+                app._show_ishyp_dashboard(runner)
+                await pilot.pause()
+                panel = app.query_one("#ishyp-stage").query_one(IshypPanel)
+                assert "[Supervisar]" in panel._orq_box._top.render().plain
+                assert "[Modelo]" in panel._tiles[fixer.name]._foot.render().plain
+            finally:
+                for worker in started:
+                    if worker.task is not None:
+                        worker.task.cancel()
+                await asyncio.gather(*(w.task for w in started if w.task), return_exceptions=True)
+
+    with capsys.disabled():
+        asyncio.run(scenario())
+
+
+def test_a_pure_audit_brief_is_marked_for_peer_audit():
+    audit = ishyp.parse_brief(BRIEF.replace("qué hace falta:", "reasons:  audit\nqué hace falta:"))
+    assert audit.is_audit and audit.reasons == ("audit",)
+    fix = ishyp.parse_brief(BRIEF.replace("qué hace falta:", "reasons:  audit,ci_failed\nqué hace falta:"))
+    assert not fix.is_audit and fix.reasons == ("audit", "ci_failed")
+
+
+def test_repeated_failures_block_the_worker_instead_of_looping_forever():
+    runner = ishyp.IshypRunner(SimpleNamespace(), binary="", gh="")
+    worker = ishyp.IshypWorker("w", "ISHYP 1", "ishyp:w", role="fix")
+    blocked = False
+    for _ in range(ishyp.MAX_CONSECUTIVE_FAILURES):
+        worker.last_error = "RuntimeError: boom"
+        blocked = runner._tick_failure(worker)
+    assert blocked is True
+    assert worker.state == "blocked"
+    assert worker.consecutive_failures == ishyp.MAX_CONSECUTIVE_FAILURES
+    # A different failure starts over; a success clears the counter.
+    worker.last_error = "PermissionError: denied"
+    assert runner._tick_failure(worker) is False
+    assert worker.consecutive_failures == 1
+
+
+def test_the_same_queued_message_is_stored_once():
+    import asyncio
+
+    from isycode.tui_app_sessions import SessionMixin
+
+    async def scenario():
+        turn = asyncio.create_task(asyncio.sleep(30))
+        host = SimpleNamespace(_foreground_key="otra-lane")
+        lane = SimpleNamespace(key="ishyp:w1", loop_task=turn, queued_messages=[])
+        assert SessionMixin._post_user_text(host, lane, "el brief") == "queued"
+        assert SessionMixin._post_user_text(host, lane, "el brief") == "duplicate"
+        assert lane.queued_messages == ["el brief"]
+        turn.cancel()
+        await asyncio.gather(turn, return_exceptions=True)
+
+    asyncio.run(scenario())
+
+
+def test_parse_supervision_reads_ok_and_changes():
+    assert ishyp.parse_supervision("revisado\nSUPERVISIÓN: OK") == ("ok", "")
+    kind, note = ishyp.parse_supervision("SUPERVISIÓN: CAMBIOS\n- ISHYP 2: arregla el test de windows")
+    assert kind == "changes" and "arregla el test" in note
+    assert ishyp.parse_supervision("sin bloque") is None
+
+
+def test_parse_supervision_ignores_a_prompt_echo_before_the_real_verdict():
+    """SUPERVISE_PROMPT spells both markers, so an answer that quotes it before
+    the real verdict must not swallow a genuine CAMBIOS (last marker wins)."""
+    prompt = ishyp.SUPERVISE_PROMPT.format(workers="- ISHYP 1 (w1): sleeping",
+                                            recent="(sin trabajos cerrados)")
+    assert "SUPERVISIÓN: OK" in prompt and "SUPERVISIÓN: CAMBIOS" in prompt
+    changes = (f"Recuerdo las instrucciones:\n{prompt}\n"
+               "SUPERVISIÓN: CAMBIOS\n- ISHYP 2: arregla el test de windows")
+    kind, note = ishyp.parse_supervision(changes)
+    assert kind == "changes" and "arregla el test" in note
+    ok = f"Recuerdo las instrucciones:\n{prompt}\nSUPERVISIÓN: OK"
+    assert ishyp.parse_supervision(ok) == ("ok", "")
+
+
+def test_supervision_changes_are_steered_to_the_named_workers():
+    posted = []
+
+    def post(lane, text):
+        posted.append((lane.key, text))
+        return "queued"
+
+    runner = ishyp.IshypRunner(SimpleNamespace(_post_user_text=post), binary="", gh="")
+
+    def lane(key):
+        return SimpleNamespace(key=key, title="", model_override=None, lines=[],
+                               queued_messages=[], loop_task=None, pending_steering=[],
+                               chat_request_task=None)
+
+    w2 = ishyp.IshypWorker("w2", "ISHYP 2", "ishyp:w2", role="fix", lane=lane("ishyp:w2"))
+    w3 = ishyp.IshypWorker("w3", "ISHYP 3", "ishyp:w3", role="fix", lane=lane("ishyp:w3"))
+    runner.workers = {"w2": w2, "w3": w3}
+    sent = runner._steer_from_supervision(
+        "- ISHYP 2: arregla el test de windows\n- ISHYP 3: nada pendiente")
+    assert sent == 2
+    assert any("arregla el test de windows" in text for _key, text in posted)
+    assert any(key == "ishyp:w2" for key, _text in posted)
+
+
+def test_supervise_now_cancels_a_supervision_still_in_flight(monkeypatch):
+    """Two concurrent _run_supervision over the same lane could duplicate steers
+    or consume each other's answer: a new click must cancel the live one."""
+
+    async def scenario():
+        posted = []
+
+        def post(lane, text):
+            posted.append(text)
+            return "posted"
+
+        app = SimpleNamespace(_post_user_text=post)
+        runner = ishyp.IshypRunner(app, binary="", gh="")
+        orq_lane = SimpleNamespace(key="ishyp:orq", title="", model_override=None, lines=[],
+                                   queued_messages=[], loop_task=None, pending_steering=[],
+                                   chat_request_task=None, history=[])
+        orq = ishyp.IshypWorker("orq", "ORQ", "ishyp:orq", role="audit", lane=orq_lane)
+        worker_lane = SimpleNamespace(key="ishyp:w1", title="", model_override=None, lines=[],
+                                      queued_messages=[], loop_task=None, pending_steering=[],
+                                      chat_request_task=None, history=[])
+        w1 = ishyp.IshypWorker("w1", "ISHYP 1", "ishyp:w1", role="fix", lane=worker_lane)
+        runner.workers = {"orq": orq, "w1": w1}
+        monkeypatch.setattr(ishyp, "SUPERVISION_TIMEOUT_SECONDS", 0.5)
+        assert runner.supervise_now() == "posted"
+        first = runner._supervision_task
+        assert first is not None and not first.done()
+        await asyncio.sleep(0.02)      # the first supervision is now waiting for an answer
+        assert runner.supervise_now() == "posted"
+        second = runner._supervision_task
+        assert second is not first and not second.done()
+        await asyncio.sleep(0.02)
+        assert first.cancelled() or first.done(), "the live supervision was cancelled"
+        for task in (first, second):
+            task.cancel()
+        await asyncio.gather(first, second, return_exceptions=True)
+
+    asyncio.run(scenario())
+
+
+def test_restart_worker_wakes_a_blocked_cooldown_at_once(monkeypatch):
+    """restart_worker clears the blocked state; the loop must not keep sleeping
+    out the full 120 s cooldown while the tile already says DORMIDO."""
+    import isycode.conversation_lane as lanes
+
+    async def scenario():
+        lane = SimpleNamespace(key="ishyp:w", title="", model_override=None, history=[],
+                               lines=[], queued_messages=[], loop_task=None,
+                               pending_steering=[], workspace_root_override=None,
+                               ishyp_role=None, ishyp_flow=False, chat_request_task=None)
+        monkeypatch.setattr(lanes, "open_lane", lambda app, key: lane)
+        runner = ishyp.IshypRunner(SimpleNamespace(), binary="", gh="")
+        worker = ishyp.IshypWorker("w", "ISHYP 1", "ishyp:w", role="fix", state="sleeping")
+        runner.workers = {"w": worker}
+        monkeypatch.setattr(ishyp, "RETRY_SECONDS", 0.01)
+        monkeypatch.setattr(ishyp, "BLOCKED_COOLDOWN_SECONDS", 30)
+        seen = {"waits": 0}
+
+        async def fake_wait(_worker):
+            seen["waits"] += 1
+            if seen["waits"] <= 3:
+                return 1, "ishyp: sin trabajo todavía"      # a failure ticks _tick_failure
+            await asyncio.Event().wait()
+            return 0, ""
+
+        runner._wait = fake_wait
+
+        async def fake_run(*_args, **_kwargs):
+            return 0, ""
+
+        runner._run = fake_run
+        task = asyncio.create_task(runner._loop(worker))
+        worker.task = task
+        for _ in range(400):
+            if worker.state == "blocked" and worker.cooldown_event is not None:
+                break
+            await asyncio.sleep(0.01)
+        assert worker.state == "blocked" and worker.cooldown_event is not None
+        assert seen["waits"] == 3                          # cooling down, not taking work
+        assert runner.restart_worker("w") is True
+        for _ in range(400):
+            if seen["waits"] >= 4:
+                break
+            await asyncio.sleep(0.01)
+        assert seen["waits"] >= 4, "restart_worker must interrupt the cooldown"
+        assert worker.state in {"sleeping", "retrying"}
+        task.cancel()
+        await asyncio.gather(task, return_exceptions=True)
+
+    asyncio.run(scenario())
+
+
+def test_restart_worker_clears_the_block_and_the_tile_offers_restart(tmp_path, monkeypatch, capsys):
+    from isycode.ishyp_screen import IshypPanel
+    from isycode.tui import TUIApp
+    from isycode.user_defaults import UserDefaultsStore
+    from isycode.workspace_authority import WorkspaceAuthority
+
+    project = tmp_path / "restartproj"
+    project.mkdir()
+    monkeypatch.chdir(project)
+    monkeypatch.setenv("ISYCODE_STATE_HOME", str(tmp_path / "state"))
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "xdg"))
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "config"))
+    UserDefaultsStore().update(new_workspace="temporary", new_workspace_mode="classic", locale="en")
+    WorkspaceAuthority(project).set_mode("flow")
+
+    async def scenario():
+        app = TUIApp()
+        async with app.run_test(size=(140, 40)) as pilot:
+            await app.wait_for_ready()
+            await pilot.pause()
+            runner = ishyp.IshypRunner(app, binary="/bin/true", gh="")
+            worker = ishyp.IshypWorker("w1", "ISHYP 1", "ishyp:w1", role="fix",
+                                       state="blocked", stopped_by_user=True)
+            worker.consecutive_failures = 3
+            worker.last_error = "PermissionError: denied"
+            runner.workers["w1"] = worker
+            app._ishyp_runner = runner
+            app._show_ishyp_dashboard(runner)
+            await pilot.pause()
+            panel = app.query_one("#ishyp-stage").query_one(IshypPanel)
+            panel.repaint()
+            await pilot.pause()
+            assert "[Reiniciar]" in panel._tiles["w1"]._foot.render().plain
+            assert panel._tiles["w1"].has_class("-blocked")
+
+            panel.action_restart_worker("w1")
+            await pilot.pause()
+            assert worker.state == "sleeping" and worker.stopped_by_user is False
+            assert worker.consecutive_failures == 0 and worker.last_error == ""
+            assert "[Reiniciar]" not in panel._tiles["w1"]._foot.render().plain
+
+    with capsys.disabled():
+        asyncio.run(scenario())
+
+
+def test_ishyp_lane_kind_recognises_the_orchestrator_by_its_key():
+    from isycode.tui_app_workspace import ishyp_lane_kind
+
+    assert ishyp_lane_kind(SimpleNamespace(key="memory", ishyp_role=None)) is None
+    assert ishyp_lane_kind(SimpleNamespace(key="ishyp:w1", ishyp_role="fix")) == "fix"
+    assert ishyp_lane_kind(SimpleNamespace(key="ishyp:orq", ishyp_role="audit")) == "audit"
+    # The orchestrator lane clears its role on purpose: the key still identifies it.
+    assert ishyp_lane_kind(SimpleNamespace(key="ishyp:isycode-1-orq", ishyp_role=None)) == "audit"
+    assert ishyp_lane_kind(SimpleNamespace(key="ishyp:w3", ishyp_role=None)) == "fix"
+
+
+def test_ishyp_lanes_never_open_a_command_approval(tmp_path, monkeypatch):
+    import json
+
+    from isycode import tui_app_workspace
+    from isycode.tui_app_workspace import WorkspaceMixin
+
+    preview = SimpleNamespace(argv=["git", "status"], request=SimpleNamespace(), program="git")
+    monkeypatch.setattr(tui_app_workspace, "prepare_command", lambda owner, arguments: preview,
+                        raising=False)
+    reached = []
+
+    async def reject(screen):
+        reached.append(screen)
+        return False
+
+    def host(lane):
+        return SimpleNamespace(
+            _workspace_root=tmp_path,
+            _action_approvals=SimpleNamespace(issue=lambda *a, **k: None),
+            _workspace_authority=lambda root: None,
+            _command_tool_enabled=lambda: True,
+            _request_is_quiet=lambda request: False,
+            _active_lane=lambda: lane,
+            _lane_on_screen=lambda: True,
+            _append=lambda *a: None,
+            _await_screen=reject,
+            notify_semantic=lambda *a, **k: None,
+        )
+
+    orq = SimpleNamespace(key="ishyp:isycode-1-orq", ishyp_role=None)
+    result = json.loads(asyncio.run(WorkspaceMixin._run_workspace_command(
+        host(orq), {"argv": ["git", "status"]})))
+    assert result["status"] == "blocked_needs_user"
+
+    fixer = SimpleNamespace(key="ishyp:w1", ishyp_role="fix")
+    result = json.loads(asyncio.run(WorkspaceMixin._run_workspace_command(
+        host(fixer), {"argv": ["git", "status"]})))
+    assert result["status"] == "blocked_needs_orchestrator"
+    assert reached == []          # no approval screen ever reached the user
+
+
+def test_ishyp_lane_commands_are_quiet_in_the_sandbox():
+    from isycode.tui_app_workspace import ishyp_sandbox_command_is_quiet
+
+    def request(**parameters):
+        return SimpleNamespace(action_id="workspace.command.run",
+                               parameters=parameters, target="/w")
+
+    orq = SimpleNamespace(key="ishyp:isycode-1-orq", ishyp_role=None)
+    fixer = SimpleNamespace(key="ishyp:w1", ishyp_role="fix")
+    normal = SimpleNamespace(key="memory", ishyp_role=None)
+    assert ishyp_sandbox_command_is_quiet(orq, request()) is True
+    assert ishyp_sandbox_command_is_quiet(fixer, request()) is True
+    assert ishyp_sandbox_command_is_quiet(normal, request()) is False
+    # Host execution keeps the normal approval path unless that lane has Flow ON.
+    assert ishyp_sandbox_command_is_quiet(orq, request(host_execution=True)) is False
+    flow_worker = SimpleNamespace(key="ishyp:w2", ishyp_role="fix", ishyp_flow=True)
+    assert ishyp_sandbox_command_is_quiet(flow_worker, request(host_execution=True)) is True
+    # A read-only inspection is decided by policy, never by the orchestrator.
+    for argv in (["grep", "-n", "x", "a.py"], ["git", "-C", "/w", "log", "--oneline"],
+                 ["git", "status"], ["ls", "-la"], ["cat", "README.md"]):
+        assert ishyp_sandbox_command_is_quiet(orq, request(argv=argv, host_execution=True)) is True, argv
+    for argv in (["git", "commit", "-m", "x"], ["rm", "-rf", "x"], ["find", ".", "-delete"]):
+        assert ishyp_sandbox_command_is_quiet(orq, request(argv=argv, host_execution=True)) is False, argv
+
+
+def test_orchestrator_tile_shows_working_while_it_answers(monkeypatch):
+    async def scenario():
+        runner = ishyp.IshypRunner(SimpleNamespace(), binary="", gh="")
+        lane = SimpleNamespace(key="ishyp:orq", title="", model_override=None, lines=[],
+                               queued_messages=[], loop_task=None, pending_steering=[],
+                               chat_request_task=None, history=[])
+        orq = ishyp.IshypWorker("orq", "ORQ", "ishyp:orq", role="audit", lane=lane)
+        runner.workers = {"orq": orq}
+        monkeypatch.setattr(ishyp, "SUPERVISE_POLL_SECONDS", 0.01)
+        task = asyncio.create_task(runner._supervise(orq))
+        try:
+            await asyncio.sleep(0.05)
+            assert orq.state == "sleeping"
+            turn = asyncio.create_task(asyncio.sleep(30))
+            lane.loop_task = turn
+            await asyncio.sleep(0.05)
+            assert orq.state == "working"
+            lane.loop_task = None
+            turn.cancel()
+            await asyncio.gather(turn, return_exceptions=True)
+            await asyncio.sleep(0.05)
+            assert orq.state == "sleeping"
+        finally:
+            task.cancel()
+            await asyncio.gather(task, return_exceptions=True)
+
+    asyncio.run(scenario())
+
+
+def test_permission_request_takes_priority_over_a_slow_orchestrator_turn(monkeypatch):
+    async def scenario():
+        posted = []
+
+        def post(lane, text):
+            posted.append((lane.key, text))
+            return "full"          # the queue is full: request_access answers deny
+
+        app = SimpleNamespace(_post_user_text=post)
+        runner = ishyp.IshypRunner(app, binary="", gh="")
+        orq_lane = SimpleNamespace(key="ishyp:orq", title="", model_override=None, lines=[],
+                                   queued_messages=[], loop_task=None, pending_steering=[],
+                                   chat_request_task=None, history=[])
+        slow_turn = asyncio.create_task(asyncio.sleep(30))
+        orq_lane.loop_task = slow_turn
+        slow = asyncio.create_task(asyncio.sleep(30))
+        orq_lane.chat_request_task = slow
+        orq = ishyp.IshypWorker("orq", "ORQ", "ishyp:orq", role="audit", lane=orq_lane)
+        worker_lane = SimpleNamespace(key="ishyp:w1", title="", model_override=None, lines=[],
+                                      queued_messages=[], loop_task=None, pending_steering=[],
+                                      chat_request_task=None, history=[])
+        worker = ishyp.IshypWorker("w1", "ISHYP 1", "ishyp:w1", role="fix",
+                                   state="working", lane=worker_lane)
+        runner.workers = {"orq": orq, "w1": worker}
+        answer = await runner.request_access(worker_lane, {
+            "kind": "run", "target": "git status", "reason": "revisar",
+            "argv": ["git", "status"]})
+        assert answer["decision"] == "deny"          # queue full path
+        await asyncio.sleep(0.05)                    # let the cancellation settle
+        assert slow.cancelled() or slow.done()       # the slow turn was cut
+        assert posted and "PETICIÓN DE COMANDO" in posted[0][1]
+        for task in (slow, slow_turn):
+            task.cancel()
+        await asyncio.gather(slow, slow_turn, return_exceptions=True)
 
     asyncio.run(scenario())
