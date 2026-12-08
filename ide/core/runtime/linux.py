@@ -162,14 +162,62 @@ class LinuxCommandRuntime(BaseRuntime):
 
     @staticmethod
     def _user_local_dir() -> Path | None:
-        for candidate in (Path("/home/danny/.local"), Path.home() / ".local"):
-            try:
-                resolved = candidate.resolve()
-                if resolved.is_dir() and resolved.stat().st_uid == os.getuid():
-                    return resolved
-            except OSError:
-                continue
+        candidate = Path.home() / ".local"
+        try:
+            resolved = candidate.resolve()
+            info = resolved.stat()
+            if resolved.is_dir() and info.st_uid == os.getuid() and not (info.st_mode & 0o002):
+                return resolved
+        except OSError:
+            return None
         return None
+
+    @staticmethod
+    def _user_local_mounts(user_local: Path, executable: Path, requested_name: str) -> tuple[list[str], str]:
+        """Mount only the approved user-local executable and its reviewed package dependencies."""
+        mounts: list[str] = ["--ro-bind", str(executable), str(executable)]
+        tool_dir = "/opt/isycode-tools/bin"
+        sandbox_path = f"/usr/bin:/bin:/usr/local/bin:{tool_dir}"
+        safe_name = Path(requested_name).name
+        if safe_name and safe_name not in {".", ".."} and "/" not in safe_name and "\0" not in safe_name:
+            mounts += ["--ro-bind", str(executable), f"{tool_dir}/{safe_name}"]
+        try:
+            rel = executable.relative_to(user_local)
+        except ValueError:
+            return mounts, sandbox_path
+        # Dedicated toolchain package under ~/.local/opt/<pkg>/...: expose only its lib/ subdir.
+        if len(rel.parts) >= 3 and rel.parts[0] == "opt":
+            pkg_lib = user_local / "opt" / rel.parts[1] / "lib"
+            try:
+                if not pkg_lib.is_symlink() and pkg_lib.is_dir():
+                    lib_info = pkg_lib.stat()
+                    if lib_info.st_uid == os.getuid() and not (lib_info.st_mode & 0o002):
+                        mounts += ["--ro-bind", str(pkg_lib), str(pkg_lib)]
+            except OSError:
+                pass
+        # Shebang wrapper pointing to a single private venv under ~/.local/share/pipx/venvs/<venv>/.
+        try:
+            with open(executable, "rb") as stream:
+                first_line = stream.readline(512)
+            if first_line.startswith(b"#!"):
+                interp_parts = first_line[2:].decode("utf-8", errors="ignore").strip().split()
+                if interp_parts:
+                    interp = Path(interp_parts[0]).resolve()
+                    interp_rel = interp.relative_to(user_local)
+                    if (
+                        len(interp_rel.parts) >= 4
+                        and interp_rel.parts[0] == "share"
+                        and interp_rel.parts[1] == "pipx"
+                        and interp_rel.parts[2] == "venvs"
+                    ):
+                        venv_root = user_local / "share" / "pipx" / "venvs" / interp_rel.parts[3]
+                        if not venv_root.is_symlink() and venv_root.is_dir():
+                            vinfo = venv_root.stat()
+                            if vinfo.st_uid == os.getuid() and not (vinfo.st_mode & 0o002):
+                                mounts += ["--ro-bind", str(venv_root), str(venv_root)]
+        except (OSError, ValueError):
+            pass
+        return mounts, sandbox_path
 
     def _options(self, request, input_dir, config):
         bwrap, prlimit, python = request.launcher
@@ -184,13 +232,16 @@ class LinuxCommandRuntime(BaseRuntime):
                 args += ["--ro-bind", path, path]
         user_local = self._user_local_dir()
         sandbox_path = "/usr/bin:/bin:/usr/local/bin"
-        if user_local is not None:
-            args += ["--ro-bind", str(user_local), str(user_local)]
-            sandbox_path = f"{sandbox_path}:{user_local / 'bin'}"
+        extra_mounts: list[str] = []
+        executable = Path(request.identity.executable)
+        if user_local is not None and executable.is_relative_to(user_local):
+            extra_mounts, sandbox_path = self._user_local_mounts(user_local, executable, request.identity.argv[0])
         args += ["--proc", "/proc", "--dev", "/dev", "--dir", "/etc", "--dir", "/home",
                  "--size", "16777216", "--tmpfs", "/home/agent", "--size", "33554432", "--tmpfs", "/tmp",
                  "--size", "201326592", "--tmpfs", "/work", "--ro-bind", str(input_dir), "/input",
                  "--ro-bind", str(self.broker), "/broker.py", "--ro-bind", str(config), "/launch.json"]
+        if extra_mounts:
+            args += extra_mounts
         cache = Path("/etc/ld.so.cache")
         if cache.is_file():
             args += ["--ro-bind", str(cache), str(cache)]

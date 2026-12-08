@@ -33,7 +33,7 @@ _ENTRYPOINTS = (
 
 def detect_available_toolchains() -> list[str]:
     """Detect user and system toolchains accessible inside LinuxCommandRuntime."""
-    user_local = Path("/home/danny/.local") if Path("/home/danny/.local").is_dir() else Path.home() / ".local"
+    user_local = Path.home() / ".local"
     search_path = f"/usr/bin:/bin:/usr/local/bin:{user_local / 'bin'}"
     found: list[str] = []
     for name in ("python3", "pytest", "git", "zig", "ziggrep", "node", "npm", "cargo", "rustc", "make", "gcc"):

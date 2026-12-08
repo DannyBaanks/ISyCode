@@ -9,41 +9,165 @@ from __future__ import annotations
 import asyncio
 import json
 import os
+import re
+import shutil
+import stat
 import time
+from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
-_DEFAULT_HUB_CANDIDATES = (
-    Path("/home/danny/.codex-web-http/bin/isymcp-hub"),
-    Path.home() / ".codex-web-http" / "bin" / "isymcp-hub",
-    Path.home() / ".local" / "bin" / "isymcp-hub",
+_BASE_ENV_KEYS = (
+    "PATH",
+    "HOME",
+    "LANG",
+    "LC_ALL",
+    "TMPDIR",
+    "USER",
+    "SHELL",
+    "XDG_CONFIG_HOME",
+    "XDG_CACHE_HOME",
+    "XDG_DATA_HOME",
+    "XDG_STATE_HOME",
+    "XDG_RUNTIME_DIR",
 )
+_ENV_KEY_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 
-_SUMMARY_CACHE: tuple[float, dict[str, Any]] | None = None
+_SUMMARY_CACHE: dict[tuple[str, int | None, tuple[str, ...]], tuple[float, dict[str, Any]]] = {}
 _SUMMARY_TTL_SECONDS = 45.0
 
 
+def clear_hub_summary_cache() -> None:
+    """Drop cached hub summaries when configuration or discovery enablement changes."""
+    _SUMMARY_CACHE.clear()
+
+
+def _active_home() -> Path:
+    return Path.home().resolve()
+
+
+def mcp_config_path() -> Path:
+    """Return the active OS account's MCP configuration file path."""
+    xdg = os.environ.get("XDG_CONFIG_HOME", "").strip()
+    if xdg:
+        base = Path(xdg).expanduser()
+        if base.is_absolute():
+            return base / "isycode" / "mcp.json"
+    return _active_home() / ".config" / "isycode" / "mcp.json"
+
+
+def _default_hub_candidates() -> tuple[Path, ...]:
+    home = _active_home()
+    return (
+        home / ".codex-web-http" / "bin" / "isymcp-hub",
+        home / ".local" / "bin" / "isymcp-hub",
+    )
+
+
+def _trusted_config_file(path: Path) -> bool:
+    try:
+        info = path.lstat()
+    except OSError:
+        return False
+    if not stat.S_ISREG(info.st_mode):
+        return False
+    if os.name == "posix":
+        uid = os.getuid()
+        if info.st_uid not in {uid, 0}:
+            return False
+        if info.st_mode & 0o002:
+            return False
+        if info.st_uid == 0 and (info.st_mode & 0o020):
+            return False
+    return True
+
+
+def _resolve_trusted_executable(program: str) -> str | None:
+    if not isinstance(program, str) or not program.strip() or "\0" in program:
+        return None
+    raw = Path(program).expanduser()
+    if raw.is_absolute() or "/" in program:
+        candidate = raw
+    else:
+        found = shutil.which(program)
+        if not found:
+            return None
+        candidate = Path(found)
+    try:
+        resolved = candidate.resolve(strict=True)
+        info = resolved.stat()
+    except OSError:
+        return None
+    if not stat.S_ISREG(info.st_mode) or not os.access(resolved, os.X_OK):
+        return None
+    if os.name == "posix":
+        uid = os.getuid()
+        if info.st_uid not in {uid, 0}:
+            return None
+        if info.st_mode & 0o002:
+            return None
+        if info.st_uid == 0 and (info.st_mode & 0o020):
+            return None
+    return str(resolved)
+
+
+def mcp_process_environment(env_extra: Mapping[str, str] | None = None) -> dict[str, str]:
+    """Minimal allowlisted child environment plus explicit per-server entries."""
+    env = {key: os.environ[key] for key in _BASE_ENV_KEYS if key in os.environ}
+    if env_extra:
+        for key, value in env_extra.items():
+            if not isinstance(key, str) or not isinstance(value, str):
+                continue
+            if not _ENV_KEY_RE.fullmatch(key) or "\0" in value:
+                continue
+            env[key] = value
+    return env
+
+
+def _load_mcp_servers_map() -> tuple[bool, dict[str, Any] | None]:
+    """Return (config_exists, servers_dict_or_None_on_error)."""
+    cfg_path = mcp_config_path()
+    if not cfg_path.exists() and not cfg_path.is_symlink():
+        return False, {}
+    if not _trusted_config_file(cfg_path):
+        return True, None
+    try:
+        data = json.loads(cfg_path.read_text(encoding="utf-8"))
+        raw = data.get("mcpServers") or data.get("servers") or {}
+        if not isinstance(raw, dict):
+            return True, None
+        return True, raw
+    except Exception:
+        return True, None
+
+
 def resolve_hub_command() -> list[str] | None:
-    """Resolve the `isymcp-hub connect` command from ~/.config/isycode/mcp.json or defaults."""
-    real_home = Path("/home/danny") if Path("/home/danny/.config/isycode/mcp.json").is_file() else Path.home()
-    cfg_path = real_home / ".config" / "isycode" / "mcp.json"
-    if cfg_path.is_file():
-        try:
-            data = json.loads(cfg_path.read_text(encoding="utf-8"))
-            servers = data.get("mcpServers") or data.get("servers") or {}
+    """Resolve `isymcp-hub connect` for the active OS account; explicit disabled is terminal."""
+    cfg_exists, servers = _load_mcp_servers_map()
+    if cfg_exists:
+        if servers is None:
+            return None
+        if "isymcp-hub" in servers:
             spec = servers.get("isymcp-hub")
-            if isinstance(spec, dict) and not spec.get("disabled"):
-                cmd = spec.get("command")
-                if isinstance(cmd, list) and cmd and Path(cmd[0]).is_file():
-                    return [str(x) for x in cmd]
-                if isinstance(cmd, str) and Path(cmd).is_file():
+            if not isinstance(spec, dict) or spec.get("disabled"):
+                return None
+            cmd = spec.get("command")
+            if isinstance(cmd, list) and cmd:
+                exe = _resolve_trusted_executable(str(cmd[0]))
+                if exe:
+                    return [exe, *[str(x) for x in cmd[1:]]]
+                return None
+            if isinstance(cmd, str) and cmd:
+                exe = _resolve_trusted_executable(cmd)
+                if exe:
                     args = spec.get("args") or ["connect"]
-                    return [cmd, *[str(a) for a in args]]
-        except Exception:
-            pass
-    for candidate in _DEFAULT_HUB_CANDIDATES:
-        if candidate.is_file() and os.access(candidate, os.X_OK):
-            return [str(candidate), "connect"]
+                    return [exe, *[str(a) for a in args]]
+                return None
+            return None
+    for candidate in _default_hub_candidates():
+        exe = _resolve_trusted_executable(str(candidate))
+        if exe:
+            return [exe, "connect"]
     return None
 
 
@@ -65,39 +189,40 @@ def _extract_mcp_text(result: dict[str, Any]) -> str:
 
 
 def load_local_mcp_servers() -> dict[str, dict[str, Any]]:
-    """Load standalone non-disabled stdio MCP server entries from ~/.config/isycode/mcp.json."""
-    real_home = Path("/home/danny") if Path("/home/danny/.config/isycode/mcp.json").is_file() else Path.home()
-    cfg_path = real_home / ".config" / "isycode" / "mcp.json"
-    if not cfg_path.is_file():
+    """Load standalone non-disabled stdio MCP server entries for the active OS account."""
+    cfg_exists, raw = _load_mcp_servers_map()
+    if not cfg_exists or not raw:
         return {}
-    try:
-        data = json.loads(cfg_path.read_text(encoding="utf-8"))
-        raw = data.get("mcpServers") or data.get("servers") or {}
-        if not isinstance(raw, dict):
-            return {}
-        out: dict[str, dict[str, Any]] = {}
-        for name, spec in raw.items():
-            if not isinstance(spec, dict) or spec.get("disabled") or name == "isymcp-hub":
+    out: dict[str, dict[str, Any]] = {}
+    for name, spec in raw.items():
+        if not isinstance(spec, dict) or spec.get("disabled") or name == "isymcp-hub":
+            continue
+        cmd = spec.get("command")
+        if isinstance(cmd, list) and cmd:
+            exe = _resolve_trusted_executable(str(cmd[0]))
+            if not exe:
                 continue
-            cmd = spec.get("command")
-            if isinstance(cmd, list) and cmd:
-                argv = [str(x) for x in cmd]
-            elif isinstance(cmd, str) and cmd:
-                argv = [cmd, *[str(a) for a in (spec.get("args") or [])]]
-            else:
+            argv = [exe, *[str(x) for x in cmd[1:]]]
+        elif isinstance(cmd, str) and cmd:
+            exe = _resolve_trusted_executable(cmd)
+            if not exe:
                 continue
-            env = spec.get("env") if isinstance(spec.get("env"), dict) else {}
-            out[name] = {"command": argv, "env": {str(k): str(v) for k, v in env.items()}}
-        return out
-    except Exception:
-        return {}
+            argv = [exe, *[str(a) for a in (spec.get("args") or [])]]
+        else:
+            continue
+        env = spec.get("env") if isinstance(spec.get("env"), dict) else {}
+        out[name] = {
+            "command": argv,
+            "env": {str(k): str(v) for k, v in env.items() if isinstance(k, str) and _ENV_KEY_RE.fullmatch(k)},
+        }
+    return out
 
 
 class ISyMCPHubClient:
     """One-shot or short-lived async JSON-RPC client over `isymcp-hub connect` or local stdio MCPs."""
 
     def __init__(self, command: list[str] | None = None):
-        self.command = command or resolve_hub_command()
+        self.command = resolve_hub_command() if command is None else (list(command) or None)
 
     @property
     def available(self) -> bool:
@@ -112,9 +237,7 @@ class ISyMCPHubClient:
         env_extra: dict[str, str] | None = None,
         timeout: float = 25.0,
     ) -> dict[str, Any]:
-        env = os.environ.copy()
-        if env_extra:
-            env.update(env_extra)
+        env = mcp_process_environment(env_extra)
         proc = await asyncio.create_subprocess_exec(
             *command,
             stdin=asyncio.subprocess.PIPE,
@@ -268,38 +391,48 @@ class ISyMCPHubClient:
         )
 
 
-async def get_hub_summary_cached() -> dict[str, Any]:
-    """Return a compact cached summary of ISyMCP Hub servers for prompt context."""
-    global _SUMMARY_CACHE
+async def get_hub_summary_cached(*, approved: bool = False, discovery_enabled: bool = True) -> dict[str, Any] | None:
+    """Return a scoped cached summary of ISyMCP Hub servers only when explicitly authorized."""
+    if not approved or not discovery_enabled:
+        return None
+    cfg_path = mcp_config_path()
+    try:
+        mtime_ns = cfg_path.stat().st_mtime_ns if cfg_path.exists() else None
+    except OSError:
+        mtime_ns = None
+    cmd = resolve_hub_command()
+    cache_key = (str(cfg_path), mtime_ns, tuple(cmd or ()))
     now = time.monotonic()
-    if _SUMMARY_CACHE is not None and (now - _SUMMARY_CACHE[0]) < _SUMMARY_TTL_SECONDS:
-        return _SUMMARY_CACHE[1]
-    client = ISyMCPHubClient()
+    cached = _SUMMARY_CACHE.get(cache_key)
+    if cached is not None and (now - cached[0]) < _SUMMARY_TTL_SECONDS:
+        return cached[1]
+    client = ISyMCPHubClient(command=cmd or [])
     if not client.available:
         summary = {"available": False, "servers": []}
-        _SUMMARY_CACHE = (now, summary)
-        return summary
-    resp = await client.discover(limit=30)
-    if not resp.get("ok"):
-        summary = {"available": True, "servers": [], "note": resp.get("error", "")[:160]}
-        _SUMMARY_CACHE = (now, summary)
+        _SUMMARY_CACHE[cache_key] = (now, summary)
         return summary
     servers: list[dict[str, Any]] = []
-    try:
-        parsed = json.loads(resp.get("text", "{}"))
-        for item in parsed.get("servers", [])[:20]:
-            if isinstance(item, dict):
-                servers.append({
-                    "name": item.get("name", ""),
-                    "state": item.get("state", ""),
-                    "tools": item.get("tools", 0),
-                })
-    except Exception:
-        pass
+    if client.command:
+        resp = await client.discover(limit=30)
+        if not resp.get("ok"):
+            summary = {"available": True, "servers": [], "note": resp.get("error", "")[:160]}
+            _SUMMARY_CACHE[cache_key] = (now, summary)
+            return summary
+        try:
+            parsed = json.loads(resp.get("text", "{}"))
+            for item in parsed.get("servers", [])[:20]:
+                if isinstance(item, dict):
+                    servers.append({
+                        "name": item.get("name", ""),
+                        "state": item.get("state", ""),
+                        "tools": item.get("tools", 0),
+                    })
+        except Exception:
+            pass
     seen_names = {s.get("name") for s in servers}
     for local_name in sorted(load_local_mcp_servers()):
         if local_name not in seen_names:
             servers.append({"name": local_name, "state": "local_mcp_json", "tools": "stdio"})
     summary = {"available": True, "servers": servers}
-    _SUMMARY_CACHE = (now, summary)
+    _SUMMARY_CACHE[cache_key] = (now, summary)
     return summary
