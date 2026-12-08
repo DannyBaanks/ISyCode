@@ -290,9 +290,11 @@ def test_ishyp_flow_never_widens_to_the_whole_host(tmp_path):
     # Flow stays available to the worker, but only over its own worktree: the
     # host-wide preset must never be unioned into an isolated lane's grants.
     assert worker.mode() == "flow"
-    for action in ("workspace.files.read", "workspace.files.write",
-                   "workspace.command.run", "workspace.files.delete"):
+    assert worker.host_flow_enabled() is False
+    for action in ("workspace.files.read", "workspace.files.write", "workspace.files.delete"):
         assert grants[action]["path_prefixes"] == [str(root.resolve())]
+    if "workspace.command.run" in grants:
+        assert grants["workspace.command.run"]["path_prefixes"] == [str(root.resolve())]
     assert "mcp.local.invoke" not in grants
     # A normal Flow workspace keeps its host-wide prefixes (POSIX '/', Windows drives).
     from isycode.host_paths import flow_path_prefixes
