@@ -1023,7 +1023,16 @@ class ChatMixin:
                         ),
                     })
                 from isycode.isymem_bridge import load_isymem_context
-                isymem_excerpt = load_isymem_context(workspace_root, query=text)
+                mem_authority = (
+                    self._workspace_authority(workspace_root)
+                    if workspace_root is not None and hasattr(self, "_workspace_authority")
+                    else None
+                )
+                isymem_excerpt = load_isymem_context(
+                    workspace_root,
+                    query=text,
+                    authority=mem_authority,
+                )
                 if isymem_excerpt:
                     insert_at = (
                         len(messages) - 1

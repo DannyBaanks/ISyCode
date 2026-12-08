@@ -114,11 +114,11 @@ def readonly_argv(argv) -> bool:
 
 
 def ishyp_sandbox_command_is_quiet(lane, request) -> bool:
-    """An ISHYP lane's command never stops production with a modal.
+    """An ISHYP lane's sandboxed command never stops production with a modal.
 
-    Sandboxed commands always run quietly. Host execution only runs quietly when
-    that lane has Flow ON (the toggle the user flipped): without Flow a host
-    command still needs the normal approval path or the lane guard.
+    Sandboxed worktree commands and read-only inspections run quietly.
+    Unsandboxed host execution is never quiet on a worker lane (even when worker
+    Flow is toggled on); host commands must go through the orchestrator.
     """
     try:
         if ishyp_lane_kind(lane) is None or request.action_id != "workspace.command.run":
@@ -128,7 +128,7 @@ def ishyp_sandbox_command_is_quiet(lane, request) -> bool:
             return True        # inspection never waits for a model decision
         if not parameters.get("host_execution"):
             return True
-        return bool(getattr(lane, "ishyp_flow", False))
+        return False
     except AttributeError:
         return False
 

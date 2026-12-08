@@ -424,7 +424,7 @@ class CommandRunOwner:
             raise ValueError("argv must be 1–64 non-empty strings without NUL characters")
         if type(timeout_s) is not int or not 1 <= timeout_s <= COMMAND_MAX_TIMEOUT_S:
             raise ValueError(f"timeout must be 1–{COMMAND_MAX_TIMEOUT_S} seconds")
-        if self.authority.mode() == "flow":
+        if self.authority.host_flow_enabled():
             if max_stage_bytes != COMMAND_DEFAULT_STAGE_BYTES:
                 if type(max_stage_bytes) is not int or not 1 <= max_stage_bytes <= COMMAND_MAX_STAGE_BYTES:
                     raise ValueError(f"staging budget must be 1-{COMMAND_MAX_STAGE_BYTES} bytes (at most 8 GiB)")

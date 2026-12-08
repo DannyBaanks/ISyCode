@@ -57,7 +57,8 @@ ${C_BOLD}Uso:${C_RESET}
   ./install.sh [opciones]
 
 ${C_BOLD}Opciones:${C_RESET}
-  -d, --dir <RUTA>       Directorio de instalación (por defecto: ~/.isycode o el repo actual)
+  -d, --dir <RUTA>       Directorio de instalación (por defecto: ~/.isycode)
+  --local                Usar el checkout local actual como fuente (requiere opt-in explícito)
   -b, --branch <RAMA>    Rama de git a clonar (por defecto: main)
   --bin-dir <RUTA>       Directorio para el enlace ejecutable (por defecto: ~/.local/bin)
   --repo-url <URL>       URL del repositorio Git (por defecto: repositorio oficial de GitHub)
@@ -85,6 +86,10 @@ NO_MODIFY_PATH=false
 UPGRADE=false
 WITH_TEST=false
 UNINSTALL=false
+USE_LOCAL=false
+if [ "${ISYCODE_LOCAL:-0}" = "1" ]; then
+    USE_LOCAL=true
+fi
 
 # Parse CLI arguments
 while [ $# -gt 0 ]; do
@@ -129,41 +134,67 @@ while [ $# -gt 0 ]; do
             UNINSTALL=true
             shift
             ;;
+        --local)
+            USE_LOCAL=true
+            shift
+            ;;
         *)
             die "Opción no reconocida: $1. Consulta --help para ver las opciones disponibles."
             ;;
     esac
 done
 
-# Uninstall workflow
-if [ "$UNINSTALL" = true ]; then
-    log_info "Desinstalando ISyCode..."
-    TARGET_CMD="$BIN_DIR/isycode"
-    if [ -L "$TARGET_CMD" ] || [ -f "$TARGET_CMD" ]; then
-        rm -f "$TARGET_CMD"
-        log_success "Se eliminó el enlace ejecutable en $TARGET_CMD"
-    else
-        log_warn "No se encontró ningún enlace en $TARGET_CMD"
-    fi
-    printf "\n%sPara eliminar completamente los datos y entornos:%s\n" "$C_BOLD" "$C_RESET"
-    printf "  rm -rf %s\n\n" "${INSTALL_DIR:-$HOME/.isycode}"
-    exit 0
-fi
+resolved_path() {
+    readlink -f -- "$1" 2>/dev/null || return 1
+}
 
-# Detect if executed inside an existing ISyCode repository clone
+is_owned_launcher() {
+    local candidate="$1"
+    [ -L "$candidate" ] || return 1
+    local resolved
+    resolved="$(resolved_path "$candidate")" || return 1
+    local raw_target
+    raw_target="$(readlink -- "$candidate" 2>/dev/null || true)"
+    local expected
+    for expected in \
+        "$TARGET_DIR/scripts/isycode" \
+        "$TARGET_DIR/.venv/bin/isycode" \
+        "$HOME/.isycode/scripts/isycode" \
+        "$HOME/.isycode/.venv/bin/isycode" \
+        "$HOME/.local/share/isycode-mainline/.venv/bin/isycode"
+    do
+        if [ "$raw_target" = "$expected" ]; then
+            return 0
+        fi
+        local exp_resolved
+        exp_resolved="$(resolved_path "$expected")" || exp_resolved=""
+        if [ -n "$exp_resolved" ] && [ "$resolved" = "$exp_resolved" ]; then
+            return 0
+        fi
+    done
+    return 1
+}
+
+# Only use a local checkout when explicitly requested via --local / ISYCODE_LOCAL=1 or --dir
 DETECTED_REPO=""
-SCRIPT_DIR=""
-if [ -n "${BASH_SOURCE[0]:-}" ] && [ "${BASH_SOURCE[0]}" != "bash" ] && [ "${BASH_SOURCE[0]}" != "sh" ]; then
-    CANDIDATE_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" 2>/dev/null && pwd || true)"
-    if [ -n "$CANDIDATE_DIR" ] && [ -f "$CANDIDATE_DIR/pyproject.toml" ] && { [ -d "$CANDIDATE_DIR/.git" ] || [ -f "$CANDIDATE_DIR/.git" ]; }; then
+if [ "$USE_LOCAL" = true ]; then
+    CANDIDATE_DIR="$PWD"
+    if [ -f "$CANDIDATE_DIR/pyproject.toml" ] && { [ -d "$CANDIDATE_DIR/.git" ] || [ -f "$CANDIDATE_DIR/.git" ]; }; then
         if grep -q 'name = "isycode"' "$CANDIDATE_DIR/pyproject.toml" 2>/dev/null; then
             DETECTED_REPO="$CANDIDATE_DIR"
         fi
     fi
+    if [ -z "$DETECTED_REPO" ]; then
+        die "Se especificó --local, pero '$PWD' no es un checkout válido de ISyCode."
+    fi
 fi
-if [ -z "$DETECTED_REPO" ] && [ -f "$PWD/pyproject.toml" ] && { [ -d "$PWD/.git" ] || [ -f "$PWD/.git" ]; }; then
-    if grep -q 'name = "isycode"' "$PWD/pyproject.toml" 2>/dev/null; then
-        DETECTED_REPO="$PWD"
+
+# For --uninstall, also recognize the repository that owns this script when invoked directly
+SCRIPT_REPO=""
+if [ -n "${BASH_SOURCE[0]:-}" ] && [ "${BASH_SOURCE[0]}" != "bash" ] && [ "${BASH_SOURCE[0]}" != "sh" ]; then
+    CANDIDATE_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" 2>/dev/null && pwd || true)"
+    if [ -n "$CANDIDATE_DIR" ] && [ -f "$CANDIDATE_DIR/pyproject.toml" ] && grep -q 'name = "isycode"' "$CANDIDATE_DIR/pyproject.toml" 2>/dev/null; then
+        SCRIPT_REPO="$CANDIDATE_DIR"
     fi
 fi
 
@@ -171,8 +202,27 @@ if [ -n "$INSTALL_DIR" ]; then
     TARGET_DIR="$INSTALL_DIR"
 elif [ -n "$DETECTED_REPO" ]; then
     TARGET_DIR="$DETECTED_REPO"
+elif [ "$UNINSTALL" = true ] && [ -n "$SCRIPT_REPO" ]; then
+    TARGET_DIR="$SCRIPT_REPO"
 else
     TARGET_DIR="$HOME/.isycode"
+fi
+
+# Uninstall workflow
+if [ "$UNINSTALL" = true ]; then
+    log_info "Desinstalando ISyCode..."
+    TARGET_CMD="$BIN_DIR/isycode"
+    if [ ! -e "$TARGET_CMD" ] && [ ! -L "$TARGET_CMD" ]; then
+        log_warn "No se encontró ningún enlace en $TARGET_CMD"
+    elif is_owned_launcher "$TARGET_CMD"; then
+        rm -f -- "$TARGET_CMD"
+        log_success "Se eliminó el enlace ejecutable en $TARGET_CMD"
+    else
+        die "Se rechaza eliminar '$TARGET_CMD' porque no es un enlace perteneciente a ISyCode."
+    fi
+    printf "\n%sPara eliminar completamente los datos y entornos:%s\n" "$C_BOLD" "$C_RESET"
+    printf "  rm -rf %s\n\n" "${INSTALL_DIR:-$HOME/.isycode}"
+    exit 0
 fi
 
 printf "%s%sISyCode Installer%s\n\n" "$C_BOLD$C_CYAN" "⚡ " "$C_RESET"
@@ -221,7 +271,8 @@ fi
 
 # 3. Prepare target repository
 if [ -n "$DETECTED_REPO" ] && [ "$TARGET_DIR" = "$DETECTED_REPO" ]; then
-    log_success "Usando repositorio local: $TARGET_DIR"
+    LOCAL_ORIGIN="$(git -C "$TARGET_DIR" remote get-url origin 2>/dev/null || echo '(sin remoto origin)')"
+    log_success "Usando repositorio local explícito (--local): $TARGET_DIR (origin: $LOCAL_ORIGIN)"
 else
     if [ ! -d "$TARGET_DIR" ]; then
         log_info "Clonando ISyCode en $TARGET_DIR (rama: $BRANCH)..."
@@ -275,16 +326,24 @@ mkdir -p "$BIN_DIR"
 LAUNCHER="$TARGET_DIR/scripts/isycode"
 chmod +x "$LAUNCHER" 2>/dev/null || true
 
-# Use install-path helper if available, or direct symlink fallback
-LINKED=false
+# Use install-path helper if available; propagate ownership refusals without forced overwrite.
 if [ -x "$TARGET_DIR/scripts/install-path" ]; then
-    if ISYCODE_BIN_DIR="$BIN_DIR" "$TARGET_DIR/scripts/install-path" --replace-owned >/dev/null 2>&1; then
-        LINKED=true
+    if ! ISYCODE_BIN_DIR="$BIN_DIR" "$TARGET_DIR/scripts/install-path" --replace-owned; then
+        die "No se pudo enlazar el comando en $BIN_DIR/isycode (el destino existente no pertenece a ISyCode)."
     fi
-fi
-
-if [ "$LINKED" = false ]; then
-    ln -sf "$LAUNCHER" "$BIN_DIR/isycode"
+else
+    TARGET_CMD="$BIN_DIR/isycode"
+    if [ -e "$TARGET_CMD" ] || [ -L "$TARGET_CMD" ]; then
+        CUR_RESOLVED="$(resolved_path "$TARGET_CMD" || true)"
+        NEW_RESOLVED="$(resolved_path "$LAUNCHER" || true)"
+        if [ -L "$TARGET_CMD" ] && [ -n "$CUR_RESOLVED" ] && [ "$CUR_RESOLVED" = "$NEW_RESOLVED" ]; then
+            log_info "El enlace ya apunta a $LAUNCHER"
+        else
+            die "Se rechaza sobrescribir '$TARGET_CMD': el destino ya existe y no pertenece a este instalador."
+        fi
+    else
+        ln -s -- "$LAUNCHER" "$TARGET_CMD"
+    fi
 fi
 log_success "Comando enlazado en: $BIN_DIR/isycode"
 

@@ -1,4 +1,4 @@
-# ISyCode — Universal Installer for Windows (PowerShell)
+﻿# ISyCode — Universal Installer for Windows (PowerShell)
 # Usage:
 #   irm https://raw.githubusercontent.com/DannyBaanks/ISyCode/main/install.ps1 | iex
 #   .\install.ps1 [-Dir <Path>] [-Branch <Name>] [-WithTest] [-Upgrade] [-Uninstall] [-Help]
@@ -12,6 +12,7 @@ param(
     [switch]$Upgrade,
     [switch]$Uninstall,
     [switch]$NoModifyPath,
+    [switch]$Local,
     [switch]$Help
 )
 
@@ -46,7 +47,8 @@ if ($Help) {
     Write-Host "  .\install.ps1 [opciones]"
     Write-Host ""
     Write-Host "Opciones:"
-    Write-Host "  -Dir <Ruta>        Directorio de instalación (por defecto: ~\.isycode o repo actual)"
+    Write-Host "  -Dir <Ruta>        Directorio de instalación (por defecto: ~\.isycode)"
+    Write-Host "  -Local             Usar el checkout local actual como fuente (opt-in explícito)"
     Write-Host "  -Branch <Rama>     Rama de Git a clonar (por defecto: main)"
     Write-Host "  -RepoUrl <Url>     URL del repositorio Git"
     Write-Host "  -WithTest          Instalar dependencias de pruebas ([test])"
@@ -57,12 +59,17 @@ if ($Help) {
     return
 }
 
-# Determine default target directory
+# Determine default target directory (require explicit -Local or -Dir for local checkouts)
 $detectedRepo = $null
-if (Test-Path -LiteralPath ".\pyproject.toml") {
-    $content = Get-Content -LiteralPath ".\pyproject.toml" -Raw -ErrorAction SilentlyContinue
-    if ($content -match 'name\s*=\s*"isycode"' -and (Test-Path -LiteralPath ".\.git")) {
-        $detectedRepo = (Get-Item -LiteralPath ".").FullName
+if ($Local) {
+    if (Test-Path -LiteralPath ".\pyproject.toml") {
+        $content = Get-Content -LiteralPath ".\pyproject.toml" -Raw -ErrorAction SilentlyContinue
+        if ($content -match 'name\s*=\s*"isycode"' -and (Test-Path -LiteralPath ".\.git")) {
+            $detectedRepo = (Get-Item -LiteralPath ".").FullName
+        }
+    }
+    if (-not $detectedRepo) {
+        throw "Se especificó -Local, pero el directorio actual no es un checkout válido de ISyCode."
     }
 }
 
@@ -133,7 +140,9 @@ Write-Success "Python $pyVersion detectado ($systemPython)"
 
 # 3. Prepare target directory
 if ($detectedRepo -and $targetDir -eq $detectedRepo) {
-    Write-Success "Usando repositorio local: $targetDir"
+    $originUrl = (& git -C $targetDir remote get-url origin 2>$null)
+    if (-not $originUrl) { $originUrl = "(sin remoto origin)" }
+    Write-Success "Usando repositorio local explícito (-Local): $targetDir (origin: $originUrl)"
 } else {
     if (-not (Test-Path -LiteralPath $targetDir)) {
         Write-Info "Clonando ISyCode en $targetDir (rama: $Branch)..."

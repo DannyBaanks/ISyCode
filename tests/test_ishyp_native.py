@@ -996,10 +996,12 @@ def test_ishyp_select_box_direct_message_and_worker_flow_toggle(tmp_path, monkey
 
                 auth = WorkspaceAuthority(worktree, ishyp_role="fix", ishyp_flow=True)
                 assert auth.mode() == "flow"
+                assert auth.host_flow_enabled() is False
                 pol = auth.policy()
                 assert pol["mode"] == "flow"
-                assert pol["grants"]["workspace.command.run"]["enabled"] is True
-                assert "executables" not in pol["grants"]["workspace.command.run"]
+                if "workspace.command.run" in pol["grants"]:
+                    assert pol["grants"]["workspace.command.run"]["enabled"] is True
+                    assert pol["grants"]["workspace.command.run"]["executables"]
             finally:
                 busy_task.cancel()
                 await asyncio.gather(busy_task, return_exceptions=True)
@@ -1612,10 +1614,11 @@ def test_ishyp_lane_commands_are_quiet_in_the_sandbox():
     assert ishyp_sandbox_command_is_quiet(orq, request()) is True
     assert ishyp_sandbox_command_is_quiet(fixer, request()) is True
     assert ishyp_sandbox_command_is_quiet(normal, request()) is False
-    # Host execution keeps the normal approval path unless that lane has Flow ON.
+    # Host execution is NEVER quiet on a worker lane (even with Flow ON).
     assert ishyp_sandbox_command_is_quiet(orq, request(host_execution=True)) is False
     flow_worker = SimpleNamespace(key="ishyp:w2", ishyp_role="fix", ishyp_flow=True)
-    assert ishyp_sandbox_command_is_quiet(flow_worker, request(host_execution=True)) is True
+    assert ishyp_sandbox_command_is_quiet(flow_worker, request(host_execution=True)) is False
+    assert ishyp_sandbox_command_is_quiet(flow_worker, request(host_execution=False)) is True
     # A read-only inspection is decided by policy, never by the orchestrator.
     for argv in (["grep", "-n", "x", "a.py"], ["git", "-C", "/w", "log", "--oneline"],
                  ["git", "status"], ["ls", "-la"], ["cat", "README.md"]):

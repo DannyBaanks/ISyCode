@@ -14,11 +14,14 @@ from pathlib import Path
 import re
 import shlex
 import shutil
+import stat
 import subprocess
+from typing import Any
 
 MAX_INDEX_CHARS = 2200
 MAX_HUB_CHARS = 1400
 MAX_TOTAL_CHARS = 3800
+MAX_MEMORY_FILE_BYTES = 256 * 1024
 ISYMEM_TOOL_NAME = "isymem"
 ISYMEM_READ_ACTIONS = frozenset({"projects", "list", "card", "recall", "search", "show", "history", "doctor"})
 ISYMEM_WRITE_ACTIONS = frozenset({"add", "close", "save"})
@@ -69,33 +72,115 @@ _HUB_LINK_RE = re.compile(r"\((hub-[a-z0-9_-]+\.md)\)")
 _TOKEN_RE = re.compile(r"[a-z0-9_-]{3,}", re.IGNORECASE)
 
 
+def _no_symlinks_under(base: Path, target: Path) -> bool:
+    """True when target is lexically under base and no intermediate/leaf component is a symlink."""
+    try:
+        base_abs = Path(os.path.abspath(base))
+        target_abs = Path(os.path.abspath(target))
+        rel = target_abs.relative_to(base_abs)
+    except ValueError:
+        return False
+    cursor = base_abs
+    for part in rel.parts:
+        cursor = cursor / part
+        try:
+            info = cursor.lstat()
+        except OSError:
+            return False
+        if stat.S_ISLNK(info.st_mode):
+            return False
+    return True
+
+
+def _read_safe_regular_text(base: Path, target: Path, *, max_bytes: int = MAX_MEMORY_FILE_BYTES) -> str | None:
+    """Open target with O_NOFOLLOW inside base, requiring a single-link regular UTF-8 file."""
+    if not _no_symlinks_under(base, target):
+        return None
+    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_CLOEXEC", 0) | getattr(os, "O_NONBLOCK", 0)
+    try:
+        fd = os.open(target, flags)
+    except OSError:
+        return None
+    try:
+        with os.fdopen(fd, "rb") as stream:
+            info = os.fstat(stream.fileno())
+            if not stat.S_ISREG(info.st_mode) or info.st_nlink > 1 or info.st_size > max_bytes:
+                return None
+            raw = stream.read(max_bytes + 1)
+    except OSError:
+        return None
+    if len(raw) > max_bytes:
+        return None
+    return raw.decode("utf-8", errors="replace")
+
+
+def _authorize_workspace_memory_file(authority: Any, path: Path) -> bool:
+    """Verify WorkspaceAuthority allows reading a workspace-resident memory file."""
+    if authority is None:
+        return True
+    try:
+        from isycode.security import ActionRequest
+        ws_root = Path(authority.root).resolve()
+        rel = path.relative_to(ws_root)
+        request = ActionRequest(
+            "workspace.files.read",
+            ws_root,
+            str(path),
+            {"path": str(rel)},
+            execution_owner="workspace_read",
+        )
+        decision = authority.evaluate(request, preview=True)
+        return bool(decision.allowed)
+    except Exception:
+        return False
+
+
+def _resolve_isymem_source(workspace_root: Path | str | None = None) -> tuple[Path, bool] | None:
+    """Return (memory_dir, is_workspace_resident) or None.
+
+    Workspace-resident memory (`<ws>/docs/agent/memory`) never follows symlinks.
+    Explicit personal memory (`ISYMEM_DIR` or `~/.config/isyco-memory/memory`)
+    is resolved as an explicit user-owned source, while files inside it still
+    require non-symlink single-link reads.
+    """
+    override = os.environ.get("ISYMEM_DIR", "").strip()
+    if override:
+        candidate = Path(override).expanduser()
+        if (candidate / "MEMORY.md").is_file() or candidate.is_dir():
+            return candidate.resolve(), False
+        return None
+    if os.environ.get("PYTEST_CURRENT_TEST"):
+        return None
+    if workspace_root is not None:
+        ws = Path(workspace_root).resolve()
+        ws_mem = ws / "docs" / "agent" / "memory"
+        ws_index = ws_mem / "MEMORY.md"
+        if _no_symlinks_under(ws, ws_index):
+            try:
+                info = ws_index.lstat()
+                if stat.S_ISREG(info.st_mode) and info.st_nlink == 1:
+                    return ws_mem, True
+            except OSError:
+                pass
+    personal = Path.home() / ".config" / "isyco-memory" / "memory"
+    try:
+        if (personal / "MEMORY.md").is_file():
+            resolved = personal.resolve()
+            if _no_symlinks_under(resolved, resolved / "MEMORY.md"):
+                return resolved, False
+    except OSError:
+        pass
+    return None
+
+
 def resolve_isymem_dir(workspace_root: Path | str | None = None) -> Path | None:
     """Locate the active shared ``isymem`` directory, or None when unavailable.
 
     Inside pytest runs, only an explicit ``ISYMEM_DIR`` override is loaded so
     unrelated tests stay hermetically isolated from the host memory bank.
     """
-    override = os.environ.get("ISYMEM_DIR", "").strip()
-    if override:
-        candidate = Path(override).expanduser()
-        if (candidate / "MEMORY.md").is_file() or candidate.is_dir():
-            return candidate.resolve()
-        return None
-    if os.environ.get("PYTEST_CURRENT_TEST"):
-        return None
-    candidates: list[Path] = []
-    if workspace_root is not None:
-        ws = Path(workspace_root)
-        candidates.append(ws / "docs" / "agent" / "memory")
-    home = Path.home()
-    candidates.append(home / ".config" / "isyco-memory" / "memory")
-    for path in candidates:
-        try:
-            if (path / "MEMORY.md").is_file():
-                return path.resolve()
-        except OSError:
-            continue
-    return None
+    source = _resolve_isymem_source(workspace_root)
+    return source[0] if source is not None else None
 
 
 def isymem_executable() -> str | None:
@@ -120,7 +205,15 @@ def _clip_text(text: str, limit: int) -> str:
     return clipped.rstrip() + "\n…[truncated]"
 
 
-def _matching_hubs(index_text: str, mem_dir: Path, workspace_root: Path | None, query: str) -> list[str]:
+def _matching_hubs(
+    index_text: str,
+    mem_dir: Path,
+    workspace_root: Path | None,
+    query: str,
+    *,
+    is_workspace_source: bool = False,
+    authority: Any = None,
+) -> list[str]:
     """Return up to two relevant hub excerpts matched by workspace name or prompt words."""
     terms = set(_TOKEN_RE.findall(query.casefold()))
     if workspace_root is not None:
@@ -133,7 +226,7 @@ def _matching_hubs(index_text: str, mem_dir: Path, workspace_root: Path | None, 
         if not match:
             continue
         hub_file = mem_dir / match.group(1)
-        if not hub_file.is_file():
+        if not _no_symlinks_under(mem_dir, hub_file):
             continue
         line_terms = set(_TOKEN_RE.findall(line.casefold()))
         stem_terms = set(_TOKEN_RE.findall(hub_file.stem.casefold()))
@@ -143,9 +236,10 @@ def _matching_hubs(index_text: str, mem_dir: Path, workspace_root: Path | None, 
     candidates.sort(key=lambda item: (-item[0], item[1]))
     snippets: list[str] = []
     for _, _, hub_path in candidates[:2]:
-        try:
-            raw = hub_path.read_text(encoding="utf-8", errors="replace")
-        except OSError:
+        if is_workspace_source and not _authorize_workspace_memory_file(authority, hub_path):
+            continue
+        raw = _read_safe_regular_text(mem_dir, hub_path)
+        if raw is None:
             continue
         # Keep title + open anchors + first concise lines
         lines = [ln for ln in raw.splitlines() if ln.strip() and not ln.strip().startswith("---")]
@@ -161,20 +255,31 @@ def load_isymem_context(
     *,
     query: str = "",
     max_chars: int = MAX_TOTAL_CHARS,
+    authority: Any = None,
 ) -> str:
     """Load concise shared ``isymem`` index + matching hubs for an ISyCode session."""
-    mem_dir = resolve_isymem_dir(workspace_root)
-    if mem_dir is None:
+    source = _resolve_isymem_source(workspace_root)
+    if source is None:
         return ""
+    mem_dir, is_workspace_source = source
     index_path = mem_dir / "MEMORY.md"
-    try:
-        index_raw = index_path.read_text(encoding="utf-8", errors="replace").strip()
-    except OSError:
+    if is_workspace_source and not _authorize_workspace_memory_file(authority, index_path):
         return ""
+    index_raw_opt = _read_safe_regular_text(mem_dir, index_path)
+    if index_raw_opt is None:
+        return ""
+    index_raw = index_raw_opt.strip()
     if not index_raw:
         return ""
     ws_path = Path(workspace_root) if workspace_root is not None else None
-    hubs = _matching_hubs(index_raw, mem_dir, ws_path, query)
+    hubs = _matching_hubs(
+        index_raw,
+        mem_dir,
+        ws_path,
+        query,
+        is_workspace_source=is_workspace_source,
+        authority=authority,
+    )
     index_clip = _clip_text(index_raw, MAX_INDEX_CHARS)
     hub_block = _clip_text("\n\n".join(hubs), MAX_HUB_CHARS) if hubs else ""
     cli = isymem_executable() or "isymem"
