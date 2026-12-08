@@ -3750,6 +3750,18 @@ msgstr "Probando el steer · el turno original se conserva hasta la respuesta."
 msgid "Picture not accepted · sending the question as text."
 msgstr "Imagen no aceptada · enviando la pregunta como texto."
 
+msgid "Picture not sent · image attachment request limit reached."
+msgstr "Imagen no enviada · se alcanzó el límite de imágenes adjuntas en la solicitud."
+
+msgid "Tool stopped · image attachment limit reached"
+msgstr "Herramienta detenida · se alcanzó el límite de imágenes adjuntas"
+
+msgid "Agent stopped at its turn-work limit"
+msgstr "El agente alcanzó el límite de trabajo del turno"
+
+msgid "Agent stopped · {reason}. Start a new turn; saved step limits can explicitly extend provider rounds."
+msgstr "Agente detenido · {reason}. Inicia otro turno. Puedes aumentar el límite de pasos guardado para permitir más rondas con el proveedor."
+
 msgid "Context capsule · the request was larger than the model window; {removed} earlier messages or tool results condensed and sent again · no tool effects repeated"
 msgstr "Cápsula de contexto · la solicitud superaba la ventana del modelo; {removed} mensajes o resultados de herramientas anteriores se condensaron y se enviaron de nuevo · no se repitió ningún efecto de herramientas"
 

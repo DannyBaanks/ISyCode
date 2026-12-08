@@ -3750,6 +3750,18 @@ msgstr "正在尝试 steer · 在收到回复前保留原回合。"
 msgid "Picture not accepted · sending the question as text."
 msgstr "图片未被接受 · 正在以文本发送问题。"
 
+msgid "Picture not sent · image attachment request limit reached."
+msgstr "图片未发送 · 已达到本次请求的图片附件上限。"
+
+msgid "Tool stopped · image attachment limit reached"
+msgstr "工具已停止 · 已达到图片附件上限"
+
+msgid "Agent stopped at its turn-work limit"
+msgstr "智能体已达到本轮的工作量上限"
+
+msgid "Agent stopped · {reason}. Start a new turn; saved step limits can explicitly extend provider rounds."
+msgstr "智能体已停止 · {reason}。请开始新一轮。可提高已保存的步数上限，以允许调用提供商更多次。"
+
 msgid "Context capsule · the request was larger than the model window; {removed} earlier messages or tool results condensed and sent again · no tool effects repeated"
 msgstr "上下文胶囊 · 请求超出了模型窗口；已将 {removed} 条较早消息或工具结果压缩后重新发送 · 未重复任何工具效果"
 

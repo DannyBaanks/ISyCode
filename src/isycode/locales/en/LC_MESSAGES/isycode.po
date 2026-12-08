@@ -3750,6 +3750,18 @@ msgstr "Trying steering · original turn retained until response."
 msgid "Picture not accepted · sending the question as text."
 msgstr "Picture not accepted · sending the question as text."
 
+msgid "Picture not sent · image attachment request limit reached."
+msgstr "Picture not sent · image attachment request limit reached."
+
+msgid "Tool stopped · image attachment limit reached"
+msgstr "Tool stopped · image attachment limit reached"
+
+msgid "Agent stopped at its turn-work limit"
+msgstr "Agent stopped at its turn-work limit"
+
+msgid "Agent stopped · {reason}. Start a new turn; saved step limits can explicitly extend provider rounds."
+msgstr "Agent stopped · {reason}. Start a new turn; saved step limits can explicitly extend provider rounds."
+
 msgid "Context capsule · the request was larger than the model window; {removed} earlier messages or tool results condensed and sent again · no tool effects repeated"
 msgstr "Context capsule · the request was larger than the model window; {removed} earlier messages or tool results condensed and sent again · no tool effects repeated"
 
