@@ -30,6 +30,12 @@ isycode setup telegram   # Estado del frontend personal de Telegram y guía de e
 isycode setup defaults   # Pasos del agente, longitud de respuesta, presupuesto de tokens y accesibilidad
 ```
 
+Para Gateway, ISyCode verifica el archivo `mcp_gateway_http.py` de
+`isyco-mcp 0.2.3` antes de usarlo. Si tienes el adaptador aprobado en otra
+ubicación, apunta `ISYCO_GATEWAY_MCP_ROOT` a la carpeta que contiene ese archivo.
+El catálogo se carga sin usar la clave de Gateway. Las llamadas autorizadas
+usan la clave configurada.
+
 ## Modo no interactivo (scripts / CI / SSH sin TTY)
 
 ```bash

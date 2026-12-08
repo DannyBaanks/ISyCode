@@ -42,7 +42,7 @@ from isycode.config import (
 )
 from isycode.credentials import CredentialVault, CredentialVaultError, keyring_available
 from isycode.diagnostics import collect_diagnostics
-from isycode.gateway_mcp import _server_command as gateway_mcp_command
+from isycode.gateway_mcp import gateway_adapter_available
 from isycode.mcp_local import (
     MAX_CONFIG_BYTES,
     MAX_SERVERS,
@@ -681,13 +681,16 @@ def setup_mcp(io: SetupIO) -> dict[str, Any]:
 def setup_gateway(io: SetupIO) -> dict[str, Any]:
     io.header("ISyCo Gateway")
     gateway_url = os.environ.get("GATEWAY_URL") or "http://127.0.0.1:8787"
-    gw_cmd = gateway_mcp_command()
+    gateway_available = gateway_adapter_available()
     has_env_key = bool(os.environ.get("GATEWAY_API_KEY", "").strip())
     has_vault_key = _vault_has_service("isyco-gateway")
 
     io.info(f"URL por defecto: {gateway_url}")
     io.info(
-        f"Paquete Gateway MCP: {'detectado' if gw_cmd else 'no instalado (define ISYCO_GATEWAY_MCP_ROOT o instala isyco-gateway-mcp)'}"
+        "Paquete Gateway MCP: adaptador verificado"
+        if gateway_available else
+        "Paquete Gateway MCP: falta el adaptador aprobado "
+        "(define ISYCO_GATEWAY_MCP_ROOT con la carpeta de isyco-mcp 0.2.3)"
     )
     key_status = (
         "presente en GATEWAY_API_KEY"
@@ -710,7 +713,7 @@ def setup_gateway(io: SetupIO) -> dict[str, Any]:
             io.ok(f"Clave de ISyCo Gateway guardada en OS keyring ({key_id}).")
     return {
         "gateway_url": gateway_url,
-        "gateway_mcp_available": bool(gw_cmd),
+        "gateway_mcp_available": gateway_available,
         "gateway_key_configured": has_env_key or has_vault_key or saved,
     }
 
@@ -826,7 +829,7 @@ def collect_setup_status(cwd: Path | None = None) -> dict[str, Any]:
         mcp_servers = []
 
     hub_bin = _detect_isymcp_hub()
-    gw_cmd = gateway_mcp_command()
+    gateway_available = gateway_adapter_available()
     gw_key_ok = bool(os.environ.get("GATEWAY_API_KEY", "").strip()) or _vault_has_service("isyco-gateway")
     tg = _detect_telegram_status("personal")
     defaults = UserDefaultsStore().load()
@@ -856,7 +859,7 @@ def collect_setup_status(cwd: Path | None = None) -> dict[str, Any]:
             "mcp_servers": mcp_servers,
             "isymcp_hub_detected": bool(hub_bin),
             "isymcp_hub_path": hub_bin,
-            "gateway_mcp_detected": bool(gw_cmd),
+            "gateway_mcp_detected": gateway_available,
             "gateway_key_configured": gw_key_ok,
             "telegram": tg,
             "hive_attached": bool(os.environ.get("HIVE_SOCK") and os.environ.get("AGENT_ID")),
