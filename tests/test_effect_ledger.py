@@ -462,6 +462,7 @@ def test_a_command_over_the_cap_is_not_promoted(tmp_path, monkeypatch):
     owner = CommandRunOwner(root, authority, approvals)
     sandbox = sandbox_executable()
     authority.set_grant("workspace.command.run", enabled=True, executables=[sandbox])
+    authority.set_grant("workspace.files.write", enabled=True, path_prefixes=[root / "app.py"])
     preview = owner.prepare(["python3", "-c", "open('app.py','w').write('changed\\n')"])
     outcome = asyncio.run(owner.run(preview, approvals.issue(preview.request)))
     assert outcome.decision == "ALLOW", outcome.reason
