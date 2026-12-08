@@ -38,7 +38,7 @@ OWNER_ID = "mcp_local"
 MAX_CONFIG_BYTES = 64 * 1024
 MAX_SERVERS = 20
 MAX_TOOLS_PER_SERVER = 64
-MAX_LINE_BYTES = 2**63 - 1  # Do not truncate large endpoint results before chat sees them.
+MAX_LINE_BYTES = 32 * 1024 * 1024  # Bounded 32 MiB frame ceiling prevents OOM on runaway MCP servers.
 START_TIMEOUT_S = 30
 CALL_TIMEOUT_S = 120
 PROTOCOL_VERSION = "2025-06-18"
@@ -165,7 +165,11 @@ class MCPSession:
 
     async def _receive(self, request_id: int) -> Any:
         while True:
-            line = await self.process.stdout.readline()
+            try:
+                line = await self.process.stdout.readline()
+            except (asyncio.LimitOverrunError, ValueError) as exc:
+                await self.close()
+                raise RuntimeError("MCP server response exceeded maximum message size") from exc
             if not line:
                 raise RuntimeError("MCP server closed its output")
             try:

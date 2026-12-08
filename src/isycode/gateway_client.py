@@ -76,7 +76,7 @@ class GatewayClient:
             req.add_header("Authorization", f"Bearer {self.api_key}")
         req.add_header("Content-Type", "application/json")
         try:
-            opener = urllib.request.build_opener(_SameOriginRedirectHandler)
+            opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), _SameOriginRedirectHandler)
             with opener.open(req, timeout=self.timeout_s) as resp:
                 return json.loads(resp.read())
         except urllib.error.HTTPError as e:

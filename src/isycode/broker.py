@@ -372,10 +372,17 @@ def load_reviewed_recipe() -> BrokerRecipe:
         source = source.resolve(strict=True)
     except (OSError, RuntimeError) as exc:
         raise ValueError("semantic broker recipe is unavailable") from exc
+def _load_reviewed_recipe_with_bytes() -> tuple[BrokerRecipe, dict[str, bytes]]:
+    checkout = find_isyco_checkout()
+    if checkout is None:
+        raise ValueError("ISyCo checkout is unavailable")
+    source = (checkout / "tools" / "semantic_gateway").resolve(strict=True)
     if not source.is_dir() or checkout not in source.parents:
         raise ValueError("semantic broker recipe escaped the configured checkout")
     entries: list[tuple[str, str]] = []
+    contents: dict[str, bytes] = {}
     hasher = hashlib.sha256(b"isycode-semantic-broker-recipe-v1\0")
+    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_CLOEXEC", 0)
     for relative in RECIPE_FILES:
         path = source / relative
         cursor = source
@@ -385,19 +392,30 @@ def load_reviewed_recipe() -> BrokerRecipe:
                 component_metadata = cursor.lstat()
                 if stat.S_ISLNK(component_metadata.st_mode):
                     raise ValueError("semantic broker recipe must not traverse symlinks")
-            metadata = cursor.lstat()
+            fd = os.open(path, flags)
+            with os.fdopen(fd, "rb") as stream:
+                metadata = os.fstat(stream.fileno())
+                if (
+                    not stat.S_ISREG(metadata.st_mode)
+                    or metadata.st_nlink != 1
+                    or metadata.st_size > MAX_RECIPE_FILE_BYTES
+                ):
+                    raise ValueError("semantic broker recipe contains an unsafe or oversized file")
+                content = stream.read(MAX_RECIPE_FILE_BYTES + 1)
+                if len(content) > MAX_RECIPE_FILE_BYTES:
+                    raise ValueError("semantic broker recipe contains an unsafe or oversized file")
         except OSError as exc:
             raise ValueError("semantic broker recipe is incomplete") from exc
-        if not stat.S_ISREG(metadata.st_mode) or metadata.st_size > MAX_RECIPE_FILE_BYTES:
-            raise ValueError("semantic broker recipe contains an unsafe or oversized file")
-        try:
-            content = path.read_bytes()
-        except OSError as exc:
-            raise ValueError("semantic broker recipe could not be read") from exc
         digest = hashlib.sha256(content).hexdigest()
         entries.append((relative, digest))
+        contents[relative] = content
         hasher.update(relative.encode("utf-8") + b"\0" + content + b"\0")
-    return BrokerRecipe(source, hasher.hexdigest(), tuple(entries))
+    return BrokerRecipe(source, hasher.hexdigest(), tuple(entries)), contents
+
+
+def load_reviewed_recipe() -> BrokerRecipe:
+    recipe, _ = _load_reviewed_recipe_with_bytes()
+    return recipe
 
 
 def _canonical_project_root(workspace: Path, selected: Path) -> Path:
@@ -588,16 +606,26 @@ class BrokerProvisionOwner:
             return ActionOutcome("Semantic broker start denied.", "DENY", None,
                                  "; ".join(check.reason for check in start_decision.checks if not check.passed))
 
-        # Re-read and compare the recipe after both one-use approvals were consumed.
+        # Re-read and compare the recipe after both one-use approvals were consumed,
+        # then materialize an isolated private build context containing ONLY the approved bytes.
         try:
-            current = load_reviewed_recipe()
+            current, recipe_bytes = _load_reviewed_recipe_with_bytes()
             if current.digest != recipe.digest:
                 raise ValueError("broker recipe changed after approval")
-            build = subprocess.run(
-                [docker, "build", "--tag", image, str(recipe.source_root)],
-                stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
-                stderr=subprocess.DEVNULL, timeout=600, check=False,
-            )
+            import tempfile
+            with tempfile.TemporaryDirectory(prefix="isycode-broker-ctx-") as ctx_dir:
+                ctx_root = Path(ctx_dir)
+                if os.name == "posix":
+                    os.chmod(ctx_root, 0o700)
+                for rel_name, raw_bytes in recipe_bytes.items():
+                    dest = ctx_root / rel_name
+                    dest.parent.mkdir(parents=True, exist_ok=True)
+                    dest.write_bytes(raw_bytes)
+                build = subprocess.run(
+                    [docker, "build", "--tag", image, str(ctx_root)],
+                    stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL, timeout=600, check=False,
+                )
         except (OSError, subprocess.TimeoutExpired, ValueError) as exc:
             return ActionOutcome("Semantic broker build failed.", "ERROR", None,
                                  f"Docker build failed ({type(exc).__name__}); no project files were changed")
