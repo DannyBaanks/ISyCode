@@ -5,7 +5,10 @@ import argparse
 import http.client
 import ipaddress
 import json
+import secrets
+import sys
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from typing import Any
 from urllib.parse import urlsplit
 
 
@@ -15,12 +18,22 @@ OPERATIONS = frozenset({
     "context", "symbols/search", "document-symbols", "definition", "references",
     "hover", "diagnostics", "semantic-slice", "callers", "callees", "implementations",
 })
+TOKEN_BYTES = 32
+TOKEN_CHARS = (TOKEN_BYTES * 8 + 5) // 6
 
 
-def make_server(target_ip: str, port: int) -> ThreadingHTTPServer:
+def _valid_access_token(value: Any) -> bool:
+    return (isinstance(value, str) and len(value) == TOKEN_CHARS
+            and all(char.isascii() and (char.isalnum() or char in "-_") for char in value))
+
+
+def make_server(target_ip: str, port: int, access_token: str, *,
+                connection_factory: Any = http.client.HTTPConnection) -> ThreadingHTTPServer:
     address = ipaddress.ip_address(target_ip)
     if address.version != 4 or not address.is_private:
         raise ValueError("broker target must be a private IPv4 address")
+    if not _valid_access_token(access_token):
+        raise ValueError("broker access token is invalid")
 
     class Handler(BaseHTTPRequestHandler):
         protocol_version = "HTTP/1.1"
@@ -28,7 +41,23 @@ def make_server(target_ip: str, port: int) -> ThreadingHTTPServer:
         def log_message(self, _format: str, *_args: object) -> None:
             return
 
+        def _require_authorization(self) -> bool:
+            values = self.headers.get_all("Authorization", [])
+            expected = f"Bearer {access_token}"
+            if len(values) == 1 and secrets.compare_digest(values[0], expected):
+                return True
+            self.send_response(401)
+            self.send_header("WWW-Authenticate", "Bearer")
+            self.send_header("Cache-Control", "no-store")
+            self.send_header("Content-Length", "0")
+            self.send_header("Connection", "close")
+            self.end_headers()
+            self.close_connection = True
+            return False
+
         def _forward(self, method: str) -> None:
+            if not self._require_authorization():
+                return
             parsed = urlsplit(self.path)
             path = parsed.path
             if parsed.query or parsed.fragment or not (
@@ -58,7 +87,7 @@ def make_server(target_ip: str, port: int) -> ThreadingHTTPServer:
                     self.send_error(400)
                     return
 
-            connection = http.client.HTTPConnection(target_ip, 8791, timeout=10)
+            connection = connection_factory(target_ip, 8791, timeout=10)
             try:
                 connection.request(method, path, body=body if method == "POST" else None,
                                    headers={"Content-Type": "application/json"})
@@ -87,6 +116,8 @@ def make_server(target_ip: str, port: int) -> ThreadingHTTPServer:
             self._forward("POST")
 
         def do_CONNECT(self) -> None:  # noqa: N802
+            if not self._require_authorization():
+                return
             self.send_error(405)
 
     server = ThreadingHTTPServer(("127.0.0.1", port), Handler)
@@ -100,8 +131,14 @@ def main() -> int:
     parser.add_argument("--broker-id", required=True)
     parser.add_argument("--target-ip", required=True)
     parser.add_argument("--port", required=True, type=int)
+    parser.add_argument("--auth-stdin", action="store_true", required=True)
     args = parser.parse_args()
-    server = make_server(args.target_ip, args.port)
+    raw_token = sys.stdin.buffer.read(128)
+    try:
+        access_token = raw_token.decode("ascii")
+    except UnicodeDecodeError as exc:
+        raise SystemExit("broker credential is invalid") from exc
+    server = make_server(args.target_ip, args.port, access_token)
     try:
         server.serve_forever(poll_interval=0.25)
     finally:

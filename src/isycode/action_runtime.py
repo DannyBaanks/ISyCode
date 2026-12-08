@@ -13,7 +13,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path, PureWindowsPath
 from typing import Any, Awaitable, Callable, TypeGuard
-from urllib.parse import urlsplit
+from urllib.parse import urlencode, urlsplit
 
 from isycode.actions import ACTION_BY_ID, MACHINE_READ_ACTIONS
 from isycode.action_audit import ActionAuditError, ActionAuditJournal
@@ -271,7 +271,8 @@ PUBLISH_PARAMETER_KEYS = frozenset({"remote", "ref", "content_sha256"})
 GIT_PARAMETER_KEYS = {
     "git.status": frozenset({"git", "workspace_root", "repo_path", "inspect_path"}),
     "git.diff": frozenset({"git", "workspace_root", "repo_path", "staged", "path"}),
-    "git.commit": frozenset({"git", "workspace_root", "repo_path", "message", "paths", "diff_sha256"}),
+    "git.commit": frozenset({"git", "workspace_root", "repo_path", "message", "paths", "diff_sha256",
+                              "tree", "parent", "ref"}),
     "git.branch.create": frozenset({"git", "workspace_root", "repo_path", "branch", "base"}),
 }
 MCP_SERVER_NAME_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,31}$")
@@ -1013,6 +1014,25 @@ class GitSystembility:
             digest = params.get("diff_sha256")
             if not isinstance(digest, str) or re.fullmatch(r"[0-9a-f]{64}", digest) is None:
                 return SystembilityResult(self.name, False, "commit must be bound to its reviewed diff")
+            oid = r"[0-9a-f]{40}|[0-9a-f]{64}"
+            tree, parent, ref = params.get("tree"), params.get("parent"), params.get("ref")
+            if (not isinstance(tree, str) or re.fullmatch(oid, tree) is None
+                    or not isinstance(parent, str)
+                    or (parent != "absent" and re.fullmatch(oid, parent) is None)):
+                return SystembilityResult(self.name, False,
+                                          "commit must be bound to one reviewed tree and parent")
+            ref_parts = ref.split("/") if isinstance(ref, str) else []
+            invalid_ref_char = (not isinstance(ref, str) or any(
+                ord(char) < 32 or ord(char) == 127 or char in " ~^:?*[\\"
+                for char in ref))
+            if (ref != "HEAD"
+                    and (invalid_ref_char or len(ref) > 1024
+                         or not ref.startswith("refs/heads/") or ref.endswith(("/", "."))
+                         or ".." in ref or "@{" in ref or "//" in ref
+                         or any(not part or part.startswith(".") or part.endswith(".lock")
+                                for part in ref_parts))):
+                return SystembilityResult(self.name, False,
+                                          "commit ref must be one reviewed local branch")
         elif request.action_id == "git.branch.create":
             branch, base = params.get("branch"), params.get("base")
             if not isinstance(branch, str) or re.fullmatch(r"gus/[a-z0-9][a-z0-9-]{0,47}", branch) is None:
@@ -1304,6 +1324,17 @@ class RemoteReadSystembility:
             return SystembilityResult(self.name, False, "remote endpoint port is invalid")
         if host != request.target.casefold().rstrip("."):
             return SystembilityResult(self.name, False, "remote endpoint does not match the granted host")
+        if request.action_id == "catalog.external.read":
+            query = urlencode({"directory": str(request.workspace_root)})
+            expected_urls = tuple(
+                f"{url.rstrip('/')}/{endpoint}?{query}"
+                for endpoint in ("mcp", "skill", "provider/auth", "provider")
+            )
+            if (set(request.parameters) != {"url", "request_urls"}
+                    or request.parameters.get("request_urls") != expected_urls):
+                return SystembilityResult(
+                    self.name, False,
+                    "catalog request URLs must exactly bind the workspace metadata sent remotely")
         return SystembilityResult(self.name, True, "remote read is secure and host-bound")
 
 
@@ -3072,13 +3103,11 @@ class LocalWorkspaceReadOwner:
         return str(target)
 
     def _entries(self, directory: Path, *, flow_mode: bool = False) -> list[Any]:
-        """Directory entries without following links in strict modes."""
-        if flow_mode:
-            with os.scandir(directory) as iterator:
-                return list(iterator)
+        """Directory entries through a no-follow, handle-bound directory open."""
         if use_verified_fs():
-            return VerifiedFS(self.root).list_dir(directory)
-        descriptor = self._open_directory(directory)
+            root = Path(directory.anchor) if flow_mode else self.root
+            return VerifiedFS(root).list_dir(directory)
+        descriptor = self._open_directory(directory, flow_mode=flow_mode)
         try:
             with os.scandir(descriptor) as iterator:
                 return list(iterator)
@@ -3372,22 +3401,23 @@ class LocalWorkspaceReadOwner:
                 continue
             for child in children:
                 if (WorkspaceReadSystembility.is_sensitive_name(child.name)
-                        or (not flow_mode and child.is_symlink())
+                        or child.is_symlink()
                         or _is_skipped_scan_directory(child.name)):
                     continue
-                if child.is_dir(follow_symlinks=flow_mode):
+                if child.is_dir(follow_symlinks=False):
                     pending.append(directory / child.name)
-                elif child.is_file(follow_symlinks=flow_mode):
+                elif child.is_file(follow_symlinks=False):
                     candidates.append(directory / child.name)
         return json.dumps({"query": query, "matches": matches, "files_scanned": files,
                            "truncated": truncated}, ensure_ascii=False)
 
-    def _open_directory(self, directory: Path) -> int:
+    def _open_directory(self, directory: Path, *, flow_mode: bool = False) -> int:
         if use_verified_fs():
             raise OSError("descriptor walks are not available on this platform")
-        relative = directory.relative_to(self.root)
+        root = Path(directory.anchor) if flow_mode else self.root
+        relative = directory.relative_to(root)
         flags = os.O_RDONLY | getattr(os, "O_DIRECTORY", 0) | getattr(os, "O_NOFOLLOW", 0)
-        descriptor = os.open(self.root, flags)
+        descriptor = os.open(root, flags)
         try:
             for part in relative.parts:
                 child = os.open(part, flags, dir_fd=descriptor)
@@ -3400,11 +3430,16 @@ class LocalWorkspaceReadOwner:
 
     def _open_file(self, path: Path, *, flow_mode: bool = False) -> int:
         if flow_mode:
-            target = path.resolve(strict=False)
-            flags = (os.O_RDONLY | getattr(os, "O_CLOEXEC", 0)
-                     | getattr(os, "O_NOFOLLOW", 0)
-                     | getattr(os, "O_NONBLOCK", 0))
-            return os.open(target, flags)
+            if use_verified_fs():
+                return VerifiedFS(Path(path.anchor)).open_read(path)
+            parent_fd = self._open_directory(path.parent, flow_mode=True)
+            try:
+                flags = (os.O_RDONLY | getattr(os, "O_CLOEXEC", 0)
+                         | getattr(os, "O_NOFOLLOW", 0)
+                         | getattr(os, "O_NONBLOCK", 0))
+                return os.open(path.name, flags, dir_fd=parent_fd)
+            finally:
+                os.close(parent_fd)
         if use_verified_fs():
             return VerifiedFS(self.root).open_read(path)
         parent_fd = self._open_directory(path.parent)

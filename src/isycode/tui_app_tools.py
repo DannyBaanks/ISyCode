@@ -38,6 +38,7 @@ from isycode.action_runtime import (
 )
 from isycode.mcp_local import LocalMCPOwner, config_path as mcp_config_path, load_config as load_mcp_config
 from isycode.agent_tasks import TASK_TOOL_NAME, render_tasks, validate_tasks
+from isycode.agent_loop import AgentLimitError
 from isycode.agent_questions import ASK_USER_TOOL_NAME, validate_question
 from isycode.human_shell import HUMAN_SHELL_TOOL_NAME, validate_human_shell
 from isycode.tui_screens_shell import HumanShellScreen
@@ -672,7 +673,11 @@ class ToolMixin:
                 reason = result.reason or result.decision
                 self._append(f"  ✗ {summary} · {result.decision} · {reason[:180]}", SECURITY)
                 return tool_call_id, json.dumps({"error": "ISyCode denied the action", "reason": reason[:300]})
-            label = self._image_attachments.capture(mime, data)
+            try:
+                label = self._image_attachments.capture(mime, data)
+            except ValueError as exc:
+                self._append("  " + tr("Tool stopped · image attachment limit reached"), SECURITY)
+                return tool_call_id, json.dumps({"error": str(exc)})
             info = json.loads(result.text)
             info["image_label"] = label
             info["note"] = ("Image attached as a multimodal user message for visual inspection; "
@@ -916,7 +921,8 @@ class ToolMixin:
             if card is not None:
                 card.update(Text(tr("Subagent · cancelled; completed effects remain in the action journal"), style=YELLOW))
             raise
-        except (OSError, ValueError, ProviderError, ConfigurationError, StreamError) as exc:
+        except (AgentLimitError, OSError, ValueError, ProviderError,
+                ConfigurationError, StreamError) as exc:
             from isycode.provider_errors import classify_provider_error
             detail = classify_provider_error(exc)
             if card is not None:

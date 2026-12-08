@@ -13,6 +13,7 @@ import time
 from pathlib import Path
 
 from core.file_icons import file_identity
+from core.sensitive_paths import is_sensitive_path_name
 
 
 EXCLUDED_DIRS = frozenset({".git", ".isyvm", ".isycode-ide", ".venv", "venv",
@@ -22,7 +23,9 @@ VISIBLE_DOTFILES = frozenset({".gitignore", ".gitattributes", ".editorconfig"})
 
 
 def visible_name(name: str) -> bool:
-    return name not in EXCLUDED_DIRS and (not name.startswith(".") or name in VISIBLE_DOTFILES)
+    return (name not in EXCLUDED_DIRS
+            and not is_sensitive_path_name(name)
+            and (not name.startswith(".") or name in VISIBLE_DOTFILES))
 
 
 class ProjectView:

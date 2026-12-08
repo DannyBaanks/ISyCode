@@ -6,11 +6,14 @@ import threading
 from contextlib import contextmanager
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any
+from urllib.parse import urlencode
 
 import pytest
 
 from isycode.gateway_client import GatewayClient, GatewayError
-from isycode.openisy_client import OpenIsyClient
+from isycode.action_runtime import RemoteReadSystembility
+from isycode.openisy_client import OpenIsyClient, catalog_request_urls
+from isycode.security import ActionRequest, AuthorityDecision
 from isycode.semantic_gateway import SemanticGatewayClient
 
 
@@ -74,6 +77,47 @@ def test_base_urls_reject_bearer_credentials_over_non_loopback_or_with_url_secre
             GatewayClient._validate_base_url(url)
         with pytest.raises(ValueError):
             SemanticGatewayClient(base_url=url, api_key="fixture")
+
+
+def test_openisy_catalog_plan_lists_every_workspace_scoped_request(
+        tmp_path, monkeypatch):
+    workspace = tmp_path / "client project"
+    workspace.mkdir()
+    base_url = "https://catalog.example.test/api"
+    query = urlencode({"directory": str(workspace.resolve())})
+    monkeypatch.setenv("OPENISY_API_URL", base_url + "/")
+
+    assert OpenIsyClient(workspace).catalog_authorization() == (
+        base_url,
+        (
+            f"{base_url}/mcp?{query}",
+            f"{base_url}/skill?{query}",
+            f"{base_url}/provider/auth?{query}",
+            f"{base_url}/provider?{query}",
+        ),
+    )
+
+
+def test_catalog_boundary_requires_exact_workspace_request_urls(tmp_path):
+    workspace = tmp_path / "client project"
+    workspace.mkdir()
+    base_url = "https://catalog.example.test/api"
+    request_urls = catalog_request_urls(base_url, workspace)
+
+    def evaluate(urls=()):
+        parameters = {"url": base_url}
+        if urls:
+            parameters["request_urls"] = urls
+        request = ActionRequest(
+            "catalog.external.read", workspace, "catalog.example.test", parameters,
+            execution_owner="remote_catalog")
+        authority = AuthorityDecision(True, "grant:test", "fixture", request.digest)
+        return RemoteReadSystembility().evaluate(request, authority)
+
+    assert evaluate(request_urls).passed
+    assert not evaluate().passed
+    changed = request_urls[:-1] + (request_urls[-1].replace("client+project", "other"),)
+    assert not evaluate(changed).passed
 
 
 def test_gateway_client_same_origin_redirect_keeps_bearer_on_loopback():

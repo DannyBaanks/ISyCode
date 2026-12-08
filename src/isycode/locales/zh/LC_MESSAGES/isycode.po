@@ -691,8 +691,8 @@ msgstr "只读 HTTPS；无凭据、私有主机或重定向。每个新主机都
 msgid "Browse optional integrations"
 msgstr "浏览可选集成"
 
-msgid "Reads the optional integrations list. It does not enable their tools."
-msgstr "读取可选集成列表。不会启用它们的工具。"
+msgid "Reads optional integrations and sends the absolute workspace folder path to scope results. It does not read files or enable tools."
+msgstr "读取可选集成，并发送工作区文件夹的绝对路径以限定结果范围。不会读取文件或启用工具。"
 
 msgid "Allow git commits in this workspace?"
 msgstr "允许在此工作区进行 git commit？"

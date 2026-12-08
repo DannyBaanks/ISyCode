@@ -56,6 +56,34 @@ def test_grep_can_target_one_file(repo):
     assert matches == [{"path": "src/util.py", "line": 1, "text": "import app"}]
 
 
+def test_flow_grep_skips_sensitive_file_and_directory_links_with_commands_denied(repo, tmp_path):
+    owner, authority, root = repo
+    ssh_dir = tmp_path / ".ssh"
+    ssh_dir.mkdir()
+    (ssh_dir / "notes.txt").write_text("parse_config ssh secret\n")
+    host_docs = tmp_path / "host-docs"
+    host_docs.mkdir()
+    host_guide = host_docs / "guide.txt"
+    host_guide.write_text("parse_config host guide\n")
+    (root / "settings.txt").symlink_to(root / ".env")
+    (root / "linked-docs").symlink_to(ssh_dir, target_is_directory=True)
+    authority.set_mode("flow")
+    authority.set_grant("workspace.command.run", enabled=False)
+
+    outcome = _grep(owner, "parse_config")
+
+    assert outcome.decision == "ALLOW" and outcome.receipt is not None
+    matches = json.loads(outcome.text)["matches"]
+    assert {(match["path"], match["line"]) for match in matches} == {
+        ("src/app.py", 1), ("src/app.py", 2), ("src/util.py", 2),
+    }
+    assert _grep(owner, "parse_config", "settings.txt").decision == "DENY"
+    assert _grep(owner, "parse_config", "linked-docs").decision == "DENY"
+    host_matches = json.loads(_grep(owner, "parse_config", str(host_docs)).text)["matches"]
+    assert host_matches == [{"path": str(host_guide), "line": 1,
+                             "text": "parse_config host guide"}]
+
+
 @pytest.mark.parametrize("query", ["", "   ", "x" * 257])
 def test_grep_rejects_empty_or_huge_queries(repo, query):
     owner, authority, _ = repo

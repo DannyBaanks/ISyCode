@@ -17,6 +17,20 @@ _MIME_EXT = {
     "image/webp": ".webp",
 }
 
+MAX_IMAGE_BYTES = 8 * 1024 * 1024
+MAX_SESSION_IMAGE_COUNT = 16
+MAX_SESSION_IMAGE_BYTES = 32 * 1024 * 1024
+MAX_REQUEST_IMAGE_COUNT = 4
+MAX_REQUEST_IMAGE_PAYLOAD_BYTES = 24 * 1024 * 1024
+MAX_TURN_IMAGE_REQUESTS = 4
+MAX_TURN_IMAGE_PAYLOAD_BYTES = 48 * 1024 * 1024
+
+_IMAGE_LABEL_RE = re.compile(r"\[IMAGE#\d+\]")
+_DATA_IMAGE_URL_RE = re.compile(
+    r"data:image/(?:png|jpeg|gif|webp);base64,[A-Za-z0-9+/]*={0,2}"
+)
+
+
 def record_image_capability(provider, model, entry):
     architecture = entry.get("architecture")
     architecture = architecture if isinstance(architecture, dict) else {}
@@ -85,17 +99,78 @@ class ImageAttachments:
     def __init__(self):
         self.items = {}
         self.sequence = 0
+        self._digests: dict[tuple[str, str], str] = {}
+        self._total_bytes = 0
         self._stage_dir: Path | None = None
         self._staged_paths: dict[str, Path] = {}
 
     def capture(self, mime, data):
         signatures = {"image/png": data.startswith(b"\x89PNG\r\n\x1a\n"), "image/jpeg": data.startswith(b"\xff\xd8\xff"), "image/gif": data.startswith((b"GIF87a", b"GIF89a")), "image/webp": data.startswith(b"RIFF") and data[8:12] == b"WEBP"}
-        if not signatures.get(mime) or len(data) > 8 * 1024 * 1024:
+        if not signatures.get(mime) or len(data) > MAX_IMAGE_BYTES:
             raise ValueError("unsupported or invalid image")
+        digest = hashlib.sha256(data).hexdigest()
+        existing = self._digests.get((mime, digest))
+        if existing is not None and self.items.get(existing) == (mime, data):
+            return existing
+        if (len(self.items) >= MAX_SESSION_IMAGE_COUNT
+                or self._total_bytes + len(data) > MAX_SESSION_IMAGE_BYTES):
+            raise ValueError("image attachment session limit reached")
         self.sequence += 1
         label = f"[IMAGE#{self.sequence}]"
-        self.items[label] = (mime, bytes(data))
+        retained = bytes(data)
+        self.items[label] = (mime, retained)
+        self._digests[(mime, digest)] = label
+        self._total_bytes += len(retained)
         return label
+
+    @staticmethod
+    def _payload_size(mime: str, data: bytes) -> int:
+        return len(f"data:{mime};base64,") + 4 * ((len(data) + 2) // 3)
+
+    def validate_request(self, messages) -> tuple[int, int]:
+        """Reject a multimodal request before it exceeds the outbound image budget."""
+        image_count = 0
+        payload_bytes = 0
+        for message in messages:
+            if not isinstance(message, dict):
+                continue
+            content = message.get("content")
+            if message.get("role") == "user" and isinstance(content, str):
+                for label in dict.fromkeys(_IMAGE_LABEL_RE.findall(content)):
+                    if label not in self.items:
+                        raise ValueError(
+                            "Image attachment unavailable; paste it again before sending")
+                    mime, data = self.items[label]
+                    image_count += 1
+                    payload_bytes += self._payload_size(mime, data)
+            elif isinstance(content, list):
+                for part in content:
+                    if not isinstance(part, dict) or part.get("type") != "image_url":
+                        continue
+                    image_url = part.get("image_url")
+                    url = image_url.get("url") if isinstance(image_url, dict) else None
+                    if not isinstance(url, str):
+                        raise ValueError("invalid image attachment payload")
+                    if url.startswith("data:image/"):
+                        if _DATA_IMAGE_URL_RE.fullmatch(url) is None:
+                            raise ValueError("invalid image attachment payload")
+                        image_count += 1
+                        payload_bytes += len(url)
+            if (image_count > MAX_REQUEST_IMAGE_COUNT
+                    or payload_bytes > MAX_REQUEST_IMAGE_PAYLOAD_BYTES):
+                raise ValueError("image attachment request limit reached")
+        return image_count, payload_bytes
+
+    def account_turn_request(self, messages, *, requests_sent: int,
+                             payload_bytes_sent: int) -> tuple[int, int]:
+        """Account one provider-bound request against cumulative turn image limits."""
+        image_count, payload_bytes = self.validate_request(messages)
+        if image_count == 0:
+            return requests_sent, payload_bytes_sent
+        if (requests_sent >= MAX_TURN_IMAGE_REQUESTS
+                or payload_bytes_sent + payload_bytes > MAX_TURN_IMAGE_PAYLOAD_BYTES):
+            raise ValueError("image attachment turn limit reached")
+        return requests_sent + 1, payload_bytes_sent + payload_bytes
 
     def stage_for_labels(self, labels) -> list[dict[str, object]]:
         """Write captured image bytes to a session-private 0700/0600 temp dir for FlowSight inspection."""
@@ -136,17 +211,23 @@ class ImageAttachments:
         return staged
 
     def cleanup(self) -> None:
-        """Remove session-private staged image files."""
+        """Release retained images and remove session-private staged files."""
         stage_dir = self._stage_dir
         self._stage_dir = None
         self._staged_paths.clear()
+        self.items.clear()
+        self._digests.clear()
+        self._total_bytes = 0
         if stage_dir is not None and stage_dir.exists():
             shutil.rmtree(stage_dir, ignore_errors=True)
 
-    def content_for_label(self, label: str, caption: str):
+    def content_for_label(self, label: str, caption: str, *, messages=None):
         """Build a multimodal content list for one captured label without parsing ``caption``."""
         if label not in self.items:
             raise ValueError("Image attachment unavailable; paste it again before sending")
+        request = list(messages or ())
+        request.append({"role": "user", "content": label})
+        self.validate_request(request)
         mime, data = self.items[label]
         return [
             {"type": "text", "text": caption},
@@ -157,8 +238,7 @@ class ImageAttachments:
         labels = list(dict.fromkeys(re.findall(r"\[IMAGE#\d+\]", text)))
         if not labels:
             return text
-        if any(label not in self.items for label in labels):
-            raise ValueError("Image attachment unavailable; paste it again before sending")
+        self.validate_request([{"role": "user", "content": text}])
         content = [{"type": "text", "text": text}]
         for label in labels:
             mime, data = self.items[label]
@@ -189,6 +269,7 @@ class ImageAttachments:
         return result
 
     def prepare(self, messages, provider, model):
+        self.validate_request(messages)
         result = []
         for message in messages:
             copied = dict(message)

@@ -691,8 +691,8 @@ msgstr "Read-only HTTPS; no credentials, private hosts or redirects. Each new ho
 msgid "Browse optional integrations"
 msgstr "Browse optional integrations"
 
-msgid "Reads the optional integrations list. It does not enable their tools."
-msgstr "Reads the optional integrations list. It does not enable their tools."
+msgid "Reads optional integrations and sends the absolute workspace folder path to scope results. It does not read files or enable tools."
+msgstr "Reads optional integrations and sends the absolute workspace folder path to scope results. It does not read files or enable tools."
 
 msgid "Allow git commits in this workspace?"
 msgstr "Allow git commits in this workspace?"

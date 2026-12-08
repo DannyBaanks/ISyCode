@@ -225,6 +225,93 @@ class CallPreview:
     arguments: dict
 
 
+MAX_RESULT_CONTENT_BYTES = 2_000_000
+MAX_RESULT_CONTENT_ITEMS = 200
+
+
+class MCPResultLimitError(RuntimeError):
+    """An MCP result exceeded the bounded content accepted by the client."""
+
+
+def _bounded_utf8_size(value: str, remaining: int) -> int:
+    """Count UTF-8 bytes without allocating another attacker-sized buffer."""
+    size = 0
+    for character in value:
+        codepoint = ord(character)
+        size += (1 if codepoint <= 0x7F else
+                 2 if codepoint <= 0x7FF else
+                 3 if codepoint <= 0xFFFF else 4)
+        if size > remaining:
+            raise MCPResultLimitError("MCP tool result exceeded the 2 MB content limit")
+    return size
+
+
+def _bounded_result_data(result: Any, preview: CallPreview,
+                         browser_read: bool, is_error: bool) -> dict:
+    content = result.get("content", []) if isinstance(result, dict) else []
+    if not isinstance(content, list):
+        raise MCPResultLimitError("MCP tool result content is not a list")
+    if len(content) > MAX_RESULT_CONTENT_ITEMS:
+        raise MCPResultLimitError("MCP tool result exceeded the 200 item content limit")
+
+    content_bytes = 0
+
+    def bounded_text(item: dict) -> str:
+        nonlocal content_bytes
+        text = item.get("text", "")
+        if not isinstance(text, str):
+            raise MCPResultLimitError("MCP tool result contains invalid text content")
+        content_bytes += _bounded_utf8_size(
+            text, MAX_RESULT_CONTENT_BYTES - content_bytes)
+        return text
+
+    def omitted_content(item: dict) -> str:
+        item_type = item.get("type")
+        label = (item_type if isinstance(item_type, str)
+                 and re.fullmatch(r"[A-Za-z0-9_-]{1,40}", item_type)
+                 else "content")
+        return f"[{label} omitted]"
+
+    if browser_read:
+        def browser_items():
+            for item in content:
+                if not isinstance(item, dict):
+                    continue
+                if item.get("type") == "text":
+                    yield bounded_text(item)
+                else:
+                    yield omitted_content(item)
+
+        if is_error:
+            input_chars = 0
+            item_count = 0
+            for text in browser_items():
+                if item_count:
+                    input_chars += 1
+                item_count += 1
+                input_chars += len(text)
+            return {"server": preview.server, "tool": preview.tool,
+                    "text": "", "input_chars": input_chars, "filtered_chars": 0,
+                    "truncated": False, "untrusted": True,
+                    "browser_read": True, "is_error": True}
+        from isycode.browser_read import filter_accessibility_snapshots
+        filtered = filter_accessibility_snapshots(browser_items())
+        return {"server": preview.server, "tool": preview.tool,
+                **filtered,
+                "browser_read": True, "is_error": False}
+
+    parts: list[str] = []
+    for item in content:
+        if not isinstance(item, dict):
+            continue
+        if item.get("type") == "text":
+            parts.append(bounded_text(item))
+            continue
+        parts.append(omitted_content(item))
+    return {"server": preview.server, "tool": preview.tool, "text": "\n".join(parts),
+            "truncated": False, "is_error": is_error}
+
+
 class LocalMCPOwner:
     """The only execution owner for mcp.local.start and mcp.local.invoke."""
 
@@ -381,29 +468,14 @@ class LocalMCPOwner:
         except (asyncio.TimeoutError, RuntimeError, OSError) as exc:
             return ActionOutcome("MCP call failed.", "ERROR", None,
                                  f"{type(exc).__name__}: {str(exc)[:160]}")
-        parts = []
-        for item in (result or {}).get("content", []) if isinstance(result, dict) else []:
-            if isinstance(item, dict) and item.get("type") == "text":
-                parts.append(str(item.get("text", "")))
-            elif isinstance(item, dict):
-                parts.append(f"[{item.get('type', 'content')} omitted]")
-        text = "\n".join(parts)
         is_error = bool(result.get("isError")) if isinstance(result, dict) else False
-        if (session.config.argv == PLAYWRIGHT_COMMAND
-                and preview.tool == PLAYWRIGHT_READ_TOOL):
-            from isycode.browser_read import filter_accessibility_snapshot
-            if is_error:
-                data = {"server": preview.server, "tool": preview.tool,
-                        "text": "", "input_chars": len(text), "filtered_chars": 0,
-                        "truncated": False, "untrusted": True,
-                        "browser_read": True, "is_error": True}
-            else:
-                data = {"server": preview.server, "tool": preview.tool,
-                        **filter_accessibility_snapshot(text),
-                        "browser_read": True, "is_error": False}
-        else:
-            data = {"server": preview.server, "tool": preview.tool, "text": text,
-                    "truncated": False, "is_error": is_error}
+        browser_read = (session.config.argv == PLAYWRIGHT_COMMAND
+                        and preview.tool == PLAYWRIGHT_READ_TOOL)
+        try:
+            data = _bounded_result_data(result, preview, browser_read, is_error)
+        except MCPResultLimitError as exc:
+            await self.stop(preview.server)
+            return ActionOutcome("MCP call failed.", "ERROR", None, str(exc))
         return self._finish(
             preview.request, data,
             f"{preview.server}.{preview.tool} returned error" if is_error

@@ -17,6 +17,7 @@ import re
 import secrets
 import stat
 import subprocess
+import tempfile
 from isycode.platform_git import git_platform
 from dataclasses import dataclass
 from pathlib import Path
@@ -32,7 +33,6 @@ from isycode.workspace_authority import WorkspaceAuthority
 OWNER_ID = "workspace_git"
 MAX_GIT_OUTPUT = 256 * 1024
 GIT_TIMEOUT_S = 30
-EMPTY_TREE = "4b825dc642cb6eb9a060e54bf8d69288fbee4904"
 MAX_UNTRACKED_PREVIEW = 50
 
 # Local config keys that make git run a program or reach elsewhere. Not listed:
@@ -242,6 +242,9 @@ class CommitPreview:
     message: str
     paths: tuple[str, ...]
     diff: str
+    tree: str = ""
+    parent: str = ""
+    ref: str = ""
 
 
 class GitOwner:
@@ -400,9 +403,12 @@ class GitOwner:
             env["HOME"] = os.environ["HOME"]
         return env
 
-    def _raw(self, argv: list[str]) -> tuple[int, bytes, bool] | None:
+    def _raw(self, argv: list[str], *, index_file: Path | None = None) -> tuple[int, bytes, bool] | None:
+        environment = self._environment()
+        if index_file is not None:
+            environment["GIT_INDEX_FILE"] = str(index_file)
         try:
-            done = subprocess.run(argv, cwd=self.repo_root, env=self._environment(),
+            done = subprocess.run(argv, cwd=self.repo_root, env=environment,
                                   stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
                                   stderr=subprocess.STDOUT, timeout=GIT_TIMEOUT_S, check=False)
         except (OSError, subprocess.TimeoutExpired):
@@ -410,11 +416,12 @@ class GitOwner:
         data = done.stdout
         return done.returncode, data[:MAX_GIT_OUTPUT], len(data) > MAX_GIT_OUTPUT
 
-    def _git(self, *args: str, ok_codes: tuple[int, ...] = (0,)) -> tuple[str, bool]:
+    def _git(self, *args: str, ok_codes: tuple[int, ...] = (0,),
+             index_file: Path | None = None) -> tuple[str, bool]:
         git = git_executable()
         if git is None:
             raise ValueError("git is not installed in a system bin folder")
-        result = self._raw([git, *_SAFE_OVERRIDES, *args])
+        result = self._raw([git, *_SAFE_OVERRIDES, *args], index_file=index_file)
         if result is None:
             raise ValueError("git did not finish in time")
         code, data, truncated = result
@@ -566,14 +573,19 @@ class GitOwner:
         if journal is None or not paths or self._repository_problem():
             return False
         try:
+            from isycode.turn_journal import VERIFIED_EFFECT_PROVENANCE
             staged, truncated = self._git("diff", "--cached", "--no-ext-diff", "--no-textconv",
                                           "--name-only", "--", *paths)
             if truncated or staged.strip():
                 return False  # A human's staged version must keep its review.
             changes = {row["path"]: row for row in journal.changes()}
+            uncovered_paths = {item.get("path") for item in journal.uncovered}
             for path in paths:
                 row = changes.get(path)
                 if row is None:
+                    return False
+                if (path in uncovered_paths
+                        or row.get("provenance") != VERIFIED_EFFECT_PROVENANCE):
                     return False
                 target = self.root / path
                 current = target.read_bytes() if target.is_file() and not target.is_symlink() else None
@@ -611,29 +623,46 @@ class GitOwner:
 
     # ── commit ───────────────────────────────────────────────────
 
-    def _commit_diff(self, paths: tuple[str, ...]) -> str:
-        head, _ = self._git("rev-parse", "--verify", "--quiet", "HEAD", ok_codes=(0, 1))
-        base = head.strip() or EMPTY_TREE
-        _, entries = self._status_entries()
-        untracked = {entry["path"] for entry in entries if entry["status"] == "??"}
-        tracked = [path for path in paths if path not in untracked]
-        parts = []
-        if tracked:
-            text, truncated = self._git("diff", "--no-ext-diff", "--no-textconv", "--no-color",
-                                        base, "--", *tracked)
-            if truncated:
-                raise ValueError("the change is too large to review in one commit")
-            parts.append(text)
-        new_files = [path for path in paths if path in untracked]
-        if len(new_files) > MAX_UNTRACKED_PREVIEW:
-            raise ValueError(f"more than {MAX_UNTRACKED_PREVIEW} new files; commit them in smaller groups")
-        for path in new_files:
-            text, truncated = self._git("diff", "--no-index", "--no-ext-diff", "--no-textconv",
-                                        "--no-color", "--", os.devnull, path, ok_codes=(0, 1))
-            if truncated:
-                raise ValueError(f"{path} is too large to review")
-            parts.append(text)
-        return "".join(parts)
+    def _head_state(self) -> tuple[str, str]:
+        """Return the current parent and exact ref; unborn repositories use ``absent``."""
+        head, head_truncated = self._git(
+            "rev-parse", "--verify", "--quiet", "HEAD", ok_codes=(0, 1))
+        ref, ref_truncated = self._git("symbolic-ref", "--quiet", "HEAD", ok_codes=(0, 1))
+        if head_truncated or ref_truncated:
+            raise ValueError("the repository state is too large to inspect safely")
+        parent = head.strip() or "absent"
+        exact_ref = ref.strip() or "HEAD"
+        if exact_ref != "HEAD":
+            self._git("check-ref-format", exact_ref)
+            if not exact_ref.startswith("refs/heads/"):
+                raise ValueError("HEAD does not name a local branch")
+        return parent, exact_ref
+
+    def _stage_tree(self, paths: tuple[str, ...], parent: str) -> tuple[str, str]:
+        """Stage selected worktree paths in an isolated index and return tree and base tree."""
+        with tempfile.TemporaryDirectory(prefix="isycode-git-index-") as temporary:
+            index_file = Path(temporary) / "index"
+            if parent == "absent":
+                self._git("read-tree", "--empty", index_file=index_file)
+                base, base_truncated = self._git("write-tree", index_file=index_file)
+            else:
+                self._git("read-tree", parent, index_file=index_file)
+                base, base_truncated = parent, False
+            self._git("add", "-A", "--", *paths, index_file=index_file)
+            tree, tree_truncated = self._git("write-tree", index_file=index_file)
+        tree = tree.strip()
+        base = base.strip()
+        oid = r"[0-9a-f]{40}|[0-9a-f]{64}"
+        if (base_truncated or tree_truncated or re.fullmatch(oid, base) is None
+                or re.fullmatch(oid, tree) is None):
+            raise ValueError("git did not produce a verifiable commit tree")
+        return tree, base
+
+    @staticmethod
+    def _commit_digest(message: str, paths: tuple[str, ...], diff: str,
+                       tree: str, parent: str, ref: str) -> str:
+        material = [message, paths, diff, tree, parent, ref]
+        return hashlib.sha256(json.dumps(material).encode("utf-8")).hexdigest()
 
     def preview_commit(self, message: str, paths: list[str] | tuple[str, ...] | None = None) -> CommitPreview:
         """Build the reviewed commit. Raises ValueError when there is nothing safe to commit."""
@@ -663,33 +692,62 @@ class GitOwner:
                 raise ValueError(f"{path} cannot be committed (sensitive or outside the workspace)")
             if path not in changed:
                 raise ValueError(f"{path} has no changes to commit")
-        diff = self._commit_diff(selected)
-        digest = hashlib.sha256(json.dumps([message, selected, diff]).encode("utf-8")).hexdigest()
-        request = self._request("git.commit", message=message, paths=selected, diff_sha256=digest)
-        return CommitPreview(request, message, selected, diff)
+        untracked = {entry["path"] for entry in entries if entry["status"] == "??"}
+        if len([path for path in selected if path in untracked]) > MAX_UNTRACKED_PREVIEW:
+            raise ValueError(f"more than {MAX_UNTRACKED_PREVIEW} new files; commit them in smaller groups")
+        parent, ref = self._head_state()
+        tree, base = self._stage_tree(selected, parent)
+        if tree == base:
+            raise ValueError("there are no changes to commit")
+        diff, truncated = self._git("diff", "--no-ext-diff", "--no-textconv", "--no-color",
+                                    base, tree, "--", *selected)
+        if truncated:
+            raise ValueError("the change is too large to review in one commit")
+        digest = self._commit_digest(message, selected, diff, tree, parent, ref)
+        request = self._request("git.commit", message=message, paths=selected,
+                                diff_sha256=digest, tree=tree, parent=parent, ref=ref)
+        return CommitPreview(request, message, selected, diff, tree, parent, ref)
 
     def commit(self, preview: CommitPreview, approval: ActionApproval | None) -> ActionOutcome:
         request = preview.request
-        try:
-            current = self._commit_diff(preview.paths)
-        except ValueError as exc:
-            return ActionOutcome("Commit denied.", "DENY", None, str(exc)[:300])
-        digest = hashlib.sha256(json.dumps([preview.message, preview.paths, current])
-                                .encode("utf-8")).hexdigest()
-        if digest != request.parameters["diff_sha256"]:
+        params = request.parameters
+        digest = self._commit_digest(preview.message, preview.paths, preview.diff,
+                                     preview.tree, preview.parent, preview.ref)
+        if (params.get("message") != preview.message or params.get("paths") != preview.paths
+                or params.get("tree") != preview.tree or params.get("parent") != preview.parent
+                or params.get("ref") != preview.ref or params.get("diff_sha256") != digest):
             return ActionOutcome("Commit denied.", "DENY", None,
-                                 "the files changed after review; nothing was committed")
+                                 "the reviewed commit details are invalid; nothing was committed")
         reason = self._authorize(request, approval)
         if reason:
             return ActionOutcome("Commit denied.", "DENY", None, reason)
         try:
-            self._git("add", "-A", "--", *preview.paths)
-            self._git("commit", "--no-verify", "--no-edit", "-m", preview.message,
-                      "--", *preview.paths)
-            commit_id, _ = self._git("rev-parse", "HEAD")
+            parent, ref = self._head_state()
+            current_tree, _ = self._stage_tree(preview.paths, preview.parent)
+            if parent != preview.parent or ref != preview.ref or current_tree != preview.tree:
+                return ActionOutcome("Commit denied.", "DENY", None,
+                                     "the files or repository changed after review; nothing was committed")
+            commit_args = ["commit-tree", preview.tree]
+            if preview.parent != "absent":
+                commit_args.extend(("-p", preview.parent))
+            commit_args.extend(("-m", preview.message))
+            commit_id, truncated = self._git(*commit_args)
+            commit_id = commit_id.strip()
+            if truncated or re.fullmatch(r"[0-9a-f]{40}|[0-9a-f]{64}", commit_id) is None:
+                raise ValueError("git did not produce a verifiable commit")
+            # Match ordinary path-limited commit behavior without reading live worktree bytes.
+            # Unselected index entries (including a person's staged work) remain untouched.
+            self._git("reset", "--quiet", preview.tree, "--", *preview.paths)
+            old = preview.parent if preview.parent != "absent" else "0" * len(commit_id)
+            reflog = "commit: " + (preview.message.splitlines()[0] if preview.message.splitlines() else "")
+            if preview.ref == "HEAD":
+                self._git("update-ref", "--no-deref", "-m", reflog,
+                          preview.ref, commit_id, old)
+            else:
+                self._git("update-ref", "-m", reflog, preview.ref, commit_id, old)
         except ValueError as exc:
             return ActionOutcome("Commit failed.", "ERROR", None, str(exc)[:300])
-        return self._finish(request, {"commit": commit_id.strip(), "paths": list(preview.paths),
+        return self._finish(request, {"commit": commit_id, "paths": list(preview.paths),
                                       "message": preview.message})
 
     # ── GUS branches ─────────────────────────────────────────────

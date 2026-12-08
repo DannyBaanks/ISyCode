@@ -730,7 +730,7 @@ class WorkspaceWriteOwner:
 
     def preview_turn_undo(self, turn_id: str) -> TurnUndoPreview:
         """Plan the undo of one recorded turn. Raises ValueError when it cannot be undone."""
-        from isycode.turn_journal import TurnJournal
+        from isycode.turn_journal import TurnJournal, VERIFIED_EFFECT_PROVENANCE
         journal = TurnJournal.load(self.root, turn_id)
         if journal.undone:
             raise ValueError("this turn was already undone")
@@ -738,8 +738,16 @@ class WorkspaceWriteOwner:
             raise ValueError("a turn is still running; undo after it finishes")
         steps: list[dict[str, Any]] = []
         conflicts: list[str] = []
+        uncovered_paths = {item.get("path") for item in journal.uncovered}
         for row in reversed(journal.changes()):
             path = row["path"]
+            if (path in uncovered_paths
+                    or row.get("provenance") != VERIFIED_EFFECT_PROVENANCE):
+                # Older journals may contain temporal host-command snapshots.
+                # Explicitly uncovered paths also lack writer attribution.
+                # Never turn either class into a destructive automatic step.
+                conflicts.append(path)
+                continue
             target = self._target(path)
             try:
                 current = self._read_back(target)

@@ -14,7 +14,9 @@ from isycode.approvals import ActionApprovalStore
 from isycode.command_runner import (
     CommandRunOwner,
     _HostSnapshot,
+    _host_turn_scan_root,
     _record_host_turn_changes,
+    _snapshot_host_files,
 )
 from isycode.git_owner import GitOwner, git_executable, git_repository_available
 from isycode.headless import EXIT_FAILED, EXIT_OK, available_tools, run_headless
@@ -73,17 +75,17 @@ def test_a1_large_existing_file_survives_undo_and_small_to_large_does_not_crash(
     assert "data.bin" not in loaded.entries
     assert any(u["path"] == "data.bin" for u in loaded.uncovered)
     assert any(u["path"] == "grow.bin" for u in loaded.uncovered)
-    assert "brand_new.txt" in loaded.entries
+    assert any(u["path"] == "brand_new.txt" for u in loaded.uncovered)
+    assert not loaded.entries
 
     undo_preview = writer.preview_turn_undo(turn.turn_id)
     undo_outcome = writer.apply_turn_undo(undo_preview, None)
-    assert undo_outcome.decision == "ALLOW"
-    # Pre-existing large file MUST survive!
+    assert not undo_preview.steps
+    assert undo_outcome.decision == "DENY"
+    # Every host delta survives because temporal snapshots cannot identify its writer.
     assert big.exists() and big.read_bytes() == b"short"
-    # File that grew past limit stays untouched instead of crashing undo.
     assert grow.exists() and grow.stat().st_size == 4 * 1024 * 1024 + 10
-    # Truly new file IS undone cleanly.
-    assert not (root / "brand_new.txt").exists()
+    assert (root / "brand_new.txt").read_text(encoding="utf-8") == "created"
 
 
 def test_a1_truncated_pre_snapshot_never_infers_creation(tmp_path, monkeypatch):
@@ -92,17 +94,78 @@ def test_a1_truncated_pre_snapshot_never_infers_creation(tmp_path, monkeypatch):
     f.write_text("important", encoding="utf-8")
 
     turn = TurnJournal.begin(root, scope="a1-trunc")
-    truncated_before = _HostSnapshot(captured={}, existing=frozenset(), truncated=True)
+    truncated_before = _HostSnapshot(captured={}, files={}, truncated=True)
     _record_host_turn_changes(turn, root, root, truncated_before)
     turn.finish()
 
     assert "existing.txt" not in turn.entries
     assert any(u["path"] == "existing.txt" for u in turn.uncovered)
+    assert any(u["path"] == "." for u in turn.uncovered)
 
 
-# ── A2: Cancelled host command still journals partial file changes ──────
+def test_a1_large_to_large_change_and_deletion_are_explicitly_uncovered(tmp_path, monkeypatch):
+    root = _env(tmp_path, monkeypatch)
+    changed = root / "changed.bin"
+    deleted = root / "deleted.bin"
+    changed.write_bytes(b"before-large")
+    deleted.write_bytes(b"delete-large")
+    monkeypatch.setattr("isycode.command_runner._HOST_UNDO_MAX_FILE_BYTES", 4)
 
-def test_a2_cancelled_host_command_records_changes_for_undo(tmp_path, monkeypatch):
+    before = _snapshot_host_files(root, root)
+    changed.write_bytes(b"after-even-larger")
+    deleted.unlink()
+    turn = TurnJournal.begin(root, scope="a1-uncaptured")
+    _record_host_turn_changes(turn, root, root, before)
+    turn.finish()
+
+    assert not turn.entries
+    assert {item["path"] for item in turn.uncovered} >= {"changed.bin", "deleted.bin"}
+    assert any(item["path"] == "." and "metadata-only" in item["reason"]
+               for item in turn.uncovered)
+
+
+def test_a1_snapshot_path_cap_is_explicitly_uncovered(tmp_path, monkeypatch):
+    root = _env(tmp_path, monkeypatch)
+    (root / "a.txt").write_text("a", encoding="utf-8")
+    (root / "b.txt").write_text("b", encoding="utf-8")
+    monkeypatch.setattr("isycode.command_runner._HOST_UNDO_MAX_SEEN_PATHS", 1)
+
+    before = _snapshot_host_files(root, root)
+    assert before.truncated
+    turn = TurnJournal.begin(root, scope="a1-cap")
+    _record_host_turn_changes(turn, root, root, before)
+    turn.finish()
+
+    assert any(item["path"] == "." and "incomplete" in item["reason"]
+               for item in turn.uncovered)
+
+
+def test_a1_journal_write_failure_is_explicitly_uncovered(tmp_path, monkeypatch):
+    root = _env(tmp_path, monkeypatch)
+    target = root / "tracked.txt"
+    target.write_text("before", encoding="utf-8")
+    before = _snapshot_host_files(root, root)
+    target.write_text("after with a different size", encoding="utf-8")
+    turn = TurnJournal.begin(root, scope="a1-journal")
+
+    note_uncovered = turn.note_uncovered
+
+    def fail_once(path, reason):
+        if path == "tracked.txt" and "ambiguous writer provenance" in reason:
+            raise OSError("simulated journal failure")
+        note_uncovered(path, reason)
+
+    monkeypatch.setattr(turn, "note_uncovered", fail_once)
+    _record_host_turn_changes(turn, root, root, before)
+    turn.finish()
+
+    assert any(item["path"] == "tracked.txt" and "journal failed" in item["reason"]
+               for item in turn.uncovered)
+
+
+# ── A2: Cancelled host command effects remain uncovered ────────────────
+
+def test_a2_cancelled_host_command_does_not_claim_workspace_changes(tmp_path, monkeypatch):
     root = _env(tmp_path, monkeypatch)
     keep = root / "keep.txt"
     keep.write_text("original\n", encoding="utf-8")
@@ -142,12 +205,139 @@ def test_a2_cancelled_host_command_records_changes_for_undo(tmp_path, monkeypatc
     turn_id = asyncio.run(run_and_cancel())
     assert keep.read_text(encoding="utf-8") == "changed\n"
     loaded = TurnJournal.load(root, turn_id)
-    assert "keep.txt" in loaded.entries
+    assert not loaded.entries
+    assert {"keep.txt", "ready.flag"}.issubset(
+        {item["path"] for item in loaded.uncovered}
+    )
 
     undo_outcome = writer.apply_turn_undo(writer.preview_turn_undo(turn_id), None)
-    assert undo_outcome.decision == "ALLOW"
-    assert keep.read_text(encoding="utf-8") == "original\n"
-    assert not ready.exists()
+    assert undo_outcome.decision == "DENY"
+    assert keep.read_text(encoding="utf-8") == "changed\n"
+    assert ready.read_text(encoding="utf-8") == "1"
+
+
+def test_host_snapshot_never_relabels_a_concurrent_human_edit(tmp_path, monkeypatch):
+    root = _env(tmp_path, monkeypatch)
+    keep = root / "keep.txt"
+    keep.write_text("original\n", encoding="utf-8")
+
+    authority = WorkspaceAuthority(root)
+    authority.set_mode("flow")
+    writer = WorkspaceWriteOwner(root, authority, ActionApprovalStore())
+    turn = TurnJournal.begin(root, scope="host-provenance")
+    assert writer.apply(writer.preview("keep.txt", "turn edit\n"), None).decision == "ALLOW"
+
+    before = _snapshot_host_files(root, root)
+    keep.write_text("concurrent human edit\n", encoding="utf-8")
+    (root / "human-created.txt").write_text("human work\n", encoding="utf-8")
+    _record_host_turn_changes(turn, root, root, before)
+    turn.finish()
+
+    loaded = TurnJournal.load(root, turn.turn_id)
+    assert {"keep.txt", "human-created.txt"}.issubset(
+        {item["path"] for item in loaded.uncovered}
+    )
+    preview = writer.preview_turn_undo(turn.turn_id)
+    assert "keep.txt" in preview.conflicts
+    assert not preview.steps
+    assert writer.apply_turn_undo(preview, None).decision == "DENY"
+    assert keep.read_text(encoding="utf-8") == "concurrent human edit\n"
+    assert (root / "human-created.txt").read_text(encoding="utf-8") == "human work\n"
+
+
+def test_legacy_unprovenanced_turn_entry_is_never_automatically_undone(tmp_path, monkeypatch):
+    root = _env(tmp_path, monkeypatch)
+    keep = root / "keep.txt"
+    keep.write_text("original\n", encoding="utf-8")
+
+    authority = WorkspaceAuthority(root)
+    authority.set_mode("flow")
+    writer = WorkspaceWriteOwner(root, authority, ActionApprovalStore())
+    turn = TurnJournal.begin(root, scope="legacy-host-snapshot")
+    assert writer.apply(writer.preview("keep.txt", "ambiguous current bytes\n"), None).decision == "ALLOW"
+    del turn.entries["keep.txt"]["provenance"]
+    turn.finish()
+
+    preview = writer.preview_turn_undo(turn.turn_id)
+    assert "keep.txt" in preview.conflicts
+    assert not preview.steps
+    assert writer.apply_turn_undo(preview, None).decision == "DENY"
+    assert keep.read_text(encoding="utf-8") == "ambiguous current bytes\n"
+
+
+@pytest.mark.parametrize("cwd_location", ("nested", "external"))
+def test_a2_host_command_journal_always_covers_workspace_root(
+        tmp_path, monkeypatch, cwd_location):
+    root = _env(tmp_path, monkeypatch)
+    sibling = root / "sibling.txt"
+    sibling.write_text("original\n", encoding="utf-8")
+    nested = root / "nested"
+    nested.mkdir()
+    external = tmp_path / "external"
+    external.mkdir()
+    cwd = nested if cwd_location == "nested" else external
+
+    scan_root = _host_turn_scan_root(root, str(cwd))
+    assert scan_root == root
+    before = _snapshot_host_files(scan_root, root)
+    sibling.write_text("changed\n", encoding="utf-8")
+
+    turn = TurnJournal.begin(root, scope=f"a2-{cwd_location}")
+    _record_host_turn_changes(turn, root, scan_root, before)
+    turn.finish()
+
+    assert not turn.changes()
+    assert any(item["path"] == "sibling.txt" for item in turn.uncovered)
+
+
+def test_a2_host_command_journal_marks_ignored_scopes_uncovered(tmp_path, monkeypatch):
+    root = _env(tmp_path, monkeypatch)
+    ignored = root / "node_modules"
+    ignored.mkdir()
+    generated = ignored / "generated.js"
+    generated.write_text("before\n", encoding="utf-8")
+
+    before = _snapshot_host_files(root, root)
+    generated.write_text("after\n", encoding="utf-8")
+    turn = TurnJournal.begin(root, scope="a2-ignored")
+    _record_host_turn_changes(turn, root, root, before)
+    turn.finish()
+
+    assert "node_modules/generated.js" not in turn.entries
+    assert any(item["path"] == "node_modules" for item in turn.uncovered)
+
+
+def test_a2_host_command_snapshot_marks_scan_caps_uncovered(tmp_path, monkeypatch):
+    root = _env(tmp_path, monkeypatch)
+    (root / "first.txt").write_text("one\n", encoding="utf-8")
+    monkeypatch.setattr("isycode.command_runner._HOST_UNDO_MAX_FILES", 0)
+
+    snapshot = _snapshot_host_files(root, root)
+
+    assert not snapshot.captured
+    assert any(
+        path == "." and "file-count snapshot limit" in reason
+        for path, reason in snapshot.uncovered
+    )
+
+
+def test_a2_host_command_snapshot_marks_scan_failures_uncovered(tmp_path, monkeypatch):
+    root = _env(tmp_path, monkeypatch)
+    locked = root / "locked"
+
+    def failing_walk(_root, *, topdown, followlinks, onerror):
+        assert topdown is True and followlinks is False
+        onerror(PermissionError(13, "permission denied", str(locked)))
+        return ()
+
+    monkeypatch.setattr("isycode.command_runner.os.walk", failing_walk)
+    snapshot = _snapshot_host_files(root, root)
+
+    assert snapshot.truncated is True
+    assert any(
+        path == "locked" and "could not read" in reason
+        for path, reason in snapshot.uncovered
+    )
 
 
 # ── A4: Headless deduplicates repeated tool_call_id & rejects conflicts ─

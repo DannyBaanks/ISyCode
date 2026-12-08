@@ -10,6 +10,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal
 
+from isycode.platform_storage import storage
+
 
 PACKAGE_ROOT = Path(__file__).resolve().parent
 _SOURCE_ROOT = PACKAGE_ROOT.parent
@@ -18,6 +20,8 @@ PROJECT_ROOT = (
     if (_SOURCE_ROOT.parent / "pyproject.toml").is_file()
     else _SOURCE_ROOT
 )
+_MAX_PROVIDER_KEY_BYTES = 16 * 1024
+_MAX_KEY_STORE_BYTES = 256 * 1024
 
 
 class ConfigurationError(RuntimeError):
@@ -113,6 +117,74 @@ def find_isymotron_root() -> Path:
     )
 
 
+def _read_key_store_text(path: Path) -> str:
+    """Read the legacy key store through a verified private handle on Windows."""
+    if os.name != "nt":
+        return path.read_text(encoding="utf-8")
+
+    # Existing fallback stores predate native ACL enforcement. Repair only a
+    # store owned by this user; WindowsStorage rejects foreign owners and every
+    # reparse point in the path before changing or opening anything.
+    try:
+        metadata = path.lstat()
+    except FileNotFoundError:
+        raise
+    if (not stat.S_ISREG(metadata.st_mode) or metadata.st_nlink != 1
+            or metadata.st_size > _MAX_KEY_STORE_BYTES):
+        raise ConfigurationError(
+            "The IsyMotron key store is not a bounded private regular file."
+        )
+    try:
+        storage.ensure_directory(path.parent, repair=True)
+        if not storage.private(path):
+            storage.protect(path)
+        flags = (os.O_RDONLY | getattr(os, "O_NONBLOCK", 0)
+                 | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_BINARY", 0))
+        descriptor = os.open(path, flags)
+    except FileNotFoundError:
+        raise
+    except (OSError, ValueError) as exc:
+        raise ConfigurationError(
+            "The IsyMotron key store is not private or has an unsafe path."
+        ) from exc
+
+    try:
+        with os.fdopen(descriptor, "rb") as stream:
+            before = os.fstat(stream.fileno())
+            if (not stat.S_ISREG(before.st_mode) or before.st_nlink != 1
+                    or before.st_size > _MAX_KEY_STORE_BYTES
+                    or not storage.private_child(path, fd=stream.fileno())):
+                raise ConfigurationError(
+                    "The IsyMotron key store is not a bounded private regular file."
+                )
+            content = stream.read(_MAX_KEY_STORE_BYTES + 1)
+            after = os.fstat(stream.fileno())
+            revision_before = (
+                before.st_dev, before.st_ino, before.st_size,
+                before.st_mtime_ns, before.st_ctime_ns,
+            )
+            revision_after = (
+                after.st_dev, after.st_ino, after.st_size,
+                after.st_mtime_ns, after.st_ctime_ns,
+            )
+            if (revision_after != revision_before
+                    or not storage.private_child(path, fd=stream.fileno())):
+                raise ConfigurationError(
+                    "The IsyMotron key store changed while it was being read."
+                )
+    except ConfigurationError:
+        raise
+    except OSError as exc:
+        raise ConfigurationError("Could not safely read the IsyMotron key store.") from exc
+
+    if len(content) > _MAX_KEY_STORE_BYTES:
+        raise ConfigurationError("The IsyMotron key store exceeds its size limit.")
+    try:
+        return content.decode("utf-8")
+    except UnicodeDecodeError as exc:
+        raise ConfigurationError("The IsyMotron key store is not valid UTF-8.") from exc
+
+
 def load_api_key(provider_name: str | None = None) -> str:
     """Load the selected provider key from env or IsyMotron's external store."""
     active_provider = os.environ.get("ISYCODE_PROVIDER", os.environ.get(
@@ -141,22 +213,10 @@ def load_api_key(provider_name: str | None = None) -> str:
             if provider_value:
                 return provider_value
 
-        if os.name == "nt":
-            config_home = Path(
-                os.environ.get("APPDATA") or Path.home() / "AppData" / "Roaming"
-            ) / "isymotron"
-        else:
-            config_home = Path(
-                os.environ.get("XDG_CONFIG_HOME", Path.home() / ".config")
-            ) / "isymotron"
-        store_override = os.environ.get("ISYMOTRON_KEY_STORE")
-        if store_override:
-            store_path = Path(store_override).expanduser()
-        else:
-            store_path = config_home / "keys.env"
+        store_path = key_store_path()
         try:
             stored_values: dict[str, str] = {}
-            for line in store_path.read_text(encoding="utf-8").splitlines():
+            for line in _read_key_store_text(store_path).splitlines():
                 name, separator, stored = line.partition("=")
                 key_name = name.strip()
                 if separator and key_name in key_envs and stored.strip():
@@ -234,13 +294,13 @@ def credential_state(provider_name: str) -> str:
         except OSError:
             return "unavailable"
     try:
-        for line in key_store_path().read_text(encoding="utf-8").splitlines():
+        for line in _read_key_store_text(key_store_path()).splitlines():
             name, separator, value = line.partition("=")
             if separator and name.strip() in key_envs and value.strip():
                 return "stored"
     except FileNotFoundError:
         pass
-    except OSError:
+    except (ConfigurationError, OSError):
         return "unavailable"
     if provider_name == "nvidia":
         legacy = Path(os.environ.get("XDG_CONFIG_HOME", Path.home() / ".config"))
@@ -253,7 +313,7 @@ def credential_state(provider_name: str) -> str:
 
 
 def save_api_key(provider_name: str, value: str) -> Path:
-    """Atomically store a provider key outside the repo with restrictive mode."""
+    """Atomically store a provider key outside the repo with native privacy."""
     preset = _provider_preset(provider_name)
     if not preset.get("key_required", True):
         raise ConfigurationError(f"{provider_name} does not require an API key.")
@@ -261,13 +321,19 @@ def save_api_key(provider_name: str, value: str) -> Path:
     secret = value.strip()
     if not secret or "\n" in secret or "\r" in secret:
         raise ConfigurationError("Enter a non-empty single-line API key.")
+    if (os.name == "nt"
+            and len(secret.encode("utf-8")) > _MAX_PROVIDER_KEY_BYTES):
+        raise ConfigurationError("The API key is too long.")
     target = key_store_path()
     try:
-        target.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
-        if target.is_symlink():
-            raise ConfigurationError("Refusing to replace a symbolic-link credential store.")
+        if os.name == "nt":
+            storage.ensure_directory(target.parent, repair=True)
+        else:
+            target.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+            if target.is_symlink():
+                raise ConfigurationError("Refusing to replace a symbolic-link credential store.")
         try:
-            existing = target.read_text(encoding="utf-8").splitlines()
+            existing = _read_key_store_text(target).splitlines()
         except FileNotFoundError:
             existing = []
         updated = []
@@ -282,23 +348,47 @@ def save_api_key(provider_name: str, value: str) -> Path:
                 updated.append(line)
         if not found:
             updated.append(f"{key_env}={secret}")
-        fd, temporary = tempfile.mkstemp(prefix=".keys-", dir=target.parent, text=True)
+        payload = ("\n".join(updated) + "\n").encode("utf-8")
+        if os.name == "nt" and len(payload) > _MAX_KEY_STORE_BYTES:
+            raise ConfigurationError("The IsyMotron key store exceeds its size limit.")
+        fd, temporary = tempfile.mkstemp(prefix=".keys-", dir=target.parent, text=False)
+        temporary_path = Path(temporary)
         try:
-            if os.name != "nt":
-                os.fchmod(fd, 0o600)
-            with os.fdopen(fd, "w", encoding="utf-8") as handle:
-                handle.write("\n".join(updated) + "\n")
+            with os.fdopen(fd, "wb") as handle:
+                if os.name == "nt":
+                    storage.protect(temporary_path)
+                    if not storage.private_child(temporary_path, fd=handle.fileno()):
+                        raise ConfigurationError(
+                            "The temporary IsyMotron key store is not private."
+                        )
+                else:
+                    os.fchmod(handle.fileno(), 0o600)
+                handle.write(payload)
                 handle.flush()
                 os.fsync(handle.fileno())
-            os.replace(temporary, target)
-            if os.name != "nt":
+                if (os.fstat(handle.fileno()).st_size != len(payload)
+                        or (os.name == "nt" and not storage.private_child(
+                            temporary_path, fd=handle.fileno()))):
+                    raise ConfigurationError(
+                        "The temporary IsyMotron key store could not be verified."
+                    )
+            if os.name == "nt":
+                storage.ensure_directory(target.parent)
+                storage.replace(temporary_path, target)
+                storage.sync_directory(target.parent)
+                if _read_key_store_text(target).encode("utf-8") != payload:
+                    raise ConfigurationError(
+                        "The saved IsyMotron key store could not be verified."
+                    )
+            else:
+                os.replace(temporary, target)
                 target.chmod(0o600)
         finally:
             if os.path.exists(temporary):
                 os.unlink(temporary)
     except ConfigurationError:
         raise
-    except OSError as exc:
+    except (OSError, ValueError) as exc:
         raise ConfigurationError("Could not save the key in IsyMotron's external store.") from exc
     return target
 

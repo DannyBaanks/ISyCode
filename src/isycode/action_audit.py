@@ -332,7 +332,8 @@ class ActionAuditJournal:
             return ActionAuditReport("JOURNAL_INVALID", 0, 0, 0, 0, (),
                                      f"journal lock is unsafe or unavailable ({type(exc).__name__})")
 
-    def _verify_locked(self, *, recent_limit: int = 80) -> ActionAuditReport:
+    def _verify_locked(self, *, recent_limit: int = 80,
+                       active_raw: bytes | None = None) -> ActionAuditReport:
         """Verify the journal without repairing, rewriting, or following links."""
         if not isinstance(recent_limit, int) or not 0 <= recent_limit <= 500:
             raise ValueError("recent_limit must be between 0 and 500")
@@ -359,7 +360,11 @@ class ActionAuditJournal:
             return ActionAuditReport("NOT_VERIFIABLE", 0, 0, 0, 0, (),
                                      "no durable journal exists for this workspace")
         try:
-            raws = [self._read_private_file(path) for path in files]
+            raws = [
+                active_raw if active_raw is not None and path == self.path
+                else self._read_private_file(path)
+                for path in files
+            ]
         except (OSError, ValueError):
             return ActionAuditReport("JOURNAL_INVALID", 0, 0, 0, 0, (),
                                      "journal file is unsafe or exceeds its size limit")
@@ -416,7 +421,8 @@ class ActionAuditJournal:
                         or any(char not in "0123456789abcdef" for char in request_digest)
                         or not isinstance(body.get("time"), (int, float))
                         or not isinstance(body.get("workspace"), str)
-                        or len(body["workspace"]) != 32):
+                        or len(body["workspace"]) != 32
+                        or body["workspace"] != self.root_id):
                     raise ValueError(f"record {line_number} has invalid identity or structure")
                 version = body.get("version")
                 if version not in {None, 1}:
@@ -551,7 +557,8 @@ class ActionAuditJournal:
             # re-verification exactly as before.
             cached = self._verified_tail
             cache_hit = (info.st_size > 0 and cached is not None
-                         and cached[:5] == self._stat_key(info))
+                         and cached[:5] == self._stat_key(info)
+                         and not self._sealed_segments())
             if cache_hit:
                 raw_present = True
                 previous = cached[5]
@@ -641,6 +648,11 @@ class ActionAuditJournal:
         raw = b"".join(chunks)
         if len(raw) > self.MAX_BYTES:
             raise ActionAuditError("private action journal is full")
+        if raw and not raw.endswith(b"\n"):
+            raise ActionAuditError("private action journal has an incomplete record")
+        report = self._verify_locked(recent_limit=0, active_raw=raw)
+        if report.status == "JOURNAL_INVALID":
+            raise ActionAuditError("private action journal integrity check failed")
         previous = "0" * 64
         pending: list[dict[str, Any]] = []
         if not raw:
@@ -660,37 +672,9 @@ class ActionAuditJournal:
                 raise ActionAuditError("sealed journal segments cannot be anchored") from exc
             return raw, previous, pending
         try:
-            if not raw.endswith(b"\n"):
-                raise ValueError("incomplete journal line")
-            first_end = raw.index(b"\n")
-            first = json.loads(raw[:first_end].decode("utf-8"))
-            if isinstance(first, dict) and first.get("kind") == "segment":
-                anchor = first.get("previous")
-                if not isinstance(anchor, str) or re.fullmatch(r"[0-9a-f]{64}", anchor) is None:
-                    raise ValueError("invalid segment anchor")
-                previous = anchor
-            native = native_journal.load()
-            if native is not None:
-                status, tail, _, _ = native.verify_chain(raw, previous)
-                if status == native_journal.OK:
-                    return raw, tail, pending
-                # Anything but a clean native result: the Python verifier decides.
-            for line in self._split_lf_records(raw):
-                record = json.loads(line)
-                if not isinstance(record, dict):
-                    raise ValueError("journal record is not an object")
-                digest = record.pop("digest")
-                chained_from = record.get("previous")
-                if chained_from != previous:
-                    raise ValueError("broken previous digest")
-                canonical = json.dumps(record, ensure_ascii=False, sort_keys=True,
-                                       separators=(",", ":"))
-                expected = hashlib.sha256((previous + canonical).encode()).hexdigest()
-                if not isinstance(digest, str) or not hmac.compare_digest(digest, expected):
-                    raise ValueError("invalid record digest")
-                previous = digest
-        except (UnicodeError, json.JSONDecodeError, AttributeError, KeyError,
-                TypeError, ValueError) as exc:
+            last_line_start = raw.rfind(b"\n", 0, len(raw) - 1) + 1
+            previous = json.loads(raw[last_line_start:])["digest"]
+        except (UnicodeError, KeyError, TypeError, ValueError) as exc:
             raise ActionAuditError("private action journal integrity check failed") from exc
         return raw, previous, pending
 

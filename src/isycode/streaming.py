@@ -8,9 +8,13 @@ config (base_url, api_key, model) for the SSE request.
 from __future__ import annotations
 
 import asyncio
+from contextlib import contextmanager
 import json
+import math
 import re
+import socket
 import ssl
+import threading
 import time
 from urllib.parse import urlparse
 import urllib.request
@@ -22,17 +26,22 @@ from isycode.turn_control import TransportRetry, tool_arguments_complete
 
 import os
 
-def _default_stream_timeout() -> float | None:
+def _default_stream_timeout() -> float:
     raw = os.environ.get("ISYCODE_STREAM_TIMEOUT_S", "").strip()
     if not raw:
         return 120.0
     try:
         value = float(raw)
-        return value if value > 0 else None
+        return value if math.isfinite(value) and value > 0 else 120.0
     except ValueError:
         return 120.0
 
 DEFAULT_STREAM_TIMEOUT_S = _default_stream_timeout()
+MAX_STREAM_RESPONSE_BYTES = 16 * 1024 * 1024
+MAX_STREAM_EVENTS = 10_000
+MAX_STREAM_TOOL_CALLS = 64
+MAX_TOOL_ARGUMENT_BYTES = 64 * 1024
+MAX_TOOL_NAME_BYTES = 1024
 _HEADER_NAME_RE = re.compile(r"^[A-Za-z0-9-]+$")
 _RESERVED_HEADERS = frozenset({
     "host", "authorization", "content-type", "content-length",
@@ -74,6 +83,89 @@ class StreamError(Exception):
         self.context_limit = context_limit
         self.prompt_tokens = prompt_tokens
         self.transport = status is None
+
+
+class _CompletionBudget:
+    """Aggregate response and wall-clock budget shared by both transports."""
+
+    def __init__(self, timeout_s: float | None) -> None:
+        if (not isinstance(timeout_s, (int, float)) or isinstance(timeout_s, bool)
+                or not math.isfinite(timeout_s) or timeout_s <= 0):
+            raise StreamError("provider request timeout must be a finite positive number")
+        self.deadline = time.monotonic() + float(timeout_s)
+        self.response_bytes = 0
+        self.events = 0
+
+    def remaining(self) -> float:
+        remaining = self.deadline - time.monotonic()
+        if remaining <= 0:
+            raise StreamError("provider request exceeded its completion deadline")
+        return remaining
+
+    def note_bytes(self, count: int) -> None:
+        self.response_bytes += count
+        if self.response_bytes > MAX_STREAM_RESPONSE_BYTES:
+            raise StreamError("provider response exceeds aggregate byte limit")
+        self.remaining()
+
+    def note_event(self) -> None:
+        self.events += 1
+        if self.events > MAX_STREAM_EVENTS:
+            raise StreamError("provider response exceeds SSE event limit")
+        self.remaining()
+
+
+def _response_socket(response):
+    current = response
+    for _ in range(3):
+        stream = getattr(current, "fp", None)
+        raw = getattr(stream, "raw", None)
+        sock = getattr(raw, "_sock", None)
+        if sock is not None:
+            return sock
+        if stream is None:
+            break
+        current = stream
+    return None
+
+
+@contextmanager
+def _sync_deadline(response, budget: _CompletionBudget):
+    """Interrupt a blocking urllib read when the absolute deadline expires."""
+    sock = _response_socket(response)
+    if sock is None:
+        # Test doubles need not expose CPython's HTTPResponse socket. The
+        # production opener always returns one and is guarded by the timer.
+        yield
+        return
+
+    def expire() -> None:
+        try:
+            sock.shutdown(socket.SHUT_RDWR)
+        except OSError:
+            pass
+
+    timer = threading.Timer(budget.remaining(), expire)
+    timer.daemon = True
+    timer.start()
+    try:
+        yield
+    finally:
+        timer.cancel()
+
+
+def _sync_readline(response, limit: int, budget: _CompletionBudget) -> bytes:
+    """Read one line with the socket idle timeout inside the absolute timer."""
+    sock = _response_socket(response)
+    if sock is None or not callable(getattr(sock, "settimeout", None)):
+        raise StreamError("provider response cannot enforce a completion deadline")
+    try:
+        sock.settimeout(budget.remaining())
+        line = response.readline(limit)
+    except (TimeoutError, OSError) as exc:
+        raise StreamError("provider request timed out") from exc
+    budget.note_bytes(len(line))
+    return line
 
 
 
@@ -180,16 +272,20 @@ def stream_complete(
     finish_reason: str | None = None
     usage: dict = {}
     t0 = time.time()
+    budget = _CompletionBudget(timeout_s)
     try:
         reviewed = review_destination(base_url)
     except EgressDenied as exc:
         raise StreamError(str(exc)) from exc
     try:
-        resp = open_reviewed(reviewed, _RejectRedirectHandler()).open(req, timeout=timeout_s)
+        resp = open_reviewed(reviewed, _RejectRedirectHandler()).open(
+            req, timeout=budget.remaining())
     except urllib.error.HTTPError as e:
         from isycode.provider_errors import error_signals, parse_context_overflow_limit
         try:
-            body = e.read(65536)
+            with _sync_deadline(e, budget):
+                body = e.read(65536)
+                budget.note_bytes(len(body))
         except (urllib.error.URLError, OSError):
             # The provider hung up while its error page was coming in. The
             # status is still the fact the human needs; the async path below
@@ -205,54 +301,67 @@ def stream_complete(
     except (urllib.error.URLError, OSError) as e:
         raise StreamError(f"stream unreachable: {e}")
     try:
-        while True:
-            # Same bounds as async_stream_complete: one SSE line is at most 1 MiB.
-            raw_line = resp.readline(1024 * 1024 + 1)
-            if not raw_line:
-                break
-            if len(raw_line) > 1024 * 1024:
-                raise StreamError("provider SSE frame exceeds 1 MiB")
-            line = raw_line.decode(errors="replace").strip()
-            if not line.startswith("data:"):
-                continue
-            data = line[5:].strip()
-            if data == "[DONE]":
-                break
-            try:
-                evt = json.loads(data)
-            except json.JSONDecodeError:
-                continue
-            if not isinstance(evt, dict):
-                continue
-            if "error" in evt:
-                # Providers may fail after HTTP 200; never echo their body.
-                from isycode.provider_errors import error_signals, parse_context_overflow_limit
-                serialized = json.dumps(evt)
-                code, _ = error_signals(serialized)
-                ctx_limit, prompt_toks = (
-                    parse_context_overflow_limit(serialized)
-                    if code == "context_length_exceeded" else (None, None)
-                )
-                raise StreamError("provider reported a streaming API error", provider_code=code,
-                                  context_limit=ctx_limit, prompt_tokens=prompt_toks)
-            choices = evt.get("choices") or []
-            if not choices:
-                if "usage" in evt:
-                    usage = evt["usage"]
-                continue
-            delta = choices[0].get("delta") or {}
-            if choices[0].get("finish_reason"):
-                finish_reason = choices[0]["finish_reason"]
-            c = delta.get("content")
-            if c:
-                content_parts.append(c)
-                if on_chunk:
-                    on_chunk("content", c)
-            r = delta.get("reasoning_content")
-            if r:
-                reasoning_parts.append(r)
-                if on_chunk:
-                    on_chunk("reasoning", r)
+        with _sync_deadline(resp, budget):
+            while True:
+                # Same bounds as async_stream_complete: one SSE line is at most 1 MiB.
+                raw_line = _sync_readline(resp, 1024 * 1024 + 1, budget)
+                if not raw_line:
+                    break
+                if len(raw_line) > 1024 * 1024:
+                    raise StreamError("provider SSE frame exceeds 1 MiB")
+                line = raw_line.decode(errors="replace").strip()
+                if not line.startswith("data:"):
+                    continue
+                budget.note_event()
+                data = line[5:].strip()
+                if data == "[DONE]":
+                    break
+                try:
+                    evt = json.loads(data)
+                except json.JSONDecodeError:
+                    continue
+                if not isinstance(evt, dict):
+                    continue
+                if "error" in evt:
+                    # Providers may fail after HTTP 200; never echo their body.
+                    from isycode.provider_errors import error_signals, parse_context_overflow_limit
+                    serialized = json.dumps(evt)
+                    code, _ = error_signals(serialized)
+                    ctx_limit, prompt_toks = (
+                        parse_context_overflow_limit(serialized)
+                        if code == "context_length_exceeded" else (None, None)
+                    )
+                    raise StreamError("provider reported a streaming API error", provider_code=code,
+                                      context_limit=ctx_limit, prompt_tokens=prompt_toks)
+                choices = evt.get("choices")
+                if choices is None:
+                    choices = []
+                if not isinstance(choices, list):
+                    raise StreamError("provider returned invalid completion choices")
+                if not choices:
+                    if "usage" in evt:
+                        usage = evt["usage"]
+                    continue
+                choice = choices[0]
+                if not isinstance(choice, dict):
+                    raise StreamError("provider returned an invalid completion choice")
+                delta = choice.get("delta")
+                if delta is None:
+                    delta = {}
+                if not isinstance(delta, dict):
+                    raise StreamError("provider returned an invalid completion delta")
+                if choice.get("finish_reason"):
+                    finish_reason = choice["finish_reason"]
+                c = delta.get("content")
+                if c:
+                    content_parts.append(c)
+                    if on_chunk:
+                        on_chunk("content", c)
+                r = delta.get("reasoning_content")
+                if r:
+                    reasoning_parts.append(r)
+                    if on_chunk:
+                        on_chunk("reasoning", r)
     finally:
         resp.close()
     return {
@@ -290,6 +399,8 @@ async def async_stream_complete(
     if any(char in api_key for char in "\r\n"):
         raise StreamError("provider credential contains invalid HTTP header characters")
     validated_extra = _validated_extra_headers(extra_headers)
+    started = time.monotonic()
+    budget = _CompletionBudget(timeout_s)
     try:
         reviewed = review_destination(base_url)
     except EgressDenied as exc:
@@ -322,17 +433,18 @@ async def async_stream_complete(
         raise StreamError("provider URL contains invalid request-target characters")
 
     async def bounded(awaitable):
-        """Wait with a deadline without turning cancellation into a timeout.
+        """Wait within the completion deadline without changing cancellation.
 
         Python 3.10's ``asyncio.wait_for`` can report a cancelled read as
         ``TimeoutError``. ``asyncio.wait`` leaves ``CancelledError`` alone.
         """
-        if timeout_s is None:
-            return await awaitable
         inner = asyncio.ensure_future(awaitable)
         try:
-            done, _pending = await asyncio.wait({inner}, timeout=timeout_s)
+            done, _pending = await asyncio.wait({inner}, timeout=budget.remaining())
         except asyncio.CancelledError:
+            inner.cancel()
+            raise
+        except BaseException:
             inner.cancel()
             raise
         if inner not in done:
@@ -363,13 +475,13 @@ async def async_stream_complete(
     finish_reason = None
     line_buffer = bytearray()
     stream_done = False
-    started = time.monotonic()
 
     def consume_sse_line(raw_line: bytes) -> bool:
         nonlocal finish_reason, usage, stream_done
         line = raw_line.decode("utf-8", errors="replace").strip()
         if not line.startswith("data:"):
             return False
+        budget.note_event()
         data = line[5:].strip()
         if data == "[DONE]":
             stream_done = True
@@ -392,15 +504,25 @@ async def async_stream_complete(
             )
             raise StreamError("provider reported a streaming API error", provider_code=code,
                               context_limit=ctx_limit, prompt_tokens=prompt_toks)
-        choices = event.get("choices") or []
+        choices = event.get("choices")
+        if choices is None:
+            choices = []
+        if not isinstance(choices, list):
+            raise StreamError("provider returned invalid completion choices")
         if not choices:
             if isinstance(event.get("usage"), dict):
                 usage = event["usage"]
             return False
         choice = choices[0]
+        if not isinstance(choice, dict):
+            raise StreamError("provider returned an invalid completion choice")
         if choice.get("finish_reason"):
             finish_reason = choice["finish_reason"]
-        delta = choice.get("delta") or {}
+        delta = choice.get("delta")
+        if delta is None:
+            delta = {}
+        if not isinstance(delta, dict):
+            raise StreamError("provider returned an invalid completion delta")
         if isinstance(delta.get("content"), str):
             content.append(delta["content"])
             if on_chunk:
@@ -409,27 +531,43 @@ async def async_stream_complete(
             reasoning.append(delta["reasoning_content"])
             if on_chunk:
                 on_chunk("reasoning", delta["reasoning_content"])
-        for item in delta.get("tool_calls", []) or []:
-            if not isinstance(item, dict) or not isinstance(item.get("index"), int):
-                continue
-            index = item["index"]
+        items = delta.get("tool_calls")
+        if items is None:
+            items = []
+        if not isinstance(items, list):
+            raise StreamError("provider returned invalid tool call deltas")
+        for item in items:
+            if not isinstance(item, dict):
+                raise StreamError("provider returned an invalid tool call delta")
+            index = item.get("index")
+            if (type(index) is not int or index < 0
+                    or index >= MAX_STREAM_TOOL_CALLS):
+                raise StreamError("provider returned an invalid tool call index")
+            if index not in tool_calls and index != len(tool_calls):
+                raise StreamError("provider returned a sparse tool call index")
             call = tool_calls.setdefault(index, {
                 "id": "", "type": "function", "function": {"name": "", "arguments": ""},
             })
             if isinstance(item.get("id"), str):
                 call["id"] = item["id"][:160]
-            function = item.get("function") or {}
+            function = item.get("function")
+            if function is None:
+                function = {}
             if not isinstance(function, dict):
-                continue
+                raise StreamError("provider returned an invalid tool function delta")
             if isinstance(function.get("name"), str):
                 call["function"]["name"] += function["name"]
+                if len(call["function"]["name"].encode("utf-8")) > MAX_TOOL_NAME_BYTES:
+                    raise StreamError("provider tool name exceeds 1 KiB")
             if isinstance(function.get("arguments"), str):
                 call["function"]["arguments"] += function["arguments"]
-                if len(call["function"]["arguments"]) > 64 * 1024:
+                if (len(call["function"]["arguments"].encode("utf-8"))
+                        > MAX_TOOL_ARGUMENT_BYTES):
                     raise StreamError("provider tool arguments exceed 64 KiB")
         return False
 
     async def consume_bytes(data: bytes) -> bool:
+        budget.note_bytes(len(data))
         line_buffer.extend(data)
         while True:
             newline = line_buffer.find(b"\n")
@@ -495,7 +633,8 @@ async def async_stream_complete(
 
             try:
                 # wait_for, not asyncio.timeout: the latter is Python 3.11+.
-                error_body = await asyncio.wait_for(read_error_body(), 3)
+                error_body = await asyncio.wait_for(
+                    read_error_body(), min(3.0, budget.remaining()))
             except (ValueError, OSError, asyncio.TimeoutError, asyncio.IncompleteReadError):
                 pass
             code, retry = error_signals(error_body, headers)
@@ -536,6 +675,8 @@ async def async_stream_complete(
                 remaining = int(headers["content-length"])
             except ValueError as error:
                 raise StreamError("provider returned an invalid content length") from error
+            if remaining < 0 or remaining > MAX_STREAM_RESPONSE_BYTES:
+                raise StreamError("provider response exceeds aggregate byte limit")
             while remaining:
                 data = await bounded(reader.read(min(65536, remaining)))
                 if not data:

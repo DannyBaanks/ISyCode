@@ -86,6 +86,23 @@ def test_an_append_by_another_handle_forces_full_verification(env, monkeypatch):
     assert ActionAuditJournal(root).verify().status == "PASS"
 
 
+def test_append_rejects_journal_from_another_workspace(env, tmp_path):
+    root, gate = env
+    assert _effect(root, gate, 0)
+    other_root = tmp_path / "other-workspace"
+    other_root.mkdir()
+    other = ActionAuditJournal(other_root)
+    original = gate.audit.path.read_bytes()
+    other.path.write_bytes(original)
+    if os.name == "posix":
+        other.path.chmod(0o600)
+
+    assert other.verify().status == "JOURNAL_INVALID"
+    with pytest.raises(ActionAuditError, match="integrity check failed"):
+        other._append({"kind": "probe"})
+    assert other.path.read_bytes() == original
+
+
 def test_same_size_tampering_with_restored_mtime_is_still_caught(env):
     root, gate = env
     for n in range(3):

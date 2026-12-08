@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import copy
+import ipaddress
 import math
 import re
 from pathlib import Path
@@ -33,7 +34,7 @@ DEFAULT_ENDPOINTS = {
     "openai": "https://api.openai.com/v1",
     "anthropic": "https://api.anthropic.com/v1",
     "google": "https://generativelanguage.googleapis.com/v1beta",
-    "ollama": "http://localhost:11434",
+    "ollama": "http://127.0.0.1:11434",
     "nvidia": "https://integrate.api.nvidia.com/v1",
     "claude": "https://api.anthropic.com",
 }
@@ -95,6 +96,15 @@ def validate_config(name: str, config: dict) -> dict:
     auth = config.get("auth", "subscription" if kind in SUBSCRIPTION_ENDPOINTS else "none" if kind == "ollama" else "api_key")
     if auth not in {"none", "api_key", "subscription"}:
         raise ValueError("Autenticación no soportada por este transporte.")
+    if parsed.scheme == "http":
+        if auth != "none":
+            raise ValueError("Los endpoints autenticados requieren HTTPS.")
+        try:
+            loopback = ipaddress.ip_address(parsed.hostname).is_loopback
+        except ValueError:
+            loopback = False
+        if not loopback:
+            raise ValueError("HTTP solo se admite sin autenticación en una dirección IP de loopback.")
     if kind in SUBSCRIPTION_ENDPOINTS:
         if auth != "subscription" or endpoint.rstrip("/") != SUBSCRIPTION_ENDPOINTS[kind]:
             raise ValueError("La suscripción usa su conector y endpoint fijo; no admite claves API ni routing alternativo.")
@@ -179,6 +189,15 @@ class ProviderRegistry:
 
     def from_config(self, config: ProviderConfig) -> BaseProvider:
         """Create a loop-local client from the captured configuration of a turn."""
+        validate_config(config.name, {
+            "provider": config.provider_type,
+            "model": config.model,
+            "endpoint": config.endpoint,
+            "timeout": config.timeout,
+            "max_tokens": config.max_tokens,
+            "temperature": config.temperature,
+            "auth": config.auth,
+        })
         if config.provider_type == "claude":
             raise ValueError("Usa el conector restringido claude-subscription o Anthropic API; el transporte Claude legado está deshabilitado.")
         if config.provider_type in SUBSCRIPTION_ENDPOINTS:

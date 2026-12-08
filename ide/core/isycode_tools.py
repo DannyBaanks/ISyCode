@@ -21,6 +21,11 @@ from typing import Any
 from core.ide_state import project_state, state_lock
 from core.proposals import ProposalError
 from core.runtime.base import ExecutionResult
+from core.sensitive_paths import (
+    git_sensitive_excludes,
+    has_sensitive_path_part,
+    is_sensitive_path_name,
+)
 
 READONLY_ISYCODE_TOOLS = {
     "isycode_git_status",
@@ -58,6 +63,105 @@ class PreparedMutatingTool:
     snapshot: dict[str, Any] = field(default_factory=dict)
 
 
+@dataclass(frozen=True)
+class ISyMemAccess:
+    """Host-created capability for one provider to read one external memory bank."""
+
+    workspace: Path
+    memory_root: Path
+    provider_recipient: str
+    query: str
+    project: str
+    limit: int
+
+    def permits(self, workspace: Path, memory_root: Path,
+                query: str, project: str, limit: int) -> bool:
+        return (
+            bool(self.provider_recipient)
+            and self.workspace == workspace.resolve()
+            and self.memory_root == memory_root
+            and self.query == query
+            and self.project == project
+            and self.limit == limit
+        )
+
+
+def normalize_isymem_request(arguments: dict) -> tuple[str, str, int]:
+    query = str(arguments.get("query", "")).strip().casefold()
+    project = str(arguments.get("project", "")).strip().casefold()
+    limit = max(1, min(15, int(arguments.get("limit", 6) or 6)))
+    return query, project, limit
+
+
+def isymem_root_candidates(workspace: Path) -> tuple[Path, ...]:
+    """Select workspace memory first and allow an explicitly configured shared bank."""
+    local = workspace / "docs" / "agent" / "memory"
+    configured = os.environ.get("ISYCODE_IDE_SHARED_MEMORY", "").strip()
+    if not configured:
+        return (local,)
+    shared = Path(configured).expanduser()
+    return (local, shared) if shared.is_absolute() else (local,)
+
+
+def resolve_isymem_root(candidate: Path) -> Path | None:
+    """Return a real bank root only when its path and Markdown entries reject links."""
+    try:
+        lexical = Path(os.path.abspath(candidate))
+        cursor = Path(lexical.anchor)
+        for part in lexical.parts[1:]:
+            cursor /= part
+            info = cursor.lstat()
+            if stat.S_ISLNK(info.st_mode):
+                return None
+        resolved = lexical.resolve(strict=True)
+        if resolved != lexical or not resolved.is_dir():
+            return None
+        if not any(_regular_isymem_file(path) for path in resolved.glob("*.md")):
+            return None
+        return resolved
+    except (OSError, RuntimeError, ValueError):
+        return None
+
+
+def _regular_isymem_file(path: Path) -> bool:
+    try:
+        info = path.lstat()
+    except OSError:
+        return False
+    return stat.S_ISREG(info.st_mode) and info.st_nlink == 1
+
+
+def _read_isymem_file(path: Path, memory_root: Path) -> str | None:
+    """Open one direct child without following a symbolic or hard link."""
+    try:
+        if path.parent != memory_root or path.suffix != ".md":
+            return None
+        before = path.lstat()
+        if not stat.S_ISREG(before.st_mode) or before.st_nlink != 1:
+            return None
+        from core.isycode_motors import _open_workspace_file
+
+        descriptor = _open_workspace_file(memory_root, path)
+        try:
+            opened = os.fstat(descriptor)
+            if (
+                not stat.S_ISREG(opened.st_mode)
+                or opened.st_nlink != 1
+                or opened.st_dev != before.st_dev
+                or opened.st_ino != before.st_ino
+            ):
+                return None
+            with os.fdopen(descriptor, "r", encoding="utf-8", errors="replace") as stream:
+                descriptor = -1
+                text = stream.read(1_048_577)
+                return text if len(text) <= 1_048_576 else None
+        finally:
+            if descriptor >= 0:
+                os.close(descriptor)
+    except OSError:
+        return None
+
+
 def _bounded(text: str, limit: int = MAX_OUTPUT_CHARS) -> str:
     if len(text) <= limit:
         return text
@@ -78,6 +182,8 @@ def _safe_workspace_path(workspace: Path, raw: str, *, allow_root: bool = False)
         raise ProposalError(f"PATH_OUTSIDE_WORKSPACE: '{raw}' sale del proyecto '{root}'.") from exc
     if any(part in {".git", ".isyvm", ".isycode-ide"} for part in rel.parts):
         raise ProposalError("HOST_STATE_PROTECTED: no se puede operar sobre metadatos protegidos del host.")
+    if has_sensitive_path_part(rel):
+        raise ProposalError("SENSITIVE_PATH_DENIED: las rutas sensibles no están disponibles para el agente.")
     cursor = root
     for part in rel.parts:
         cursor = cursor / part
@@ -181,7 +287,10 @@ async def execute_isycode_readonly_tool(workspace: Path, name: str, arguments: d
     root = workspace.resolve()
     try:
         if name == "isycode_git_status":
-            rc, out, err = await _run_git(root, ["status", "--porcelain=v1", "-b"])
+            rc, out, err = await _run_git(
+                root,
+                ["status", "--porcelain=v1", "-b", "--", ".", *git_sensitive_excludes()],
+            )
             if rc != 0:
                 return ExecutionResult(False, stderr=err.strip() or "No es un repositorio Git.", returncode=rc, error_code="GIT_ERROR")
             return ExecutionResult(True, stdout=_bounded(out.strip() or "(árbol limpio)"))
@@ -192,7 +301,10 @@ async def execute_isycode_readonly_tool(workspace: Path, name: str, arguments: d
             cmd = ["diff", "--cached"] if staged else ["diff"]
             if isinstance(path, str) and path.strip():
                 resolved = _safe_workspace_path(root, path, allow_root=True)
-                cmd.extend(["--", str(resolved.relative_to(root))])
+                visible_path = str(resolved.relative_to(root))
+            else:
+                visible_path = "."
+            cmd.extend(["--", visible_path, *git_sensitive_excludes()])
             rc, out, err = await _run_git(root, cmd)
             if rc != 0:
                 return ExecutionResult(False, stderr=err.strip() or "Error ejecutando git diff.", returncode=rc, error_code="GIT_ERROR")
@@ -226,21 +338,41 @@ async def execute_isycode_readonly_tool(workspace: Path, name: str, arguments: d
             return ExecutionResult(True, stdout=json.dumps({"worktrees": payload}, indent=2, ensure_ascii=False))
 
         if name == "isycode_isymem_recall":
-            query = str(arguments.get("query", "")).strip().casefold()
-            project = str(arguments.get("project", "")).strip().casefold()
-            limit = max(1, min(15, int(arguments.get("limit", 6) or 6)))
-            candidates = [
-                root / "docs" / "agent" / "memory",
-                Path.home() / "Development" / "ISyCo" / "docs" / "agent" / "memory",
-            ]
+            query, project, limit = normalize_isymem_request(arguments)
+            candidates = isymem_root_candidates(root)
             mem_dir = next((d for d in candidates if d.is_dir() and any(d.glob("*.md"))), None)
             if mem_dir is None:
                 return ExecutionResult(True, stdout=json.dumps({"found": 0, "memories": [], "note": "Banco isymem no encontrado."}, ensure_ascii=False))
+            memory_root = resolve_isymem_root(mem_dir)
+            if memory_root is None:
+                return ExecutionResult(
+                    False,
+                    stderr="MEMORY_ROOT_UNSAFE: el banco de memoria contiene enlaces o no es una carpeta regular.",
+                    returncode=1,
+                    error_code="MEMORY_ROOT_UNSAFE",
+                )
+            try:
+                memory_root.relative_to(root)
+                external = False
+            except ValueError:
+                external = True
+            access = arguments.get("_isymem_access")
+            if external and not (
+                isinstance(access, ISyMemAccess)
+                and access.permits(root, memory_root, query, project, limit)
+            ):
+                return ExecutionResult(
+                    False,
+                    stderr="MEMORY_ACCESS_DENIED: el banco externo no fue aprobado para este proyecto y provider.",
+                    returncode=1,
+                    error_code="MEMORY_ACCESS_DENIED",
+                )
             hits = []
-            for md in sorted(mem_dir.glob("*.md")):
-                try:
-                    txt = md.read_text(encoding="utf-8", errors="replace")
-                except OSError:
+            for md in sorted(memory_root.glob("*.md")):
+                if is_sensitive_path_name(md.name):
+                    continue
+                txt = _read_isymem_file(md, memory_root)
+                if txt is None:
                     continue
                 low = txt.casefold()
                 if project and project not in md.stem.casefold() and f"project: {project}" not in low:
@@ -259,7 +391,7 @@ async def execute_isycode_readonly_tool(workspace: Path, name: str, arguments: d
                 hits.append((score, md.stem, txt[:450].strip()))
             hits.sort(key=lambda x: (-x[0], x[1]))
             top = [{"slug": slug, "score": sc, "excerpt": ex} for sc, slug, ex in hits[:limit]]
-            return ExecutionResult(True, stdout=json.dumps({"bank": str(mem_dir), "found": len(top), "memories": top}, indent=2, ensure_ascii=False))
+            return ExecutionResult(True, stdout=json.dumps({"bank": str(memory_root), "found": len(top), "memories": top}, indent=2, ensure_ascii=False))
 
         if name == "isycode_mcp_servers":
             def _port_open(port: int) -> bool:

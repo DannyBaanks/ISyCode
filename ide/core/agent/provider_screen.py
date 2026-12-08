@@ -326,20 +326,34 @@ class ProviderWizard(ModalScreen):
 
     async def _discover_models(self) -> None:
         """Discover models only through provider-supported endpoints."""
-        config = self.registry.list().get(self.selected_provider or "", {})
-        endpoint = config.get("endpoint") or DEFAULT_ENDPOINTS.get(self.provider_type, "")
-        if not endpoint or self.provider_type not in {"openai", "nvidia", "ollama"}:
+        configured = self.registry.list().get(self.selected_provider or "", {})
+        provider_type = self.provider_type
+        try:
+            if configured:
+                config = self.registry.get_config(self.selected_provider or "")
+                provider_type = config.provider_type
+                endpoint = config.endpoint
+            else:
+                endpoint = DEFAULT_ENDPOINTS.get(provider_type, "")
+        except ValueError as exc:
+            self.error_message = str(exc)
+            self.previous_state = ProviderWizardState.SELECT_MODEL
+            self.state = ProviderWizardState.ERROR
+            if self.is_attached:
+                self._apply_state()
+            return
+        if not endpoint or provider_type not in {"openai", "nvidia", "ollama"}:
             return
         try:
             headers = {"Content-Type": "application/json"}
-            if self.provider_type != "ollama":
+            if provider_type != "ollama":
                 headers = self.broker.inject_into_headers(self.selected_provider or self.provider_type, headers)
-            url = f"{endpoint.rstrip('/')}/api/tags" if self.provider_type == "ollama" else f"{endpoint.rstrip('/')}/models"
+            url = f"{endpoint.rstrip('/')}/api/tags" if provider_type == "ollama" else f"{endpoint.rstrip('/')}/models"
             async with httpx.AsyncClient(timeout=8.0) as client:
                 response = await client.get(url, headers=headers)
                 response.raise_for_status()
                 data = response.json()
-            if self.provider_type == "ollama":
+            if provider_type == "ollama":
                 discovered = [item.get("name") for item in data.get("models", [])]
             else:
                 discovered = [item.get("id") for item in data.get("data", [])]

@@ -76,7 +76,7 @@ async def _exercise_model_selector(tmp_path):
     app = IsycoAgentApp(working_dir=str(tmp_path))
     app.provider_name = "local"
     app.provider_registry._configs = {
-        "local": {"provider": "ollama", "model": "llama3.1", "endpoint": "http://localhost:11434"}
+        "local": {"provider": "ollama", "model": "llama3.1", "endpoint": "http://127.0.0.1:11434"}
     }
     async with app.run_test() as pilot:
         await pilot.press("/", "m", "o")

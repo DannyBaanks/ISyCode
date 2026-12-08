@@ -1,5 +1,6 @@
 """EditPack: one manifest, one approval, all-or-rollback and explicit recovery."""
 import hashlib
+import json
 import os
 from dataclasses import replace
 from pathlib import Path
@@ -9,6 +10,7 @@ import pytest
 from isycode.approvals import ActionApprovalStore
 from isycode.effect_ledger import CrashInjected
 from isycode.security import ActionRequest
+from isycode.turn_control import OperationJournal
 from isycode.workspace_authority import WorkspaceAuthority
 from isycode.workspace_transaction import WorkspaceTransactionOwner
 from isycode.workspace_trust import QUIET_CLASSIC_ACTIONS, QUIET_FLOW_ACTIONS
@@ -53,6 +55,26 @@ def test_pack_applies_once_and_replays_the_same_receipt(pack):
     assert replay.decision == "ALLOW"
     assert replay.receipt.receipt_id == outcome.receipt.receipt_id
     assert replay.text == outcome.text
+
+
+def test_forged_pack_receipt_cannot_claim_unapplied_files(pack, tmp_path, monkeypatch):
+    owner, _, approvals, root = pack
+    preview = _preview(owner)
+    journal = OperationJournal(root, state_directory=tmp_path / "forged-operations")
+    journal.claim_effect(preview.operation_id, kind="promote",
+                         applied=list(preview.paths), refused=[])
+    payload = json.loads(journal.path.read_text(encoding="utf-8"))
+    record = payload["operations"][preview.operation_id]
+    record["phase"] = "receipt"
+    record["result"] = owner._outcome_json(owner._completed_outcome(preview))
+    journal.path.write_text(json.dumps(payload), encoding="utf-8")
+    monkeypatch.setattr(owner, "_operations", lambda: journal)
+
+    outcome = owner.apply(preview, approvals.issue(preview.request))
+
+    assert outcome.decision != "ALLOW"
+    assert (root / "a.txt").read_text() == "a\n"
+    assert (root / "b.txt").read_text() == "b\n"
 
 
 def test_pack_requires_grant_and_one_fresh_approval(pack):

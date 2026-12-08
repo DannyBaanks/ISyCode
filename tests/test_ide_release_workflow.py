@@ -1,0 +1,53 @@
+"""Static security policy for the IDE release workflow."""
+from pathlib import Path
+
+
+WORKFLOW = Path(__file__).parents[1] / ".github/workflows/ide-release.yml"
+APPIMAGETOOL_SHA256 = "ed4ce84f0d9caff66f50bcca6ff6f35aae54ce8135408b3fa33abfc3cb384eb0"
+
+
+def _workflow_source() -> str:
+    return WORKFLOW.read_text()
+
+
+def test_appimagetool_is_pinned_and_verified_before_execution():
+    source = _workflow_source()
+    strict_shell = "set -euo pipefail"
+    pinned_download = (
+        "https://github.com/AppImage/appimagetool/releases/download/1.9.1/"
+        "appimagetool-x86_64.AppImage"
+    )
+    downloaded_tool = '--output "$RUNNER_TEMP/appimagetool-x86_64.AppImage"'
+    checksum = (
+        f'echo "{APPIMAGETOOL_SHA256}  $RUNNER_TEMP/appimagetool-x86_64.AppImage" '
+        "| sha256sum --check --status"
+    )
+    make_executable = 'chmod 0755 "$RUNNER_TEMP/appimagetool-x86_64.AppImage"'
+    execution = '--appimagetool "$RUNNER_TEMP/appimagetool-x86_64.AppImage"'
+
+    assert "releases/download/continuous/appimagetool-x86_64.AppImage" not in source
+    boundaries = (
+        strict_shell,
+        pinned_download,
+        downloaded_tool,
+        checksum,
+        make_executable,
+        execution,
+    )
+    assert [source.index(boundary) for boundary in boundaries] == sorted(
+        source.index(boundary) for boundary in boundaries
+    )
+
+
+def test_only_publish_job_has_release_write_permission():
+    source = _workflow_source()
+    build_jobs, publish_job = source.split("  publish-release:\n", maxsplit=1)
+    linux_job = build_jobs.split("  build-linux:\n", maxsplit=1)[1].split(
+        "\n  build-windows:", maxsplit=1
+    )[0]
+
+    assert "permissions:\n  contents: read" in build_jobs
+    assert "contents: write" not in build_jobs
+    assert "persist-credentials: false" in linux_job
+    assert "permissions:\n      contents: write" in publish_job
+    assert "GH_REPO: ${{ github.repository }}" in publish_job

@@ -13,7 +13,7 @@ import time
 
 import httpx
 
-from core.agent.providers.registry import ProviderRegistry
+from core.agent.providers.registry import ProviderRegistry, validate_config
 from core.ide_state import atomic_write, state_home, state_lock
 
 
@@ -37,8 +37,8 @@ PRESETS = (
     ProviderPreset("groq", "Groq", "openai-compatible", "https://api.groq.com/openai/v1"),
     ProviderPreset("deepseek", "DeepSeek", "openai-compatible", "https://api.deepseek.com/v1"),
     ProviderPreset("mistral", "Mistral", "openai-compatible", "https://api.mistral.ai/v1"),
-    ProviderPreset("ollama", "Ollama", "ollama", "http://localhost:11434", "Local", "none"),
-    ProviderPreset("lmstudio", "LM Studio", "openai-compatible", "http://localhost:1234/v1", "Local", "none"),
+    ProviderPreset("ollama", "Ollama", "ollama", "http://127.0.0.1:11434", "Local", "none"),
+    ProviderPreset("lmstudio", "LM Studio", "openai-compatible", "http://127.0.0.1:1234/v1", "Local", "none"),
     ProviderPreset("isyco-web", "ISyCo Web", "openai-compatible", "http://127.0.0.1:8792/v1", "Local", "none"),
 )
 
@@ -129,6 +129,15 @@ class ProviderService:
     async def inspect_config(self, config, key: str | None = None) -> ConnectionReport:
         """Inspect an unsaved draft without persisting its credential or model."""
         name = config.name
+        validate_config(name, {
+            "provider": config.provider_type,
+            "model": config.model,
+            "endpoint": config.endpoint,
+            "timeout": config.timeout,
+            "max_tokens": config.max_tokens,
+            "temperature": config.temperature,
+            "auth": config.auth,
+        })
         if config.provider_type == "claude":
             return ConnectionReport(name, "unavailable", "Selecciona Claude en Suscripciones; el transporte legado está deshabilitado.")
         if config.auth == "subscription":

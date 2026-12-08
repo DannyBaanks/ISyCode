@@ -6,7 +6,8 @@ from pathlib import Path
 import pytest
 
 from isycode.agent_loop import (
-    ELIDED_TOOL_RESULT, AgentLimits, compact_turn, split_history, summary_messages,
+    DEFAULT_AGENT_STEPS, DEFAULT_AGENT_TOOL_CALLS, ELIDED_TOOL_RESULT, AgentBudget,
+    AgentLimitError, AgentLimits, compact_turn, split_history, summary_messages,
     summary_system_message, total_chars,
 )
 from isycode.user_defaults import UserDefaultsStore
@@ -79,15 +80,19 @@ def test_summary_instructions_are_bounded_context_not_transcript_commands():
         summary_messages([], instructions="x" * 4001)
 
 
-def test_legacy_limits_remain_readable_without_imposing_automatic_caps(tmp_path):
+def test_saved_limits_use_a_finite_default_and_allow_explicit_extension(tmp_path):
     store = UserDefaultsStore(tmp_path / "preferences")
     limits = AgentLimits.from_defaults(store.load())
-    assert limits == AgentLimits(0, None) and limits.step_allowed(10_000)
+    assert limits == AgentLimits(DEFAULT_AGENT_STEPS, None, DEFAULT_AGENT_TOOL_CALLS)
+    assert limits.step_allowed(DEFAULT_AGENT_STEPS - 1)
+    assert not limits.step_allowed(DEFAULT_AGENT_STEPS)
     store.update(agent_steps=50, answer_tokens=16384)
     limits = AgentLimits.from_defaults(store.load())
-    assert limits == AgentLimits(0, None)
-    assert limits.step_allowed(50)
-    # Explicit AgentLimits remains usable by callers choosing a bounded loop.
+    assert limits == AgentLimits(50, 16384)
+    assert limits.step_allowed(49) and not limits.step_allowed(50)
+    store.update(agent_steps=0)
+    assert AgentLimits.from_defaults(store.load()).step_allowed(10_000)
+    # Direct callers can select a different finite budget as well.
     assert AgentLimits(50, 16384).step_allowed(49)
     assert not AgentLimits(50, 16384).step_allowed(50)
     for bad in ({"agent_steps": 7}, {"answer_tokens": 999}, {"agent_steps": True}):
@@ -98,6 +103,18 @@ def test_legacy_limits_remain_readable_without_imposing_automatic_caps(tmp_path)
     store.path.write_text(json.dumps(data))
     with pytest.raises(ValueError):
         store.load()
+
+
+def test_agent_budget_rejects_whole_excess_batches_before_tool_work():
+    budget = AgentBudget(AgentLimits(max_steps=2, max_tool_calls=2))
+    budget.begin_step()
+    budget.begin_step()
+    with pytest.raises(AgentLimitError, match="2-step"):
+        budget.begin_step()
+    assert budget.accept_tool_batch([{"id": "one"}]) == [{"id": "one"}]
+    with pytest.raises(AgentLimitError, match="2-tool-call"):
+        budget.accept_tool_batch([{"id": "two"}, {"id": "three"}])
+    assert budget.tool_calls == 1
 
 
 def _methods():
@@ -117,11 +134,11 @@ def _methods():
     return found
 
 
-def test_chat_turn_has_no_automatic_caps_and_can_be_stopped_as_a_whole():
+def test_chat_turn_enforces_budget_and_can_still_be_stopped_as_a_whole():
     methods = _methods()
     chat = methods["_run_chat"] + methods["_run_chat_turn"]
-    assert "limits.step_allowed(tool_round)" not in chat
-    assert "max_tool_calls" not in chat and "per-response" not in chat
+    assert "turn_budget.begin_step()" in chat
+    assert "turn_budget.accept_tool_batch" in chat
     assert "self._history[-20:]" not in chat and "compact_turn(messages)" not in chat
     assert "self._chat_turn_task = asyncio.current_task()" in chat
     assert "self._chat_turn_task.cancel()" in methods["action_escape_to_chat"]

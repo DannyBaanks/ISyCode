@@ -8,7 +8,7 @@ import pytest
 from isycode.approvals import ActionApprovalStore
 from isycode.broker import (
     BrokerManagementOwner, BrokerPreviewOwner, BrokerProvisionOwner, BrokerRegistry,
-    load_reviewed_recipe, provision_requests,
+    _wait_for_health, load_reviewed_recipe, provision_requests,
 )
 from isycode.workspace_authority import WorkspaceAuthority
 
@@ -141,7 +141,9 @@ def test_provision_owner_requires_grants_and_uses_bound_approvals(
     monkeypatch.setattr(broker_module.subprocess, "run", fake_run)
     monkeypatch.setattr(broker_module, "build_opener", lambda *_args: Opener())
     monkeypatch.setattr(broker_module, "_container_ip", lambda *_args: "172.20.0.2")
-    monkeypatch.setattr(broker_module, "_start_proxy", lambda *_args: (41001, 4242))
+    access_token = "a" * 43
+    monkeypatch.setattr(
+        broker_module, "_start_proxy", lambda *_args: (41001, 4242, access_token))
     monkeypatch.setattr(broker_module, "_wait_for_health", lambda *_args: None)
 
     outcome = BrokerProvisionOwner(workspace, authority, approvals).provision(
@@ -161,7 +163,37 @@ def test_provision_owner_requires_grants_and_uses_bound_approvals(
     registered = registry.get(workspace, project)
     assert registered["status"] == "healthy"
     assert registered["host_port"] == 41001
+    assert registered["access_token"] == access_token
+    assert json.loads(outcome.text)["authorization"] == {
+        "scheme": "Bearer", "token": access_token}
     assert registry.path.is_relative_to(tmp_path / "state")
+
+
+def test_broker_health_uses_registered_bearer_token(monkeypatch):
+    access_token = "h" * 43
+    captured = []
+
+    class Response:
+        status = 200
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_args):
+            return False
+
+        def read(self, _limit):
+            return b'{"status":"ok"}'
+
+    class Opener:
+        def open(self, request, **_kwargs):
+            captured.append(request)
+            return Response()
+
+    monkeypatch.setattr("isycode.broker.build_opener", lambda *_args: Opener())
+
+    assert _wait_for_health(41001, access_token) == {"status": "ok"}
+    assert captured[0].get_header("Authorization") == f"Bearer {access_token}"
 
 
 def test_broker_registry_rejects_tampered_docker_identity(tmp_path):
@@ -271,7 +303,11 @@ def test_broker_management_restarts_registered_container_and_verifies_health(
     image = f"isycode-semantic-broker:{digest[:16]}"
     registry.register(workspace, project, recipe_digest=digest, image=image,
                       container=container, network=f"isycode-internal-{root_id}",
-                      host_port=41001)
+                      host_port=41001, container_ip="172.20.0.2", proxy_pid=4242,
+                      access_token="c" * 43)
+    state = registry._load()
+    del state["brokers"][root_id]["access_token"]
+    registry._write(state)  # Model a tokenless proxy registered before authentication existed.
     authority = WorkspaceAuthority(workspace, state_directory=tmp_path / "authority")
     authority.set_grant("broker.start", enabled=True, executables=[docker])
     approvals = ActionApprovalStore()
@@ -309,11 +345,20 @@ def test_broker_management_restarts_registered_container_and_verifies_health(
 
     monkeypatch.setattr(broker_module.subprocess, "run", fake_run)
     monkeypatch.setattr(broker_module, "build_opener", lambda *_args: Opener())
+    monkeypatch.setattr(broker_module, "_container_ip", lambda *_args: "172.20.0.2")
+    monkeypatch.setattr(
+        broker_module, "_start_proxy", lambda *_args, **_kwargs: (41001, 4343, "n" * 43))
+    monkeypatch.setattr(broker_module, "_stop_proxy", lambda *_args: None)
     monkeypatch.setattr(broker_module, "_wait_for_health", lambda *_args: None)
+    monkeypatch.setattr(broker_module, "_proxy_process_matches", lambda *_args: True)
     request, _ = owner.request_for(project, "start")
+    assert "access_token" not in registry.get(workspace, project)
     outcome = owner.perform(project, "start", approvals.issue(request))
 
     assert outcome.decision == "ALLOW"
     assert outcome.receipt is not None and outcome.receipt.verify(request, outcome.text)
     assert any(call[:2] == ["start", container] for call in calls)
-    assert registry.get(workspace, project)["status"] == "healthy"
+    registered = registry.get(workspace, project)
+    assert registered["status"] == "healthy"
+    assert registered["access_token"] == "n" * 43
+    assert json.loads(outcome.text)["authorization"]["token"] == "n" * 43

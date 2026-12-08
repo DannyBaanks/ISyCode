@@ -91,7 +91,7 @@ Cambia de modo con el chip `◇ Classic` de la barra de abajo:
 | Modo | Para qué |
 | --- | --- |
 | **Classic** | Recomendado. Revisa ediciones y comandos, o confía en la carpeta para trabajar sin preguntas repetidas |
-| **Flow** | Acceso amplio en tu equipo sin preguntas (ediciones, comandos en el host con red y MCPs locales). `/undo` restaura los cambios de archivos del workspace con preimagen verificada (no es un sandbox ni deshace efectos externos) |
+| **Flow** | Acceso amplio en tu equipo sin preguntas (ediciones, comandos en el host con red y MCPs locales). `/undo` restaura cambios de los owners directos con preimagen verificada; los efectos de comandos host quedan fuera (no es un sandbox ni deshace efectos externos) |
 | **Security** | Todo apagado hasta que lo permitas, capacidad por capacidad |
 
 En **Classic** y **Security**, push, secretos, integraciones y cambios de autoridad siguen pidiendo aprobación o bloqueados; en **Flow**, los owners directos bloquean archivos sensibles pero la shell corre con tus permisos reales de usuario, mientras push, commits de archivos ajenos al turno y cambios de autoridad siguen preguntando. [Permisos, aprobaciones e integraciones](docs/reference/authority-and-integrations.md).

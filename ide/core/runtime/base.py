@@ -13,6 +13,7 @@ import json
 import tempfile
 from pathlib import Path
 from core.project_tree import ProjectView, visible_name
+from core.sensitive_paths import has_sensitive_path_part
 
 
 @dataclass
@@ -88,6 +89,8 @@ class SandboxRuntime(BaseRuntime):
             ) from exc
         if any(part in {".git", ".isyvm", ".isycode-ide"} for part in relative.parts):
             raise ValueError("HOST_STATE_PROTECTED: agent tools cannot access host metadata")
+        if has_sensitive_path_part(relative):
+            raise ValueError("SENSITIVE_PATH_DENIED: sensitive paths are not available to agent tools")
         if resolved == root and not allow_root:
             raise ValueError("PATH_IS_WORKSPACE_ROOT: file path required")
         return resolved
@@ -110,12 +113,14 @@ class SandboxRuntime(BaseRuntime):
         static_path = Path(*static_parts) if static_parts else root
         resolved_static = static_path.resolve(strict=False)
         try:
-            resolved_static.relative_to(root)
+            relative_static = resolved_static.relative_to(root)
         except ValueError as exc:
             raise ValueError(
                 f"PATH_OUTSIDE_WORKSPACE: el patrón '{raw_pattern}' ({resolved_static}) sale del proyecto '{root}'. "
                 "Vincula esa carpeta o acota el patrón a una ruta relativa dentro del proyecto."
             ) from exc
+        if has_sensitive_path_part(relative_static):
+            raise ValueError("SENSITIVE_PATH_DENIED: sensitive paths are not available to agent tools")
         return str(pattern_path)
 
     def _failure(self, code: str, message: str) -> ExecutionResult:

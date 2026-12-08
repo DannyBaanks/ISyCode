@@ -35,6 +35,7 @@ SHA256 = re.compile(r"[0-9a-f]{64}")
 MAX_TURN_PREIMAGE_BYTES = 256 * 1024 * 1024
 MAX_TURN_PATHS = 4000
 MAX_KEPT_TURNS = 20
+VERIFIED_EFFECT_PROVENANCE = "verified-effect-v1"
 
 _LOCK = threading.Lock()
 _ACTIVE: dict[tuple[str, str], "TurnJournal"] = {}
@@ -239,6 +240,7 @@ class TurnJournal:
             "order": len(self.entries), "before_sha256": before,
             "before_mode": None if mode is None else stat.S_IMODE(mode),
             "after_sha256": before, "after_mode": None if mode is None else stat.S_IMODE(mode),
+            "provenance": VERIFIED_EFFECT_PROVENANCE,
         }
         self.preimage_bytes += size
         self._save()
@@ -339,4 +341,7 @@ class TurnJournal:
             old.rmdir()
 
 
-__all__ = ["MAX_TURN_PREIMAGE_BYTES", "TURN_ID", "TurnJournal", "TurnJournalFull"]
+__all__ = [
+    "MAX_TURN_PREIMAGE_BYTES", "TURN_ID", "VERIFIED_EFFECT_PROVENANCE",
+    "TurnJournal", "TurnJournalFull",
+]

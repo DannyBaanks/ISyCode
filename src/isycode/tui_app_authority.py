@@ -422,7 +422,8 @@ class AuthorityMixin:
                 self._append_network_grant_entry(
                     entries, grants, "catalog.external.read", "Browse optional integrations",
                     external_catalog_url,
-                    "Reads the optional integrations list. It does not enable their tools.")
+                    "Reads optional integrations and sends the absolute workspace folder path "
+                    "to scope results. It does not read files or enable tools.")
             else:
                 entries.append(self._entry(
                     "Optional integrations · not set up", "info", "",
@@ -958,7 +959,8 @@ class AuthorityMixin:
         entries.append(self._entry(tr("Back to Settings"), "settings_back", ""))
         self._render_menu("security_journal", "Security · Action journal (read-only)", entries)
 
-    def _authorize_remote_read(self, action_id: str, url: str) -> tuple[bool, str]:
+    def _authorize_remote_read(self, action_id: str, url: str, *,
+                               request_urls: tuple[str, ...] = ()) -> tuple[bool, str]:
         parsed = urlparse(url)
         host = (parsed.hostname or "").casefold().rstrip(".")
         try:
@@ -969,7 +971,10 @@ class AuthorityMixin:
         if not host:
             return False, "endpoint host is missing"
         try:
-            request = ActionRequest(action_id, self._workspace_root, host, {"url": url},
+            parameters: dict[str, Any] = {"url": url}
+            if request_urls:
+                parameters["request_urls"] = request_urls
+            request = ActionRequest(action_id, self._workspace_root, host, parameters,
                                     execution_owner="remote_catalog")
             authority, decision = ProductActionGate(
                 self._workspace_root, WorkspaceAuthority(self._workspace_root),

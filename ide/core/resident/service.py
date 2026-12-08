@@ -13,6 +13,8 @@ import uuid
 from pathlib import Path
 from typing import Any, Callable, Iterable, Optional
 
+from core.sensitive_paths import has_sensitive_path_part
+
 from .store import append_jsonl, latest_by_id, read_jsonl, resident_root, utc_now
 
 
@@ -291,10 +293,11 @@ class SelfScanner:
     def _files(self) -> list[Path]:
         files = []
         for path in self.project_root.rglob("*"):
-            if not path.is_file():
+            if path.is_symlink() or not path.is_file():
                 continue
             relative = path.relative_to(self.project_root)
-            if any(part in EXCLUDED_DIRS for part in relative.parts):
+            if (has_sensitive_path_part(relative)
+                    or any(part in EXCLUDED_DIRS for part in relative.parts)):
                 continue
             if relative.parts and relative.parts[0] in {".isyvm", ".isycode-ide"}:
                 continue
@@ -305,10 +308,11 @@ class SelfScanner:
     def _directories(self) -> list[Path]:
         directories = []
         for path in self.project_root.rglob("*"):
-            if not path.is_dir() or path == self.project_root:
+            if path.is_symlink() or not path.is_dir() or path == self.project_root:
                 continue
             relative = path.relative_to(self.project_root)
-            if any(part in EXCLUDED_DIRS for part in relative.parts):
+            if (has_sensitive_path_part(relative)
+                    or any(part in EXCLUDED_DIRS for part in relative.parts)):
                 continue
             directories.append(path)
         return sorted(directories)

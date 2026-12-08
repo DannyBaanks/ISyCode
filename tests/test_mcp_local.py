@@ -66,6 +66,30 @@ def _grant(authority, executable, server="fake"):
     authority.set_grant("mcp.local.invoke", enabled=True, targets=[server])
 
 
+def _stub_result(mcp, result, *, config=None, tool="echo"):
+    owner, authority, approvals, configs = mcp
+    config = config or configs["fake"]
+
+    class RunningProcess:
+        returncode = None
+
+    process = RunningProcess()
+    session = MCPSession(config, process, tools=[{
+        "name": tool, "description": "fixture", "inputSchema": {"type": "object"},
+    }])
+
+    async def return_result(method, params, timeout):
+        assert method == "tools/call"
+        assert params["name"] == tool
+        return result
+
+    session.request = return_result
+    owner.sessions[config.name] = session
+    authority.set_grant("mcp.local.invoke", enabled=True, targets=[config.name])
+    preview = owner.prepare_call(config.name, tool, {})
+    return owner, approvals, preview, session, process
+
+
 def test_config_is_validated(tmp_path):
     path = tmp_path / "mcp.json"
     assert load_config(path) == {}
@@ -137,6 +161,92 @@ def test_calls_to_unknown_tools_or_stopped_servers_are_refused(mcp):
         return await owner.call(call, approvals.issue(call.request))
 
     assert asyncio.run(scenario()).decision == "DENY"
+
+
+def test_bounded_multi_item_result_preserves_valid_text(mcp, monkeypatch):
+    monkeypatch.setattr("isycode.mcp_local.MAX_RESULT_CONTENT_BYTES", 10)
+    monkeypatch.setattr("isycode.mcp_local.MAX_RESULT_CONTENT_ITEMS", 3)
+    result = {"content": [
+        {"type": "text", "text": "plain"},
+        {"type": "image", "data": "bounded-fixture"},
+        {"type": "text", "text": "écho"},
+    ]}
+    owner, approvals, preview, _session, _process = _stub_result(mcp, result)
+
+    outcome = asyncio.run(owner.call(preview, approvals.issue(preview.request)))
+
+    assert outcome.decision == "ALLOW"
+    assert json.loads(outcome.text)["text"] == "plain\n[image omitted]\nécho"
+    assert "fake" in owner.sessions
+
+
+@pytest.mark.parametrize("content,reason", [
+    ([{"type": "text", "text": "123456789"}], "2 MB content limit"),
+    ([{"type": "text", "text": "a"}, {"type": "text", "text": "b"},
+      {"type": "image", "data": "c"}], "200 item content limit"),
+])
+def test_result_limit_violation_stops_and_removes_session(
+    mcp, monkeypatch, content, reason
+):
+    monkeypatch.setattr("isycode.mcp_local.MAX_RESULT_CONTENT_BYTES", 8)
+    monkeypatch.setattr("isycode.mcp_local.MAX_RESULT_CONTENT_ITEMS", 2)
+    owner, approvals, preview, session, process = _stub_result(mcp, {"content": content})
+    stopped = []
+
+    async def stop():
+        stopped.append(True)
+        process.returncode = 0
+
+    session.stop = stop
+
+    outcome = asyncio.run(owner.call(preview, approvals.issue(preview.request)))
+
+    assert outcome.decision == "ERROR"
+    assert reason in outcome.reason
+    assert stopped == [True]
+    assert "fake" not in owner.sessions
+
+
+def test_browser_content_is_filtered_one_bounded_item_at_a_time(
+    mcp, monkeypatch
+):
+    from isycode import browser_read
+
+    snapshots = [
+        '- navigation:\n',
+        '  - link "Hidden navigation":\n'
+        '- heading "First title" [level=1]\n'
+        '- paragraph: Second paragraph.\n',
+    ]
+    inspected = []
+    filter_snapshots = browser_read.filter_accessibility_snapshots
+
+    def recording_filter(items, **kwargs):
+        def inspect_items():
+            for item in items:
+                inspected.append(item)
+                yield item
+
+        return filter_snapshots(inspect_items(), **kwargs)
+
+    monkeypatch.setattr(browser_read, "filter_accessibility_snapshots", recording_filter)
+    result = {"content": [
+        {"type": "text", "text": snapshots[0]},
+        {"type": "text", "text": snapshots[1]},
+    ]}
+    config = ServerConfig("playwright", PLAYWRIGHT_COMMAND)
+    owner, approvals, preview, _session, _process = _stub_result(
+        mcp, result, config=config, tool="browser_snapshot")
+
+    outcome = asyncio.run(owner.call(preview, approvals.issue(preview.request)))
+    payload = json.loads(outcome.text)
+
+    assert outcome.decision == "ALLOW"
+    assert inspected == snapshots
+    assert payload["content"] == "First title\nSecond paragraph."
+    assert payload["input_chars"] == len(snapshots[0]) + 1 + len(snapshots[1])
+    assert "Hidden navigation" not in outcome.text
+    assert all(snapshot not in outcome.text for snapshot in snapshots)
 
 
 def test_invoke_grant_is_per_server(mcp):

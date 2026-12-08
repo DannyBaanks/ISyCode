@@ -22,19 +22,20 @@ recoverable segment and preserves the existing no-replay rule for tools.
 Cancellation waits for an already executing file mutation to settle before
 closing its record. Completed file effects remain recoverable even when the
 provider fails or the turn is stopped.
-A command typed with `/run` is its own turn, so `/undo` restores what it
-changed. Work a turn starts stays tied to that turn: a background command that
-finishes after the turn ended records into it, and is refused (its changes stay
-staged) once that turn has been undone.
+A command typed with `/run` opens its own recovery record, but host-command
+snapshots cannot distinguish command writes from concurrent human edits. Their
+detectable workspace deltas are recorded as uncovered and `/undo` never changes
+them. Direct file-owner work started in a turn stays tied to that turn.
 
-After a turn, the conversation lists its changed paths. `/undo` restores the
-newest recorded turn that still has changes, including after restarting the
-app. Repeating `/undo` moves to the preceding turn. Later human changes to
-bytes or permission bits are reported as conflicts and preserved. Corrupt
-records stop recovery instead of silently selecting an older turn. Undo does
-not remove Git commits: it restores the working files and leaves history
-intact. To undo Flow work after switching to another mode, select Flow again.
-Classic and Security retain their existing single-change undo behavior.
+After a turn, the conversation lists its attributable changed paths. `/undo`
+restores the newest recorded turn that still has direct-owner changes,
+including after restarting the app. Repeating `/undo` moves to the preceding
+turn. Later human changes to bytes or permission bits are reported as conflicts
+and preserved. Uncovered host-command effects require manual review and remain
+untouched. Corrupt records stop recovery instead of silently selecting an older
+turn. Undo does not remove Git commits: it restores the working files and leaves
+history intact. To undo Flow work after switching to another mode, select Flow
+again. Classic and Security retain their existing single-change undo behavior.
 
 Flow commits run without a review only when every selected path belongs to
 the current turn, its preimage matched HEAD, its current bytes still match

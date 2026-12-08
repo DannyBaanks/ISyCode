@@ -10,6 +10,7 @@ Edits, commands, commits and anything else stay unavailable.
 from __future__ import annotations
 
 from isycode.agent_runtime import ToolCallLedger, provider_step, tool_message
+from isycode.agent_loop import AgentBudget, AgentLimitError
 
 import asyncio
 import json
@@ -331,11 +332,13 @@ async def run_headless(prompt: str, *, root: Path | None = None, out: TextIO = s
     receipts: list[str] = []
     tool_calls = 0
     answer = ""
+    budget = AgentBudget()
     from isycode.turn_journal import TurnJournal
     flow_turn = TurnJournal.begin(root, scope=f"headless-{os.getpid()}") if is_flow else None
     flow_pin = flow_turn.pin() if flow_turn is not None else None
     try:
         while True:
+            budget.begin_step()
             streamed.clear()
             material = {"operation": "chat.completions", "messages": messages,
                         "max_tokens": None,
@@ -360,7 +363,7 @@ async def run_headless(prompt: str, *, root: Path | None = None, out: TextIO = s
                 "has_tools": bool(response.get("tool_calls")),
             })
             answer = response.get("text") or "".join(streamed)
-            calls = response.get("tool_calls") or []
+            calls = budget.accept_tool_batch(response.get("tool_calls"))
             if not calls:
                 break
             messages.append(assistant_turn(response))
@@ -387,7 +390,7 @@ async def run_headless(prompt: str, *, root: Path | None = None, out: TextIO = s
                 messages.append(tool_message(call_id, result))
             if not json_output and streamed:
                 out.write("\n")
-    except (ProviderError, StreamError, OSError) as exc:
+    except (AgentLimitError, ProviderError, StreamError, OSError) as exc:
         events.emit("agent.end", {"status": "failed", "error": type(exc).__name__})
         _terminal(log, f"isycode: request failed · {type(exc).__name__}: {str(exc)[:200]}")
         return EXIT_FAILED

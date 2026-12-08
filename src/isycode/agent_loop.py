@@ -10,11 +10,16 @@ import json
 from dataclasses import dataclass
 from typing import Any
 
-# 0 means no step limit: the agent runs until it answers or the user presses Esc.
+# 0 remains an explicit opt-in for an unbounded turn. The default is finite so
+# a provider cannot keep a turn alive indefinitely by returning more tool work.
 # Every tool call is still decided by Workspace Authority and IsySentinel.
 AGENT_STEP_CHOICES = (0, 10, 25, 50, 100)
 ANSWER_TOKEN_CHOICES = (2048, 4096, 8192, 16384, 32768)
-DEFAULT_AGENT_STEPS = 0
+# Keep the finite default above the longest existing transient-recovery plan
+# (30 requests) so that recovery remains available within one turn.
+DEFAULT_AGENT_STEPS = 100
+DEFAULT_AGENT_TOOL_CALLS = 256
+MAX_TOOL_CALLS_PER_RESPONSE = 64
 DEFAULT_ANSWER_TOKENS = None
 # Legacy values retained for compatibility with callers; normal chat does not
 # use them. Only the explicit /compact command calls these helpers.
@@ -32,10 +37,22 @@ ELIDED_TOOL_RESULT = json.dumps({
 class AgentLimits:
     max_steps: int = DEFAULT_AGENT_STEPS
     answer_tokens: int | None = DEFAULT_ANSWER_TOKENS
+    max_tool_calls: int = DEFAULT_AGENT_TOOL_CALLS
+
+    def __post_init__(self) -> None:
+        if type(self.max_steps) is not int or self.max_steps < 0:
+            raise ValueError("agent step limit must be a non-negative integer")
+        if type(self.max_tool_calls) is not int or self.max_tool_calls < 0:
+            raise ValueError("agent tool-call limit must be a non-negative integer")
 
     def step_allowed(self, step: int) -> bool:
         """Whether request number ``step`` (0-based) may be sent."""
         return self.max_steps == 0 or step < self.max_steps
+
+    def tool_calls_allowed(self, completed: int, requested: int) -> bool:
+        """Whether a complete provider batch fits the remaining turn budget."""
+        return (self.max_tool_calls == 0
+                or completed + requested <= self.max_tool_calls)
 
     @property
     def steps_label(self) -> str:
@@ -43,9 +60,43 @@ class AgentLimits:
 
     @classmethod
     def from_defaults(cls, defaults: dict[str, Any] | None) -> "AgentLimits":
-        # Legacy user/workspace settings remain readable but cannot impose a
-        # local cap on provider generation or tool round-trips.
-        return cls(DEFAULT_AGENT_STEPS, None)
+        values = defaults or {}
+        return cls(values.get("agent_steps", DEFAULT_AGENT_STEPS),
+                   values.get("answer_tokens", DEFAULT_ANSWER_TOKENS))
+
+
+class AgentLimitError(RuntimeError):
+    """A provider exhausted the finite work budget for one agent turn."""
+
+
+class AgentBudget:
+    """Fail closed before a provider request or tool batch exceeds its turn."""
+
+    def __init__(self, limits: AgentLimits | None = None) -> None:
+        self.limits = limits or AgentLimits()
+        self.steps = 0
+        self.tool_calls = 0
+
+    def begin_step(self) -> None:
+        if not self.limits.step_allowed(self.steps):
+            raise AgentLimitError(
+                f"agent turn exceeded its {self.limits.max_steps}-step limit")
+        self.steps += 1
+
+    def accept_tool_batch(self, calls: object) -> list[dict]:
+        if calls is None:
+            calls = []
+        if not isinstance(calls, list):
+            raise ValueError("Provider returned invalid tool calls")
+        count = len(calls)
+        if count > MAX_TOOL_CALLS_PER_RESPONSE:
+            raise AgentLimitError(
+                f"provider returned more than {MAX_TOOL_CALLS_PER_RESPONSE} tool calls")
+        if not self.limits.tool_calls_allowed(self.tool_calls, count):
+            raise AgentLimitError(
+                f"agent turn exceeded its {self.limits.max_tool_calls}-tool-call limit")
+        self.tool_calls += count
+        return calls
 
 
 def message_chars(message: dict[str, Any]) -> int:
@@ -129,9 +180,10 @@ def compact_turn(messages: list[dict[str, Any]], budget: int = TURN_BUDGET_CHARS
 
 
 __all__ = [
-    "AGENT_STEP_CHOICES", "ANSWER_TOKEN_CHOICES", "AgentLimits", "DEFAULT_AGENT_STEPS",
+    "AGENT_STEP_CHOICES", "ANSWER_TOKEN_CHOICES", "AgentBudget", "AgentLimitError",
+    "AgentLimits", "DEFAULT_AGENT_STEPS", "DEFAULT_AGENT_TOOL_CALLS",
     "DEFAULT_ANSWER_TOKENS", "ELIDED_TOOL_RESULT", "HISTORY_BUDGET_CHARS",
-    "MAX_SUMMARY_CHARS", "SUMMARY_MAX_TOKENS",
+    "MAX_SUMMARY_CHARS", "MAX_TOOL_CALLS_PER_RESPONSE", "SUMMARY_MAX_TOKENS",
     "compact_turn", "split_history", "summary_messages", "summary_system_message",
     "total_chars",
 ]

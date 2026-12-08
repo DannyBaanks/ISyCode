@@ -707,7 +707,7 @@ class Agent:
     async def _execute_tool(self, tool_call) -> ExecutionResult:
         return await self.tool_execution.execute(
             tool_call, mode=self.ctx.mode, actor="AGENT", plan=self.ctx.plan_context,
-            approve=self.on_approval,
+            approve=self.on_approval, provider_recipient=self.ctx.provider_name,
         )
 
 

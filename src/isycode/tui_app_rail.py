@@ -198,9 +198,12 @@ class RailMixin:
         refresh = self.query_one("#refresh-openisy", Button)
         refresh.disabled = True
         try:
-            catalog_url = os.environ.get("OPENISY_API_URL", "").strip()
+            client = self._openisy_client_factory(self._workspace_root)
+            catalog_url, request_urls = client.catalog_authorization()
             if catalog_url:
-                allowed, reason = self._authorize_remote_read("catalog.external.read", catalog_url)
+                allowed, reason = self._authorize_remote_read(
+                    "catalog.external.read", catalog_url,
+                    request_urls=request_urls)
                 if not allowed:
                     denied = CatalogSnapshot(True, [], "denied", reason)
                     self.query_one("#mcp-status", Static).update(switch_row(
@@ -211,7 +214,6 @@ class RailMixin:
                     self._provider_auth_snapshot = denied
                     self._openisy_provider_snapshot = denied
                     return
-            client = self._openisy_client_factory(self._workspace_root)
             mcp, skills, auth, provider_catalog = await asyncio.gather(
                 asyncio.to_thread(client.mcp_status),
                 asyncio.to_thread(client.skills),
