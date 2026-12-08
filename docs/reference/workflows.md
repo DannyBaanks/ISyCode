@@ -122,6 +122,7 @@ in English in every interface language.
 | `/skills`, `/subagent`, `/iteration` | Select guidance, start a subagent or sequence three models |
 | `/doctor`, `/check`, `/usage`, `/context` | Local diagnostics, provider probe, usage and context |
 | `/readme`, `/plan`, `/review` | README preview, optional planner and external-review paths |
+| `/cases`, `/audit` | Open [project cases](cases.md) or the security-only view |
 
 Custom commands are prompts loaded first from
 `~/.config/isycode/commands/<name>.md`, then `.isycode/commands/`. They do not

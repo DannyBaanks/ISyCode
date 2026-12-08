@@ -7409,3 +7409,180 @@ msgstr "[ISHYP] {title} restarted"
 
 msgid "Command blocked · the orchestrator does not run PR commands · {value}"
 msgstr "Command blocked · the orchestrator does not run PR commands · {value}"
+
+msgid "Security finding"
+msgstr "Security finding"
+
+msgid "Regression"
+msgstr "Regression"
+
+msgid "Hypothesis"
+msgstr "Hypothesis"
+
+msgid "Fix proposed"
+msgstr "Fix proposed"
+
+msgid "Merged outside main"
+msgstr "Merged outside main"
+
+msgid "Reported on main · review pending"
+msgstr "Reported on main · review pending"
+
+msgid "Verification recorded"
+msgstr "Verification recorded"
+
+msgid "Historical verification"
+msgstr "Historical verification"
+
+msgid "Confirmed"
+msgstr "Confirmed"
+
+msgid "Refuted"
+msgstr "Refuted"
+
+msgid "Inconclusive"
+msgstr "Inconclusive"
+
+msgid "Reopened"
+msgstr "Reopened"
+
+msgid "Audit · security cases"
+msgstr "Audit · security cases"
+
+msgid "Project cases"
+msgstr "Project cases"
+
+msgid "All case types"
+msgstr "All case types"
+
+msgid "Tab move · Enter inspect · Esc back"
+msgstr "Tab move · Enter inspect · Esc back"
+
+msgid "New case"
+msgstr "New case"
+
+msgid "Import JSON"
+msgstr "Import JSON"
+
+msgid "Record verdict"
+msgstr "Record verdict"
+
+msgid "No matching cases"
+msgstr "No matching cases"
+
+msgid "Create a case or paste a report."
+msgstr "Create a case or paste a report."
+
+msgid "None recorded"
+msgstr "None recorded"
+
+msgid "Evidence"
+msgstr "Evidence"
+
+msgid "Fixes"
+msgstr "Fixes"
+
+msgid "Verdicts"
+msgstr "Verdicts"
+
+msgid "Current main has not been checked here."
+msgstr "Current main has not been checked here."
+
+msgid "Could not prepare the ISyMem summary."
+msgstr "Could not prepare the ISyMem summary."
+
+msgid "Saved to this project's local case store."
+msgstr "Saved to this project's local case store."
+
+msgid "Paste a version 1 case report. It stays in this project."
+msgstr "Paste a version 1 case report. It stays in this project."
+
+msgid "Case title"
+msgstr "Case title"
+
+msgid "Case summary"
+msgstr "Case summary"
+
+msgid "Manual record only. Check main and record the commit and your evidence."
+msgstr "Manual record only. Check main and record the commit and your evidence."
+
+msgid "Record your conclusion and the evidence behind it."
+msgstr "Record your conclusion and the evidence behind it."
+
+msgid "Full commit SHA"
+msgstr "Full commit SHA"
+
+msgid "Evidence for this verdict"
+msgstr "Evidence for this verdict"
+
+msgid "Invalid case report. Check the JSON and required fields."
+msgstr "Invalid case report. Check the JSON and required fields."
+
+msgid "Invalid case. Add a title and keep the summary within its limit."
+msgstr "Invalid case. Add a title and keep the summary within its limit."
+
+msgid "Invalid verdict. Check the evidence and full commit SHA."
+msgstr "Invalid verdict. Check the evidence and full commit SHA."
+
+msgid "Could not save to the private case store."
+msgstr "Could not save to the private case store."
+
+msgid "ISyMem · review summary"
+msgstr "ISyMem · review summary"
+
+msgid "Nothing is shared automatically. Paste into the intended project in ISyMem."
+msgstr "Nothing is shared automatically. Paste into the intended project in ISyMem."
+
+msgid "Copy summary"
+msgstr "Copy summary"
+
+msgid "Open /cases or /audit without arguments to manage local cases."
+msgstr "Open /cases or /audit without arguments to manage local cases."
+
+msgid "Could not open the private case store."
+msgstr "Could not open the private case store."
+
+msgid "PR linked"
+msgstr "PR linked"
+
+msgid "Case ID: {id}"
+msgstr "Case ID: {id}"
+
+msgid "Add record"
+msgstr "Add record"
+
+msgid "Case records"
+msgstr "Case records"
+
+msgid "Add evidence"
+msgstr "Add evidence"
+
+msgid "Add fix"
+msgstr "Add fix"
+
+msgid "Open working tree source"
+msgstr "Open working tree source"
+
+msgid "Repository-relative path"
+msgstr "Repository-relative path"
+
+msgid "Line number"
+msgstr "Line number"
+
+msgid "PR URL"
+msgstr "PR URL"
+
+msgid "Target branch"
+msgstr "Target branch"
+
+msgid "Reported merge SHA"
+msgstr "Reported merge SHA"
+
+msgid "Fix summary"
+msgstr "Fix summary"
+
+msgid "Invalid evidence. Check the text, relative path, line and commit SHA."
+msgstr "Invalid evidence. Check the text, relative path, line and commit SHA."
+
+msgid "Invalid fix. Check the text, PR URL, target and merge SHA."
+msgstr "Invalid fix. Check the text, PR URL, target and merge SHA."

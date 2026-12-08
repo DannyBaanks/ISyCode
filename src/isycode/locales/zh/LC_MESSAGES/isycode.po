@@ -7409,3 +7409,180 @@ msgstr "[ISHYP] {title} 已重启"
 
 msgid "Command blocked · the orchestrator does not run PR commands · {value}"
 msgstr "命令已阻止 · 编排器不执行 PR 命令 · {value}"
+
+msgid "Security finding"
+msgstr "安全发现"
+
+msgid "Regression"
+msgstr "回归问题"
+
+msgid "Hypothesis"
+msgstr "假设"
+
+msgid "Fix proposed"
+msgstr "已提出修复"
+
+msgid "Merged outside main"
+msgstr "已合并到非 main 分支"
+
+msgid "Reported on main · review pending"
+msgstr "据报已进入 main · 待审查"
+
+msgid "Verification recorded"
+msgstr "已记录验证"
+
+msgid "Historical verification"
+msgstr "历史验证"
+
+msgid "Confirmed"
+msgstr "已确认"
+
+msgid "Refuted"
+msgstr "已证伪"
+
+msgid "Inconclusive"
+msgstr "无定论"
+
+msgid "Reopened"
+msgstr "已重新打开"
+
+msgid "Audit · security cases"
+msgstr "审计 · 安全案例"
+
+msgid "Project cases"
+msgstr "项目案例"
+
+msgid "All case types"
+msgstr "全部案例类型"
+
+msgid "Tab move · Enter inspect · Esc back"
+msgstr "Tab 切换 · Enter 查看 · Esc 返回"
+
+msgid "New case"
+msgstr "新建案例"
+
+msgid "Import JSON"
+msgstr "导入 JSON"
+
+msgid "Record verdict"
+msgstr "记录结论"
+
+msgid "No matching cases"
+msgstr "没有匹配的案例"
+
+msgid "Create a case or paste a report."
+msgstr "请新建案例或粘贴报告。"
+
+msgid "None recorded"
+msgstr "暂无记录"
+
+msgid "Evidence"
+msgstr "证据"
+
+msgid "Fixes"
+msgstr "修复"
+
+msgid "Verdicts"
+msgstr "结论"
+
+msgid "Current main has not been checked here."
+msgstr "此处尚未检查当前 main。"
+
+msgid "Could not prepare the ISyMem summary."
+msgstr "无法准备 ISyMem 摘要。"
+
+msgid "Saved to this project's local case store."
+msgstr "已保存到此项目的本地案例库。"
+
+msgid "Paste a version 1 case report. It stays in this project."
+msgstr "请粘贴版本 1 的案例报告。报告仅保存在此项目。"
+
+msgid "Case title"
+msgstr "案例标题"
+
+msgid "Case summary"
+msgstr "案例摘要"
+
+msgid "Manual record only. Check main and record the commit and your evidence."
+msgstr "仅作手工记录。请检查 main 并记录 commit 和证据。"
+
+msgid "Record your conclusion and the evidence behind it."
+msgstr "记录你的结论及支持证据。"
+
+msgid "Full commit SHA"
+msgstr "完整 commit SHA"
+
+msgid "Evidence for this verdict"
+msgstr "此结论的证据"
+
+msgid "Invalid case report. Check the JSON and required fields."
+msgstr "案例报告无效。请检查 JSON 和必填字段。"
+
+msgid "Invalid case. Add a title and keep the summary within its limit."
+msgstr "案例无效。请添加标题，并确保摘要不超长。"
+
+msgid "Invalid verdict. Check the evidence and full commit SHA."
+msgstr "结论无效。请检查证据和完整 commit SHA。"
+
+msgid "Could not save to the private case store."
+msgstr "无法保存到私有案例库。"
+
+msgid "ISyMem · review summary"
+msgstr "ISyMem · 审阅摘要"
+
+msgid "Nothing is shared automatically. Paste into the intended project in ISyMem."
+msgstr "不会自动共享。请粘贴到 ISyMem 中对应的项目。"
+
+msgid "Copy summary"
+msgstr "复制摘要"
+
+msgid "Open /cases or /audit without arguments to manage local cases."
+msgstr "不带参数打开 /cases 或 /audit 以管理本地案例。"
+
+msgid "Could not open the private case store."
+msgstr "无法打开私有案例库。"
+
+msgid "PR linked"
+msgstr "已关联 PR"
+
+msgid "Case ID: {id}"
+msgstr "案例 ID：{id}"
+
+msgid "Add record"
+msgstr "添加记录"
+
+msgid "Case records"
+msgstr "案例记录"
+
+msgid "Add evidence"
+msgstr "添加证据"
+
+msgid "Add fix"
+msgstr "添加修复"
+
+msgid "Open working tree source"
+msgstr "打开工作树源码"
+
+msgid "Repository-relative path"
+msgstr "相对于仓库的路径"
+
+msgid "Line number"
+msgstr "行号"
+
+msgid "PR URL"
+msgstr "PR 网址"
+
+msgid "Target branch"
+msgstr "目标 branch"
+
+msgid "Reported merge SHA"
+msgstr "报告的 merge SHA"
+
+msgid "Fix summary"
+msgstr "修复摘要"
+
+msgid "Invalid evidence. Check the text, relative path, line and commit SHA."
+msgstr "证据无效。请检查文本、相对路径、行号和 commit SHA。"
+
+msgid "Invalid fix. Check the text, PR URL, target and merge SHA."
+msgstr "修复无效。请检查文本、PR 网址、目标和 merge SHA。"

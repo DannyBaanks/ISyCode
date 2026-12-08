@@ -8,6 +8,7 @@ from __future__ import annotations
 import asyncio
 import json
 import shlex
+import sqlite3
 import urllib.request
 from enum import Enum
 from typing import TYPE_CHECKING
@@ -45,6 +46,59 @@ from urllib.parse import urlparse
 
 if TYPE_CHECKING:
     from isycode.tui import TUIApp
+
+async def _open_cases(app: "TUIApp", arg: str, *, kind: str | None = None) -> None:
+    from isycode.cases import CaseStore
+    from isycode.case_screen import CaseScreen
+    from isycode.case_memory import format_case_memory_handoff
+    from isycode.sidebar_files import SourceLocation
+    from isycode.state_index import get_state_index
+    from isycode.workspace_setup import ensure_state_root
+
+    if arg.strip():
+        app._append("  " + tr("Open /cases or /audit without arguments to manage local cases."), MUTED)
+        return
+    try:
+        root = ensure_state_root()
+        index = get_state_index()
+        workspace = app._workspace_root
+        directory = index.workspace_state(workspace, index.subsystem("cases", root=root),
+                                          resolve=True)
+        store = CaseStore(directory / "cases.sqlite3", project=directory.name)
+    except (OSError, ValueError, sqlite3.Error):
+        app._append("  " + tr("Could not open the private case store."), RED)
+        return
+
+    def open_working_tree(path: str, line: int | None) -> None:
+        # Evidence is untrusted and only this current workspace is eligible.
+        if (app._workspace_root != workspace or Path(path).is_absolute()
+                or "\\" in path or ":" in path
+                or any(part in ("", ".", "..") for part in path.split("/"))):
+            return
+        location = SourceLocation(line) if line is not None else None
+
+        def start_preview() -> None:
+            app.run_worker(
+                app._open_sidebar_document(str(workspace / path), location=location),
+                group="sidebar-doc",
+                exclusive=True,
+            )
+
+        app.call_after_refresh(start_preview)
+
+    app.push_screen(CaseScreen(
+        store, kind=kind, memory_callback=format_case_memory_handoff,
+        open_source_callback=open_working_tree,
+    ))
+
+
+async def _cases_cmd(app: "TUIApp", arg: str) -> None:
+    await _open_cases(app, arg)
+
+
+async def _audit_cmd(app: "TUIApp", arg: str) -> None:
+    await _open_cases(app, arg, kind="security")
+
 
 async def _plan_cmd(app: "TUIApp", arg: str) -> None:
     if not arg.strip():
@@ -998,6 +1052,8 @@ class MenuMixin:
                 PluginCommand("quota", "show Antigravity 5h and weekly subscription quota", _quota_cmd),
                 PluginCommand("accounts", "manage multiple subscription accounts (Antigravity, ChatGPT, Grok)", _accounts_cmd),
                 PluginCommand("context", "read workspace AGENTS.md with permission, or clear", _context_cmd),
+                PluginCommand("cases", "open durable local project cases", _cases_cmd),
+                PluginCommand("audit", "open security cases and verification history", _audit_cmd),
                 PluginCommand("isymem", "query or update shared multi-harness memory (isymem)", _isymem_cmd),
                 PluginCommand("ishyp", "PR workers: orchestrator audits, sub-agents fix; /ishyp [1-4] | stop | status", _ishyp_cmd),
                 PluginCommand("review", "ask GPT-6 Luna for one explicit external review", _review_cmd),
