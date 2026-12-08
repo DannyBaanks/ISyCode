@@ -33,12 +33,11 @@ def _owner(tmp_path, monkeypatch):
     return CommandRunOwner(root, authority, approvals), authority, approvals, root
 
 
-def test_copy_breaks_hardlinks_and_promotion_skips_protected_paths(tmp_path):
+def test_copy_is_independent_and_promotion_skips_protected_paths(tmp_path):
     root = tmp_path / "project"
     root.mkdir()
     original = root / "a.txt"
     original.write_text("a\n", encoding="utf-8")
-    os.link(original, root / "b.txt")
     (root / ".git").mkdir()
     (root / ".git" / "config").write_text("git\n", encoding="utf-8")
     staging = prepare_staging(root)
@@ -100,6 +99,8 @@ def test_shell_and_python_mutations_stay_staged_until_promote(tmp_path, monkeypa
     program.chmod(0o755)
     monkeypatch.setenv("PATH", f"{fake}{os.pathsep}{os.environ.get('PATH', '')}")
     authority.set_grant("workspace.command.run", enabled=True, executables=[str(program.resolve())])
+    authority.set_grant("workspace.files.write", enabled=True, path_prefixes=[root])
+    authority.set_grant("workspace.files.delete", enabled=True, path_prefixes=[root])
     (root / "src" / "gone.txt").write_text("gone\n", encoding="utf-8")
     script = root / "burst.sh"
     # Dash builtins only. An external mkdir forks, and RLIMIT_NPROC counts every
@@ -401,6 +402,8 @@ def test_real_bubblewrap_keeps_attacks_inside_staging(tmp_path, monkeypatch):
     sandbox = sandbox_executable()
     assert sandbox is not None
     authority.set_grant("workspace.command.run", enabled=True, executables=[sandbox])
+    authority.set_grant("workspace.files.write", enabled=True, path_prefixes=[root])
+    authority.set_grant("workspace.files.delete", enabled=True, path_prefixes=[root])
     outside = tmp_path / "outside.txt"
     outside.write_text("safe\n", encoding="utf-8")
     neighbor = tmp_path / "neighbor.txt"

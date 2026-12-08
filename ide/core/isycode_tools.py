@@ -97,6 +97,18 @@ def _safe_workspace_path(workspace: Path, raw: str, *, allow_root: bool = False)
     return lexical
 
 
+def _require_pinned_file_operations(name: str) -> None:
+    if name not in MUTATING_ISYCODE_TOOLS or name == "isycode_mcp_execute":
+        return
+    required = {os.mkdir, os.open, os.stat, os.rename, os.rmdir, os.unlink}
+    if (not required <= os.supports_dir_fd or not hasattr(os, "O_NOFOLLOW")
+            or not hasattr(os, "O_DIRECTORY")):
+        raise ProposalError(
+            "PINNED_FILE_OPERATIONS_UNAVAILABLE: esta plataforma no permite "
+            "modificar archivos y carpetas con verificación segura de identidad."
+        )
+
+
 def _open_pinned_dir(root: Path, rel_parts: tuple[str, ...], *, create: bool = False) -> int:
     dir_flags = os.O_RDONLY | getattr(os, "O_DIRECTORY", 0) | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_CLOEXEC", 0)
     fd = os.open(root, dir_flags)
@@ -342,6 +354,7 @@ async def execute_isycode_readonly_tool(workspace: Path, name: str, arguments: d
 
 
 def prepare_isycode_mutating_tool(workspace: Path, name: str, arguments: dict) -> PreparedMutatingTool:
+    _require_pinned_file_operations(name)
     root = workspace.resolve()
     if name == "isycode_mcp_execute":
         server = str(arguments.get("server", "")).strip()
@@ -450,6 +463,7 @@ def execute_isycode_mutating_tool(
     *,
     prepared: PreparedMutatingTool | None = None,
 ) -> ExecutionResult:
+    _require_pinned_file_operations(name)
     root = workspace.resolve()
     with state_lock(project_state(root) / "workspace-edit.lock", blocking=False):
         if name == "isycode_mkdir":

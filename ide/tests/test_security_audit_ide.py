@@ -304,3 +304,24 @@ def test_m10_move_and_delete_decline_on_drift_during_approval(tmp_path):
     assert not res_sym.success
     assert res_sym.error_code == "SYMLINK_NOT_ALLOWED"
     assert real_target.exists()
+
+
+@pytest.mark.parametrize(("name", "arguments"), (
+    ("isycode_mkdir", {"path": "new-directory"}),
+    ("isycode_rmdir", {"path": "existing-directory"}),
+    ("isycode_delete_file", {"path": "source.txt"}),
+    ("isycode_move_file", {"src": "source.txt", "dst": "destination.txt"}),
+))
+def test_m10_file_mutations_fail_closed_without_directory_handles(tmp_path, monkeypatch, name, arguments):
+    from core.isycode_tools import execute_isycode_mutating_tool
+
+    (tmp_path / "source.txt").write_text("keep", encoding="utf-8")
+    (tmp_path / "existing-directory").mkdir()
+    original_entries = sorted(path.name for path in tmp_path.iterdir())
+    monkeypatch.setattr(os, "supports_dir_fd", set())
+    with pytest.raises(ProposalError, match="PINNED_FILE_OPERATIONS_UNAVAILABLE"):
+        prepare_isycode_mutating_tool(tmp_path, name, arguments)
+    with pytest.raises(ProposalError, match="PINNED_FILE_OPERATIONS_UNAVAILABLE"):
+        execute_isycode_mutating_tool(tmp_path, name, arguments)
+    assert sorted(path.name for path in tmp_path.iterdir()) == original_entries
+    assert (tmp_path / "source.txt").read_text(encoding="utf-8") == "keep"

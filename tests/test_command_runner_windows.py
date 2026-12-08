@@ -80,7 +80,20 @@ def test_native_owner_cancellation_never_promotes(owner):
         def output(_):
             event.set()
         task = asyncio.create_task(owner.run(preview, owner.approvals.issue(preview.request), on_output=output))
-        await asyncio.wait_for(event.wait(), 45)
+        started = asyncio.create_task(event.wait())
+        try:
+            done, _ = await asyncio.wait({started, task}, timeout=45,
+                                         return_when=asyncio.FIRST_COMPLETED)
+            if task in done:
+                outcome = task.result()
+                pytest.fail(f"native command finished before emitting output: {outcome.reason}")
+            assert started in done, "native command did not emit output before the deadline"
+        finally:
+            started.cancel()
+            await asyncio.gather(started, return_exceptions=True)
+            if not event.is_set() and not task.done():
+                task.cancel()
+                await asyncio.gather(task, return_exceptions=True)
         task.cancel()
         with pytest.raises(asyncio.CancelledError):
             await task

@@ -32,7 +32,7 @@ from isycode.action_runtime import (
 from isycode.approvals import ActionApproval, ActionApprovalStore
 from isycode.security import ActionRequest
 from isycode.staging import (
-    StagingError, cleanup_staging, measure_changes, prepare_staging, promote_accounted,
+    StagingError, _protected, cleanup_staging, measure_changes, prepare_staging, promote_accounted,
 )
 from isycode.workspace_authority import WorkspaceAuthority
 from isycode.platform_sandbox import sandbox_backend
@@ -847,21 +847,32 @@ class CommandRunOwner:
         refusal = l0_change_refusal(self.root, changes)
         if refusal:
             return refusal
-        grants = self.authority.effective_policy().get("grants", {})
         for change in changes:
-            action = ("workspace.files.delete" if change.get("kind") == "delete"
-                      else "workspace.files.write")
-            grant = grants.get(action, {})
-            if grant.get("enabled") is False:
-                return f"{action} is revoked"
-            if grant.get("enabled") is True:
-                prefixes = grant.get("path_prefixes")
-                if not isinstance(prefixes, (list, tuple)) or not prefixes:
-                    return f"{change.get('path')} is outside the {action} grant"
-                target = self.root / str(change.get("path", ""))
-                if not any(target == Path(prefix) or Path(prefix) in target.parents
-                           for prefix in prefixes):
-                    return f"{change.get('path')} is outside the {action} grant"
+            relative = change.get("path")
+            kind = change.get("kind")
+            # The ledger always refuses protected entries and reports them
+            # individually. Only promotable paths need a file grant.
+            if isinstance(relative, str) and _protected(relative):
+                continue
+            if not command_relative_path_valid(relative) or kind not in {"add", "modify", "write", "delete"}:
+                return "measured file effect is invalid"
+            if kind == "delete":
+                effect = ActionRequest(
+                    "workspace.files.delete", self.root, relative, {"path": relative},
+                    execution_owner="workspace_write",
+                )
+            else:
+                effect = ActionRequest(
+                    "workspace.files.write", self.root, relative, {"path": relative},
+                    execution_owner="workspace_write",
+                )
+            # Match the effective file grant. The command's one-use approval
+            # authorizes the subprocess and is never passed to file authority.
+            decision = self.authority.evaluate(effect, preview=True)
+            if not decision.allowed:
+                if decision.reason == "action explicitly revoked":
+                    return f"{effect.action_id} is revoked"
+                return f"{effect.action_id} for {relative}: {decision.reason}"
         return None
 
     @staticmethod

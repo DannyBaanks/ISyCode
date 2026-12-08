@@ -565,15 +565,8 @@ def _copy_tree_fd(src_fd: int, destination: Path, remaining: list[int],
                   placeholders: set | None = None) -> None:
     dir_flags = os.O_RDONLY | getattr(os, "O_DIRECTORY", 0) | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_CLOEXEC", 0)
     file_flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_CLOEXEC", 0) | getattr(os, "O_NONBLOCK", 0)
-    scan_fd = os.dup(src_fd)
-    try:
-        entries = list(os.scandir(scan_fd))
-    except BaseException:
-        try:
-            os.close(scan_fd)
-        except OSError:
-            pass
-        raise
+    with os.scandir(src_fd) as iterator:
+        entries = list(iterator)
     for entry in entries:
         name = entry.name
         target = destination / name
@@ -608,19 +601,28 @@ def _copy_tree_fd(src_fd: int, destination: Path, remaining: list[int],
                 os.close(child_fd)
             continue
         if stat.S_ISREG(st.st_mode):
-            ffd = os.open(name, file_flags, dir_fd=src_fd)
-            with os.fdopen(ffd, "rb") as incoming:
-                info = os.fstat(incoming.fileno())
-                if not stat.S_ISREG(info.st_mode):
-                    raise StagingError("path type changed during staging; command was not run")
-                with target.open("wb") as outgoing:
-                    while chunk := incoming.read(min(1024 * 1024, remaining[0] + 1)):
-                        if len(chunk) > remaining[0]:
-                            raise StagingError("workspace grew beyond the staging budget; command was not run")
-                        outgoing.write(chunk)
-                        remaining[0] -= len(chunk)
-            os.chmod(target, stat.S_IMODE(info.st_mode))
-            os.utime(target, ns=(info.st_atime_ns, info.st_mtime_ns))
+            fd = os.open(name, file_flags, dir_fd=src_fd)
+            _copy_regular_file(fd, st, target, remaining)
+
+
+def _copy_regular_file(fd: int, expected: os.stat_result, target: Path,
+                       remaining: list[int]) -> None:
+    """Consume the descriptor, validating the opened object before copying bytes."""
+    try:
+        info = os.fstat(fd)
+        if (not stat.S_ISREG(info.st_mode) or info.st_nlink != 1
+                or (info.st_dev, info.st_ino) != (expected.st_dev, expected.st_ino)):
+            raise StagingError("file identity, type or link count changed or is unsafe during staging")
+        with os.fdopen(fd, "rb", closefd=False) as incoming, target.open("wb") as outgoing:
+            while chunk := incoming.read(min(1024 * 1024, remaining[0] + 1)):
+                if len(chunk) > remaining[0]:
+                    raise StagingError("workspace grew beyond the staging budget; command was not run")
+                outgoing.write(chunk)
+                remaining[0] -= len(chunk)
+    finally:
+        os.close(fd)
+    os.chmod(target, stat.S_IMODE(info.st_mode))
+    os.utime(target, ns=(info.st_atime_ns, info.st_mtime_ns))
 
 
 def _copy_tree_verified(vfs: VerifiedFS, source: Path, destination: Path, remaining: list[int],
@@ -653,17 +655,9 @@ def _copy_tree_verified(vfs: VerifiedFS, source: Path, destination: Path, remain
             _copy_tree_verified(vfs, entry_path, target, remaining, skip, relative + "/", placeholders)
             continue
         if entry.is_file(follow_symlinks=False):
-            with vfs.open_read(entry_path) as incoming:
-                info = os.fstat(incoming.fileno())
-                if not stat.S_ISREG(info.st_mode):
-                    raise StagingError("path type changed during staging; command was not run")
-                with target.open("wb") as outgoing:
-                    while chunk := incoming.read(min(1024 * 1024, remaining[0] + 1)):
-                        if len(chunk) > remaining[0]:
-                            raise StagingError("workspace grew beyond the staging budget; command was not run")
-                        outgoing.write(chunk)
-                        remaining[0] -= len(chunk)
-            shutil.copystat(entry_path, target, follow_symlinks=False)
+            expected = entry.stat(follow_symlinks=False)
+            fd = vfs.open_read(entry_path)
+            _copy_regular_file(fd, expected, target, remaining)
 
 
 def _walk_files(root: Path, skip: frozenset = frozenset(), prefix: str = ""):

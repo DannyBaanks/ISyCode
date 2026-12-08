@@ -366,3 +366,21 @@ def test_hardlinks_to_sensitive_files_are_masked_too(tmp_path):
     os.link(root / "notes.txt", root / "docs" / "notes-copy.txt")
     masked = dict(sensitive_entries(root))
     assert masked == {".env": False, ".git": True, "public.txt": False, "docs/config.txt": False}
+
+
+def test_m03_command_approval_does_not_authorize_a_mixed_diff(sandbox):
+    owner, authority, approvals, executable, _ = sandbox
+    authority.set_mode("security")
+    _grant(authority, executable)
+    authority.set_grant("workspace.files.write", enabled=True, path_prefixes=[owner.root])
+    original = owner.root / "existing.txt"
+    original.write_text("keep this", encoding="utf-8")
+
+    _, outcome = _run(owner, approvals, ["python3", "-c",
+        "from pathlib import Path; Path('new.txt').write_text('staged'); Path('existing.txt').unlink()"])
+
+    promotion = json.loads(outcome.text)["staging"]["promotion"]
+    assert promotion["state"] == "denied"
+    assert "workspace.files.delete" in promotion["reason"]
+    assert original.read_text(encoding="utf-8") == "keep this"
+    assert not (owner.root / "new.txt").exists()

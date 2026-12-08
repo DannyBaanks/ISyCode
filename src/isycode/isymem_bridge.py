@@ -18,6 +18,8 @@ import stat
 import subprocess
 from typing import Any
 
+from isycode.winfs import VerifiedFS, use_verified_fs
+
 MAX_INDEX_CHARS = 2200
 MAX_HUB_CHARS = 1400
 MAX_TOTAL_CHARS = 3800
@@ -94,19 +96,34 @@ def _no_symlinks_under(base: Path, target: Path) -> bool:
 
 def _read_safe_regular_text(base: Path, target: Path, *, max_bytes: int = MAX_MEMORY_FILE_BYTES) -> str | None:
     """Open target with O_NOFOLLOW inside base, requiring a single-link regular UTF-8 file."""
-    if not _no_symlinks_under(base, target):
-        return None
-    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_CLOEXEC", 0) | getattr(os, "O_NONBLOCK", 0)
-    try:
-        fd = os.open(target, flags)
-    except OSError:
+    base = Path(os.path.abspath(base))
+    target = Path(os.path.abspath(target))
+    if target == base or not target.is_relative_to(base):
         return None
     try:
-        with os.fdopen(fd, "rb") as stream:
-            info = os.fstat(stream.fileno())
-            if not stat.S_ISREG(info.st_mode) or info.st_nlink > 1 or info.st_size > max_bytes:
+        if use_verified_fs():
+            verified = VerifiedFS(base)
+            fd = verified.open_read(target)
+        else:
+            from isycode.platform_posix_effect_fs import open_parent
+
+            # Walk from the filesystem anchor so the memory root and its
+            # ancestors are opened with no-follow semantics too.
+            anchor = Path(target.anchor)
+            parent_fd = open_parent(anchor, target.relative_to(anchor).as_posix())
+            try:
+                flags = os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC | os.O_NONBLOCK
+                fd = os.open(target.name, flags, dir_fd=parent_fd)
+            finally:
+                os.close(parent_fd)
+        try:
+            info = os.fstat(fd)
+            if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1 or info.st_size > max_bytes:
                 return None
-            raw = stream.read(max_bytes + 1)
+            with os.fdopen(fd, "rb", closefd=False) as stream:
+                raw = stream.read(max_bytes + 1)
+        finally:
+            os.close(fd)
     except OSError:
         return None
     if len(raw) > max_bytes:
@@ -117,7 +134,7 @@ def _read_safe_regular_text(base: Path, target: Path, *, max_bytes: int = MAX_ME
 def _authorize_workspace_memory_file(authority: Any, path: Path) -> bool:
     """Verify WorkspaceAuthority allows reading a workspace-resident memory file."""
     if authority is None:
-        return True
+        return False
     try:
         from isycode.security import ActionRequest
         ws_root = Path(authority.root).resolve()

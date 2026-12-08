@@ -171,3 +171,46 @@ def test_h05_and_l05_install_sh_requires_explicit_local_and_preserves_unowned_la
     assert res_uninstall.returncode != 0
     assert unowned.is_file()
     assert "UNOWNED_USER_TOOL" in unowned.read_text(encoding="utf-8")
+
+
+def test_h03_reads_only_authorized_single_link_memory(tmp_path, monkeypatch):
+    from isycode.isymem_bridge import _read_safe_regular_text
+
+    monkeypatch.delenv("ISYMEM_DIR", raising=False)
+    monkeypatch.delenv("PYTEST_CURRENT_TEST", raising=False)
+    root = tmp_path.resolve() / "workspace"
+    memory = root / "docs" / "agent" / "memory"
+    memory.mkdir(parents=True)
+    index = memory / "MEMORY.md"
+    index.write_text("workspace context", encoding="utf-8")
+    authority = WorkspaceAuthority(root, state_directory=tmp_path / "authority")
+    authority.set_mode("security")
+    assert load_isymem_context(root) == ""
+    assert load_isymem_context(root, authority=authority) == ""
+
+    authority.set_grant("workspace.files.read", enabled=True, path_prefixes=[memory])
+    assert "workspace context" in load_isymem_context(root, authority=authority)
+    outside = tmp_path.resolve() / "out-of-scope.txt"
+    outside.write_text("outside control", encoding="utf-8")
+    assert _read_safe_regular_text(memory, outside) is None
+    index.unlink()
+    os.link(outside, index)
+    assert "outside control" not in load_isymem_context(root, authority=authority)
+
+
+@pytest.mark.skipif(os.open not in os.supports_dir_fd, reason="needs POSIX directory descriptors")
+def test_h03_refuses_a_memory_path_when_the_parent_cannot_be_pinned(tmp_path, monkeypatch):
+    from isycode import platform_posix_effect_fs
+    from isycode.isymem_bridge import _read_safe_regular_text
+
+    root = tmp_path.resolve()
+    index = root / "memory" / "MEMORY.md"
+    index.parent.mkdir()
+    index.write_text("workspace context", encoding="utf-8")
+    assert _read_safe_regular_text(root, index) == "workspace context"
+
+    def refuse_parent(*_args, **_kwargs):
+        raise OSError("parent identity changed during lookup")
+
+    monkeypatch.setattr(platform_posix_effect_fs, "open_parent", refuse_parent)
+    assert _read_safe_regular_text(root, index) is None

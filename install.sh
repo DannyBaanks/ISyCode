@@ -87,9 +87,6 @@ UPGRADE=false
 WITH_TEST=false
 UNINSTALL=false
 USE_LOCAL=false
-if [ "${ISYCODE_LOCAL:-0}" = "1" ]; then
-    USE_LOCAL=true
-fi
 
 # Parse CLI arguments
 while [ $# -gt 0 ]; do
@@ -175,10 +172,10 @@ is_owned_launcher() {
     return 1
 }
 
-# Only use a local checkout when explicitly requested via --local / ISYCODE_LOCAL=1 or --dir
+# Select the current checkout only with --local.
 DETECTED_REPO=""
 if [ "$USE_LOCAL" = true ]; then
-    CANDIDATE_DIR="$PWD"
+    CANDIDATE_DIR="$(pwd -P)"
     if [ -f "$CANDIDATE_DIR/pyproject.toml" ] && { [ -d "$CANDIDATE_DIR/.git" ] || [ -f "$CANDIDATE_DIR/.git" ]; }; then
         if grep -q 'name = "isycode"' "$CANDIDATE_DIR/pyproject.toml" 2>/dev/null; then
             DETECTED_REPO="$CANDIDATE_DIR"
@@ -206,6 +203,14 @@ elif [ "$UNINSTALL" = true ] && [ -n "$SCRIPT_REPO" ]; then
     TARGET_DIR="$SCRIPT_REPO"
 else
     TARGET_DIR="$HOME/.isycode"
+fi
+
+if [ -n "$DETECTED_REPO" ]; then
+    actual_target="$(cd "$TARGET_DIR" 2>/dev/null && pwd -P)" ||
+        die "--local requiere que el destino sea el checkout actual."
+    [ "$actual_target" = "$DETECTED_REPO" ] ||
+        die "--local requiere que el destino sea el checkout actual."
+    TARGET_DIR="$DETECTED_REPO"
 fi
 
 # Uninstall workflow
@@ -269,23 +274,64 @@ if command -v uv >/dev/null 2>&1; then
     log_success "Acelerador uv detectado ($(uv --version | head -n1))"
 fi
 
+# Compare repository identities without printing a potentially credentialed URL.
+repository_identity() {
+    local url="$1" host repo
+    local host_pattern='([A-Za-z0-9][A-Za-z0-9.-]*)'
+    local path_pattern='([A-Za-z0-9_.-]+(/[A-Za-z0-9_.-]+)+)'
+    if [[ "$url" =~ ^(https://|ssh://git@)${host_pattern}/${path_pattern}/?$ ]]; then
+        host="${BASH_REMATCH[2]}"
+        repo="${BASH_REMATCH[3]}"
+    elif [[ "$url" =~ ^git@${host_pattern}:${path_pattern}/?$ ]]; then
+        host="${BASH_REMATCH[1]}"
+        repo="${BASH_REMATCH[2]}"
+    else
+        return 1
+    fi
+    repo="${repo%.git}"
+    case "/$repo/" in */../*|*/./*|*//*) return 1 ;; esac
+    host="$(printf '%s' "$host" | tr '[:upper:]' '[:lower:]')"
+    if [ "$host" = github.com ]; then
+        repo="$(printf '%s' "$repo" | tr '[:upper:]' '[:lower:]')"
+    fi
+    printf '%s/%s\n' "$host" "$repo"
+}
+
+verify_checkout_origin() {
+    local target="$1" actual_root git_root origin expected actual
+    actual_root="$(cd "$target" && pwd -P)" || return 1
+    git_root="$(git -C "$target" rev-parse --show-toplevel 2>/dev/null)" || return 1
+    [ "$git_root" = "$actual_root" ] || return 1
+    git -C "$target" rev-parse --verify HEAD >/dev/null 2>&1 || return 1
+    origin="$(git -C "$target" config --local --get-all remote.origin.url 2>/dev/null)" || return 1
+    expected="$(repository_identity "$REPO_URL")" || return 1
+    actual="$(repository_identity "$origin")" || return 1
+    [ "$actual" = "$expected" ]
+}
+
 # 3. Prepare target repository
-if [ -n "$DETECTED_REPO" ] && [ "$TARGET_DIR" = "$DETECTED_REPO" ]; then
-    LOCAL_ORIGIN="$(git -C "$TARGET_DIR" remote get-url origin 2>/dev/null || echo '(sin remoto origin)')"
-    log_success "Usando repositorio local explícito (--local): $TARGET_DIR (origin: $LOCAL_ORIGIN)"
+if [ -L "$TARGET_DIR" ]; then
+    die "El destino de instalación no puede ser un enlace simbólico."
+elif [ ! -e "$TARGET_DIR" ]; then
+    log_info "Clonando ISyCode en $TARGET_DIR (rama: $BRANCH)..."
+    git clone --depth 1 -b "$BRANCH" -- "$REPO_URL" "$TARGET_DIR" || die "No se pudo clonar el repositorio de ISyCode."
+    log_success "Repositorio clonado correctamente"
 else
-    if [ ! -d "$TARGET_DIR" ]; then
-        log_info "Clonando ISyCode en $TARGET_DIR (rama: $BRANCH)..."
-        git clone --depth 1 -b "$BRANCH" "$REPO_URL" "$TARGET_DIR" || die "No se pudo clonar el repositorio de ISyCode."
-        log_success "Repositorio clonado correctamente"
-    elif [ -d "$TARGET_DIR/.git" ] || [ -f "$TARGET_DIR/.git" ]; then
-        log_success "Repositorio existente detectado en $TARGET_DIR"
+    verify_checkout_origin "$TARGET_DIR" ||
+        die "El origen del checkout existente no coincide con el repositorio configurado."
+    if [ -n "$DETECTED_REPO" ]; then
+        log_success "Usando repositorio local explícito (--local): $TARGET_DIR"
+    else
+        checkout_changes="$(git --no-optional-locks -C "$TARGET_DIR" -c core.fsmonitor=false status --porcelain --untracked-files=all)" ||
+            die "No se pudo verificar el estado del checkout existente."
+        [ -z "$checkout_changes" ] ||
+            die "El checkout existente tiene cambios locales. Usa --local desde ese checkout para instalarlos explícitamente."
+        log_success "Repositorio existente verificado en $TARGET_DIR"
         if [ "$UPGRADE" = true ]; then
             log_info "Actualizando repositorio local desde $BRANCH..."
-            (cd "$TARGET_DIR" && git pull --ff-only origin "$BRANCH") || log_warn "No se pudo actualizar vía git pull; continuando con archivos locales."
+            git -C "$TARGET_DIR" pull --ff-only -- "$REPO_URL" "$BRANCH" ||
+                die "No se pudo actualizar desde el repositorio configurado."
         fi
-    else
-        die "El destino $TARGET_DIR ya existe pero no es un repositorio Git válido.\nMuévelo o especifica otra ruta con --dir."
     fi
 fi
 
