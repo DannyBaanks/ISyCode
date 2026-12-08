@@ -655,7 +655,8 @@ def _copy_tree_verified(vfs: VerifiedFS, source: Path, destination: Path, remain
             _copy_tree_verified(vfs, entry_path, target, remaining, skip, relative + "/", placeholders)
             continue
         if entry.is_file(follow_symlinks=False):
-            expected = entry.stat(follow_symlinks=False)
+            # Windows DirEntry.stat() does not provide file identity.
+            expected = entry_path.lstat()
             fd = vfs.open_read(entry_path)
             _copy_regular_file(fd, expected, target, remaining)
 

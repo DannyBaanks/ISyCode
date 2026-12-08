@@ -203,3 +203,33 @@ def test_m02_stage_checks_the_real_file_descriptor(tmp_path, monkeypatch, verifi
     with pytest.raises(OSError):
         os.fstat(fd)
     assert not mismatch_target.exists()
+
+
+def test_verified_staging_uses_file_identity_from_path_stat(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+
+    from isycode import staging
+    from isycode.winfs import VerifiedFS
+
+    source = tmp_path.resolve() / "source"
+    destination = tmp_path.resolve() / "copy"
+    source.mkdir()
+    destination.mkdir()
+    sample = source / "notes.txt"
+    sample.write_text("ordinary text", encoding="utf-8")
+    # On Windows, os.DirEntry.stat omits the device, inode and link count.
+    with os.scandir(source) as entries:
+        entry = next(entries)
+    metadata = SimpleNamespace(st_dev=0, st_ino=0, st_nlink=0)
+    windows_entry = SimpleNamespace(
+        name=entry.name,
+        path=entry.path,
+        is_dir=entry.is_dir,
+        is_file=entry.is_file,
+        stat=lambda **_options: metadata,
+    )
+    with monkeypatch.context() as patch:
+        patch.setattr(staging.os, "scandir", lambda _path: iter([windows_entry]))
+        fs = VerifiedFS(source, final_path=lambda _fd: str(sample))
+        staging._copy_tree_verified(fs, source, destination, [1024])
+    assert (destination / sample.name).read_bytes() == sample.read_bytes()
