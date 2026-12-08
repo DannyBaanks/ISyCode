@@ -363,20 +363,19 @@ def _configured_isyco_root() -> Path:
 
 def load_reviewed_recipe() -> BrokerRecipe:
     """Read a bounded allowlist of recipe files; reject links and special files."""
+    recipe, _ = _load_reviewed_recipe_with_bytes()
+    return recipe
+
+
+def _load_reviewed_recipe_with_bytes() -> tuple[BrokerRecipe, dict[str, bytes]]:
     checkout = _configured_isyco_root()
     source_candidate = checkout / "tools" / "semantic_gateway"
     if source_candidate.is_symlink():
         raise ValueError("semantic broker recipe directory must not be a symlink")
-    source = source_candidate
     try:
-        source = source.resolve(strict=True)
+        source = source_candidate.resolve(strict=True)
     except (OSError, RuntimeError) as exc:
         raise ValueError("semantic broker recipe is unavailable") from exc
-def _load_reviewed_recipe_with_bytes() -> tuple[BrokerRecipe, dict[str, bytes]]:
-    checkout = find_isyco_checkout()
-    if checkout is None:
-        raise ValueError("ISyCo checkout is unavailable")
-    source = (checkout / "tools" / "semantic_gateway").resolve(strict=True)
     if not source.is_dir() or checkout not in source.parents:
         raise ValueError("semantic broker recipe escaped the configured checkout")
     entries: list[tuple[str, str]] = []

@@ -140,8 +140,12 @@ def test_rotation_with_the_cache_keeps_a_valid_chain(env, monkeypatch):
 # ── native verifier parity ───────────────────────────────────────────────
 
 def _python_chain(raw: bytes, previous: str):
-    for line in raw.decode("utf-8").splitlines():
-        record = json.loads(line)
+    if not raw:
+        return previous
+    if not raw.endswith(b"\n"):
+        return None
+    for chunk in raw[:-1].split(b"\n"):
+        record = json.loads(chunk.decode("utf-8"))
         digest = record.pop("digest")
         if record.get("previous") != previous:
             return None
@@ -185,12 +189,28 @@ def test_native_chain_matches_python_on_hostile_strings():
     assert tail == _python_chain(raw, "0" * 64)
 
 
-@pytest.mark.parametrize("separator", [" ", " ", "\u0085"])
-def test_native_defers_lines_python_splitlines_would_break(separator):
+@pytest.mark.parametrize("separator", ["\u2028", "\u2029", "\u0085"])
+def test_native_and_python_agree_on_unicode_line_separators(separator):
+    """L04: valid UTF-8 Unicode line separators verify cleanly in both paths."""
     native = _native()
-    raw = _chain(["a" + separator + "b"])
-    status, _, _, bad = native.verify_chain(raw, "0" * 64)
-    assert status == native_journal.NOT_CANONICAL and bad == 1
+    raw = _chain(["a" + separator + "b", "c" + separator + "d"])
+    status, tail, records, _ = native.verify_chain(raw, "0" * 64)
+    assert status == native_journal.OK and records == 2
+    assert tail == _python_chain(raw, "0" * 64)
+
+
+@pytest.mark.parametrize("bad_line,expected_status", [
+    (b'{"digest":1,"previous":"' + b"0" * 64 + b'"}\n', native_journal.NOT_CANONICAL),
+    (b'{"digest":null,"previous":"' + b"0" * 64 + b'"}\n', native_journal.NOT_CANONICAL),
+    (b'{"digest":"","previous":"' + b"0" * 64 + b'"}\n', native_journal.NOT_CANONICAL),
+    (b'{"digest":"' + b"a" * 64 + b'","previous":0}\n', native_journal.BAD_CHAIN),
+    (b'{"digest":"' + b"a" * 64 + b'","previous":""}\n', native_journal.BAD_CHAIN),
+])
+def test_native_rejects_malformed_field_types_without_panic(bad_line, expected_status):
+    """L03: non-string or empty digest/previous tokens return status cleanly."""
+    native = _native()
+    status, _, _, bad = native.verify_chain(bad_line, "0" * 64)
+    assert status == expected_status and bad == 1
 
 
 def test_native_never_accepts_what_python_rejects():

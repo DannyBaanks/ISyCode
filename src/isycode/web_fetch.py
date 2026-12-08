@@ -192,7 +192,8 @@ class WebFetchOwner:
         except (OSError, ValueError, http.client.HTTPException):
             result = {'error': 'Public page unavailable or destination denied', 'decision': 'ERROR'}
         material = json.dumps(result, ensure_ascii=False, sort_keys=True, separators=(',', ':'))
-        receipt = ActionReceipt('rcpt_' + secrets.token_hex(8), 'web.fetch', request.digest, 'ALLOW', 'SUCCESS', hashlib.sha256(material.encode()).hexdigest())
-        if not receipt.verify(request, material) or not self.gate.persist_receipt(request, receipt):
+        outcome = 'FAILURE' if 'error' in result else 'SUCCESS'
+        receipt = ActionReceipt('rcpt_' + secrets.token_hex(8), 'web.fetch', request.digest, 'ALLOW', outcome, hashlib.sha256(material.encode()).hexdigest())
+        if not receipt.verify(request, material, allow_failure=True) or not self.gate.persist_receipt(request, receipt):
             return {'error': 'Web result receipt could not be verified', 'decision': 'NOT_VERIFIABLE'}
         return result

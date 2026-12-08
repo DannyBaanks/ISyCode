@@ -168,7 +168,7 @@ class MCPSession:
             try:
                 line = await self.process.stdout.readline()
             except (asyncio.LimitOverrunError, ValueError) as exc:
-                await self.close()
+                await self.stop()
                 raise RuntimeError("MCP server response exceeded maximum message size") from exc
             if not line:
                 raise RuntimeError("MCP server closed its output")
@@ -404,8 +404,12 @@ class LocalMCPOwner:
         else:
             data = {"server": preview.server, "tool": preview.tool, "text": text,
                     "truncated": False, "is_error": is_error}
-        return self._finish(preview.request, data,
-                            f"{preview.server}.{preview.tool} returned")
+        return self._finish(
+            preview.request, data,
+            f"{preview.server}.{preview.tool} returned error" if is_error
+            else f"{preview.server}.{preview.tool} returned",
+            outcome="FAILURE" if is_error else "SUCCESS",
+        )
 
     async def stop(self, name: str) -> bool:
         session = self.sessions.pop(name, None)
@@ -418,11 +422,13 @@ class LocalMCPOwner:
         for name in list(self.sessions):
             await self.stop(name)
 
-    def _finish(self, request: ActionRequest, result: dict, reason: str) -> ActionOutcome:
+    def _finish(self, request: ActionRequest, result: dict, reason: str,
+                *, outcome: str = "SUCCESS") -> ActionOutcome:
         text = json.dumps(result, ensure_ascii=False, sort_keys=True)
         receipt = ActionReceipt("rcpt_" + secrets.token_hex(8), request.action_id, request.digest,
-                                "ALLOW", "SUCCESS", hashlib.sha256(text.encode("utf-8")).hexdigest())
-        if not receipt.verify(request, text) or not self.gate.persist_receipt(request, receipt):
+                                "ALLOW", outcome, hashlib.sha256(text.encode("utf-8")).hexdigest())
+        if (not receipt.verify(request, text, allow_failure=True)
+                or not self.gate.persist_receipt(request, receipt)):
             return ActionOutcome("MCP receipt could not be persisted.", "NOT_VERIFIABLE", None,
                                  "durable action journal is unavailable")
         return ActionOutcome(text, "ALLOW", receipt, reason)

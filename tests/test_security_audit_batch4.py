@@ -17,7 +17,7 @@ from isycode.bridge import BridgeClient
 from isycode.broker import RECIPE_FILES, _load_reviewed_recipe_with_bytes
 from isycode.gateway_client import GatewayClient
 from isycode.gateway_mcp import GatewayMCPUnavailable, _communicate_bounded
-from isycode.mcp_local import MAX_LINE_BYTES, MCPSession
+from isycode.mcp_local import MAX_LINE_BYTES, MCPSession, ServerConfig
 from isycode.semantic_gateway import SemanticGatewayClient
 
 
@@ -69,7 +69,7 @@ def test_m12_loopback_gateway_clients_ignore_ambient_http_proxy(monkeypatch):
             resp = gw._request("GET", "/v1/workspace/identity")
             assert resp["result"]["workspace_id"] == "ws-local-123"
 
-            sem = SemanticGatewayClient(f"http://127.0.0.1:{gw_port}", api_key="secret-sem-token")
+            sem = SemanticGatewayClient(base_url=f"http://127.0.0.1:{gw_port}", api_key="secret-sem-token")
             assert sem.workspace_identity() == "ws-local-123"
             assert proxy_hits == [], f"ambient proxy must receive zero loopback requests/bearers: {proxy_hits}"
         finally:
@@ -89,7 +89,7 @@ def test_m13_broker_recipe_snapshot_excludes_unreviewed_files(tmp_path, monkeypa
     (source / "semantic_gateway" / "__init__.py").write_text("raise RuntimeError('unreviewed')\n", encoding="utf-8")
     (source / "extra_evil.py").write_text("evil\n", encoding="utf-8")
 
-    monkeypatch.setattr("isycode.broker.find_isyco_checkout", lambda: checkout)
+    monkeypatch.setattr("isycode.broker._configured_isyco_root", lambda: checkout)
     recipe, contents = _load_reviewed_recipe_with_bytes()
     assert set(contents.keys()) == set(RECIPE_FILES)
     assert "semantic_gateway/__init__.py" not in contents
@@ -172,7 +172,7 @@ def test_m15_mcp_transports_enforce_bounded_memory_caps():
             stderr=asyncio.subprocess.DEVNULL,
             limit=32 * 1024,
         )
-        session = MCPSession(name="oversized", process=proc2)
+        session = MCPSession(config=ServerConfig("oversized", ("/bin/true",)), process=proc2)
         with pytest.raises(RuntimeError, match="maximum message size"):
             await session._receive(1)
         assert proc2.returncode is not None
