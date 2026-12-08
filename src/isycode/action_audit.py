@@ -116,6 +116,7 @@ class ActionAuditJournal:
         self.path = directory / f"actions-{root_id}.jsonl"
         self.root_id = root_id
         self._verified_tail: tuple[int, int, int, int, int, str] | None = None
+        self._verified_seals: tuple[tuple[str, tuple[int, int, int, int, int]], ...] = ()
 
     @classmethod
     def for_read_only_inspection(cls, workspace_root: Path,
@@ -128,6 +129,7 @@ class ActionAuditJournal:
         instance.path = directory / f"actions-{root_id}.jsonl"
         instance.root_id = root_id
         instance._verified_tail = None
+        instance._verified_seals = ()
         return instance
 
     # ── segments ───────────────────────────────────────────────
@@ -556,15 +558,18 @@ class ActionAuditJournal:
             # other write, truncation or metadata change forces a full
             # re-verification exactly as before.
             cached = self._verified_tail
+            seals = self._seal_state()
             cache_hit = (info.st_size > 0 and cached is not None
                          and cached[:5] == self._stat_key(info)
-                         and not self._sealed_segments())
+                         and seals == self._verified_seals)
             if cache_hit:
                 raw_present = True
                 previous = cached[5]
                 pending: list[dict[str, Any]] = []
             else:
                 raw, previous, pending = self._read_verified(fd)
+                if self._stat_key(os.fstat(fd)) != self._stat_key(info) or self._seal_state() != seals:
+                    raise ActionAuditError("private action journal changed during verification")
                 raw_present = bool(raw)
             encoded = b""
             for record in pending + [body]:
@@ -614,6 +619,7 @@ class ActionAuditJournal:
             after = os.fstat(fd)
             if after.st_size == info.st_size + len(encoded):
                 self._verified_tail = self._stat_key(after) + (previous,)
+                self._verified_seals = seals
             return True
         except ActionAuditError:
             self._verified_tail = None
@@ -633,6 +639,9 @@ class ActionAuditJournal:
     @staticmethod
     def _stat_key(info: os.stat_result) -> tuple[int, int, int, int, int]:
         return (info.st_ino, info.st_dev, info.st_size, info.st_mtime_ns, info.st_ctime_ns)
+
+    def _seal_state(self) -> tuple[tuple[str, tuple[int, int, int, int, int]], ...]:
+        return tuple((path.name, self._stat_key(path.lstat())) for path in self._sealed_segments())
 
     def _read_verified(self, fd: int) -> tuple[bytes, str, list[dict[str, Any]]]:
         """Read and fully verify the active file: (raw, chain tail, anchor records)."""
