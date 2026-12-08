@@ -653,10 +653,14 @@ def _copy_tree_verified(vfs: VerifiedFS, source: Path, destination: Path, remain
             _copy_tree_verified(vfs, entry_path, target, remaining, skip, relative + "/", placeholders)
             continue
         if entry.is_file(follow_symlinks=False):
-            with vfs.open_read(entry_path) as incoming:
+            with os.fdopen(vfs.open_read(entry_path), "rb") as incoming:
                 info = os.fstat(incoming.fileno())
                 if not stat.S_ISREG(info.st_mode):
                     raise StagingError("path type changed during staging; command was not run")
+                if info.st_nlink > 1:
+                    raise StagingError(
+                        "multiply linked files cannot be staged; command was not run"
+                    )
                 with target.open("wb") as outgoing:
                     while chunk := incoming.read(min(1024 * 1024, remaining[0] + 1)):
                         if len(chunk) > remaining[0]:

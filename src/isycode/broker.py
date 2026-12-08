@@ -412,11 +412,6 @@ def _load_reviewed_recipe_with_bytes() -> tuple[BrokerRecipe, dict[str, bytes]]:
     return BrokerRecipe(source, hasher.hexdigest(), tuple(entries)), contents
 
 
-def load_reviewed_recipe() -> BrokerRecipe:
-    recipe, _ = _load_reviewed_recipe_with_bytes()
-    return recipe
-
-
 def _canonical_project_root(workspace: Path, selected: Path) -> Path:
     root = workspace.expanduser().resolve(strict=True)
     raw = selected.expanduser()
