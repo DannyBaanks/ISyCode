@@ -116,7 +116,7 @@ class SemanticGatewayClient:
             headers={"Authorization": f"Bearer {self._api_key}", "Accept": "application/json"},
         )
         self._mark_loopback_as_local_tls(request)
-        opener = urllib.request.build_opener(_SameOriginRedirectHandler)
+        opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), _SameOriginRedirectHandler)
         try:
             with opener.open(request, timeout=self.timeout_s) as response:
                 raw = response.read(16 * 1024)
@@ -160,7 +160,7 @@ class SemanticGatewayClient:
                      "Accept": "application/json"},
         )
         self._mark_loopback_as_local_tls(request)
-        opener = urllib.request.build_opener(_SameOriginRedirectHandler)
+        opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), _SameOriginRedirectHandler)
         try:
             with opener.open(request, timeout=self.timeout_s) as response:
                 raw = response.read(MAX_RESPONSE_BYTES + 1)

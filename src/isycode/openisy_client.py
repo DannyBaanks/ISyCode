@@ -77,7 +77,7 @@ class OpenIsyClient:
         request = urllib.request.Request(
             f"{self.base_url}/provider/auth?{query}", headers=headers, method="GET")
         try:
-            opener = urllib.request.build_opener(_SameOriginRedirectHandler())
+            opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), _SameOriginRedirectHandler())
             with opener.open(request, timeout=self.timeout) as response:
                 payload = json.loads(response.read(2_000_001).decode("utf-8"))
             if not isinstance(payload, dict):
@@ -113,7 +113,7 @@ class OpenIsyClient:
         request = urllib.request.Request(
             f"{self.base_url}/provider?{query}", headers=headers, method="GET")
         try:
-            opener = urllib.request.build_opener(_SameOriginRedirectHandler())
+            opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), _SameOriginRedirectHandler())
             with opener.open(request, timeout=self.timeout) as response:
                 raw = response.read(32_000_001)
             if len(raw) > 32_000_000:
@@ -153,7 +153,7 @@ class OpenIsyClient:
             headers["Authorization"] = self._authorization
         request = urllib.request.Request(url, headers=headers, method="GET")
         try:
-            opener = urllib.request.build_opener(_SameOriginRedirectHandler())
+            opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), _SameOriginRedirectHandler())
             with opener.open(request, timeout=self.timeout) as response:
                 payload = json.loads(response.read(2_000_001).decode("utf-8"))
             if endpoint == "mcp":

@@ -201,31 +201,59 @@ class WorkspaceAuthority:
                     raise WorkspaceAuthorityError("Workspace grant scopes are malformed.")
         return self._ishyp_policy(data)
 
+    def _persisted_policy(self) -> dict[str, Any]:
+        """Read the raw on-disk policy without ephemeral ISHYP lane overlays."""
+        saved_role = self.ishyp_role
+        saved_flow = self.ishyp_flow
+        self.ishyp_role = None
+        self.ishyp_flow = False
+        try:
+            return self.policy()
+        finally:
+            self.ishyp_role = saved_role
+            self.ishyp_flow = saved_flow
+
+    def host_flow_enabled(self) -> bool:
+        """True only for top-level host Flow, never for an isolated ISHYP worker lane."""
+        return self.mode() == "flow" and self.ishyp_role is None
+
     def _ishyp_policy(self, policy: dict[str, Any]) -> dict[str, Any]:
-        """Add explicit, in-memory grants for this isolated ISHYP worktree only."""
+        """Add explicit, in-memory grants for this isolated ISHYP worktree only.
+
+        Worker autonomy never overrides an explicit persisted denial (enabled=False)
+        and never grants unsandboxed host command execution.
+        """
         if self.ishyp_role is None:
             return policy
-        grants = dict(policy["grants"])
+        grants = {action: dict(grant) for action, grant in policy["grants"].items()}
         paths = [str(self.root)]
+
+        def grant_if_not_denied(action: str, value: dict[str, Any]) -> None:
+            if grants.get(action, {}).get("enabled") is False:
+                return
+            grants.setdefault(action, value)
+
         for action in ("workspace.files.list", "workspace.files.read", "workspace.files.search"):
-            grants.setdefault(action, {"enabled": True, "path_prefixes": paths})
+            grant_if_not_denied(action, {"enabled": True, "path_prefixes": paths})
         if self.ishyp_role != "audit":
-            grants.setdefault("workspace.files.write", {"enabled": True, "path_prefixes": paths})
+            grant_if_not_denied("workspace.files.write", {"enabled": True, "path_prefixes": paths})
             if self.ishyp_flow:
-                grants["workspace.command.run"] = {"enabled": True, "path_prefixes": paths}
-            else:
-                try:
-                    from isycode.command_runner import sandbox_executable
-                    sandbox = sandbox_executable()
-                except (ImportError, OSError, RuntimeError, ValueError):
-                    sandbox = None
-                if sandbox:
-                    grants.setdefault("workspace.command.run", {"enabled": True, "executables": [sandbox],
-                                                                   "path_prefixes": paths})
-        grants.setdefault("git.status", {"enabled": True})
-        grants.setdefault("git.diff", {"enabled": True})
-        grants.setdefault("provider.request", {"enabled": True,
-                                                "network_hosts": known_provider_hosts()})
+                for action in ("workspace.files.delete", "workspace.files.move"):
+                    grant_if_not_denied(action, {"enabled": True, "path_prefixes": paths})
+            try:
+                from isycode.command_runner import sandbox_executable
+                sandbox = sandbox_executable()
+            except (ImportError, OSError, RuntimeError, ValueError):
+                sandbox = None
+            if sandbox:
+                grant_if_not_denied(
+                    "workspace.command.run",
+                    {"enabled": True, "executables": [sandbox], "path_prefixes": paths},
+                )
+        grant_if_not_denied("git.status", {"enabled": True})
+        grant_if_not_denied("git.diff", {"enabled": True})
+        grant_if_not_denied("provider.request", {"enabled": True,
+                                                 "network_hosts": known_provider_hosts()})
         return {**policy, "mode": "flow" if self.ishyp_flow else "security", "grants": grants}
 
     def mode(self) -> str | None:
@@ -239,7 +267,7 @@ class WorkspaceAuthority:
     def set_mode(self, mode: str) -> None:
         if mode not in MODES:
             raise ValueError("Unknown workspace mode.")
-        existing = self.policy()
+        existing = self._persisted_policy()
         existing["mode"] = mode
         self._atomic_write(existing)
 
@@ -308,7 +336,7 @@ class WorkspaceAuthority:
             sandbox = None
         if sandbox:
             merge("workspace.command.run", "executables", [sandbox])
-        elif is_flow:
+        elif host_flow:
             merge("workspace.command.run")
         return {**policy, "grants": grants}
 
@@ -328,7 +356,7 @@ class WorkspaceAuthority:
         """Persist one explicit grant. The Settings owner must obtain consent first."""
         if action_id not in ACTION_BY_ID or not isinstance(enabled, bool):
             raise ValueError("Unknown action or invalid enabled value.")
-        existing = self.policy()
+        existing = self._persisted_policy()
         grants = dict(existing["grants"])
         current = dict(grants.get(action_id, {}))
         current["enabled"] = enabled
@@ -374,16 +402,17 @@ class WorkspaceAuthority:
             return AuthorityDecision(False, "", "no explicit workspace grant", digest)
 
         is_flow = policy.get("mode") == "flow"
+        host_flow = is_flow and getattr(self, "ishyp_role", None) is None
         is_config_action = (request.action_id in AUTHORITY_GRANT_ALIASES
                             or request.action_id.startswith("workspace.config."))
-        flow_host_paths = (is_flow and not is_config_action
+        flow_host_paths = (host_flow and not is_config_action
                            and request.action_id != "workspace.turn.undo")
         canonicalize = self._canonical_host_path if flow_host_paths else self._canonical_path
 
         if (request.action_id.startswith(("workspace.files.", "workspace.context."))
                 or request.action_id in AUTHORITY_GRANT_ALIASES):
             try:
-                root_canonicalize = self._canonical_host_path if is_flow else self._canonical_path
+                root_canonicalize = self._canonical_host_path if host_flow else self._canonical_path
                 roots = [root_canonicalize(item) for item in grant.get("path_prefixes", [])]
             except (OSError, ValueError, WorkspaceAuthorityError):
                 return AuthorityDecision(False, "", "filesystem target is outside the workspace or unsafe", digest)
@@ -459,7 +488,7 @@ class WorkspaceAuthority:
                 binary = str(resolved_bin)
             except (OSError, TypeError, ValueError):
                 return AuthorityDecision(False, "", "process executable is unavailable", digest)
-            flow_host_cmd = (is_flow and request.action_id == "workspace.command.run"
+            flow_host_cmd = (host_flow and request.action_id == "workspace.command.run"
                              and (request.parameters or {}).get("host_execution") is True)
             if not flow_host_cmd and binary not in grant.get("executables", []):
                 return AuthorityDecision(False, "", "process executable is not explicitly granted", digest)
@@ -472,9 +501,9 @@ class WorkspaceAuthority:
             if approvals is None or not approvals.consume(request, approval):
                 return AuthorityDecision(False, "", "fresh request-bound approval is required", digest)
 
-        flow_host_cmd = (is_flow and request.action_id == "workspace.command.run"
+        flow_host_cmd = (host_flow and request.action_id == "workspace.command.run"
                          and (request.parameters or {}).get("host_execution") is True)
-        if is_flow and (flow_host_paths or flow_host_cmd or request.action_id in FLOW_LOCAL_MCP_ACTIONS):
+        if host_flow and (flow_host_paths or flow_host_cmd or request.action_id in FLOW_LOCAL_MCP_ACTIONS):
             return AuthorityDecision(True, "grant:flow:" + grant_action_id,
                                      "Flow computer-wide grant matched", digest)
         return AuthorityDecision(True, "grant:" + grant_action_id,

@@ -1,4 +1,4 @@
-# ISyCode — Universal Installer for Windows (PowerShell)
+﻿# ISyCode — Universal Installer for Windows (PowerShell)
 # Usage:
 #   irm https://raw.githubusercontent.com/DannyBaanks/ISyCode/main/install.ps1 | iex
 #   .\install.ps1 [-Dir <Path>] [-Branch <Name>] [-WithTest] [-Upgrade] [-Uninstall] [-Help]
@@ -12,6 +12,7 @@ param(
     [switch]$Upgrade,
     [switch]$Uninstall,
     [switch]$NoModifyPath,
+    [switch]$Local,
     [switch]$Help
 )
 
@@ -46,7 +47,8 @@ if ($Help) {
     Write-Host "  .\install.ps1 [opciones]"
     Write-Host ""
     Write-Host "Opciones:"
-    Write-Host "  -Dir <Ruta>        Directorio de instalación (por defecto: ~\.isycode o repo actual)"
+    Write-Host "  -Dir <Ruta>        Directorio de instalación (por defecto: ~\.isycode)"
+    Write-Host "  -Local             Usar el checkout local actual como fuente (opt-in explícito)"
     Write-Host "  -Branch <Rama>     Rama de Git a clonar (por defecto: main)"
     Write-Host "  -RepoUrl <Url>     URL del repositorio Git"
     Write-Host "  -WithTest          Instalar dependencias de pruebas ([test])"
@@ -57,12 +59,17 @@ if ($Help) {
     return
 }
 
-# Determine default target directory
+# Select the current checkout only with -Local.
 $detectedRepo = $null
-if (Test-Path -LiteralPath ".\pyproject.toml") {
-    $content = Get-Content -LiteralPath ".\pyproject.toml" -Raw -ErrorAction SilentlyContinue
-    if ($content -match 'name\s*=\s*"isycode"' -and (Test-Path -LiteralPath ".\.git")) {
-        $detectedRepo = (Get-Item -LiteralPath ".").FullName
+if ($Local) {
+    if (Test-Path -LiteralPath ".\pyproject.toml") {
+        $content = Get-Content -LiteralPath ".\pyproject.toml" -Raw -ErrorAction SilentlyContinue
+        if ($content -match 'name\s*=\s*"isycode"' -and (Test-Path -LiteralPath ".\.git")) {
+            $detectedRepo = (Get-Item -LiteralPath ".").FullName
+        }
+    }
+    if (-not $detectedRepo) {
+        throw "Se especificó -Local, pero el directorio actual no es un checkout válido de ISyCode."
     }
 }
 
@@ -75,6 +82,14 @@ if (-not $targetDir) {
     } else {
         $targetDir = Join-Path $env:USERPROFILE ".isycode"
     }
+}
+
+if ($detectedRepo) {
+    if (-not (Test-Path -LiteralPath $targetDir -PathType Container) -or
+        (Get-Item -LiteralPath $targetDir).FullName -ne $detectedRepo) {
+        throw "-Local requiere que el destino sea el checkout actual."
+    }
+    $targetDir = $detectedRepo
 }
 
 # Uninstall workflow
@@ -131,30 +146,66 @@ $pyVerArgs = if ($systemPython -eq "py") { @("-3", "-c", "import sys; print(f'{s
 $pyVersion = (& $systemPython $pyVerArgs)
 Write-Success "Python $pyVersion detectado ($systemPython)"
 
+function Get-RepositoryIdentity([string]$Url) {
+    $hostPattern = '(?<server>[A-Za-z0-9][A-Za-z0-9.-]*)'
+    $pathPattern = '(?<repo>[A-Za-z0-9_.-]+(?:/[A-Za-z0-9_.-]+)+)'
+    if ($Url -cnotmatch "^(?:https://|ssh://git@)$hostPattern/$pathPattern/?\z" -and
+        $Url -cnotmatch "^git@${hostPattern}:$pathPattern/?\z") {
+        throw "El remoto debe ser una URL HTTPS o SSH de un repositorio."
+    }
+    $server = $Matches.server.ToLowerInvariant()
+    $repo = $Matches.repo -creplace '\.git\z', ''
+    if ("/$repo/" -match '/(?:\.{1,2})/|//') {
+        throw "La ruta del remoto no es válida."
+    }
+    if ($server -eq 'github.com') {
+        $repo = $repo.ToLowerInvariant()
+    }
+    return "$server/$repo"
+}
+
 # 3. Prepare target directory
-if ($detectedRepo -and $targetDir -eq $detectedRepo) {
-    Write-Success "Usando repositorio local: $targetDir"
+$target = Get-Item -LiteralPath $targetDir -Force -ErrorAction SilentlyContinue
+if ($target -and ($target.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+    throw "El destino de instalación no puede ser un enlace ni un punto de reanálisis."
+}
+if (-not $target) {
+    Write-Info "Clonando ISyCode en $targetDir (rama: $Branch)..."
+    & git clone --depth 1 -b $Branch -- $RepoUrl $targetDir
+    if ($LASTEXITCODE -ne 0) {
+        throw "No se pudo clonar el repositorio de ISyCode."
+    }
+    Write-Success "Repositorio clonado correctamente"
 } else {
-    if (-not (Test-Path -LiteralPath $targetDir)) {
-        Write-Info "Clonando ISyCode en $targetDir (rama: $Branch)..."
-        & git clone --depth 1 -b $Branch $RepoUrl $targetDir
-        if ($LASTEXITCODE -ne 0) {
-            throw "No se pudo clonar el repositorio de ISyCode."
+    $gitRoot = @(& git -C $targetDir rev-parse --show-toplevel 2>$null)
+    if ($LASTEXITCODE -ne 0 -or $gitRoot.Count -ne 1 -or
+        [IO.Path]::GetFullPath($gitRoot[0]) -ne $target.FullName) {
+        throw "El destino existente no es la raíz de un checkout Git."
+    }
+    & git -C $targetDir rev-parse --verify HEAD 2>$null | Out-Null
+    if ($LASTEXITCODE -ne 0) {
+        throw "El checkout existente no tiene un commit válido."
+    }
+    $origins = @(& git -C $targetDir config --local --get-all remote.origin.url 2>$null)
+    if ($LASTEXITCODE -ne 0 -or $origins.Count -ne 1 -or
+        (Get-RepositoryIdentity $origins[0]) -cne (Get-RepositoryIdentity $RepoUrl)) {
+        throw "El origen del checkout existente no coincide con el repositorio configurado."
+    }
+    if ($detectedRepo) {
+        Write-Success "Usando repositorio local explícito (-Local): $targetDir"
+    } else {
+        $checkoutChanges = @(& git --no-optional-locks -C $targetDir -c core.fsmonitor=false status --porcelain --untracked-files=all)
+        if ($LASTEXITCODE -ne 0 -or $checkoutChanges.Count -ne 0) {
+            throw "El checkout tiene cambios locales o su estado no se pudo verificar. Usa -Local desde el checkout para instalar cambios explícitamente."
         }
-        Write-Success "Repositorio clonado correctamente"
-    } elseif (Test-Path -LiteralPath (Join-Path $targetDir ".git")) {
-        Write-Success "Repositorio existente detectado en $targetDir"
+        Write-Success "Repositorio existente verificado en $targetDir"
         if ($Upgrade) {
-            Write-Info "Actualizando código desde origen..."
-            Push-Location $targetDir
-            try {
-                & git pull --ff-only origin $Branch
-            } finally {
-                Pop-Location
+            Write-Info "Actualizando código desde el repositorio configurado..."
+            & git -C $targetDir pull --ff-only -- $RepoUrl $Branch
+            if ($LASTEXITCODE -ne 0) {
+                throw "No se pudo actualizar desde el repositorio configurado."
             }
         }
-    } else {
-        throw "El directorio destino $targetDir ya existe pero no es un repositorio Git válido."
     }
 }
 

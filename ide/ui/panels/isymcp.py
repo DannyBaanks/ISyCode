@@ -34,8 +34,8 @@ from ui.widgets import enable_on_selection, format_command, mono_font
 
 
 def _mcp_config_path() -> Path:
-    real_home = Path("/home/danny") if Path("/home/danny/.config/isycode/mcp.json").is_file() else Path.home()
-    return real_home / ".config" / "isycode" / "mcp.json"
+    from core.isymcp_hub_client import mcp_config_path
+    return mcp_config_path()
 
 
 def _skill_search_dirs(working_dir: Path | None) -> list[Path]:
@@ -44,7 +44,7 @@ def _skill_search_dirs(working_dir: Path | None) -> list[Path]:
         dirs.append(Path(working_dir) / ".agents" / "skills")
     dirs.extend([
         Path.home() / ".agents" / "skills",
-        Path("/home/danny/Development/ISyCo/.agents/skills"),
+        Path.home() / "Development" / "ISyCo" / ".agents" / "skills",
     ])
     seen: set[str] = set()
     unique: list[Path] = []

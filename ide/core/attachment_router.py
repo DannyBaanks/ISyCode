@@ -399,18 +399,17 @@ async def see_image_with_flowsight(
         return ExecutionResult(True, stdout="[FlowSight: resultado en caché, misma imagen y opciones]\n" + cached,
                                evidence={"flowsight": {"image": str(resolved), "cached": True}})
 
-    from core.isymcp_hub_client import load_local_mcp_servers, _extract_mcp_text
+    from core.isymcp_hub_client import load_local_mcp_servers, mcp_process_environment, _extract_mcp_text
     local_mcps = load_local_mcp_servers()
     fs_spec = local_mcps.get("flowsight")
     if fs_spec is None:
-        default_script = Path("/home/danny/Development/ISyCo Git/FlowSight/flowsight_mcp.py")
-        if default_script.is_file():
+        default_script = Path.home() / "Development" / "ISyCo Git" / "FlowSight" / "flowsight_mcp.py"
+        if default_script.is_file() and (os.name != "posix" or default_script.stat().st_uid == os.getuid()):
             fs_spec = {"command": ["python3", str(default_script)], "env": {"FLOWSIGHT_VLM_ENABLED": "0"}}
         else:
             return ExecutionResult(False, stderr="FLOWSIGHT_UNAVAILABLE: flowsight_mcp.py no encontrado.", returncode=1, error_code="FLOWSIGHT_UNAVAILABLE")
 
-    env = os.environ.copy()
-    env.update(fs_spec.get("env") or {})
+    env = mcp_process_environment(fs_spec.get("env") or {})
     proc = await asyncio.create_subprocess_exec(
         *fs_spec["command"],
         stdin=asyncio.subprocess.PIPE,

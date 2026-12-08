@@ -18,7 +18,7 @@ from pathlib import Path
 from isycode.action_runtime import (
     COMMAND_DEFAULT_STAGE_BYTES, COMMAND_MAX_STAGE_BYTES, WorkspaceReadSystembility,
 )
-from isycode.winfs import is_link
+from isycode.winfs import VerifiedFS, is_link, use_verified_fs
 
 MAX_STAGE_BYTES = COMMAND_DEFAULT_STAGE_BYTES
 FREE_MARGIN_BYTES = 64 * 1024 * 1024
@@ -492,15 +492,39 @@ def _remove_empty_deleted_directories(staging: Staging, changes: list[dict[str, 
          if item.get("kind") == "delete" and item.get("path") not in refused_set
          and staging.baseline.get(item["path"], (None,))[0] == "dir"),
         key=len, reverse=True)
+    if not directories:
+        return
+    if use_verified_fs():
+        vfs = VerifiedFS(staging.original)
+        for relative in directories:
+            if _protected(relative):
+                continue
+            target = _lexical(staging.original, relative)
+            if target is None:
+                continue
+            try:
+                vfs.check_chain(target)
+                if not is_link(target):
+                    target.rmdir()
+            except OSError:
+                continue
+        return
+    from isycode.platform_posix_effect_fs import open_parent
     for relative in directories:
         if _protected(relative):
             continue
-        target = _lexical(staging.original, relative)
+        if _lexical(staging.original, relative) is None:
+            continue
         try:
-            if target is not None and target.is_dir() and not any(target.iterdir()):
-                target.rmdir()
+            parent_fd = open_parent(staging.original, relative, create=False)
         except OSError:
             continue
+        try:
+            os.rmdir(Path(relative).name, dir_fd=parent_fd)
+        except OSError:
+            continue
+        finally:
+            os.close(parent_fd)
 
 
 def _lexical(root: Path, relative: str) -> Path | None:
@@ -525,13 +549,36 @@ def _tree_bytes(root: Path, budget: int, skip: frozenset = frozenset(), prefix: 
 def _copy_tree(source: Path, destination: Path, remaining: list[int],
                skip: frozenset | None = None, prefix: str = "",
                placeholders: set | None = None) -> None:
-    for entry in os.scandir(source):
-        target = destination / entry.name
-        relative = prefix + entry.name
-        if is_link(Path(entry.path)):
-            os.symlink(os.readlink(entry.path), target)
+    if use_verified_fs():
+        _copy_tree_verified(VerifiedFS(source), source, destination, remaining, skip, prefix, placeholders)
+        return
+    dir_flags = os.O_RDONLY | getattr(os, "O_DIRECTORY", 0) | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_CLOEXEC", 0)
+    root_fd = os.open(source, dir_flags)
+    try:
+        _copy_tree_fd(root_fd, destination, remaining, skip, prefix, placeholders)
+    finally:
+        os.close(root_fd)
+
+
+def _copy_tree_fd(src_fd: int, destination: Path, remaining: list[int],
+                  skip: frozenset | None = None, prefix: str = "",
+                  placeholders: set | None = None) -> None:
+    dir_flags = os.O_RDONLY | getattr(os, "O_DIRECTORY", 0) | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_CLOEXEC", 0)
+    file_flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_CLOEXEC", 0) | getattr(os, "O_NONBLOCK", 0)
+    with os.scandir(src_fd) as iterator:
+        entries = list(iterator)
+    for entry in entries:
+        name = entry.name
+        target = destination / name
+        relative = prefix + name
+        try:
+            st = os.stat(name, dir_fd=src_fd, follow_symlinks=False)
+        except FileNotFoundError:
             continue
-        is_folder = entry.is_dir(follow_symlinks=False)
+        if stat.S_ISLNK(st.st_mode):
+            os.symlink(os.readlink(name, dir_fd=src_fd), target)
+            continue
+        is_folder = stat.S_ISDIR(st.st_mode)
         if skip is not None:
             if relative in skip:
                 # An empty mount point for the mask; the content stays where it is.
@@ -543,20 +590,75 @@ def _copy_tree(source: Path, destination: Path, remaining: list[int],
                 if placeholders is not None:
                     placeholders.add((info.st_dev, info.st_ino))
                 continue
+            if WorkspaceReadSystembility.is_sensitive_name(name):
+                raise StagingError("a sensitive path appeared after review; command was not run")
+        if is_folder:
+            child_fd = os.open(name, dir_flags, dir_fd=src_fd)
+            try:
+                target.mkdir()
+                _copy_tree_fd(child_fd, target, remaining, skip, relative + "/", placeholders)
+            finally:
+                os.close(child_fd)
+            continue
+        if stat.S_ISREG(st.st_mode):
+            fd = os.open(name, file_flags, dir_fd=src_fd)
+            _copy_regular_file(fd, st, target, remaining)
+
+
+def _copy_regular_file(fd: int, expected: os.stat_result, target: Path,
+                       remaining: list[int]) -> None:
+    """Consume the descriptor, validating the opened object before copying bytes."""
+    try:
+        info = os.fstat(fd)
+        if (not stat.S_ISREG(info.st_mode) or info.st_nlink != 1
+                or (info.st_dev, info.st_ino) != (expected.st_dev, expected.st_ino)):
+            raise StagingError("file identity, type or link count changed or is unsafe during staging")
+        with os.fdopen(fd, "rb", closefd=False) as incoming, target.open("wb") as outgoing:
+            while chunk := incoming.read(min(1024 * 1024, remaining[0] + 1)):
+                if len(chunk) > remaining[0]:
+                    raise StagingError("workspace grew beyond the staging budget; command was not run")
+                outgoing.write(chunk)
+                remaining[0] -= len(chunk)
+    finally:
+        os.close(fd)
+    os.chmod(target, stat.S_IMODE(info.st_mode))
+    os.utime(target, ns=(info.st_atime_ns, info.st_mtime_ns))
+
+
+def _copy_tree_verified(vfs: VerifiedFS, source: Path, destination: Path, remaining: list[int],
+                        skip: frozenset | None = None, prefix: str = "",
+                        placeholders: set | None = None) -> None:
+    vfs.check_chain(source)
+    for entry in os.scandir(source):
+        entry_path = Path(entry.path)
+        target = destination / entry.name
+        relative = prefix + entry.name
+        if is_link(entry_path):
+            os.symlink(os.readlink(entry_path), target)
+            continue
+        is_folder = entry.is_dir(follow_symlinks=False)
+        if skip is not None:
+            if relative in skip:
+                if is_folder:
+                    target.mkdir(mode=0o700)
+                else:
+                    os.close(os.open(target, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600))
+                info = target.lstat()
+                if placeholders is not None:
+                    placeholders.add((info.st_dev, info.st_ino))
+                continue
             if WorkspaceReadSystembility.is_sensitive_name(entry.name):
                 raise StagingError("a sensitive path appeared after review; command was not run")
         if is_folder:
+            vfs.check_chain(entry_path)
             target.mkdir()
-            _copy_tree(Path(entry.path), target, remaining, skip, relative + "/", placeholders)
+            _copy_tree_verified(vfs, entry_path, target, remaining, skip, relative + "/", placeholders)
             continue
         if entry.is_file(follow_symlinks=False):
-            with open(entry.path, "rb") as incoming, target.open("wb") as outgoing:
-                while chunk := incoming.read(min(1024 * 1024, remaining[0] + 1)):
-                    if len(chunk) > remaining[0]:
-                        raise StagingError("workspace grew beyond the staging budget; command was not run")
-                    outgoing.write(chunk)
-                    remaining[0] -= len(chunk)
-            shutil.copystat(entry.path, target, follow_symlinks=False)
+            # Windows DirEntry.stat() does not provide file identity.
+            expected = entry_path.lstat()
+            fd = vfs.open_read(entry_path)
+            _copy_regular_file(fd, expected, target, remaining)
 
 
 def _walk_files(root: Path, skip: frozenset = frozenset(), prefix: str = ""):

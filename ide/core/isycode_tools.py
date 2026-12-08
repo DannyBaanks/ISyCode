@@ -8,11 +8,17 @@ containment and require CODER mode + explicit operator approval.
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import json
+import os
 import shutil
 import socket
+import stat
+from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Any
 
+from core.ide_state import project_state, state_lock
 from core.proposals import ProposalError
 from core.runtime.base import ExecutionResult
 
@@ -41,6 +47,15 @@ MUTATING_ISYCODE_TOOLS = {
 ALL_ISYCODE_TOOLS = READONLY_ISYCODE_TOOLS | MUTATING_ISYCODE_TOOLS
 
 MAX_OUTPUT_CHARS = 24_000
+MAX_MCP_ARGS_BYTES = 65_536
+
+
+@dataclass(frozen=True)
+class PreparedMutatingTool:
+    name: str
+    diff: str
+    before_sha256: str | None = None
+    snapshot: dict[str, Any] = field(default_factory=dict)
 
 
 def _bounded(text: str, limit: int = MAX_OUTPUT_CHARS) -> str:
@@ -50,22 +65,101 @@ def _bounded(text: str, limit: int = MAX_OUTPUT_CHARS) -> str:
 
 
 def _safe_workspace_path(workspace: Path, raw: str, *, allow_root: bool = False) -> Path:
-    if not isinstance(raw, str) or not raw.strip():
+    if not isinstance(raw, str) or not raw.strip() or "\0" in raw:
         raise ProposalError("PATH_REQUIRED: se requiere una ruta relativa no vacía.")
     root = workspace.resolve()
     cand = Path(raw)
     if not cand.is_absolute():
         cand = root / cand
-    resolved = cand.resolve(strict=False)
+    lexical = Path(os.path.abspath(cand))
     try:
-        rel = resolved.relative_to(root)
+        rel = lexical.relative_to(root)
     except ValueError as exc:
         raise ProposalError(f"PATH_OUTSIDE_WORKSPACE: '{raw}' sale del proyecto '{root}'.") from exc
     if any(part in {".git", ".isyvm", ".isycode-ide"} for part in rel.parts):
         raise ProposalError("HOST_STATE_PROTECTED: no se puede operar sobre metadatos protegidos del host.")
-    if resolved == root and not allow_root:
+    cursor = root
+    for part in rel.parts:
+        cursor = cursor / part
+        try:
+            st = cursor.lstat()
+        except FileNotFoundError:
+            break
+        if stat.S_ISLNK(st.st_mode):
+            raise ProposalError(f"SYMLINK_NOT_ALLOWED: no se permiten enlaces simbólicos en '{raw}'.")
+    resolved = lexical.resolve(strict=False)
+    try:
+        resolved.relative_to(root)
+    except ValueError as exc:
+        raise ProposalError(f"PATH_OUTSIDE_WORKSPACE: '{raw}' sale del proyecto '{root}'.") from exc
+    if lexical == root and not allow_root:
         raise ProposalError("PATH_IS_WORKSPACE_ROOT: especifica un archivo o subcarpeta dentro del proyecto.")
-    return resolved
+    return lexical
+
+
+def _require_pinned_file_operations(name: str) -> None:
+    if name not in MUTATING_ISYCODE_TOOLS or name == "isycode_mcp_execute":
+        return
+    required = {os.mkdir, os.open, os.stat, os.rename, os.rmdir, os.unlink}
+    if (not required <= os.supports_dir_fd or not hasattr(os, "O_NOFOLLOW")
+            or not hasattr(os, "O_DIRECTORY")):
+        raise ProposalError(
+            "PINNED_FILE_OPERATIONS_UNAVAILABLE: esta plataforma no permite "
+            "modificar archivos y carpetas con verificación segura de identidad."
+        )
+
+
+def _open_pinned_dir(root: Path, rel_parts: tuple[str, ...], *, create: bool = False) -> int:
+    dir_flags = os.O_RDONLY | getattr(os, "O_DIRECTORY", 0) | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_CLOEXEC", 0)
+    fd = os.open(root, dir_flags)
+    try:
+        for part in rel_parts:
+            if create:
+                try:
+                    os.mkdir(part, 0o755, dir_fd=fd)
+                except FileExistsError:
+                    pass
+            nxt = os.open(part, dir_flags, dir_fd=fd)
+            os.close(fd)
+            fd = nxt
+        return fd
+    except BaseException:
+        os.close(fd)
+        raise
+
+
+def _stat_and_hash_regular_file(root: Path, target: Path) -> dict[str, Any]:
+    rel = target.relative_to(root)
+    parent_fd = _open_pinned_dir(root, rel.parts[:-1], create=False)
+    try:
+        parent_st = os.fstat(parent_fd)
+        file_flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_CLOEXEC", 0) | getattr(os, "O_NONBLOCK", 0)
+        try:
+            ffd = os.open(rel.name, file_flags, dir_fd=parent_fd)
+        except FileNotFoundError:
+            raise ProposalError(f"FILE_NOT_FOUND: no existe '{rel}'") from None
+        except OSError as exc:
+            raise ProposalError(f"NOT_A_FILE: '{rel}' no es un archivo regular seguro ({exc}).") from None
+        with os.fdopen(ffd, "rb") as stream:
+            info = os.fstat(stream.fileno())
+            if not stat.S_ISREG(info.st_mode):
+                raise ProposalError("NOT_A_FILE: solo se admiten archivos regulares (no carpetas ni symlinks).")
+            if info.st_nlink != 1:
+                raise ProposalError("HARDLINK_NOT_ALLOWED: el archivo tiene múltiples enlaces físicos.")
+            digest = hashlib.sha256()
+            for chunk in iter(lambda: stream.read(65536), b""):
+                digest.update(chunk)
+        return {
+            "rel": str(rel),
+            "parent_dev": int(parent_st.st_dev),
+            "parent_ino": int(parent_st.st_ino),
+            "dev": int(info.st_dev),
+            "ino": int(info.st_ino),
+            "size": int(info.st_size),
+            "sha256": digest.hexdigest(),
+        }
+    finally:
+        os.close(parent_fd)
 
 
 async def _run_git(workspace: Path, args: list[str], timeout: float = 10.0) -> tuple[int, str, str]:
@@ -138,7 +232,6 @@ async def execute_isycode_readonly_tool(workspace: Path, name: str, arguments: d
             candidates = [
                 root / "docs" / "agent" / "memory",
                 Path.home() / "Development" / "ISyCo" / "docs" / "agent" / "memory",
-                Path("/home/danny/Development/ISyCo/docs/agent/memory"),
             ]
             mem_dir = next((d for d in candidates if d.is_dir() and any(d.glob("*.md"))), None)
             if mem_dir is None:
@@ -175,8 +268,8 @@ async def execute_isycode_readonly_tool(workspace: Path, name: str, arguments: d
                         return True
                 except OSError:
                     return False
-            real_home = Path("/home/danny") if Path("/home/danny/.config/isycode/mcp.json").is_file() else Path.home()
-            cfg = real_home / ".config" / "isycode" / "mcp.json"
+            from core.isymcp_hub_client import mcp_config_path
+            cfg = mcp_config_path()
             servers = {}
             if cfg.is_file():
                 try:
@@ -260,7 +353,8 @@ async def execute_isycode_readonly_tool(workspace: Path, name: str, arguments: d
         return ExecutionResult(False, stderr=f"{type(exc).__name__}: {exc}", returncode=1, error_code="TOOL_ERROR")
 
 
-def preview_isycode_mutating_tool(workspace: Path, name: str, arguments: dict) -> str:
+def prepare_isycode_mutating_tool(workspace: Path, name: str, arguments: dict) -> PreparedMutatingTool:
+    _require_pinned_file_operations(name)
     root = workspace.resolve()
     if name == "isycode_mcp_execute":
         server = str(arguments.get("server", "")).strip()
@@ -270,82 +364,220 @@ def preview_isycode_mutating_tool(workspace: Path, name: str, arguments: dict) -
         tool_args = arguments.get("arguments") or {}
         if not isinstance(tool_args, dict):
             raise ProposalError("INVALID_ARGUMENTS: arguments debe ser un objeto JSON.")
-        return (
+        canonical = json.dumps(tool_args, indent=2, ensure_ascii=False, sort_keys=True)
+        canonical_bytes = canonical.encode("utf-8")
+        if len(canonical_bytes) > MAX_MCP_ARGS_BYTES:
+            raise ProposalError(f"ARGUMENTS_TOO_LARGE: los argumentos superan {MAX_MCP_ARGS_BYTES} bytes y no pueden revisarse completos.")
+        args_sha = hashlib.sha256(canonical_bytes).hexdigest()
+        frozen_args = json.loads(canonical)
+        diff = (
             f"Delegar ejecución a ISyMCP Hub:\n"
             f"  server: {server}\n"
             f"  tool:   {tool}\n"
-            f"  args:   {json.dumps(tool_args, indent=2, ensure_ascii=False)[:1500]}"
+            f"  sha256: {args_sha}\n"
+            f"  args:\n{canonical}"
+        )
+        return PreparedMutatingTool(
+            name=name,
+            diff=diff,
+            before_sha256=args_sha,
+            snapshot={"server": server, "tool": tool, "arguments": frozen_args, "args_sha256": args_sha},
         )
     if name == "isycode_mkdir":
         target = _safe_workspace_path(root, arguments.get("path", ""))
-        return f"Crear carpeta:\n  + {target.relative_to(root)}/"
+        return PreparedMutatingTool(name=name, diff=f"Crear carpeta:\n  + {target.relative_to(root)}/")
     if name == "isycode_rmdir":
         target = _safe_workspace_path(root, arguments.get("path", ""))
-        if not target.exists():
+        if not os.path.lexists(target):
             raise ProposalError(f"DIR_NOT_FOUND: no existe '{arguments.get('path')}'")
-        if not target.is_dir() or target.is_symlink():
+        st = target.lstat()
+        if not stat.S_ISDIR(st.st_mode):
             raise ProposalError("NOT_A_DIR: isycode_rmdir solo elimina carpetas vacías (no archivos ni symlinks).")
         if any(target.iterdir()):
             raise ProposalError("DIR_NOT_EMPTY: la carpeta no está vacía; elimina sus archivos primero.")
-        return f"Eliminar carpeta vacía:\n  - {target.relative_to(root)}/"
+        parent_st = target.parent.lstat()
+        return PreparedMutatingTool(
+            name=name,
+            diff=f"Eliminar carpeta vacía:\n  - {target.relative_to(root)}/",
+            snapshot={
+                "rel": str(target.relative_to(root)),
+                "parent_dev": int(parent_st.st_dev),
+                "parent_ino": int(parent_st.st_ino),
+                "dev": int(st.st_dev),
+                "ino": int(st.st_ino),
+            },
+        )
     if name == "isycode_move_file":
         src = _safe_workspace_path(root, arguments.get("src", ""))
         dst = _safe_workspace_path(root, arguments.get("dst", ""))
-        if not src.exists():
+        if src == dst:
+            raise ProposalError("INVALID_ARGUMENTS: origen y destino son iguales.")
+        if not os.path.lexists(src):
             raise ProposalError(f"FILE_NOT_FOUND: no existe '{arguments.get('src')}'")
-        return f"Mover / renombrar:\n  - {src.relative_to(root)}\n  + {dst.relative_to(root)}"
+        if os.path.lexists(dst):
+            raise ProposalError(f"DESTINATION_EXISTS: el destino '{dst.relative_to(root)}' ya existe.")
+        src_st = src.lstat()
+        if stat.S_ISDIR(src_st.st_mode):
+            raise ProposalError("NOT_A_FILE: isycode_move_file solo mueve archivos regulares.")
+        src_identity = _stat_and_hash_regular_file(root, src)
+        diff = (
+            f"Mover / renombrar:\n"
+            f"  - {src.relative_to(root)} ({src_identity['size']} bytes, sha256={src_identity['sha256'][:12]})\n"
+            f"  + {dst.relative_to(root)} (destino ausente)"
+        )
+        return PreparedMutatingTool(
+            name=name,
+            diff=diff,
+            before_sha256=src_identity["sha256"],
+            snapshot={"src": src_identity, "dst_rel": str(dst.relative_to(root))},
+        )
     if name == "isycode_delete_file":
         target = _safe_workspace_path(root, arguments.get("path", ""))
-        if not target.exists():
+        if not os.path.lexists(target):
             raise ProposalError(f"FILE_NOT_FOUND: no existe '{arguments.get('path')}'")
-        if target.is_dir() or target.is_symlink():
+        st = target.lstat()
+        if stat.S_ISDIR(st.st_mode) or stat.S_ISLNK(st.st_mode):
             raise ProposalError("NOT_A_FILE: isycode_delete_file solo elimina archivos regulares (no carpetas ni symlinks).")
-        return f"Eliminar archivo regular:\n  - {target.relative_to(root)} ({target.stat().st_size} bytes)"
+        identity = _stat_and_hash_regular_file(root, target)
+        diff = (
+            f"Eliminar archivo regular:\n"
+            f"  - {target.relative_to(root)} ({identity['size']} bytes, sha256={identity['sha256'][:12]})"
+        )
+        return PreparedMutatingTool(
+            name=name,
+            diff=diff,
+            before_sha256=identity["sha256"],
+            snapshot=identity,
+        )
     raise ProposalError(f"INVALID_TOOL: {name}")
 
 
-def execute_isycode_mutating_tool(workspace: Path, name: str, arguments: dict) -> ExecutionResult:
+def preview_isycode_mutating_tool(workspace: Path, name: str, arguments: dict) -> str:
+    return prepare_isycode_mutating_tool(workspace, name, arguments).diff
+
+
+def execute_isycode_mutating_tool(
+    workspace: Path,
+    name: str,
+    arguments: dict,
+    *,
+    prepared: PreparedMutatingTool | None = None,
+) -> ExecutionResult:
+    _require_pinned_file_operations(name)
     root = workspace.resolve()
-    if name == "isycode_mkdir":
-        target = _safe_workspace_path(root, arguments.get("path", ""))
-        target.mkdir(parents=True, exist_ok=True)
-        return ExecutionResult(True, stdout=f"Carpeta creada: {target.relative_to(root)}")
-    if name == "isycode_rmdir":
-        target = _safe_workspace_path(root, arguments.get("path", ""))
-        if not target.exists():
-            return ExecutionResult(False, stderr=f"DIR_NOT_FOUND: {target}", returncode=1, error_code="DIR_NOT_FOUND")
-        if not target.is_dir() or target.is_symlink():
-            return ExecutionResult(False, stderr="NOT_A_DIR: solo carpetas vacías.", returncode=1, error_code="NOT_A_DIR")
-        if any(target.iterdir()):
-            return ExecutionResult(False, stderr="DIR_NOT_EMPTY: la carpeta no está vacía.", returncode=1, error_code="DIR_NOT_EMPTY")
-        target.rmdir()
-        return ExecutionResult(True, stdout=f"Carpeta vacía eliminada: {target.relative_to(root)}")
-    if name == "isycode_move_file":
-        src = _safe_workspace_path(root, arguments.get("src", ""))
-        dst = _safe_workspace_path(root, arguments.get("dst", ""))
-        if not src.exists():
-            return ExecutionResult(False, stderr=f"FILE_NOT_FOUND: {src}", returncode=1, error_code="FILE_NOT_FOUND")
-        dst.parent.mkdir(parents=True, exist_ok=True)
-        shutil.move(str(src), str(dst))
-        return ExecutionResult(True, stdout=f"Movido: {src.relative_to(root)} → {dst.relative_to(root)}")
-    if name == "isycode_delete_file":
-        target = _safe_workspace_path(root, arguments.get("path", ""))
-        if not target.exists():
-            return ExecutionResult(False, stderr=f"FILE_NOT_FOUND: {target}", returncode=1, error_code="FILE_NOT_FOUND")
-        if target.is_dir() or target.is_symlink():
-            return ExecutionResult(False, stderr="NOT_A_FILE: solo archivos regulares.", returncode=1, error_code="NOT_A_FILE")
-        target.unlink()
-        return ExecutionResult(True, stdout=f"Archivo eliminado: {target.relative_to(root)}")
+    with state_lock(project_state(root) / "workspace-edit.lock", blocking=False):
+        if name == "isycode_mkdir":
+            target = _safe_workspace_path(root, arguments.get("path", ""))
+            rel = target.relative_to(root)
+            fd = _open_pinned_dir(root, rel.parts, create=True)
+            os.close(fd)
+            return ExecutionResult(True, stdout=f"Carpeta creada: {rel}")
+        if name == "isycode_rmdir":
+            target = _safe_workspace_path(root, arguments.get("path", ""))
+            rel = target.relative_to(root)
+            parent_fd = _open_pinned_dir(root, rel.parts[:-1], create=False)
+            try:
+                parent_st = os.fstat(parent_fd)
+                try:
+                    st = os.stat(rel.name, dir_fd=parent_fd, follow_symlinks=False)
+                except FileNotFoundError:
+                    return ExecutionResult(False, stderr=f"DIR_NOT_FOUND: {rel}", returncode=1, error_code="DIR_NOT_FOUND")
+                if not stat.S_ISDIR(st.st_mode):
+                    return ExecutionResult(False, stderr="NOT_A_DIR: solo carpetas vacías.", returncode=1, error_code="NOT_A_DIR")
+                if prepared is not None and prepared.snapshot:
+                    snap = prepared.snapshot
+                    if (
+                        int(parent_st.st_dev) != snap.get("parent_dev")
+                        or int(parent_st.st_ino) != snap.get("parent_ino")
+                        or int(st.st_dev) != snap.get("dev")
+                        or int(st.st_ino) != snap.get("ino")
+                    ):
+                        raise ProposalError("STALE_PROPOSAL: la carpeta cambió desde la aprobación.")
+                try:
+                    os.rmdir(rel.name, dir_fd=parent_fd)
+                except OSError:
+                    return ExecutionResult(False, stderr="DIR_NOT_EMPTY: la carpeta no está vacía.", returncode=1, error_code="DIR_NOT_EMPTY")
+            finally:
+                os.close(parent_fd)
+            return ExecutionResult(True, stdout=f"Carpeta vacía eliminada: {rel}")
+        if name == "isycode_move_file":
+            src = _safe_workspace_path(root, arguments.get("src", ""))
+            dst = _safe_workspace_path(root, arguments.get("dst", ""))
+            if src == dst:
+                raise ProposalError("INVALID_ARGUMENTS: origen y destino son iguales.")
+            current_src = _stat_and_hash_regular_file(root, src)
+            if prepared is not None and prepared.snapshot:
+                expected_src = prepared.snapshot.get("src")
+                if expected_src != current_src or prepared.snapshot.get("dst_rel") != str(dst.relative_to(root)):
+                    raise ProposalError("STALE_PROPOSAL: el archivo de origen cambió desde la aprobación.")
+            src_rel = src.relative_to(root)
+            dst_rel = dst.relative_to(root)
+            src_parent_fd = _open_pinned_dir(root, src_rel.parts[:-1], create=False)
+            dst_parent_fd = None
+            try:
+                dst_parent_fd = _open_pinned_dir(root, dst_rel.parts[:-1], create=True)
+                try:
+                    os.stat(dst_rel.name, dir_fd=dst_parent_fd, follow_symlinks=False)
+                except FileNotFoundError:
+                    pass
+                else:
+                    raise ProposalError("STALE_PROPOSAL: el destino apareció o cambió desde la aprobación.")
+                src_st = os.stat(src_rel.name, dir_fd=src_parent_fd, follow_symlinks=False)
+                if (
+                    int(src_st.st_dev) != current_src["dev"]
+                    or int(src_st.st_ino) != current_src["ino"]
+                    or int(src_st.st_size) != current_src["size"]
+                ):
+                    raise ProposalError("STALE_PROPOSAL: el archivo de origen cambió antes de moverse.")
+                os.rename(src_rel.name, dst_rel.name, src_dir_fd=src_parent_fd, dst_dir_fd=dst_parent_fd)
+            finally:
+                if dst_parent_fd is not None:
+                    os.close(dst_parent_fd)
+                os.close(src_parent_fd)
+            return ExecutionResult(True, stdout=f"Movido: {src_rel} → {dst_rel}")
+        if name == "isycode_delete_file":
+            target = _safe_workspace_path(root, arguments.get("path", ""))
+            current = _stat_and_hash_regular_file(root, target)
+            if prepared is not None and prepared.snapshot and prepared.snapshot != current:
+                raise ProposalError("STALE_PROPOSAL: el archivo cambió desde la aprobación.")
+            rel = target.relative_to(root)
+            parent_fd = _open_pinned_dir(root, rel.parts[:-1], create=False)
+            try:
+                st = os.stat(rel.name, dir_fd=parent_fd, follow_symlinks=False)
+                if (
+                    not stat.S_ISREG(st.st_mode)
+                    or int(st.st_dev) != current["dev"]
+                    or int(st.st_ino) != current["ino"]
+                    or int(st.st_size) != current["size"]
+                ):
+                    raise ProposalError("STALE_PROPOSAL: el archivo cambió antes de eliminarse.")
+                os.unlink(rel.name, dir_fd=parent_fd)
+            finally:
+                os.close(parent_fd)
+            return ExecutionResult(True, stdout=f"Archivo eliminado: {rel}")
     return ExecutionResult(False, stderr=f"INVALID_TOOL: {name}", returncode=1, error_code="INVALID_TOOL")
 
 
-async def execute_isycode_mcp_tool(workspace: Path, arguments: dict) -> ExecutionResult:
+async def execute_isycode_mcp_tool(
+    workspace: Path,
+    arguments: dict,
+    *,
+    prepared: PreparedMutatingTool | None = None,
+) -> ExecutionResult:
     from core.isymcp_hub_client import ISyMCPHubClient
-    server = str(arguments.get("server", "")).strip()
-    tool = str(arguments.get("tool", "")).strip()
-    tool_args = arguments.get("arguments") or {}
+    if prepared is not None and prepared.snapshot:
+        server = str(prepared.snapshot.get("server", "")).strip()
+        tool = str(prepared.snapshot.get("tool", "")).strip()
+        tool_args = prepared.snapshot.get("arguments")
+    else:
+        server = str(arguments.get("server", "")).strip()
+        tool = str(arguments.get("tool", "")).strip()
+        tool_args = arguments.get("arguments") or {}
     if not server or not tool or not isinstance(tool_args, dict):
         return ExecutionResult(False, stderr="INVALID_ARGUMENTS: server, tool y arguments dict son obligatorios.", returncode=1, error_code="INVALID_ARGUMENTS")
+    canonical = json.dumps(tool_args, indent=2, ensure_ascii=False, sort_keys=True)
+    if len(canonical.encode("utf-8")) > MAX_MCP_ARGS_BYTES:
+        return ExecutionResult(False, stderr=f"ARGUMENTS_TOO_LARGE: los argumentos superan {MAX_MCP_ARGS_BYTES} bytes.", returncode=1, error_code="ARGUMENTS_TOO_LARGE")
     client = ISyMCPHubClient()
     resp = await client.execute(server, tool, tool_args, timeout=60.0)
     if not resp.get("ok"):

@@ -87,6 +87,16 @@ class ActionAuditJournal:
     # digest, byte digest and record count, so the hash chain spans segments.
     SEGMENT_BYTES = 4 * 1024 * 1024
     MAX_SEGMENTS = 100_000
+    FAILURE_RECEIPT_ACTIONS = frozenset({
+        "tailscale.install.prepare",
+        "tailscale.install.stage",
+        "tailscale.install",
+        "tailscale.login",
+        "tailscale.serve.enable",
+        "tailscale.serve.disable",
+        "web.fetch",
+        "mcp.local.invoke",
+    })
 
     def __init__(self, workspace_root: Path, *, state_directory: Path | None = None):
         root = Path(workspace_root).expanduser().resolve(strict=True)
@@ -191,9 +201,23 @@ class ActionAuditJournal:
         return raw
 
     @staticmethod
+    def _split_lf_records(raw: bytes) -> list[str]:
+        """Split a LF-delimited UTF-8 journal buffer into record strings.
+
+        JSON records are emitted with ``ensure_ascii=False`` and terminated by
+        ASCII LF (0x0A). Using ``str.splitlines()`` would split on Unicode line
+        separators (U+0085, U+2028, U+2029) inside valid JSON strings.
+        """
+        if not raw:
+            return []
+        if not raw.endswith(b"\n"):
+            raise ValueError("incomplete journal line")
+        return [chunk.decode("utf-8") for chunk in raw[:-1].split(b"\n")]
+
+    @staticmethod
     def _chain_tail(raw: bytes) -> tuple[str, int]:
         """Last digest and record count of a complete, already-sealed segment."""
-        lines = raw.decode("utf-8").splitlines()
+        lines = ActionAuditJournal._split_lf_records(raw)
         if not lines:
             raise ValueError("sealed journal segment is empty")
         last = json.loads(lines[-1])
@@ -248,9 +272,10 @@ class ActionAuditJournal:
         receipt_id = getattr(receipt, "receipt_id", None)
         result_digest = getattr(receipt, "result_digest", None)
         outcome = getattr(receipt, "outcome", None)
-        valid_outcome = (outcome == "SUCCESS" or
-                         (request.action_id in {"tailscale.install.prepare", "tailscale.install.stage", "tailscale.install", "tailscale.login", "tailscale.serve.enable", "tailscale.serve.disable"}
-                          and outcome == "FAILURE"))
+        valid_outcome = (
+            outcome == "SUCCESS"
+            or (request.action_id in self.FAILURE_RECEIPT_ACTIONS and outcome == "FAILURE")
+        )
         action_matches = receipt_action == request.action_id or (
             request.action_id == "broker.start"
             and request.execution_owner == "broker_provision"
@@ -341,12 +366,14 @@ class ActionAuditJournal:
         try:
             lines: list[str] = []
             boundaries: dict[int, tuple[int, bytes, int]] = {}
+            prev_count = 0
             for index, raw in enumerate(raws):
                 if index:
                     # The first line of each later file must anchor the file before it.
-                    boundaries[len(lines) + 1] = (index, raws[index - 1],
-                                                  len(raws[index - 1].decode("utf-8").splitlines()))
-                lines.extend(raw.decode("utf-8").splitlines())
+                    boundaries[len(lines) + 1] = (index, raws[index - 1], prev_count)
+                seg_lines = self._split_lf_records(raw)
+                prev_count = len(seg_lines)
+                lines.extend(seg_lines)
             previous = "0" * 64
             decisions_by_digest: dict[str, list[tuple[str, str, bool]]] = {}
             receipt_ids: set[str] = set()
@@ -440,7 +467,7 @@ class ActionAuditJournal:
                     if (not isinstance(receipt_id, str) or not receipt_id
                             or receipt_id in receipt_ids
                             or (outcome != "SUCCESS" and
-                                not (action in {"tailscale.install.prepare", "tailscale.install.stage", "tailscale.install", "tailscale.login", "tailscale.serve.enable", "tailscale.serve.disable"}
+                                not (action in self.FAILURE_RECEIPT_ACTIONS
                                      and outcome == "FAILURE"))
                             or not isinstance(result_digest, str) or len(result_digest) != 64
                             or any(char not in "0123456789abcdef" for char in result_digest)
@@ -648,7 +675,7 @@ class ActionAuditJournal:
                 if status == native_journal.OK:
                     return raw, tail, pending
                 # Anything but a clean native result: the Python verifier decides.
-            for line in raw.decode("utf-8").splitlines():
+            for line in self._split_lf_records(raw):
                 record = json.loads(line)
                 if not isinstance(record, dict):
                     raise ValueError("journal record is not an object")

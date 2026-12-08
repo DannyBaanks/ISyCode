@@ -457,8 +457,9 @@ class ActionReceipt:
     outcome: str
     result_digest: str
 
-    def verify(self, request: ActionRequest, result: str) -> bool:
-        return (self.decision == "ALLOW" and self.outcome == "SUCCESS"
+    def verify(self, request: ActionRequest, result: str, *, allow_failure: bool = False) -> bool:
+        valid_outcomes = ("SUCCESS", "FAILURE") if allow_failure else ("SUCCESS",)
+        return (self.decision == "ALLOW" and self.outcome in valid_outcomes
                 and self.request_digest == request.digest
                 and self.result_digest == hashlib.sha256(result.encode("utf-8")).hexdigest())
 
@@ -3207,14 +3208,21 @@ class LocalWorkspaceReadOwner:
         except (OSError, ValueError) as exc:
             return ActionOutcome("Read action failed; no content was returned.",
                                  "ERROR", None, str(exc)[:300]), None, None
-        payload = json.dumps({"path": shown_path, "mime": mime, "bytes": len(data)}, ensure_ascii=False)
+        content_sha256 = hashlib.sha256(data).hexdigest()
+        payload = json.dumps(
+            {"path": shown_path, "mime": mime, "bytes": len(data), "sha256": content_sha256},
+            ensure_ascii=False, sort_keys=True,
+        )
         receipt = ActionReceipt(
             "rcpt_" + secrets.token_hex(8), "workspace.files.read", request.digest, "ALLOW", "SUCCESS",
             hashlib.sha256(payload.encode("utf-8")).hexdigest())
         if not receipt.verify(request, payload):
             return ActionOutcome("Receipt verification failed; result blocked.",
                                  "DENY", None, "receipt verification failed"), None, None
-        self.gate.persist_receipt(request, receipt)
+        if not self.gate.persist_receipt(request, receipt):
+            return ActionOutcome("Image receipt could not be persisted; attachment blocked.",
+                                 "NOT_VERIFIABLE", None,
+                                 "durable action journal is unavailable"), None, None
         return ActionOutcome(payload, "ALLOW", receipt, ""), mime, data
 
     def _read(self, target: str, *, max_bytes: int = MAX_FILE_BYTES, flow_mode: bool = False) -> str:

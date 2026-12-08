@@ -80,12 +80,6 @@ const Scanner = struct {
                 return body;
             }
             if (c < 0x20) return null; // Python escapes every control char
-            // Python's str.splitlines() also breaks on U+0085, U+2028 and
-            // U+2029, which json.dumps(ensure_ascii=False) writes raw; the
-            // Python verifier would split such a line, so defer to it.
-            if (c == 0xC2 and self.i + 1 < self.s.len and self.s[self.i + 1] == 0x85) return null;
-            if (c == 0xE2 and self.i + 2 < self.s.len and self.s[self.i + 1] == 0x80 and
-                (self.s[self.i + 2] == 0xA8 or self.s[self.i + 2] == 0xA9)) return null;
             if (c == '\\') {
                 if (self.i + 1 >= self.s.len) return null;
                 const e = self.s[self.i + 1];
@@ -233,19 +227,25 @@ fn verifyLine(line: []const u8, prev: *[64]u8) c_int {
     if (!sc.object(1, &top) or sc.i != line.len) return ISYJ_NOT_CANONICAL;
     const d = top.digest orelse return ISYJ_NOT_CANONICAL;
     const p = top.previous orelse return ISYJ_NOT_CANONICAL;
-    // String values: strip the quotes.
+    // Validate string token type and span before stripping surrounding quotes.
+    if (d.value_end - d.value_start < 2 or line[d.value_start] != '"' or line[d.value_end - 1] != '"') {
+        return ISYJ_NOT_CANONICAL;
+    }
+    if (p.value_end - p.value_start < 2 or line[p.value_start] != '"' or line[p.value_end - 1] != '"') {
+        return ISYJ_BAD_CHAIN;
+    }
     const digest_hex = line[d.value_start + 1 .. d.value_end - 1];
     const previous_hex = line[p.value_start + 1 .. p.value_end - 1];
-    if (line[d.value_start] != '"' or !isLowerHex64(digest_hex)) return ISYJ_NOT_CANONICAL;
-    if (line[p.value_start] != '"' or !std.mem.eql(u8, previous_hex, prev)) return ISYJ_BAD_CHAIN;
+    if (!isLowerHex64(digest_hex)) return ISYJ_NOT_CANONICAL;
+    if (!std.mem.eql(u8, previous_hex, prev)) return ISYJ_BAD_CHAIN;
 
     // canonical(record - digest): drop the member and exactly one adjacent comma.
     var head: []const u8 = undefined;
     var tail: []const u8 = undefined;
-    if (line[d.start - 1] == ',') {
+    if (d.start > 0 and line[d.start - 1] == ',') {
         head = line[0 .. d.start - 1];
         tail = line[d.end..];
-    } else if (line[d.end] == ',') {
+    } else if (d.end < line.len and line[d.end] == ',') {
         head = line[0..d.start];
         tail = line[d.end + 1 ..];
     } else {
@@ -356,8 +356,39 @@ test "non-canonical shapes defer to Python" {
         "{\"\\u0064igest\":\"x\"}", // escaped key
         "{\"a\":1,\"a\":2}", // duplicate key
         "{\"a\":01}", // leading zero
-        "{\"a\":\"x\xe2\x80\xa8y\"}", // U+2028: Python's splitlines breaks here
-        "{\"a\":\"x\xc2\x85y\"}", // U+0085 (NEL)
     };
     for (cases) |c| try std.testing.expectEqual(ISYJ_NOT_CANONICAL, verifyLine(c, &prev));
+}
+
+test "malformed non-string digest or previous returns status without slicing panic" {
+    var prev: [64]u8 = ("0" ** 64).*;
+    const non_canonical = [_][]const u8{
+        "{\"digest\":1,\"previous\":\"" ++ ("0" ** 64) ++ "\"}",
+        "{\"digest\":null,\"previous\":\"" ++ ("0" ** 64) ++ "\"}",
+        "{\"digest\":true,\"previous\":\"" ++ ("0" ** 64) ++ "\"}",
+        "{\"digest\":\"\",\"previous\":\"" ++ ("0" ** 64) ++ "\"}",
+        "{\"digest\":{},\"previous\":\"" ++ ("0" ** 64) ++ "\"}",
+    };
+    for (non_canonical) |c| try std.testing.expectEqual(ISYJ_NOT_CANONICAL, verifyLine(c, &prev));
+
+    const bad_chain = [_][]const u8{
+        "{\"digest\":\"" ++ ("a" ** 64) ++ "\",\"previous\":0}",
+        "{\"digest\":\"" ++ ("a" ** 64) ++ "\",\"previous\":null}",
+        "{\"digest\":\"" ++ ("a" ** 64) ++ "\",\"previous\":\"\"}",
+        "{\"digest\":\"" ++ ("a" ** 64) ++ "\",\"previous\":[]}",
+    };
+    for (bad_chain) |c| try std.testing.expectEqual(ISYJ_BAD_CHAIN, verifyLine(c, &prev));
+}
+
+test "canonical unicode line separators verify cleanly" {
+    const a = std.testing.allocator;
+    const zero = "0" ** 64;
+    const l1 = try chainLine(
+        a,
+        zero,
+        "{\"action\":\"a\xe2\x80\xa8b\xe2\x80\xa9c\xc2\x85d\",\"kind\":\"decision\",\"previous\":\"" ++ zero ++ "\",\"time\":1.5}",
+    );
+    defer a.free(l1);
+    var prev: [64]u8 = zero.*;
+    try std.testing.expectEqual(ISYJ_OK, verifyLine(l1, &prev));
 }

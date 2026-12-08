@@ -132,7 +132,7 @@ def quiet_flow(authority, request) -> bool:
             return False
         if Path(request.workspace_root) != authority.root:
             return False
-        if authority.mode() != "flow":
+        if authority.mode() != "flow" or getattr(authority, "ishyp_role", None) is not None:
             return False
         if not WorkspaceTrust._policy_current(authority):
             return False

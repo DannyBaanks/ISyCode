@@ -91,6 +91,14 @@ class BridgeStatus:
     pending_messages: int
 
 
+_TOKEN_BOOTSTRAP = (
+    "import runpy, sys; "
+    "tok = sys.stdin.readline().rstrip('\\r\\n'); "
+    "sys.argv = [sys.argv[1], *sys.argv[2:], *(['--token', tok] if tok else [])]; "
+    "runpy.run_path(sys.argv[0], run_name='__main__')"
+)
+
+
 class BridgeClient:
     """Thin subprocess adapter. Tokens are kept only in this process memory."""
 
@@ -104,29 +112,37 @@ class BridgeClient:
         self.token: str | None = None
         self.lease_tokens: dict[str, str] = {}
 
-    def _run(self, *args: str, timeout_s: float = 20.0) -> str:
+    def _run(self, *args: str, timeout_s: float = 20.0, token: str | None = None) -> str:
         try:
-            out = subprocess.run(
-                [self.python, str(self.handshake), *args],
-                capture_output=True, text=True, timeout=timeout_s, check=False,
-                cwd=self.handshake.parents[3],
-            )
+            if token:
+                out = subprocess.run(
+                    [self.python, "-c", _TOKEN_BOOTSTRAP, str(self.handshake), *args],
+                    input=token + "\n",
+                    capture_output=True, text=True, timeout=timeout_s, check=False,
+                    cwd=self.handshake.parents[3],
+                )
+            else:
+                out = subprocess.run(
+                    [self.python, str(self.handshake), *args],
+                    stdin=subprocess.DEVNULL,
+                    capture_output=True, text=True, timeout=timeout_s, check=False,
+                    cwd=self.handshake.parents[3],
+                )
         except (subprocess.TimeoutExpired, OSError) as exc:
             raise BridgeError(f"Bridge handshake unavailable ({type(exc).__name__})") from exc
         if out.returncode != 0:
             detail = (out.stderr or out.stdout).strip().splitlines()
             message = detail[-1] if detail else "handshake failed"
             message = re.sub(r"(?:IDENTITY|LEASE)_TOKEN=\S+", "TOKEN=[redacted]", message)
-            if self.token:
-                message = message.replace(self.token, "[redacted]")
+            for secret in (token, self.token, *self.lease_tokens.values()):
+                if secret:
+                    message = message.replace(secret, "[redacted]")
             raise BridgeError(message[:240])
         return out.stdout.strip()
 
     def hello(self) -> str:
         args = ["hello", self.identity, "--caps", self.caps, "--pid", str(os.getpid())]
-        if self.token:
-            args += ["--token", self.token]
-        output = self._run(*args)
+        output = self._run(*args, token=self.token)
         for line in output.splitlines():
             if line.startswith("IDENTITY_TOKEN="):
                 self.token = line.split("=", 1)[1].split()[0].strip()
@@ -134,9 +150,7 @@ class BridgeClient:
 
     def heartbeat(self, status: str = "isycode") -> str:
         args = ["heartbeat", self.identity, "--status", status, "--pid", str(os.getpid())]
-        if self.token:
-            args += ["--token", self.token]
-        return self._run(*args)
+        return self._run(*args, token=self.token)
 
     def peek(self) -> list[dict[str, Any]]:
         output = self._run("peek", self.identity)
@@ -151,10 +165,7 @@ class BridgeClient:
         return messages
 
     def goodbye(self) -> str:
-        args = ["goodbye", self.identity]
-        if self.token:
-            args += ["--token", self.token]
-        output = self._run(*args)
+        output = self._run("goodbye", self.identity, token=self.token)
         self.lease_tokens.clear()
         self.token = None
         return output
@@ -198,20 +209,15 @@ class BridgeClient:
 
     def claim(self, topic: str, ttl: int = 300, path: str = ".") -> str:
         args = ["claim", topic, self.identity, "--ttl", str(ttl), "--path", path]
-        if self.token:
-            args += ["--token", self.token]
-        output = self._run(*args)
+        output = self._run(*args, token=self.lease_tokens.get(topic))
         for line in output.splitlines():
             if line.startswith("LEASE_TOKEN="):
                 self.lease_tokens[topic] = line.split("=", 1)[1].split()[0]
         return output
 
     def release(self, topic: str) -> str:
-        args = ["release", topic, self.identity]
         token = self.lease_tokens.get(topic)
-        if token:
-            args += ["--token", token]
-        output = self._run(*args)
+        output = self._run("release", topic, self.identity, token=token)
         self.lease_tokens.pop(topic, None)
         return output
 

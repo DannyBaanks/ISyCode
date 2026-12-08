@@ -58,6 +58,8 @@ class NativeProcess:
 
 
 class WindowsSandbox:
+    stages_without_masked = True
+
     def unavailable_reason(self):
         return 'the Windows LPAC command sandbox is pending native acceptance; commands stay disabled and there is no unsandboxed fallback'
 

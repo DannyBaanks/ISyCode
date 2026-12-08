@@ -543,11 +543,9 @@ class Agent:
                                                      mode=self.ctx.mode, actor="AGENT", plan=self.ctx.plan_context)
             if view.success:
                 self._project_snapshot = json.loads(view.stdout)
-        try:
-            from ..isymcp_hub_client import get_hub_summary_cached
-            self._hub_summary = await get_hub_summary_cached()
-        except Exception:
-            self._hub_summary = None
+        # Never bootstrap-spawn ISyMCP Hub or inject catalog metadata without explicit
+        # discovery enablement and operator approval (M06).
+        self._hub_summary = None
         self.messages = self._build_initial_messages(user_input)
         if self.resident_recorder and not self._session_started:
             self.resident_recorder.session_start(self.session_id, user_input[:200])

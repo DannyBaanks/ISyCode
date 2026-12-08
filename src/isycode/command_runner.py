@@ -32,7 +32,7 @@ from isycode.action_runtime import (
 from isycode.approvals import ActionApproval, ActionApprovalStore
 from isycode.security import ActionRequest
 from isycode.staging import (
-    StagingError, cleanup_staging, measure_changes, prepare_staging, promote_accounted,
+    StagingError, _protected, cleanup_staging, measure_changes, prepare_staging, promote_accounted,
 )
 from isycode.workspace_authority import WorkspaceAuthority
 from isycode.platform_sandbox import sandbox_backend
@@ -131,7 +131,8 @@ def sensitive_entries(root: Path, *, reject_hardlinks: bool = False) -> tuple[tu
     # misses it. Remember sensitive inodes and every multi-link file, then mask
     # the links that share an inode with a sensitive file.
     secret_inodes: set[tuple[int, int]] = set()
-    linked: list[tuple[str, tuple[int, int]]] = []
+    seen_counts: dict[tuple[int, int], int] = {}
+    linked: list[tuple[str, tuple[int, int], int]] = []
 
     def inode(entry: os.DirEntry) -> tuple[tuple[int, int], int] | None:
         try:
@@ -167,8 +168,14 @@ def sensitive_entries(root: Path, *, reject_hardlinks: bool = False) -> tuple[tu
                 elif is_folder:
                     stack.append(Path(entry.path))
                 elif entry.is_file(follow_symlinks=False) and (facts := inode(entry)) and facts[1] > 1:
-                    linked.append((Path(entry.path).relative_to(root).as_posix(), facts[0]))
-    found.extend((relative, False) for relative, key in linked if reject_hardlinks or key in secret_inodes)
+                    key, nlink = facts
+                    seen_counts[key] = seen_counts.get(key, 0) + 1
+                    linked.append((Path(entry.path).relative_to(root).as_posix(), key, nlink))
+    found.extend(
+        (relative, False)
+        for relative, key, nlink in linked
+        if reject_hardlinks or key in secret_inodes or seen_counts.get(key, 0) < nlink
+    )
     return tuple(sorted(found))
 
 
@@ -424,7 +431,7 @@ class CommandRunOwner:
             raise ValueError("argv must be 1–64 non-empty strings without NUL characters")
         if type(timeout_s) is not int or not 1 <= timeout_s <= COMMAND_MAX_TIMEOUT_S:
             raise ValueError(f"timeout must be 1–{COMMAND_MAX_TIMEOUT_S} seconds")
-        if self.authority.mode() == "flow":
+        if self.authority.host_flow_enabled():
             if max_stage_bytes != COMMAND_DEFAULT_STAGE_BYTES:
                 if type(max_stage_bytes) is not int or not 1 <= max_stage_bytes <= COMMAND_MAX_STAGE_BYTES:
                     raise ValueError(f"staging budget must be 1-{COMMAND_MAX_STAGE_BYTES} bytes (at most 8 GiB)")
@@ -486,8 +493,13 @@ class CommandRunOwner:
         return CommandPreview(request, argv, program, cwd, timeout_s, masks, scope, max_stage_bytes)
 
     def _scope_masks(self, scope: str) -> tuple[tuple[str, bool], ...]:
-        entries = sensitive_entries(self.root / scope, reject_hardlinks=self.authority.mode() == "flow")
-        return entries if scope == "." else tuple((scope + "/" + path, folder) for path, folder in entries)
+        # Always scan the entire workspace root so hardlinks inside a narrowed scope
+        # that alias a sensitive file outside that scope (or outside the workspace) are masked.
+        entries = sensitive_entries(self.root, reject_hardlinks=self.authority.mode() == "flow")
+        if scope == ".":
+            return entries
+        prefix = scope + "/"
+        return tuple((path, folder) for path, folder in entries if path == scope or path.startswith(prefix))
 
     async def run(self, preview: CommandPreview,
                   approval: ActionApproval | None, *, on_output: Callable[[str], None] | None = None) -> ActionOutcome:
@@ -835,19 +847,32 @@ class CommandRunOwner:
         refusal = l0_change_refusal(self.root, changes)
         if refusal:
             return refusal
-        grants = self.authority.effective_policy().get("grants", {})
         for change in changes:
-            action = ("workspace.files.delete" if change.get("kind") == "delete"
-                      else "workspace.files.write")
-            grant = grants.get(action, {})
-            if grant.get("enabled") is False:
-                return f"{action} is revoked"
-            prefixes = grant.get("path_prefixes") if grant.get("enabled") is True else None
-            if prefixes:
-                target = self.root / str(change.get("path", ""))
-                if not any(target == Path(prefix) or Path(prefix) in target.parents
-                           for prefix in prefixes):
-                    return f"{change.get('path')} is outside the {action} grant"
+            relative = change.get("path")
+            kind = change.get("kind")
+            # The ledger always refuses protected entries and reports them
+            # individually. Only promotable paths need a file grant.
+            if isinstance(relative, str) and _protected(relative):
+                continue
+            if not command_relative_path_valid(relative) or kind not in {"add", "modify", "write", "delete"}:
+                return "measured file effect is invalid"
+            if kind == "delete":
+                effect = ActionRequest(
+                    "workspace.files.delete", self.root, relative, {"path": relative},
+                    execution_owner="workspace_write",
+                )
+            else:
+                effect = ActionRequest(
+                    "workspace.files.write", self.root, relative, {"path": relative},
+                    execution_owner="workspace_write",
+                )
+            # Match the effective file grant. The command's one-use approval
+            # authorizes the subprocess and is never passed to file authority.
+            decision = self.authority.evaluate(effect, preview=True)
+            if not decision.allowed:
+                if decision.reason == "action explicitly revoked":
+                    return f"{effect.action_id} is revoked"
+                return f"{effect.action_id} for {relative}: {decision.reason}"
         return None
 
     @staticmethod

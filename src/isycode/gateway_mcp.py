@@ -55,6 +55,51 @@ def _server_command() -> list[str]:
     return []
 
 
+MAX_GATEWAY_MCP_BYTES = 4_000_000
+
+
+async def _communicate_bounded(
+    process: asyncio.subprocess.Process,
+    payload: bytes,
+    *,
+    max_bytes: int = MAX_GATEWAY_MCP_BYTES,
+    timeout_s: float,
+    timeout_message: str,
+    overflow_message: str,
+) -> bytes:
+    """Write payload to stdin and stream stdout up to max_bytes, killing the child on overflow/timeout."""
+    async def _io() -> bytes:
+        assert process.stdin is not None and process.stdout is not None
+        process.stdin.write(payload)
+        await process.stdin.drain()
+        process.stdin.close()
+        chunks: list[bytes] = []
+        total = 0
+        while True:
+            chunk = await process.stdout.read(65536)
+            if not chunk:
+                break
+            total += len(chunk)
+            if total > max_bytes:
+                process.kill()
+                await process.wait()
+                raise GatewayMCPUnavailable(overflow_message)
+            chunks.append(chunk)
+        await process.wait()
+        return b"".join(chunks)
+
+    try:
+        return await asyncio.wait_for(_io(), timeout=timeout_s)
+    except asyncio.TimeoutError as exc:
+        process.kill()
+        await process.wait()
+        raise GatewayMCPUnavailable(timeout_message) from exc
+    except asyncio.CancelledError:
+        process.kill()
+        await process.wait()
+        raise
+
+
 async def discover_gateway_tools(timeout_s: float = 90.0) -> list[dict[str, Any]]:
     """Run initialize + tools/list over stdio without invoking any tool."""
     command = _server_command()
@@ -94,14 +139,14 @@ async def discover_gateway_tools(timeout_s: float = 90.0) -> list[dict[str, Any]
     ]
     payload = "".join(json.dumps(item, separators=(",", ":")) + "\n"
                       for item in requests).encode("utf-8")
-    try:
-        stdout, _ = await asyncio.wait_for(process.communicate(payload), timeout=timeout_s)
-    except asyncio.TimeoutError as exc:
-        process.kill()
-        await process.wait()
-        raise GatewayMCPUnavailable("Gateway MCP startup timed out") from exc
-    if len(stdout) > 4_000_000:
-        raise GatewayMCPUnavailable("Gateway MCP returned more than 4 MB of discovery data")
+    stdout = await _communicate_bounded(
+        process,
+        payload,
+        max_bytes=MAX_GATEWAY_MCP_BYTES,
+        timeout_s=timeout_s,
+        timeout_message="Gateway MCP startup timed out",
+        overflow_message="Gateway MCP returned more than 4 MB of discovery data",
+    )
     if process.returncode not in {0, None} and not stdout:
         raise GatewayMCPUnavailable("Gateway MCP process exited before replying")
 
@@ -182,18 +227,14 @@ async def invoke_gateway_tool(name: str, arguments: dict[str, Any], *,
     ]
     payload = "".join(json.dumps(item, separators=(",", ":")) + "\n"
                       for item in requests).encode("utf-8")
-    try:
-        stdout, _ = await asyncio.wait_for(process.communicate(payload), timeout=timeout_s)
-    except asyncio.TimeoutError as exc:
-        process.kill()
-        await process.wait()
-        raise GatewayMCPUnavailable("Gateway MCP tool call timed out") from exc
-    except asyncio.CancelledError:
-        process.kill()
-        await process.wait()
-        raise
-    if len(stdout) > 4_000_000:
-        raise GatewayMCPUnavailable("Gateway MCP returned more than 4 MB of tool output")
+    stdout = await _communicate_bounded(
+        process,
+        payload,
+        max_bytes=MAX_GATEWAY_MCP_BYTES,
+        timeout_s=timeout_s,
+        timeout_message="Gateway MCP tool call timed out",
+        overflow_message="Gateway MCP returned more than 4 MB of tool output",
+    )
     if process.returncode not in {0, None} and not stdout:
         raise GatewayMCPUnavailable("Gateway MCP process exited before replying")
 

@@ -270,12 +270,15 @@ class ToolExecutionService:
                         return self._deny("USER_REJECTED", "El operador rechazó ejecutar discover en ISyMCP Hub.")
                 result = await execute_isycode_readonly_tool(self.workspace, name, arguments)
             elif name in MUTATING_ISYCODE_TOOLS:
-                diff_preview = preview_isycode_mutating_tool(self.workspace, name, arguments)
+                from core.isycode_tools import prepare_isycode_mutating_tool
+                prepared = prepare_isycode_mutating_tool(self.workspace, name, arguments)
                 if actor == "AGENT":
                     if approve is None:
                         return self._deny("APPROVAL_REQUIRED", "Esta operación de archivo requiere aprobación del operador.")
                     preview = ToolCall(name, copy.deepcopy(arguments), call_id)
-                    preview.prepared_diff = diff_preview
+                    preview.prepared_diff = prepared.diff
+                    if prepared.before_sha256:
+                        preview.before_sha256 = prepared.before_sha256
                     answer = await approve(preview)
                     if answer is not True:
                         return self._deny("USER_REJECTED", "El operador rechazó la operación.")
@@ -283,9 +286,9 @@ class ToolExecutionService:
                 if isinstance(decision, ExecutionResult):
                     return decision
                 if name == "isycode_mcp_execute":
-                    result = await execute_isycode_mcp_tool(self.workspace, arguments)
+                    result = await execute_isycode_mcp_tool(self.workspace, arguments, prepared=prepared)
                 else:
-                    result = execute_isycode_mutating_tool(self.workspace, name, arguments)
+                    result = execute_isycode_mutating_tool(self.workspace, name, arguments, prepared=prepared)
             else:
                 result = await self.runtimes.get(decision.runtime).execute(ToolCall(name, arguments, call_id))
             result.evidence = {**(result.evidence or {}), "actor": actor,

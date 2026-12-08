@@ -6,6 +6,7 @@ are random, stored only as SHA-256 digests, and checked against explicit scopes.
 """
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import hmac
 import ipaddress
@@ -30,8 +31,12 @@ from isycode.workspace_authority import WorkspaceAuthority
 
 
 PAIR_TTL_SECONDS = 5 * 60
+PAIR_BODY_TIMEOUT_SECONDS = 5.0
+REQUEST_BODY_TIMEOUT_SECONDS = 5.0
 API_KEY_TTL_SECONDS = 60 * 60
 CLIENT_TTL_SECONDS = 45
+MAX_CLIENTS_PER_CREDENTIAL = 16
+MAX_CLIENTS_TOTAL = 128
 PAIR_MAX_FAILURES = 5
 PAIR_MAX_GLOBAL_FAILURES = 20
 CLIENT_ID_RE = re.compile(r"^[A-Za-z0-9_.:-]{1,96}$")
@@ -211,7 +216,9 @@ class MobileHost:
         self._site: web.TCPSite | None = None
         self._pair_digest: str | None = None
         self._pair_expires_at: float | None = None
+        self._pair_expires_mono: float | None = None
         self._pair_challenge_id: str | None = None
+        self._pair_lock = asyncio.Lock()
         self._pair_failures: dict[str, list[float]] = {}
         self._pair_global_failures: list[float] = []
         self._clients: dict[tuple[str, str], dict[str, Any]] = {}
@@ -242,25 +249,51 @@ class MobileHost:
         context.load_cert_chain(cert, key)
         return context
 
+    def _pair_is_active(
+        self, *, wall_now: float | None = None, mono_now: float | None = None,
+    ) -> bool:
+        if not self._pair_digest or self._pair_expires_at is None:
+            return False
+        if wall_now is None:
+            wall_now = time.time()
+        if self._pair_expires_at <= wall_now:
+            return False
+        if self._pair_expires_mono is not None:
+            if mono_now is None:
+                mono_now = time.monotonic()
+            if self._pair_expires_mono <= mono_now:
+                return False
+        return True
+
+    def _prune_clients(self, now: float | None = None) -> float:
+        if now is None:
+            now = time.time()
+        expired = [
+            key for key, client in self._clients.items()
+            if now - client["last_seen"] > CLIENT_TTL_SECONDS
+        ]
+        for key in expired:
+            del self._clients[key]
+        return now
+
     def rotate_pairing_code(self) -> tuple[str, float]:
         code = f"{secrets.randbelow(1_000_000):06d}"
         self._pair_code = code
         self._pair_digest = hashlib.sha256(code.encode()).hexdigest()
         self._pair_expires_at = time.time() + PAIR_TTL_SECONDS
+        self._pair_expires_mono = time.monotonic() + PAIR_TTL_SECONDS
         self._pair_challenge_id = secrets.token_hex(32)
         self._pair_failures.clear()
         self._pair_global_failures.clear()
         return code, self._pair_expires_at
 
     def status(self) -> MobileHostStatus:
-        now = time.time()
+        now = self._prune_clients()
         clients = tuple(sorted(
-            (dict(client) for client in self._clients.values()
-             if now - client["last_seen"] <= CLIENT_TTL_SECONDS),
+            (dict(client) for client in self._clients.values()),
             key=lambda client: client["last_seen"], reverse=True,
         ))
-        code_active = bool(self._pair_digest and self._pair_expires_at
-                           and self._pair_expires_at > now)
+        code_active = self._pair_is_active(wall_now=now)
         return MobileHostStatus(
             state=self._state, address=self.bind, port=self.port,
             secure_transport=self._ssl_context is not None,
@@ -278,9 +311,10 @@ class MobileHost:
         self._pair_digest = None
         self._pair_challenge_id = None
         self._pair_expires_at = None
+        self._pair_expires_mono = None
 
     def pairing_code_for_local_settings(self) -> str | None:
-        if not self._pair_digest or not self._pair_expires_at or self._pair_expires_at <= time.time():
+        if not self._pair_is_active():
             return None
         # The clear-text PIN exists only in memory so Settings can display it.
         return getattr(self, "_pair_code", None)
@@ -335,15 +369,20 @@ class MobileHost:
         self._pair_digest = None
         self._pair_challenge_id = None
         self._pair_expires_at = None
+        self._pair_expires_mono = None
         self._clients.clear()
         self._state = "stopped"
 
     def _issue_pairing_code(self) -> None:
         self.rotate_pairing_code()
 
-    async def _json_body(self, request: web.Request) -> dict[str, Any]:
+    async def _json_body(
+        self, request: web.Request, *, timeout: float = REQUEST_BODY_TIMEOUT_SECONDS,
+    ) -> dict[str, Any]:
         try:
-            data = await request.json()
+            data = await asyncio.wait_for(request.json(), timeout=timeout)
+        except (asyncio.TimeoutError, TimeoutError):
+            raise web.HTTPRequestTimeout(text="request body timed out")
         except (ValueError, json.JSONDecodeError):
             raise web.HTTPBadRequest(text="invalid JSON")
         if not isinstance(data, dict):
@@ -352,10 +391,9 @@ class MobileHost:
 
     async def _health(self, request: web.Request) -> web.Response:
         del request
-        status = self.status()
         return web.json_response({
             "service": "isycode-mobile-host", "version": 1,
-            "state": status.state,
+            "state": self._state,
         })
 
     async def _status_endpoint(self, request: web.Request) -> web.Response:
@@ -372,52 +410,64 @@ class MobileHost:
         })
 
     async def _pair(self, request: web.Request) -> web.Response:
-        now = time.time()
         peer = request.remote or "unknown"
-        failures = [stamp for stamp in self._pair_failures.get(peer, []) if now - stamp < 60]
-        self._pair_failures[peer] = failures
-        self._pair_global_failures = [
-            stamp for stamp in self._pair_global_failures
-            if now - stamp < PAIR_TTL_SECONDS
-        ]
-        if (len(failures) >= PAIR_MAX_FAILURES
-                or len(self._pair_global_failures) >= PAIR_MAX_GLOBAL_FAILURES):
-            raise web.HTTPTooManyRequests(text="pairing temporarily rate-limited")
-        data = await self._json_body(request)
-        code = data.get("code")
-        label = data.get("device_name", "Mobile device")
-        if not isinstance(code, str) or not re.fullmatch(r"\d{6}", code):
-            self._pair_failures[peer].append(now)
-            self._pair_global_failures.append(now)
-            raise web.HTTPUnauthorized(text="pairing code rejected")
-        if (not self._pair_digest or not self._pair_expires_at
-                or self._pair_expires_at <= now
-                or not hmac.compare_digest(
-                    hashlib.sha256(code.encode()).hexdigest(), self._pair_digest)):
-            self._pair_failures[peer].append(now)
-            self._pair_global_failures.append(now)
-            raise web.HTTPUnauthorized(text="pairing code rejected")
-        if not isinstance(label, str) or not 1 <= len(label) <= 96 or any(ord(ch) < 32 for ch in label):
-            raise web.HTTPBadRequest(text="invalid device_name")
-        challenge_id = self._pair_challenge_id
-        if self._pair_authorizer is None or not challenge_id or not self._pair_authorizer(
-                challenge_id, label):
-            raise web.HTTPForbidden(text="pairing is not authorized by the local host owner")
-        key_id, api_key, expires_at = self.key_store.issue(
-            f"paired · {label}", scopes=PAIR_SCOPES, runtimes=("*",),
-            ttl_seconds=API_KEY_TTL_SECONDS)
-        self._pair_digest = None
-        self._pair_expires_at = None
-        self._pair_challenge_id = None
-        self._pair_code = None
-        if self._pair_recorder is None or not self._pair_recorder(
-                challenge_id, label, key_id, expires_at):
-            self.key_store.revoke(key_id)
-            raise web.HTTPServiceUnavailable(text="pairing result could not be recorded")
-        return web.json_response({
-            "api_key": api_key, "key_id": key_id,
-            "expires_at": expires_at, "scopes": sorted(PAIR_SCOPES),
-        }, status=201)
+        data = await self._json_body(request, timeout=PAIR_BODY_TIMEOUT_SECONDS)
+        async with self._pair_lock:
+            mono_now = time.monotonic()
+            wall_now = time.time()
+            for tracked_peer in list(self._pair_failures):
+                recent = [
+                    stamp for stamp in self._pair_failures[tracked_peer]
+                    if mono_now - stamp < 60
+                ]
+                if recent:
+                    self._pair_failures[tracked_peer] = recent
+                else:
+                    del self._pair_failures[tracked_peer]
+            failures = self._pair_failures.get(peer, [])
+            self._pair_global_failures = [
+                stamp for stamp in self._pair_global_failures
+                if mono_now - stamp < PAIR_TTL_SECONDS
+            ]
+            if (len(failures) >= PAIR_MAX_FAILURES
+                    or len(self._pair_global_failures) >= PAIR_MAX_GLOBAL_FAILURES):
+                raise web.HTTPTooManyRequests(text="pairing temporarily rate-limited")
+            code = data.get("code")
+            label = data.get("device_name", "Mobile device")
+            if not isinstance(code, str) or not re.fullmatch(r"\d{6}", code):
+                self._pair_failures.setdefault(peer, []).append(mono_now)
+                self._pair_global_failures.append(mono_now)
+                raise web.HTTPUnauthorized(text="pairing code rejected")
+            if (not self._pair_is_active(wall_now=wall_now, mono_now=mono_now)
+                    or not hmac.compare_digest(
+                        hashlib.sha256(code.encode()).hexdigest(),
+                        self._pair_digest or "")):
+                self._pair_failures.setdefault(peer, []).append(mono_now)
+                self._pair_global_failures.append(mono_now)
+                raise web.HTTPUnauthorized(text="pairing code rejected")
+            if (not isinstance(label, str) or not 1 <= len(label) <= 96
+                    or any(ord(ch) < 32 for ch in label)):
+                raise web.HTTPBadRequest(text="invalid device_name")
+            challenge_id = self._pair_challenge_id
+            if (self._pair_authorizer is None or not challenge_id
+                    or not self._pair_authorizer(challenge_id, label)):
+                raise web.HTTPForbidden(text="pairing is not authorized by the local host owner")
+            key_id, api_key, expires_at = self.key_store.issue(
+                f"paired · {label}", scopes=PAIR_SCOPES, runtimes=("*",),
+                ttl_seconds=API_KEY_TTL_SECONDS)
+            self._pair_digest = None
+            self._pair_expires_at = None
+            self._pair_expires_mono = None
+            self._pair_challenge_id = None
+            self._pair_code = None
+            if self._pair_recorder is None or not self._pair_recorder(
+                    challenge_id, label, key_id, expires_at):
+                self.key_store.revoke(key_id)
+                raise web.HTTPServiceUnavailable(text="pairing result could not be recorded")
+            return web.json_response({
+                "api_key": api_key, "key_id": key_id,
+                "expires_at": expires_at, "scopes": sorted(PAIR_SCOPES),
+            }, status=201)
 
     def _auth(self, request: web.Request, required_scope: str) -> dict[str, Any]:
         authorization = request.headers.get("Authorization", "")
@@ -472,9 +522,16 @@ class MobileHost:
             raise web.HTTPBadRequest(text="invalid device_name")
         # Heartbeats prove client liveness only. Runtime and session state are
         # host-owned and cannot be asserted by the remote client.
-        self._clients[(record["id"], client_id)] = {
+        now = self._prune_clients()
+        key = (record["id"], client_id)
+        if key not in self._clients:
+            cred_count = sum(1 for cred_id, _ in self._clients if cred_id == record["id"])
+            if (cred_count >= MAX_CLIENTS_PER_CREDENTIAL
+                    or len(self._clients) >= MAX_CLIENTS_TOTAL):
+                raise web.HTTPTooManyRequests(text="active client heartbeat limit reached")
+        self._clients[key] = {
             "client_id": client_id, "device_name": device_name,
-            "last_seen": time.time(),
+            "last_seen": now,
         }
         return web.json_response({"accepted": True, "lease_seconds": CLIENT_TTL_SECONDS})
 

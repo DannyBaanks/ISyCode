@@ -226,3 +226,139 @@ def test_keystore_releases_the_database_file(tmp_path, monkeypatch):
     store.revoke(key_id)
     assert len(opened) >= 5, "the keystore opened no database"
     assert [db for db in opened if not db.released] == []
+
+
+def test_mobile_pairing_serializes_attempts_and_uses_live_monotonic_expiry(tmp_path, monkeypatch):
+    """M11: overlapping requests cannot exceed attempt budget or bypass live monotonic expiry."""
+    import isycode.mobile_host as host_module
+    from aiohttp import web
+
+    host = host_module.MobileHost(
+        key_store=ApiKeyStore(tmp_path / "pair.sqlite3"),
+        pair_authorizer=lambda *_: True,
+    )
+    host._pair_recorder = lambda *_: True
+
+    mono = [1000.0]
+    wall = [2000.0]
+    monkeypatch.setattr(host_module.time, "monotonic", lambda: mono[0])
+    monkeypatch.setattr(host_module.time, "time", lambda: wall[0])
+    code, _ = host.rotate_pairing_code()
+
+    gate = asyncio.Event()
+
+    class FakeRequest:
+        remote = "127.0.0.1"
+
+        def __init__(self, payload, *, delay_until_gate: bool = False):
+            self._payload = payload
+            self._delay = delay_until_gate
+
+        async def json(self):
+            if self._delay:
+                await gate.wait()
+            return self._payload
+
+    async def scenario():
+        # 1) Launch 8 concurrent wrong-PIN requests that all enter _pair before body arrives.
+        tasks = [
+            asyncio.create_task(host._pair(FakeRequest({"code": "000000", "device_name": "Phone"}, delay_until_gate=True)))
+            for _ in range(host_module.PAIR_MAX_FAILURES + 3)
+        ]
+        await asyncio.sleep(0)
+        gate.set()
+        statuses = []
+        for task in tasks:
+            try:
+                await task
+            except web.HTTPException as exc:
+                statuses.append(exc.status)
+        assert statuses.count(401) == host_module.PAIR_MAX_FAILURES
+        assert statuses.count(429) == 3
+
+        # 2) Rotate code, start request before expiry, advance monotonic clock past TTL while awaiting body.
+        fresh_code, _ = host.rotate_pairing_code()
+        gate2 = asyncio.Event()
+
+        class StalledRequest:
+            remote = "127.0.0.1"
+
+            async def json(self):
+                await gate2.wait()
+                return {"code": fresh_code, "device_name": "Late phone"}
+
+        pair_task = asyncio.create_task(host._pair(StalledRequest()))
+        await asyncio.sleep(0)
+        # Advance ONLY monotonic clock past expiry (wall clock unchanged) to prove monotonic enforcement.
+        mono[0] += host_module.PAIR_TTL_SECONDS + 1.0
+        gate2.set()
+        with pytest.raises(web.HTTPUnauthorized):
+            await pair_task
+
+        # 3) Bounded request-body deadline rejects stalled body with 408.
+        # Restore real time.monotonic so asyncio's event loop clock advances for wait_for.
+        monkeypatch.undo()
+        monkeypatch.setattr(host_module, "PAIR_BODY_TIMEOUT_SECONDS", 0.02)
+        host.rotate_pairing_code()
+
+        class HangingRequest:
+            remote = "127.0.0.1"
+
+            async def json(self):
+                await asyncio.sleep(1.0)
+                return {"code": "123456"}
+
+        with pytest.raises(web.HTTPRequestTimeout):
+            await host._pair(HangingRequest())
+
+    asyncio.run(scenario())
+
+
+def test_mobile_heartbeat_prunes_expired_and_caps_registry_and_health_is_independent(
+        tmp_path, monkeypatch):
+    """L06: expired heartbeats are pruned, registry is capped, and /health skips status()."""
+    import isycode.mobile_host as host_module
+    from aiohttp import web
+
+    now = [5000.0]
+    monkeypatch.setattr(host_module.time, "time", lambda: now[0])
+    store = ApiKeyStore(tmp_path / "hb.sqlite3")
+    _, token_a, _ = store.issue("cred-a")
+    _, token_b, _ = store.issue("cred-b")
+    host = host_module.MobileHost(key_store=store)
+    host._state = "ready"
+
+    class HbRequest:
+        def __init__(self, token: str, client_id: str):
+            self.headers = {"Authorization": f"Bearer {token}"}
+            self._payload = {"client_id": client_id, "device_name": "Phone"}
+
+        async def json(self):
+            return self._payload
+
+    async def scenario():
+        # Fill up to per-credential cap
+        for i in range(host_module.MAX_CLIENTS_PER_CREDENTIAL):
+            resp = await host._heartbeat(HbRequest(token_a, f"client-{i}"))
+            assert resp.status == 200
+        # Next distinct client_id for same credential must be rejected with 429
+        with pytest.raises(web.HTTPTooManyRequests):
+            await host._heartbeat(HbRequest(token_a, "client-overflow"))
+        assert len(host._clients) == host_module.MAX_CLIENTS_PER_CREDENTIAL
+
+        # Advance time past CLIENT_TTL_SECONDS; new heartbeat prunes all expired entries
+        now[0] += host_module.CLIENT_TTL_SECONDS + 5.0
+        resp = await host._heartbeat(HbRequest(token_b, "fresh-client"))
+        assert resp.status == 200
+        assert len(host._clients) == 1
+        assert list(host._clients.keys())[0][1] == "fresh-client"
+
+        # /health must not invoke status()
+        def boom():
+            raise AssertionError("health must not traverse heartbeat registry via status()")
+        monkeypatch.setattr(host, "status", boom)
+        health = await host._health(None)
+        assert health.status == 200
+        assert json.loads(health.text)["state"] == "ready"
+
+    asyncio.run(scenario())
