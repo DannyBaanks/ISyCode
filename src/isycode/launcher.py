@@ -97,15 +97,15 @@ def _print_update_report(report) -> None:
 def _run_tui(app) -> int:
     """Run the Textual app with the opt-in isymem hive presence around it.
 
-    The presence only relays a mailbox notice (never message content) and can
-    be turned off with ISYMEM_HIVE_AUTOJOIN=0. It never blocks the interface:
-    failures leave the TUI exactly as it was without the hive.
+    Presence defaults to showing notifications and never injects a model turn.
+    Disable this integration with ISYMEM_HIVE_AUTOJOIN=0.
     """
     presence = None
     try:
         from isycode.isymem_hive import attach as attach_hive
 
-        presence = attach_hive(app)
+        workspace = getattr(app, "_workspace_root", None)
+        presence = attach_hive(app, cwd=str(workspace) if workspace is not None else None)
         app._isymem_hive = presence
     except Exception:  # the hive is optional: never trade the TUI for it
         presence = None

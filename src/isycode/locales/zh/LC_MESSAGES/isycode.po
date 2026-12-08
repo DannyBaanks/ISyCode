@@ -4,6 +4,84 @@ msgstr ""
 "Language: zh\n"
 "Content-Type: text/plain; charset=UTF-8\n"
 
+msgid "open the ISyMem Hive mailbox"
+msgstr "打开 ISyMem Hive 收件箱"
+
+msgid "Hive: {count} new · /hive inbox"
+msgstr "Hive：{count} 条新消息 · /hive inbox"
+
+msgid "Hive message"
+msgstr "Hive 消息"
+
+msgid "Untrusted message · never runs a prompt or changes permissions."
+msgstr "不受信任的消息 · 不会运行 prompt 或更改权限。"
+
+msgid "Hive inbox"
+msgstr "Hive 收件箱"
+
+msgid "Open a message to review it. Reading does not accept the request."
+msgstr "打开消息以审阅。阅读不代表接受请求。"
+
+msgid "Loading Hive inbox…"
+msgstr "正在加载 Hive 收件箱…"
+
+msgid "Hive inbox is empty."
+msgstr "Hive 收件箱为空。"
+
+msgid "Hive inbox is unavailable."
+msgstr "Hive 收件箱不可用。"
+
+msgid "Select a message by sender and ID."
+msgstr "按发送方和 ID 选择消息。"
+
+msgid "That message is not available in this Hive inbox."
+msgstr "此 Hive 收件箱中没有该消息。"
+
+msgid "Send a Hive message"
+msgstr "发送 Hive 消息"
+
+msgid "Recipient: {nick} · project: {project}. Only the text below is sent."
+msgstr "接收方：{nick} · 项目：{project}。仅发送以下文本。"
+
+msgid "Write a message of at most 16 KiB."
+msgstr "消息不得超过 16 KiB。"
+
+msgid "Sending Hive message…"
+msgstr "正在发送 Hive 消息…"
+
+msgid "Hive message stored: {id}"
+msgstr "Hive 消息已存储：{id}"
+
+msgid "Send not confirmed. Retry the same message, or close."
+msgstr "尚未确认发送。请重试同一条消息，或关闭。"
+
+msgid "/hive inbox · /hive who · /hive read <id> · /hive send <nick> · /hive wake on|off"
+msgstr "/hive inbox · /hive who · /hive read <id> · /hive send <nick> · /hive wake on|off"
+
+msgid "Hive is not connected in this window."
+msgstr "此窗口未连接 Hive。"
+
+msgid "Hive wake off · notifications only."
+msgstr "Hive 唤醒已关闭 · 仅提示。"
+
+msgid "Open a saved conversation before enabling Hive wake."
+msgstr "启用 Hive 唤醒前，请打开一个已保存的会话。"
+
+msgid "Hive wake on for this conversation · review only."
+msgstr "已为此会话启用 Hive 唤醒 · 仅供审阅。"
+
+msgid "Hive peer list is unavailable."
+msgstr "Hive 对等方列表不可用。"
+
+msgid "Hive project: {project} · you: {nick}"
+msgstr "Hive 项目：{project} · 你：{nick}"
+
+msgid "No other live peers."
+msgstr "没有其他在线对等方。"
+
+msgid "That peer is not live in this Hive project."
+msgstr "该对等方不在此 Hive 项目中在线。"
+
 msgid "Temporary input-copy budget: {mib} MiB for this command."
 msgstr "本次命令的临时输入复制预算：{mib} MiB。"
 

@@ -128,6 +128,8 @@ Custom commands are prompts loaded first from
 grant capabilities. Commands that contact services need their separate
 configuration and permission.
 
+For local agent handoffs, see the [ISyMem HIVE mailbox](hive.md).
+
 ## Keyboard reference
 
 | Input | Action |
