@@ -131,7 +131,8 @@ def sensitive_entries(root: Path, *, reject_hardlinks: bool = False) -> tuple[tu
     # misses it. Remember sensitive inodes and every multi-link file, then mask
     # the links that share an inode with a sensitive file.
     secret_inodes: set[tuple[int, int]] = set()
-    linked: list[tuple[str, tuple[int, int]]] = []
+    seen_counts: dict[tuple[int, int], int] = {}
+    linked: list[tuple[str, tuple[int, int], int]] = []
 
     def inode(entry: os.DirEntry) -> tuple[tuple[int, int], int] | None:
         try:
@@ -167,8 +168,14 @@ def sensitive_entries(root: Path, *, reject_hardlinks: bool = False) -> tuple[tu
                 elif is_folder:
                     stack.append(Path(entry.path))
                 elif entry.is_file(follow_symlinks=False) and (facts := inode(entry)) and facts[1] > 1:
-                    linked.append((Path(entry.path).relative_to(root).as_posix(), facts[0]))
-    found.extend((relative, False) for relative, key in linked if reject_hardlinks or key in secret_inodes)
+                    key, nlink = facts
+                    seen_counts[key] = seen_counts.get(key, 0) + 1
+                    linked.append((Path(entry.path).relative_to(root).as_posix(), key, nlink))
+    found.extend(
+        (relative, False)
+        for relative, key, nlink in linked
+        if reject_hardlinks or key in secret_inodes or seen_counts.get(key, 0) < nlink
+    )
     return tuple(sorted(found))
 
 
@@ -486,8 +493,13 @@ class CommandRunOwner:
         return CommandPreview(request, argv, program, cwd, timeout_s, masks, scope, max_stage_bytes)
 
     def _scope_masks(self, scope: str) -> tuple[tuple[str, bool], ...]:
-        entries = sensitive_entries(self.root / scope, reject_hardlinks=self.authority.mode() == "flow")
-        return entries if scope == "." else tuple((scope + "/" + path, folder) for path, folder in entries)
+        # Always scan the entire workspace root so hardlinks inside a narrowed scope
+        # that alias a sensitive file outside that scope (or outside the workspace) are masked.
+        entries = sensitive_entries(self.root, reject_hardlinks=self.authority.mode() == "flow")
+        if scope == ".":
+            return entries
+        prefix = scope + "/"
+        return tuple((path, folder) for path, folder in entries if path == scope or path.startswith(prefix))
 
     async def run(self, preview: CommandPreview,
                   approval: ActionApproval | None, *, on_output: Callable[[str], None] | None = None) -> ActionOutcome:
@@ -842,8 +854,10 @@ class CommandRunOwner:
             grant = grants.get(action, {})
             if grant.get("enabled") is False:
                 return f"{action} is revoked"
-            prefixes = grant.get("path_prefixes") if grant.get("enabled") is True else None
-            if prefixes:
+            if grant.get("enabled") is True:
+                prefixes = grant.get("path_prefixes")
+                if not isinstance(prefixes, (list, tuple)) or not prefixes:
+                    return f"{change.get('path')} is outside the {action} grant"
                 target = self.root / str(change.get("path", ""))
                 if not any(target == Path(prefix) or Path(prefix) in target.parents
                            for prefix in prefixes):
