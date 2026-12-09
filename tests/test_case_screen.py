@@ -20,6 +20,15 @@ class CaseTestApp(App):
         self.clipboard_requests.append((text, source))
 
 
+async def _until(pilot, condition, *, attempts=50):
+    """Screen pushes and pops settle over several frames on slow runners (Windows CI)."""
+    for _ in range(attempts):
+        await pilot.pause()
+        if condition():
+            return
+    assert condition()
+
+
 @pytest.fixture(autouse=True)
 def english_locale():
     was = current_locale()
@@ -135,16 +144,16 @@ async def test_new_hypothesis_and_memory_preview_never_share_implicitly(store):
         case = board.visible_cases[0]
         assert case.kind == "hypothesis"
         await pilot.click("#case-memory")
-        await pilot.pause()
+        await _until(pilot, lambda: app.screen is not board)
         assert "Nothing is shared automatically" in str(app.screen.query_one(".case-form-help", Static).content)
         assert app.clipboard_requests == []
         await pilot.press("escape")
-        await pilot.pause()
+        await _until(pilot, lambda: app.screen is board)
         assert app.clipboard_requests == []
         await pilot.click("#case-memory")
-        await pilot.pause()
+        await _until(pilot, lambda: app.screen is not board)
         await pilot.click("#case-memory-copy")
-        await pilot.pause()
+        await _until(pilot, lambda: bool(app.clipboard_requests))
         assert app.clipboard_requests == [(f"Case {case.id}", "case-memory")]
         assert app.screen is board
 
