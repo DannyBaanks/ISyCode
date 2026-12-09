@@ -279,7 +279,10 @@ def test_gus_window_and_settings_fit_80x24(tmp_path, monkeypatch, capsys):
             await pilot.pause()
 
             settings_task = asyncio.ensure_future(app._open_gus_settings())
-            await until(pilot, lambda: isinstance(app.screen, GusSettingsScreen), "the settings form")
+            # The screen is current before its first layout; wait for the action row.
+            await until(pilot, lambda: isinstance(app.screen, GusSettingsScreen)
+                        and app.screen.query_one("#gus-settings-save").region.width > 0,
+                        "the settings form")
             form = app.screen
             assert form.query_one("#gus-target-input").value == str(target)
             assert form.query_one("#gus-settings-save").region.width > 0
