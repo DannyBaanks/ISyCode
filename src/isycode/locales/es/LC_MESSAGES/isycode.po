@@ -7499,3 +7499,180 @@ msgstr "[ISHYP] {title} reiniciado"
 
 msgid "Command blocked · the orchestrator does not run PR commands · {value}"
 msgstr "Comando bloqueado · el orquestador no ejecuta comandos de PR · {value}"
+
+msgid "Security finding"
+msgstr "Hallazgo de seguridad"
+
+msgid "Regression"
+msgstr "Regresión"
+
+msgid "Hypothesis"
+msgstr "Hipótesis"
+
+msgid "Fix proposed"
+msgstr "Fix propuesto"
+
+msgid "Merged outside main"
+msgstr "Merge fuera de main"
+
+msgid "Reported on main · review pending"
+msgstr "Reportado en main · revisión pendiente"
+
+msgid "Verification recorded"
+msgstr "Verificación registrada"
+
+msgid "Historical verification"
+msgstr "Verificación histórica"
+
+msgid "Confirmed"
+msgstr "Confirmado"
+
+msgid "Refuted"
+msgstr "Refutado"
+
+msgid "Inconclusive"
+msgstr "No concluyente"
+
+msgid "Reopened"
+msgstr "Reabierto"
+
+msgid "Audit · security cases"
+msgstr "Auditoría · casos de seguridad"
+
+msgid "Project cases"
+msgstr "Casos del proyecto"
+
+msgid "All case types"
+msgstr "Todos los tipos"
+
+msgid "Tab move · Enter inspect · Esc back"
+msgstr "Tab navegar · Enter inspeccionar · Esc volver"
+
+msgid "New case"
+msgstr "Nuevo caso"
+
+msgid "Import JSON"
+msgstr "Importar JSON"
+
+msgid "Record verdict"
+msgstr "Registrar veredicto"
+
+msgid "No matching cases"
+msgstr "No hay casos que coincidan"
+
+msgid "Create a case or paste a report."
+msgstr "Crea un caso o pega un informe."
+
+msgid "None recorded"
+msgstr "Sin registros"
+
+msgid "Evidence"
+msgstr "Evidencia"
+
+msgid "Fixes"
+msgstr "Fixes"
+
+msgid "Verdicts"
+msgstr "Veredictos"
+
+msgid "Current main has not been checked here."
+msgstr "Aquí no se ha comprobado el main actual."
+
+msgid "Could not prepare the ISyMem summary."
+msgstr "No se pudo preparar el resumen para ISyMem."
+
+msgid "Saved to this project's local case store."
+msgstr "Guardado en los casos locales del proyecto."
+
+msgid "Paste a version 1 case report. It stays in this project."
+msgstr "Pega un informe de casos versión 1. Se guarda en este proyecto."
+
+msgid "Case title"
+msgstr "Título del caso"
+
+msgid "Case summary"
+msgstr "Resumen del caso"
+
+msgid "Manual record only. Check main and record the commit and your evidence."
+msgstr "Registro manual. Revisa main y anota el commit y la evidencia."
+
+msgid "Record your conclusion and the evidence behind it."
+msgstr "Registra tu conclusión y la evidencia que la respalda."
+
+msgid "Full commit SHA"
+msgstr "SHA completo del commit"
+
+msgid "Evidence for this verdict"
+msgstr "Evidencia de este veredicto"
+
+msgid "Invalid case report. Check the JSON and required fields."
+msgstr "Informe inválido. Revisa el JSON y los campos requeridos."
+
+msgid "Invalid case. Add a title and keep the summary within its limit."
+msgstr "Caso inválido. Agrega un título y respeta el límite del resumen."
+
+msgid "Invalid verdict. Check the evidence and full commit SHA."
+msgstr "Veredicto inválido. Revisa la evidencia y el SHA completo del commit."
+
+msgid "Could not save to the private case store."
+msgstr "No se pudo guardar en el registro privado de casos."
+
+msgid "ISyMem · review summary"
+msgstr "ISyMem · revisar resumen"
+
+msgid "Nothing is shared automatically. Paste into the intended project in ISyMem."
+msgstr "Nada se comparte automáticamente. Pega el resumen en el proyecto correspondiente de ISyMem."
+
+msgid "Copy summary"
+msgstr "Copiar resumen"
+
+msgid "Open /cases or /audit without arguments to manage local cases."
+msgstr "Abre /cases o /audit sin argumentos para gestionar los casos locales."
+
+msgid "Could not open the private case store."
+msgstr "No se pudo abrir el registro privado de casos."
+
+msgid "PR linked"
+msgstr "PR vinculado"
+
+msgid "Case ID: {id}"
+msgstr "ID del caso: {id}"
+
+msgid "Add record"
+msgstr "Añadir registro"
+
+msgid "Case records"
+msgstr "Registros del caso"
+
+msgid "Add evidence"
+msgstr "Añadir evidencia"
+
+msgid "Add fix"
+msgstr "Añadir fix"
+
+msgid "Open working tree source"
+msgstr "Abrir código del árbol de trabajo"
+
+msgid "Repository-relative path"
+msgstr "Ruta relativa al repositorio"
+
+msgid "Line number"
+msgstr "Número de línea"
+
+msgid "PR URL"
+msgstr "URL del PR"
+
+msgid "Target branch"
+msgstr "Branch destino"
+
+msgid "Reported merge SHA"
+msgstr "SHA del merge reportado"
+
+msgid "Fix summary"
+msgstr "Resumen del fix"
+
+msgid "Invalid evidence. Check the text, relative path, line and commit SHA."
+msgstr "Evidencia inválida. Revisa el texto, la ruta relativa, la línea y el SHA del commit."
+
+msgid "Invalid fix. Check the text, PR URL, target and merge SHA."
+msgstr "Fix inválido. Revisa el texto, la URL del PR, el destino y el SHA del merge."
