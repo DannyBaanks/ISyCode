@@ -18,7 +18,7 @@ from urllib.parse import urlsplit
 from isycode.action_runtime import ActionOutcome, ActionReceipt, ProductActionGate
 from isycode.approvals import ActionApproval, ActionApprovalStore
 from isycode.security import ActionRequest
-from isycode.turn_control import OperationError, OperationJournal
+from isycode.turn_control import OperationError, OperationJournal, OperationRecord
 from isycode.workspace_authority import WorkspaceAuthority
 
 OWNER_ID = "workspace_publish"
@@ -64,7 +64,8 @@ class PublishOwner:
         return PublishPreview(request, remote, ref, content_sha256)
 
     def run(self, preview: PublishPreview, approval: ActionApproval | None,
-            transport: Callable[[str, str, str], None] | None) -> ActionOutcome:
+            transport: Callable[[str, str, str], None] | None,
+            reconcile: Callable[[str, str, str], bool] | None = None) -> ActionOutcome:
         request = preview.request
         if (preview.remote != request.parameters["remote"]
                 or preview.ref != request.parameters["ref"]
@@ -79,8 +80,7 @@ class PublishOwner:
             return ActionOutcome("Publication uncertain.", "UNCERTAIN", None,
                                  "the publication record is unreadable; reconcile before repeating")
         if existing is not None and existing.phase == "receipt":
-            return ActionOutcome(existing.result or "published", "ALLOW", None,
-                                 "already published; the effect was not repeated")
+            return self._replay_receipt(preview, existing, reconcile)
         if existing is not None and existing.phase in {"effected", "uncertain"}:
             return ActionOutcome("Publication uncertain.", "UNCERTAIN", None,
                                  "the publication response was lost; reconcile before repeating")
@@ -99,8 +99,7 @@ class PublishOwner:
                                  "the publication record is unreadable; reconcile before repeating")
         if not claimed:
             if record.phase == "receipt":
-                return ActionOutcome(record.result or "published", "ALLOW", None,
-                                     "already published; the effect was not repeated")
+                return self._replay_receipt(preview, record, reconcile)
             return ActionOutcome("Publication uncertain.", "UNCERTAIN", None,
                                  "the publication response was lost; reconcile before repeating")
         try:
@@ -118,6 +117,24 @@ class PublishOwner:
                                  "durable publication receipt could not be persisted")
         self.operations.mark_receipt(operation_id, result=result)
         return ActionOutcome(result, "ALLOW", receipt, "one approved remote and content digest")
+
+    @staticmethod
+    def _replay_receipt(
+            preview: PublishPreview, record: OperationRecord,
+            reconcile: Callable[[str, str, str], bool] | None) -> ActionOutcome:
+        verified = record.authenticated
+        if not verified and reconcile is not None:
+            try:
+                verified = reconcile(preview.remote, preview.ref, preview.content_sha256) is True
+            except Exception:
+                verified = False
+        if not verified:
+            return ActionOutcome(
+                "Publication uncertain.", "UNCERTAIN", None,
+                "the durable receipt is not owned by this publisher; verify the remote ref "
+                "and content before treating it as published")
+        return ActionOutcome("published", "ALLOW", None,
+                             "already published; the effect was not repeated")
 
 
 __all__ = ["PublishOwner", "PublishPreview", "remote_is_exact"]

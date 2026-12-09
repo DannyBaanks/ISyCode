@@ -11,16 +11,21 @@ from core.policy import RuntimeLayer
 from core.proposals import ProposalError, ProposalService
 from core.resident import ResidentReader, SelfScanner
 from core.runtime.base import ExecutionResult, ToolCall
+from core.sensitive_paths import has_sensitive_path_part
 from core.tool_settings import ToolSettings
 from core.command_grants import GrantStore
 from core.runtime.linux import CommandError
 from core.isycode_tools import (
+    ISyMemAccess,
     MUTATING_ISYCODE_TOOLS,
     READONLY_ISYCODE_TOOLS,
     execute_isycode_mcp_tool,
     execute_isycode_mutating_tool,
     execute_isycode_readonly_tool,
+    isymem_root_candidates,
+    normalize_isymem_request,
     preview_isycode_mutating_tool,
+    resolve_isymem_root,
 )
 
 
@@ -47,6 +52,93 @@ class ToolExecutionService:
         return ExecutionResult(False, stderr=message, returncode=1,
                                error_code=code, evidence=evidence)
 
+    @staticmethod
+    def _requests_shared_memory(name, arguments):
+        return (
+            name == "isycode_isymem_recall"
+            or (
+                name == "isycode_motor"
+                and str(arguments.get("motor", "")).strip().lower() == "historian"
+            )
+        )
+
+    def _selected_isymem_root(self):
+        candidates = isymem_root_candidates(self.workspace)
+        return next(
+            (memory_root for candidate in candidates
+             if (memory_root := resolve_isymem_root(candidate)) is not None),
+            None,
+        )
+
+    async def _authorize_shared_memory(self, name, arguments, call_id, actor,
+                                       approve, provider_recipient):
+        recall_arguments = arguments
+        if name == "isycode_motor":
+            recall_arguments = {
+                "query": str(arguments.get("query", "")).strip() or self.workspace.name,
+                "limit": 6,
+            }
+        try:
+            query, project, limit = normalize_isymem_request(recall_arguments)
+        except (TypeError, ValueError):
+            return self._deny(
+                "INVALID_ARGUMENTS",
+                "La consulta de memoria contiene filtros no válidos.",
+            )
+        memory_root = self._selected_isymem_root()
+        if memory_root is None:
+            return None
+        try:
+            memory_root.relative_to(self.workspace)
+            return None
+        except ValueError:
+            pass
+        if actor != "AGENT":
+            return self._deny(
+                "MEMORY_ACCESS_DENIED",
+                "El banco externo solo puede leerse para un provider aprobado del agente.",
+            )
+        recipient = str(provider_recipient or "").strip()
+        if (
+            not recipient
+            or len(recipient) > 128
+            or any(ord(character) < 32 for character in recipient)
+        ):
+            return self._deny(
+                "MEMORY_PROVIDER_REQUIRED",
+                "La memoria externa requiere identificar el provider destinatario.",
+            )
+        if approve is None:
+            return self._deny(
+                "APPROVAL_REQUIRED",
+                "La memoria externa requiere aprobación para este proyecto, banco y provider.",
+            )
+        preview = ToolCall(name, copy.deepcopy(arguments), call_id)
+        preview.approval_kind = "memory_disclosure"
+        preview.prepared_diff = (
+            "Compartir extractos de memoria externa:\n"
+            f"  workspace: {json.dumps(str(self.workspace), ensure_ascii=False)}\n"
+            f"  memory_root: {json.dumps(str(memory_root), ensure_ascii=False)}\n"
+            f"  provider: {json.dumps(recipient, ensure_ascii=False)}\n"
+            f"  query: {json.dumps(query, ensure_ascii=False)}\n"
+            f"  project: {json.dumps(project, ensure_ascii=False)}\n"
+            f"  limit: {limit}"
+        )
+        if await approve(preview) is not True:
+            return self._deny(
+                "USER_REJECTED",
+                "El operador rechazó compartir memoria externa con este provider.",
+            )
+        current_root = self._selected_isymem_root()
+        if current_root != memory_root:
+            return self._deny(
+                "MEMORY_ROOT_CHANGED",
+                "El banco de memoria cambió después de la aprobación.",
+            )
+        return ISyMemAccess(
+            self.workspace, memory_root, recipient, query, project, limit,
+        )
+
     def _gate(self, name, arguments, mode, actor, plan):
         if actor == "AGENT":
             if mode not in {"plan", "coder"}:
@@ -60,6 +152,11 @@ class ToolExecutionService:
         if actor == "AGENT" and name in {"write", "edit"}:
             path = self.proposals._path(arguments.get("path"))
             relative = str(path.relative_to(self.workspace))
+            if has_sensitive_path_part(path.relative_to(self.workspace)):
+                return self._deny(
+                    "SENSITIVE_PATH_DENIED",
+                    "Las rutas sensibles no están disponibles para las herramientas del agente.",
+                )
             restricted = set()
             for item in ResidentReader(self.workspace).map_records():
                 if item.get("modify") == "restricted":
@@ -191,7 +288,8 @@ class ToolExecutionService:
         self._emit("proposal_decided", proposal_id=batch.id, status="applied")
         return result
 
-    async def execute(self, call, *, mode="plan", actor="AGENT", plan=None, approve=None):
+    async def execute(self, call, *, mode="plan", actor="AGENT", plan=None, approve=None,
+                      provider_recipient=None):
         self._event_error = False
         if actor not in {"AGENT", "HOST"}:
             return self._deny("INVALID_ACTOR", "Actor no válido.")
@@ -242,6 +340,17 @@ class ToolExecutionService:
             elif name == "resident_scan":
                 result = ExecutionResult(True, stdout=json.dumps(SelfScanner(self.workspace).scan(), ensure_ascii=False))
             elif name in READONLY_ISYCODE_TOOLS:
+                memory_access = None
+                if self._requests_shared_memory(name, arguments):
+                    memory_access = await self._authorize_shared_memory(
+                        name, arguments, call_id, actor, approve, provider_recipient,
+                    )
+                    if isinstance(memory_access, ExecutionResult):
+                        return memory_access
+                    # Approval waits are asynchronous; switches and policy must still hold.
+                    decision = self._gate(name, arguments, mode, actor, plan)
+                    if isinstance(decision, ExecutionResult):
+                        return decision
                 needs_discover_approval = (
                     actor == "AGENT"
                     and (
@@ -268,7 +377,12 @@ class ToolExecutionService:
                     answer = await approve(preview)
                     if answer is not True:
                         return self._deny("USER_REJECTED", "El operador rechazó ejecutar discover en ISyMCP Hub.")
-                result = await execute_isycode_readonly_tool(self.workspace, name, arguments)
+                execution_arguments = copy.deepcopy(arguments)
+                if memory_access is not None:
+                    execution_arguments["_isymem_access"] = memory_access
+                result = await execute_isycode_readonly_tool(
+                    self.workspace, name, execution_arguments,
+                )
             elif name in MUTATING_ISYCODE_TOOLS:
                 from core.isycode_tools import prepare_isycode_mutating_tool
                 prepared = prepare_isycode_mutating_tool(self.workspace, name, arguments)

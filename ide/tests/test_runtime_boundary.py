@@ -1,4 +1,5 @@
 import asyncio
+import json
 import os
 from pathlib import Path
 
@@ -75,3 +76,52 @@ def test_symlink_escape_is_rejected_when_supported(tmp_path):
     outside.unlink(missing_ok=True)
     assert not result.success
     assert result.error_code == "PATH_OUTSIDE_WORKSPACE"
+
+
+@pytest.mark.parametrize("path", [".env", ".env.local", "id_ed25519", "cert.pem"])
+def test_sensitive_reads_are_denied_before_open(tmp_path, monkeypatch, path):
+    target = tmp_path / path
+    target.write_text("harmless-placeholder", encoding="utf-8")
+    original_open = Path.open
+
+    def guarded_open(candidate, *args, **kwargs):
+        if candidate == target:
+            raise AssertionError("sensitive file was opened")
+        return original_open(candidate, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "open", guarded_open)
+    result = run_tool(tmp_path, "read", {"path": path})
+
+    assert not result.success
+    assert result.error_code == "SENSITIVE_PATH_DENIED"
+
+
+def test_discovery_and_search_hide_sensitive_paths(tmp_path):
+    protected = tmp_path / ".aws"
+    protected.mkdir()
+    (protected / "credentials.txt").write_text("unique-placeholder", encoding="utf-8")
+    (tmp_path / "server.pem").write_text("unique-placeholder", encoding="utf-8")
+    (tmp_path / "app.py").write_text("value = 'unique-placeholder'\n", encoding="utf-8")
+
+    tree = run_tool(tmp_path, "project_tree", {"path": "."})
+    assert tree.success
+    assert {item["path"] for item in json.loads(tree.stdout)["entries"]} == {"app.py"}
+
+    glob = run_tool(tmp_path, "glob", {"pattern": "[a-z]*"})
+    assert glob.success
+    assert glob.stdout == "app.py"
+
+    grep = run_tool(tmp_path, "grep", {"pattern": "unique-placeholder", "path": "."})
+    assert grep.success
+    assert [item["path"] for item in json.loads(grep.stdout)["matches"]] == ["app.py"]
+
+
+def test_direct_sensitive_search_path_is_denied(tmp_path):
+    protected = tmp_path / ".aws"
+    protected.mkdir()
+    (protected / "credentials.txt").write_text("harmless-placeholder", encoding="utf-8")
+
+    result = run_tool(tmp_path, "grep", {"pattern": "placeholder", "path": ".aws"})
+
+    assert not result.success
+    assert result.error_code == "PROJECT_PATH_EXCLUDED"

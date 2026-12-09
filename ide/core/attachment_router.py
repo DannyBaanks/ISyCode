@@ -28,6 +28,7 @@ from typing import Any
 
 from core.ide_state import atomic_write, project_state, state_lock
 from core.runtime.base import ExecutionResult
+from core.sensitive_paths import has_sensitive_path_part
 
 IMAGE_EXTS = {".png", ".jpg", ".jpeg", ".webp", ".gif", ".bmp", ".tiff", ".tif", ".ico", ".svg"}
 AUDIO_EXTS = {".mp3", ".wav", ".ogg", ".flac", ".m4a", ".aac", ".opus"}
@@ -384,6 +385,17 @@ async def see_image_with_flowsight(
 
     if not resolved.is_file():
         return ExecutionResult(False, stderr=f"FILE_NOT_FOUND: {resolved}", returncode=1, error_code="FILE_NOT_FOUND")
+    allowed_relative = None
+    for base in (root, (project_state(root) / "attachments").resolve()):
+        try:
+            allowed_relative = resolved.relative_to(base)
+            break
+        except ValueError:
+            continue
+    if allowed_relative is None:
+        return ExecutionResult(False, stderr="PATH_OUTSIDE_ALLOWED: ruta fuera del workspace/adjuntos.", returncode=1, error_code="PATH_OUTSIDE_ALLOWED")
+    if has_sensitive_path_part(allowed_relative):
+        return ExecutionResult(False, stderr="SENSITIVE_PATH_DENIED: las rutas sensibles no están disponibles para el agente.", returncode=1, error_code="SENSITIVE_PATH_DENIED")
 
     crop = crop.strip()
     if crop and not _CROP_RE.match(crop):
@@ -547,16 +559,17 @@ def inspect_attachment(workspace: Path, raw_path: str) -> ExecutionResult:
     if not cand.is_absolute():
         cand = root / cand
     resolved = cand.resolve(strict=False)
-    allowed = False
+    allowed_relative = None
     for base in (root, att_root):
         try:
-            resolved.relative_to(base)
-            allowed = True
+            allowed_relative = resolved.relative_to(base)
             break
         except ValueError:
             continue
-    if not allowed:
+    if allowed_relative is None:
         return ExecutionResult(False, stderr="PATH_OUTSIDE_ALLOWED: el archivo debe estar en el workspace o en los adjuntos de la sesión.", returncode=1, error_code="PATH_OUTSIDE_ALLOWED")
+    if has_sensitive_path_part(allowed_relative):
+        return ExecutionResult(False, stderr="SENSITIVE_PATH_DENIED: las rutas sensibles no están disponibles para el agente.", returncode=1, error_code="SENSITIVE_PATH_DENIED")
     if not resolved.is_file():
         return ExecutionResult(False, stderr=f"FILE_NOT_FOUND: {raw_path}", returncode=1, error_code="FILE_NOT_FOUND")
 

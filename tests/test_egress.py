@@ -440,7 +440,7 @@ def test_g5_04_commit_does_not_push(tmp_path, monkeypatch):
     outcome = git.commit(preview, approvals.issue(preview.request))
     assert outcome.decision == "ALLOW", outcome.reason
     flat = [part for argv in recorded for part in argv]
-    assert "commit" in flat and "push" not in flat
+    assert "commit-tree" in flat and "push" not in flat
 
 
 def test_g5_05_revoking_a_provider_does_not_switch_endpoint(tmp_path, monkeypatch):

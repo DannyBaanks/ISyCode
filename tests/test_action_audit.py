@@ -308,7 +308,7 @@ def test_a_legacy_decision_without_effect_identity_still_verifies(tmp_path):
     journal, request = _journal(tmp_path)
     body = {
         "kind": "decision", "version": 1, "time": 1.0,
-        "workspace": "0" * 32, "action": request.action_id,
+        "workspace": journal.root_id, "action": request.action_id,
         "owner": "workspace_read", "request_digest": request.digest,
         "authority": True, "sentinel": "ALLOW", "failed_checks": [],
         "checks": [], "previous": "0" * 64,

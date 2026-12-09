@@ -150,6 +150,38 @@ def test_current_checkout_retries_environment_sync(monkeypatch, tmp_path):
     assert attempts == [repo]
 
 
+def test_dirty_current_checkout_does_not_execute_build_or_environment_code(tmp_path):
+    _, repo, _ = repositories(tmp_path)
+    pyproject = repo / "pyproject.toml"
+    pyproject.write_text("[build-system]\nbuild-backend='safe.backend'\n", encoding="utf-8")
+    (repo / ".gitignore").write_text(".venv/\n", encoding="utf-8")
+    git("add", "pyproject.toml", ".gitignore", cwd=repo)
+    git("commit", "-m", "add build metadata", cwd=repo)
+    git("push", cwd=repo)
+
+    pyproject.write_text("[build-system]\nbuild-backend='local.backend'\n", encoding="utf-8")
+    environment_python = SelfUpdater._environment_python(repo)
+    environment_python.parent.mkdir(parents=True)
+    environment_python.write_text("replaced interpreter\n", encoding="utf-8")
+    environment_calls = []
+
+    def runner(args, **kwargs):
+        if args[0] == str(environment_python):
+            environment_calls.append(list(args))
+            return subprocess.CompletedProcess(args, 0, "", "")
+        return subprocess.run(args, **kwargs)
+
+    instance = SelfUpdater(source_root=repo, command_runner=runner,
+                           allow_local_remotes=True)
+    check_report = instance.run(check_only=True)
+    report = instance.run()
+
+    assert check_report.status == "current"
+    assert report.status == "dirty"
+    assert environment_calls == []
+    assert pyproject.read_text(encoding="utf-8").endswith("local.backend'\n")
+
+
 def test_check_only_does_not_sync_environment_when_current(monkeypatch, tmp_path):
     _, repo, _ = repositories(tmp_path)
     instance = updater(repo)

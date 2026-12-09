@@ -344,6 +344,18 @@ class SelfUpdater:
             remote_url_display = re.sub(r"^https?://", "", remote.stdout.strip()).removesuffix(".git")
             channel_info = f"{remote_name}/{remote_branch} ({remote_url_display})"
             if behind == 0:
+                # Syncing is execution-capable: pip evaluates checkout build metadata and
+                # the environment interpreter itself lives under the checkout.  Refuse
+                # local source before either can run, even when there is nothing to merge.
+                if dirty_paths and not check_only:
+                    return UpdateReport("dirty", (
+                        "Updating ISyCode...",
+                        "",
+                        f"→ Canal / Rama: {channel_info}",
+                        f"⚠️ Hay {len(dirty_paths)} cambio(s) local(es); no se sincronizó el entorno.",
+                        "Guarda o confirma tus cambios locales y vuelve a ejecutar el comando.",
+                        *(f"Local: {path}" for path in dirty_paths[:30]),
+                    ))
                 if not check_only:
                     sync = self._sync_environment(root)
                     if sync is not None:

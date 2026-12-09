@@ -50,6 +50,24 @@ def test_turn_files_are_attributable(repo):
     assert git.turn_attributable(journal, ("tracked.py", "fresh.py")) is True
 
 
+def test_legacy_unprovenanced_turn_file_is_not_attributable(repo):
+    writer, git, root = repo
+    journal = TurnJournal.begin(root)
+    assert writer.apply(writer.preview("tracked.py", "x = 2\n"), None).decision == "ALLOW"
+    del journal.entries["tracked.py"]["provenance"]
+
+    assert git.turn_attributable(journal, ("tracked.py",)) is False
+
+
+def test_uncovered_turn_file_is_not_attributable(repo):
+    writer, git, root = repo
+    journal = TurnJournal.begin(root)
+    assert writer.apply(writer.preview("tracked.py", "x = 2\n"), None).decision == "ALLOW"
+    journal.note_uncovered("tracked.py", "writer provenance is ambiguous")
+
+    assert git.turn_attributable(journal, ("tracked.py",)) is False
+
+
 def test_a_file_the_human_had_dirty_before_the_turn_is_not_attributable(repo):
     writer, git, root = repo
     # Human edits tracked.py and leaves it uncommitted BEFORE the turn.

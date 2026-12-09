@@ -52,6 +52,32 @@ def test_child_loop_executes_tools_and_denies_recursive_delegation():
     assert recursive_tools==[]
     with pytest.raises(ValueError):asyncio.run(run_child(Provider(),'',[],[],complete,dispatch))
 
+
+def test_child_loop_stops_at_explicit_step_budget():
+    from isycode.agent_loop import AgentLimitError, AgentLimits
+    from isycode.subagents import run_child
+
+    class Provider:
+        name = 'nvidia'
+        model = 'child-model'
+
+    requests = []
+
+    async def complete(messages):
+        requests.append(True)
+        return {'text': '', 'tool_calls': [
+            {'id': 'read', 'function': {'name': 'workspace_read', 'arguments': '{}'}},
+        ]}
+
+    async def dispatch(call):
+        return call['id'], 'bounded result'
+
+    with pytest.raises(AgentLimitError, match='1-step'):
+        asyncio.run(run_child(
+            Provider(), 'inspect', [], ['workspace_read'], complete, dispatch,
+            limits=AgentLimits(max_steps=1, max_tool_calls=4)))
+    assert requests == [True]
+
 @pytest.mark.parametrize('deny_network',[False,True])
 def test_native_cross_provider_child_edits_with_existing_diff_approval(tmp_path,monkeypatch,capsys,deny_network):
     from test_daily_tui import configure

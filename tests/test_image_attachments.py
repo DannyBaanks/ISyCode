@@ -1,5 +1,6 @@
 import base64
 import pytest
+import isycode.image_attachments as image_attachments
 from isycode.image_attachments import ImageAttachments, record_image_capability
 from isycode.anthropic_provider import to_anthropic
 
@@ -32,6 +33,69 @@ def test_missing_or_invalid_images_are_not_fake_attachments():
     with pytest.raises(ValueError, match="unavailable"):
         images.content("[IMAGE#1]")
     assert images.content("plain text") == "plain text"
+
+
+def test_repeated_images_are_deduplicated_before_session_accounting(monkeypatch):
+    monkeypatch.setattr(image_attachments, "MAX_SESSION_IMAGE_COUNT", 1)
+    monkeypatch.setattr(image_attachments, "MAX_SESSION_IMAGE_BYTES", len(PNG))
+    images = ImageAttachments()
+
+    first = images.capture("image/png", PNG)
+
+    assert images.capture("image/png", PNG) == first
+    assert list(images.items) == [first]
+
+
+def test_distinct_images_stop_at_the_session_budget(monkeypatch):
+    monkeypatch.setattr(image_attachments, "MAX_SESSION_IMAGE_COUNT", 2)
+    monkeypatch.setattr(image_attachments, "MAX_SESSION_IMAGE_BYTES", len(PNG) + 1)
+    images = ImageAttachments()
+
+    images.capture("image/png", PNG)
+
+    with pytest.raises(ValueError, match="session limit"):
+        images.capture("image/png", PNG + b"different")
+
+
+def test_prepare_rejects_aggregate_image_payload_before_encoding(monkeypatch):
+    images = ImageAttachments()
+    first = images.capture("image/png", PNG)
+    second = images.capture("image/png", PNG + b"different")
+    one_payload = images._payload_size("image/png", PNG)
+    monkeypatch.setattr(image_attachments, "MAX_REQUEST_IMAGE_PAYLOAD_BYTES", one_payload)
+    messages = [{"role": "user", "content": f"Compare {first} with {second}"}]
+
+    with pytest.raises(ValueError, match="request limit"):
+        images.prepare(messages, "openai", "unknown")
+    assert messages[0]["content"] == f"Compare {first} with {second}"
+
+
+def test_tool_image_references_share_the_request_budget(monkeypatch):
+    monkeypatch.setattr(image_attachments, "MAX_REQUEST_IMAGE_COUNT", 1)
+    images = ImageAttachments()
+    label = images.capture("image/png", PNG)
+    first = images.content_for_label(label, "First read")
+    messages = [{"role": "user", "content": first}]
+
+    with pytest.raises(ValueError, match="request limit"):
+        images.content_for_label(label, "Repeated read", messages=messages)
+
+
+def test_repeated_multimodal_requests_stop_at_the_turn_budget(monkeypatch):
+    monkeypatch.setattr(image_attachments, "MAX_TURN_IMAGE_REQUESTS", 1)
+    images = ImageAttachments()
+    label = images.capture("image/png", PNG)
+    messages = images.prepare(
+        [{"role": "user", "content": f"Inspect {label}"}], "openai", "unknown")
+
+    requests_sent, payload_bytes_sent = images.account_turn_request(
+        messages, requests_sent=0, payload_bytes_sent=0)
+    with pytest.raises(ValueError, match="turn limit"):
+        images.account_turn_request(
+            messages,
+            requests_sent=requests_sent,
+            payload_bytes_sent=payload_bytes_sent,
+        )
 
 
 def test_image_turn_can_continue_as_text_once():

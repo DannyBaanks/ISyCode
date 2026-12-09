@@ -6,7 +6,7 @@ import re
 import time
 import unicodedata
 from concurrent.futures import Executor
-from typing import Literal
+from typing import Iterable, Literal
 
 from .dataflow import (
     DataflowChunk,
@@ -60,7 +60,9 @@ def _quoted_label(value: str) -> str:
     return " ".join(str(decoded).split())
 
 
-def _filter_snapshot_content(snapshot: str, *, initial_skipped_indent: int | None = None) -> str:
+def _filter_snapshot_content_with_state(
+    snapshot: str, *, initial_skipped_indent: int | None = None
+) -> tuple[str, int | None]:
     lines: list[str] = []
     skipped_indent = initial_skipped_indent
     for line in snapshot.splitlines():
@@ -102,7 +104,65 @@ def _filter_snapshot_content(snapshot: str, *, initial_skipped_indent: int | Non
             continue
         if not lines or lines[-1] != value:
             lines.append(value)
-    return "\n".join(lines)
+    return "\n".join(lines), skipped_indent
+
+
+def _filter_snapshot_content(snapshot: str, *, initial_skipped_indent: int | None = None) -> str:
+    content, _skipped_indent = _filter_snapshot_content_with_state(
+        snapshot, initial_skipped_indent=initial_skipped_indent)
+    return content
+
+
+def filter_accessibility_snapshots(
+    snapshots: Iterable[str], *, max_chars: int = MAX_BROWSER_TEXT
+) -> dict:
+    """Filter bounded snapshot blocks without first joining their untrusted text."""
+    if not isinstance(max_chars, int) or not 1 <= max_chars <= MAX_BROWSER_TEXT:
+        raise ValueError("max_chars must be between 1 and 24000")
+
+    started = time.perf_counter()
+    output_lines: list[str] = []
+    output_chars = 0
+    input_chars = 0
+    item_count = 0
+    skipped_indent = None
+    truncated = False
+    output_full = False
+    for snapshot in snapshots:
+        if not isinstance(snapshot, str):
+            raise TypeError("browser snapshot must be text")
+        if item_count:
+            input_chars += 1
+        item_count += 1
+        input_chars += len(snapshot)
+        content, skipped_indent = _filter_snapshot_content_with_state(
+            snapshot, initial_skipped_indent=skipped_indent)
+        for line in content.splitlines():
+            if output_full:
+                continue
+            if output_lines and output_lines[-1] == line:
+                continue
+            separator = 1 if output_lines else 0
+            if output_chars + separator + len(line) <= max_chars:
+                output_lines.append(line)
+                output_chars += separator + len(line)
+                continue
+            truncated = True
+            output_full = True
+            if not output_lines:
+                output_lines.append(line[:max_chars])
+                output_chars = len(output_lines[0])
+
+    return {
+        "content": "\n".join(output_lines),
+        "input_chars": input_chars,
+        "filtered_chars": output_chars,
+        "processing_ms": (time.perf_counter() - started) * 1000,
+        "truncated": truncated,
+        "quality_status": "INCOMPLETE_TRUNCATED" if truncated else "UNASSESSED_REVIEW_REQUIRED",
+        "fidelity_assessed": False,
+        "untrusted": True,
+    }
 
 
 def filter_accessibility_snapshot(snapshot: str, *, max_chars: int = MAX_BROWSER_TEXT) -> dict:
@@ -113,25 +173,7 @@ def filter_accessibility_snapshot(snapshot: str, *, max_chars: int = MAX_BROWSER
     """
     if not isinstance(snapshot, str):
         raise TypeError("browser snapshot must be text")
-    if not isinstance(max_chars, int) or not 1 <= max_chars <= MAX_BROWSER_TEXT:
-        raise ValueError("max_chars must be between 1 and 24000")
-
-    started = time.perf_counter()
-    content = _filter_snapshot_content(snapshot)
-
-    truncated = len(content) > max_chars
-    if truncated:
-        content = content[:max_chars].rsplit("\n", 1)[0] or content[:max_chars]
-    return {
-        "content": content,
-        "input_chars": len(snapshot),
-        "filtered_chars": len(content),
-        "processing_ms": (time.perf_counter() - started) * 1000,
-        "truncated": truncated,
-        "quality_status": "INCOMPLETE_TRUNCATED" if truncated else "UNASSESSED_REVIEW_REQUIRED",
-        "fidelity_assessed": False,
-        "untrusted": True,
-    }
+    return filter_accessibility_snapshots((snapshot,), max_chars=max_chars)
 
 
 def filter_accessibility_chunk(chunk: DataflowChunk) -> DataflowChunkResult[str]:

@@ -14,6 +14,18 @@ from isycode.contracts import CatalogSnapshot
 from isycode.egress import cleartext_loopback_host
 
 
+_CATALOG_ENDPOINTS = ("mcp", "skill", "provider/auth", "provider")
+
+
+def catalog_request_urls(base_url: str, directory: Path) -> tuple[str, ...]:
+    """Return every catalog URL whose local metadata must be authorized."""
+    base_url = base_url.strip().rstrip("/")
+    if not base_url:
+        return ()
+    query = urllib.parse.urlencode({"directory": str(directory.resolve())})
+    return tuple(f"{base_url}/{endpoint}?{query}" for endpoint in _CATALOG_ENDPOINTS)
+
+
 class _SameOriginRedirectHandler(urllib.request.HTTPRedirectHandler):
     """Keep credentials on the configured origin and prevent TLS downgrade."""
 
@@ -36,6 +48,7 @@ class OpenIsyClient:
         self._authorization = self._authorization_header()
         if self.base_url:
             self._validate_base_url(self.base_url)
+        self._catalog_urls = catalog_request_urls(self.base_url, self.directory)
 
     @staticmethod
     def _authorization_header() -> str | None:
@@ -66,16 +79,19 @@ class OpenIsyClient:
     def skills(self) -> CatalogSnapshot:
         return self._get_catalog("skill", kind="skills")
 
+    def catalog_authorization(self) -> tuple[str, tuple[str, ...]]:
+        """Return the base URL and exact precomputed requests for authorization."""
+        return self.base_url, self._catalog_urls
+
     def provider_auth(self) -> CatalogSnapshot:
         """Discover OpenISy auth methods without starting an OAuth flow."""
         if not self.base_url:
             return CatalogSnapshot(False, [], "not_configured", "No additional catalog service is configured.")
-        query = urllib.parse.urlencode({"directory": str(self.directory)})
         headers = {"Accept": "application/json"}
         if self._authorization:
             headers["Authorization"] = self._authorization
         request = urllib.request.Request(
-            f"{self.base_url}/provider/auth?{query}", headers=headers, method="GET")
+            self._catalog_url("provider/auth"), headers=headers, method="GET")
         try:
             opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), _SameOriginRedirectHandler())
             with opener.open(request, timeout=self.timeout) as response:
@@ -106,12 +122,11 @@ class OpenIsyClient:
         """Read OpenISy's provider inventory without selecting or authenticating."""
         if not self.base_url:
             return CatalogSnapshot(False, [], "not_configured", "No additional catalog service is configured.")
-        query = urllib.parse.urlencode({"directory": str(self.directory)})
         headers = {"Accept": "application/json"}
         if self._authorization:
             headers["Authorization"] = self._authorization
         request = urllib.request.Request(
-            f"{self.base_url}/provider?{query}", headers=headers, method="GET")
+            self._catalog_url("provider"), headers=headers, method="GET")
         try:
             opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), _SameOriginRedirectHandler())
             with opener.open(request, timeout=self.timeout) as response:
@@ -146,12 +161,11 @@ class OpenIsyClient:
     def _get_catalog(self, endpoint: str, *, kind: str) -> CatalogSnapshot:
         if not self.base_url:
             return CatalogSnapshot(False, [], "not_configured", "No additional catalog service is configured.")
-        query = urllib.parse.urlencode({"directory": str(self.directory)})
-        url = f"{self.base_url}/{endpoint}?{query}"
         headers = {"Accept": "application/json"}
         if self._authorization:
             headers["Authorization"] = self._authorization
-        request = urllib.request.Request(url, headers=headers, method="GET")
+        request = urllib.request.Request(
+            self._catalog_url(endpoint), headers=headers, method="GET")
         try:
             opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), _SameOriginRedirectHandler())
             with opener.open(request, timeout=self.timeout) as response:
@@ -192,6 +206,13 @@ class OpenIsyClient:
             return CatalogSnapshot(True, [], "disconnected", f"Could not reach the configured catalog service ({type(exc).__name__}).")
         except (UnicodeDecodeError, json.JSONDecodeError, ValueError) as exc:
             return CatalogSnapshot(True, [], "error", f"Could not read {kind} response ({type(exc).__name__}).")
+
+    def _catalog_url(self, endpoint: str) -> str:
+        urls = dict(zip(_CATALOG_ENDPOINTS, self._catalog_urls))
+        try:
+            return urls[endpoint]
+        except KeyError as exc:
+            raise ValueError("Unknown catalog endpoint.") from exc
 
 
 def _short(value: Any, limit: int = 180) -> str:

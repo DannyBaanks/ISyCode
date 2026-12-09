@@ -9,6 +9,7 @@ from pathlib import Path
 from typing import Awaitable, Callable
 
 from isycode.action_runtime import ProviderNetworkOwner
+from isycode.agent_loop import AgentBudget, AgentLimits
 from isycode.chat_transport import assistant_turn, provider_complete
 from isycode.providers import Provider
 from isycode.workspace_authority import WorkspaceAuthority
@@ -79,13 +80,16 @@ class AgentTurn:
         self.owner = ProviderNetworkOwner(self.root, authority)
 
     async def run(self, messages: list[dict], *, provider: Provider, tools: list[dict],
-                  ports: TurnPorts, transport=None) -> TurnResult:
+                  ports: TurnPorts, transport=None,
+                  limits: AgentLimits | None = None) -> TurnResult:
         receipts: list[str] = []
         usage: dict = {}
         ledger = ToolCallLedger()
+        budget = AgentBudget(limits)
         ports.emit('turn.start', {})
         try:
             while True:
+                budget.begin_step()
                 if ports.before_step:
                     await ports.before_step(messages)
                 chunks: list[str] = []
@@ -118,9 +122,7 @@ class AgentTurn:
                 text = response.get('text') or ''.join(chunks)
                 if text and not chunks:
                     ports.emit('content', {'text': text})
-                calls = response.get('tool_calls') or []
-                if not isinstance(calls, list):
-                    raise ValueError('Provider returned invalid tool calls')
+                calls = budget.accept_tool_batch(response.get('tool_calls'))
                 if not calls:
                     messages.append({'role': 'assistant', 'content': text})
                     if ports.checkpoint:

@@ -215,19 +215,33 @@ class WorkspaceTransactionOwner:
         return json.dumps(payload, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
 
     @staticmethod
-    def _recorded_outcome(record: OperationRecord) -> ActionOutcome:
-        try:
-            data = json.loads(record.result)
-            saved = data.get("receipt")
-            receipt = None
-            if saved is not None:
-                receipt = ActionReceipt(saved["receipt_id"], saved["action_id"],
-                                        saved["request_digest"], saved["decision"],
-                                        saved["outcome"], saved["result_digest"])
-            return ActionOutcome(str(data["text"]), str(data["decision"]), receipt,
-                                 str(data["reason"]))
-        except (KeyError, TypeError, ValueError, json.JSONDecodeError) as exc:
-            raise OperationError("stored edit pack outcome is unreadable") from exc
+    def _effect_result(preview: EditPackPreview) -> str:
+        return json.dumps({
+            "scope_id": preview.scope_id, "manifest_sha256": preview.manifest_sha256,
+            "operations": [{"path": operation.path,
+                            "after_sha256": operation.request.parameters["after_sha256"]}
+                           for operation in preview.operations],
+        }, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+
+    @classmethod
+    def _completed_outcome(cls, preview: EditPackPreview) -> ActionOutcome:
+        result = cls._effect_result(preview)
+        receipt = ActionReceipt("rcpt_txn_" + preview.operation_id, TRANSACTION_ACTION,
+                                preview.request.digest, "ALLOW", "SUCCESS",
+                                _sha(result.encode()))
+        return ActionOutcome(f"Applied edit pack · {len(preview.paths)} file(s)", "ALLOW",
+                             receipt, "all files applied and verified; manifest committed")
+
+    @classmethod
+    def _completed_record_matches(cls, preview: EditPackPreview,
+                                  record: OperationRecord) -> bool:
+        expected = cls._completed_outcome(preview)
+        return (record.kind == "promote"
+                and record.applied == preview.paths
+                and record.refused == ()
+                and record.result == cls._outcome_json(expected)
+                and expected.receipt is not None
+                and expected.receipt.verify(preview.request, cls._effect_result(preview)))
 
     @staticmethod
     def _rolled_back(detail: str = "") -> ActionOutcome:
@@ -276,7 +290,14 @@ class WorkspaceTransactionOwner:
                  ledger_status: str, operations: OperationJournal) -> ActionOutcome:
         """Finish an already-claimed operation; never start its effect again."""
         if record.phase == "receipt":
-            return self._recorded_outcome(record)
+            tree = self._tree_state(preview)
+            if tree == "target" and self._completed_record_matches(preview, record):
+                return self._completed_outcome(preview)
+            if (tree == "preimage" and record.kind == "promote"
+                    and record.applied == preview.paths and record.refused == ()):
+                return self._rolled_back("recovered a completed rollback")
+            return self._uncertain(
+                "the completed edit pack receipt does not match the current files and manifest")
         state = ledger_status
         if state == "IDLE":
             tree = self._tree_state(preview)
@@ -285,7 +306,8 @@ class WorkspaceTransactionOwner:
             outcome = self._rolled_back("recovered an interrupted edit pack")
             if record.phase == "effected":
                 operations.mark_receipt(record.operation_id, result=self._outcome_json(outcome),
-                                        applied=record.applied, refused=record.refused)
+                                        applied=record.applied, refused=record.refused,
+                                        reconciled=True)
                 return outcome
             return self._uncertain("an interrupted edit pack was rolled back, but its earlier "
                                    "state was already uncertain; inspect the action journal")
@@ -293,12 +315,12 @@ class WorkspaceTransactionOwner:
             detail = ("edit pack files are committed, but the final action/operation receipt "
                       "was lost; inspect files and the action journal instead of retrying")
             if record.phase != "uncertain":
-                operations.mark_uncertain(record.operation_id, detail)
+                operations.mark_uncertain(record.operation_id, detail, reconciled=True)
             return self._uncertain(detail)
         detail = ("edit pack recovery is UNCERTAIN: at least one file matches neither its "
                   "preimage nor its target, or rollback could not be verified")
         if record.phase != "uncertain":
-            operations.mark_uncertain(record.operation_id, detail)
+            operations.mark_uncertain(record.operation_id, detail, reconciled=True)
         return self._uncertain(detail)
 
     # ── authorization and application ────────────────────────────
@@ -331,8 +353,6 @@ class WorkspaceTransactionOwner:
         try:
             with book.exclusive():
                 record = operations.lookup(operation_id)
-                if record is not None and record.phase == "receipt":
-                    return self._recorded_outcome(record)
                 try:
                     ledger_status = book.reconcile()
                 except LedgerDenied:
@@ -394,8 +414,6 @@ class WorkspaceTransactionOwner:
                     self._checkpoint(crash_at, "after-operation-claim")
                     if not claimed:
                         book.abort(reservation)
-                        if record.phase == "receipt":
-                            return self._recorded_outcome(record)
                         return self._recover(preview, record, book.reconcile(), operations)
                     for index, (operation, current) in enumerate(zip(preview.operations, current_states)):
                         params = operation.request.parameters
@@ -450,21 +468,17 @@ class WorkspaceTransactionOwner:
                     detail = f"rollback could not be verified after {type(exc).__name__}: {str(exc)[:180]}"
                     operations.mark_uncertain(operation_id, detail)
                     return self._uncertain(detail)
-                result = json.dumps({
-                    "scope_id": preview.scope_id, "manifest_sha256": preview.manifest_sha256,
-                    "operations": [{"path": operation.path,
-                                    "after_sha256": operation.request.parameters["after_sha256"]}
-                                   for operation in preview.operations],
-                }, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
-                receipt = ActionReceipt("rcpt_txn_" + operation_id, TRANSACTION_ACTION,
-                                        preview.request.digest, "ALLOW", "SUCCESS", _sha(result.encode()))
+                outcome = self._completed_outcome(preview)
+                receipt = outcome.receipt
+                if receipt is None:
+                    detail = "edit pack committed, but its action receipt was unavailable"
+                    operations.mark_uncertain(operation_id, detail)
+                    return self._uncertain(detail)
                 if not self.gate.persist_receipt(preview.request, receipt):
                     detail = "edit pack committed, but its action receipt could not be journaled"
                     operations.mark_uncertain(operation_id, detail)
                     return self._uncertain(detail)
                 self._checkpoint(crash_at, "after-action-receipt")
-                outcome = ActionOutcome(f"Applied edit pack · {len(paths)} file(s)", "ALLOW",
-                                        receipt, "all files applied and verified; manifest committed")
                 operations.mark_receipt(operation_id, result=self._outcome_json(outcome),
                                         applied=list(paths), refused=[])
                 self._checkpoint(crash_at, "after-operation-receipt")

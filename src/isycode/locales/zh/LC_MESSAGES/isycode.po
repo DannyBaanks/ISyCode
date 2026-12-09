@@ -691,8 +691,8 @@ msgstr "只读 HTTPS；无凭据、私有主机或重定向。每个新主机都
 msgid "Browse optional integrations"
 msgstr "浏览可选集成"
 
-msgid "Reads the optional integrations list. It does not enable their tools."
-msgstr "读取可选集成列表。不会启用它们的工具。"
+msgid "Reads optional integrations and sends the absolute workspace folder path to scope results. It does not read files or enable tools."
+msgstr "读取可选集成，并发送工作区文件夹的绝对路径以限定结果范围。不会读取文件或启用工具。"
 
 msgid "Allow git commits in this workspace?"
 msgstr "允许在此工作区进行 git commit？"
@@ -3749,6 +3749,18 @@ msgstr "正在尝试 steer · 在收到回复前保留原回合。"
 
 msgid "Picture not accepted · sending the question as text."
 msgstr "图片未被接受 · 正在以文本发送问题。"
+
+msgid "Picture not sent · image attachment request limit reached."
+msgstr "图片未发送 · 已达到本次请求的图片附件上限。"
+
+msgid "Tool stopped · image attachment limit reached"
+msgstr "工具已停止 · 已达到图片附件上限"
+
+msgid "Agent stopped at its turn-work limit"
+msgstr "智能体已达到本轮的工作量上限"
+
+msgid "Agent stopped · {reason}. Start a new turn; saved step limits can explicitly extend provider rounds."
+msgstr "智能体已停止 · {reason}。请开始新一轮。可提高已保存的步数上限，以允许调用提供商更多次。"
 
 msgid "Context capsule · the request was larger than the model window; {removed} earlier messages or tool results condensed and sent again · no tool effects repeated"
 msgstr "上下文胶囊 · 请求超出了模型窗口；已将 {removed} 条较早消息或工具结果压缩后重新发送 · 未重复任何工具效果"

@@ -1,4 +1,4 @@
-"""Test provider adapters against a mock HTTP server (OpenAI + Ollama formats)."""
+"""Test provider adapters against mock OpenAI and Ollama transports."""
 
 import asyncio
 import json
@@ -7,77 +7,38 @@ import threading
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 
+import httpx
+
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
-from core.agent.providers import ProviderConfig, ProviderRegistry
-from core.agent.providers.base import BaseProvider
+from core.agent.providers import ProviderRegistry
 from core.secret_broker import SecretBroker
 
 
-class MockOpenAIServer(BaseHTTPRequestHandler):
-    """Simulates OpenAI /chat/completions with tool call support."""
-    
-    def do_POST(self):
-        length = int(self.headers.get("Content-Length", 0))
-        body = json.loads(self.rfile.read(length))
-        auth = self.headers.get("Authorization", "")
-        
-        if "/chat/completions" not in self.path:
-            self.send_response(404)
-            self.end_headers()
-            return
-        
-        # Check auth came through (proves secret broker injection)
-        assert auth == "Bearer sk-test-key-123", f"Bad auth: {auth!r}"
-        assert body["model"] == "gpt-test"
-        
-        tools_included = "tools" in body and body["tools"]
-        
-        # First call with tools -> respond with a tool call
-        if tools_included:
-            response = {
-                "id": "chatcmpl-mock",
-                "object": "chat.completion",
-                "created": 0,
-                "model": "gpt-test",
-                "choices": [{
-                    "index": 0,
-                    "message": {
-                        "role": "assistant",
-                        "content": None,
-                        "tool_calls": [{
-                            "id": "call_1",
-                            "type": "function",
-                            "function": {"name": "read", "arguments": json.dumps({"path": "a.txt"})}
-                        }]
-                    },
-                    "finish_reason": "tool_calls"
-                }],
-                "usage": {"prompt_tokens": 10, "completion_tokens": 5, "total_tokens": 15}
-            }
-        else:
-            response = {
-                "id": "chatcmpl-mock",
-                "object": "chat.completion",
-                "created": 1,
-                "model": "gpt-test",
-                "choices": [{
-                    "index": 0,
-                    "message": {"role": "assistant", "content": "Final answer"},
-                    "finish_reason": "stop"
-                }],
-                "usage": {"prompt_tokens": 10, "completion_tokens": 5, "total_tokens": 15}
-            }
-        
-        data = json.dumps(response).encode()
-        self.send_response(200)
-        self.send_header("Content-Type", "application/json")
-        self.send_header("Content-Length", str(len(data)))
-        self.end_headers()
-        self.wfile.write(data)
-    
-    def log_message(self, *args):
-        pass
+def _openai_response(body):
+    assert body["model"] == "gpt-test"
+    if body.get("tools"):
+        message = {
+            "role": "assistant",
+            "content": None,
+            "tool_calls": [{
+                "id": "call_1",
+                "type": "function",
+                "function": {"name": "read", "arguments": json.dumps({"path": "a.txt"})},
+            }],
+        }
+        finish_reason = "tool_calls"
+    else:
+        message = {"role": "assistant", "content": "Final answer"}
+        finish_reason = "stop"
+    return {
+        "id": "chatcmpl-mock",
+        "object": "chat.completion",
+        "created": 0,
+        "model": "gpt-test",
+        "choices": [{"index": 0, "message": message, "finish_reason": finish_reason}],
+        "usage": {"prompt_tokens": 10, "completion_tokens": 5, "total_tokens": 15},
+    }
 
 
 class MockOllamaServer(BaseHTTPRequestHandler):
@@ -125,33 +86,42 @@ def start_server(handler_cls, port):
 
 async def _test_openai(config_dir):
     print("=== Test OpenAI-style (with secret broker injection) ===")
-    server = start_server(MockOpenAIServer, 18081)
-    
+
     broker = SecretBroker()
     broker.set("mock-openai", "sk-test-key-123")
-    
+
     registry = ProviderRegistry(broker, config_path=Path(config_dir) / "test-config.yaml")
-    registry.add("mock-openai", "openai", "gpt-test", endpoint="http://127.0.0.1:18081/v1")
-    
+    registry.add("mock-openai", "openai", "gpt-test", endpoint="https://provider.example/v1")
+
     provider = registry.get("mock-openai")
+    await provider.client.aclose()
+
+    def handle(request):
+        assert request.url.scheme == "https"
+        assert request.url.path.endswith("/chat/completions")
+        assert request.headers["Authorization"] == "Bearer sk-test-key-123"
+        return httpx.Response(200, json=_openai_response(json.loads(request.content)))
+
+    provider.client = httpx.AsyncClient(transport=httpx.MockTransport(handle))
     tools = [{"type": "function", "function": {"name": "read", "description": "read", "parameters": {"type": "object", "properties": {"path": {"type": "string"}}, "required": ["path"]}}}]
-    
-    # Call 1: should return tool call
-    resp1 = await provider.complete(
-        [{"role": "user", "content": "read the file"}],
-        tools=tools
-    )
-    assert resp1.tool_calls, "Expected tool call"
-    assert resp1.tool_calls[0].name == "read"
-    assert resp1.tool_calls[0].arguments == {"path": "a.txt"}
-    print(f"  Tool call: {resp1.tool_calls[0]}")
-    
-    # Call 2: no tools -> final answer
-    resp2 = await provider.complete([{"role": "user", "content": "hi"}])
-    assert resp2.content == "Final answer"
-    print(f"  Final: {resp2.content!r}")
-    
-    server.shutdown()
+    try:
+        # Call 1: should return tool call
+        resp1 = await provider.complete(
+            [{"role": "user", "content": "read the file"}],
+            tools=tools
+        )
+        assert resp1.tool_calls, "Expected tool call"
+        assert resp1.tool_calls[0].name == "read"
+        assert resp1.tool_calls[0].arguments == {"path": "a.txt"}
+        print(f"  Tool call: {resp1.tool_calls[0]}")
+
+        # Call 2: no tools -> final answer
+        resp2 = await provider.complete([{"role": "user", "content": "hi"}])
+        assert resp2.content == "Final answer"
+        print(f"  Final: {resp2.content!r}")
+    finally:
+        await provider.close()
+
     print("  OK")
 
 

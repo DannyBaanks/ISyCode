@@ -178,7 +178,7 @@ def promote_accounted(staging: Staging, changes: list[dict[str, str]], *,
     from isycode.effect_ledger import EffectLedger
 
     if operation_id is not None and operations is not None:
-        replayed = _replay_operation(operations, operation_id, ledger, staging)
+        replayed = _replay_operation(operations, operation_id, ledger, staging, changes)
         if replayed is not None:
             return replayed
 
@@ -269,7 +269,8 @@ def _turn_capture(staging: Staging, plan: list[dict]):
     return turn
 
 
-def _replay_operation(operations, operation_id: str, ledger, staging: Staging):
+def _replay_operation(operations, operation_id: str, ledger, staging: Staging,
+                      changes: list[dict[str, str]]):
     """Return the one recorded effect, or raise when the response was lost."""
     from isycode.effect_ledger import EffectLedger, LedgerDenied
 
@@ -281,7 +282,12 @@ def _replay_operation(operations, operation_id: str, ledger, staging: Staging):
     if existing is None:
         return None
     if existing.phase == "receipt":
-        return list(existing.applied), list(existing.refused), {"state": "committed", "reconciled": True}
+        if _receipt_matches_promotion(staging, changes, existing):
+            return list(existing.applied), list(existing.refused), {
+                "state": "committed", "reconciled": True}
+        raise LedgerDenied(
+            "promotion is uncertain; the completed receipt does not match the workspace",
+            effect_state="uncertain")
     if existing.phase not in {"effected", "uncertain"}:
         return None
     book = ledger or EffectLedger(staging.original)
@@ -291,16 +297,64 @@ def _replay_operation(operations, operation_id: str, ledger, staging: Staging):
         outcome = "UNCERTAIN"
     if outcome == "COMMITTED":
         operations.mark_receipt(operation_id, result="committed",
-                                applied=existing.applied, refused=existing.refused)
+                                applied=existing.applied, refused=existing.refused,
+                                reconciled=True)
         return list(existing.applied), list(existing.refused), {"state": "committed", "reconciled": True}
     if existing.phase != "uncertain":
-        operations.mark_uncertain(operation_id, "promotion response was lost")
+        operations.mark_uncertain(operation_id, "promotion response was lost", reconciled=True)
     info = book.status()
     raise LedgerDenied(
         "promotion is uncertain; "
         f"ledger has {info['unique_paths']} paths, {info['delete_ops']} deletes "
         f"and {info['churn_bytes']} churn bytes",
         effect_state="uncertain")
+
+
+def _receipt_matches_promotion(staging: Staging, changes: list[dict[str, str]], record) -> bool:
+    """A journal receipt is only a hint; current workspace bytes prove promotion."""
+    if record.kind != "promote" or record.result != "committed" or not record.applied:
+        return False
+    applied = set(record.applied)
+    refused = set(record.refused)
+    if len(applied) != len(record.applied) or len(refused) != len(record.refused) or applied & refused:
+        return False
+    live = _scoped_index(staging.original, staging.scope)
+    staged_now = _index(staging.root, staging.placeholders)
+    eligible: set[str] = set()
+    required_refused: set[str] = set()
+    ordered = sorted(changes, key=lambda item: (item.get("kind") != "delete", item.get("path", "")))
+    for change in ordered:
+        relative = str(change.get("path", ""))
+        kind = str(change.get("kind", ""))
+        before = staging.baseline.get(relative)
+        after = staged_now.get(relative)
+        if (relative in staging.skipped or _refused(relative, before, after)):
+            required_refused.add(relative)
+            continue
+        if before is not None and before[0] == "dir":
+            if _protected(relative):
+                required_refused.add(relative)
+            continue
+        structurally_valid = (
+            kind in {"add", "modify", "delete"}
+            and (kind != "add" or (after is not None and after[0] == "file"))
+            and (kind == "add" or (before is not None and before[0] == "file"))
+        )
+        if not structurally_valid:
+            required_refused.add(relative)
+            continue
+        eligible.add(relative)
+        if relative in applied:
+            target = None if kind == "delete" else after
+            if live.get(relative) != target:
+                return False
+        elif relative in refused:
+            if live.get(relative) == before:
+                return False
+        else:
+            return False
+    named = applied | refused
+    return required_refused <= refused and named == eligible | required_refused
 
 
 def _promote_reserved(book, staging: Staging, changes: list[dict[str, str]], refused: list[str],
@@ -341,8 +395,12 @@ def _promote_reserved(book, staging: Staging, changes: list[dict[str, str]], ref
                             book.abort(reservation)
                         except LedgerDenied:
                             pass
-                        return list(record.applied), list(record.refused), {
-                            "state": "committed", "reconciled": True}
+                        if _receipt_matches_promotion(staging, changes, record):
+                            return list(record.applied), list(record.refused), {
+                                "state": "committed", "reconciled": True}
+                        raise LedgerDenied(
+                            "promotion is uncertain; the completed receipt does not match "
+                            "the workspace", effect_state="uncertain")
                     raise LedgerDenied("promotion is uncertain; reconcile before repeating",
                                        effect_state="uncertain")
             started = True

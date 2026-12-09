@@ -80,7 +80,8 @@ def flow_command_description() -> str:
         f"network access. For pipes, &&, redirects, globs or variables pass {shell_example()}; "
         "plain programs can still be passed as a list. cwd can be workspace-relative or any "
         f"absolute/~ folder on the computer. Stdin is closed ({stdin_description()}), so pass CLI "
-        "arguments instead of waiting for interactive input."
+        "arguments instead of waiting for interactive input. Workspace effects from host commands "
+        "are reported as uncovered and are never changed by /undo."
     )
 
 
@@ -211,71 +212,194 @@ _HOST_UNDO_MAX_FILES = 500
 _HOST_UNDO_MAX_FILE_BYTES = 4 * 1024 * 1024
 _HOST_UNDO_MAX_TOTAL_BYTES = 16 * 1024 * 1024
 _HOST_UNDO_MAX_SEEN_PATHS = 50_000
+_HOST_UNDO_MAX_UNCOVERED_PATHS = 500
+
+
+@dataclass(frozen=True)
+class _HostFileFacts:
+    """Fixed-size facts used to detect changes when a payload cannot be captured."""
+
+    device: int
+    inode: int
+    size: int
+    mtime_ns: int
+    ctime_ns: int
+    mode: int
 
 
 @dataclass(frozen=True)
 class _HostSnapshot:
-    """Separates captured preimages from observed existence and scan completeness.
+    """Separates captured preimages from bounded metadata and scan completeness.
 
     A path absent from ``captured`` must NEVER be assumed absent before the
-    command unless it is also absent from ``existing`` AND ``truncated`` is False.
+    command unless it is also absent from ``files`` AND ``truncated`` is False.
+    A ``None`` value means the path was observed but its metadata was unstable.
     """
 
     captured: dict[str, tuple[bytes, int]]
-    existing: frozenset[str]
+    files: dict[str, _HostFileFacts | None]
     truncated: bool
+    uncovered: tuple[tuple[str, str], ...] = ()
+
+    @property
+    def existing(self) -> frozenset[str]:
+        """Compatibility view for callers that only need observed existence."""
+        return frozenset(self.files)
+
+
+def _host_file_facts(info: os.stat_result) -> _HostFileFacts:
+    return _HostFileFacts(
+        device=info.st_dev,
+        inode=info.st_ino,
+        size=info.st_size,
+        mtime_ns=info.st_mtime_ns,
+        ctime_ns=info.st_ctime_ns,
+        mode=info.st_mode,
+    )
 
 
 def _host_turn_scan_root(workspace_root: Path, cwd: str) -> Path | None:
-    """Directory inside workspace_root whose files can be snapshotted cleanly for /undo."""
+    """Canonical workspace scope for /undo; a host command's cwd never narrows it."""
     try:
         ws = workspace_root.resolve(strict=True)
-        cwd_path = Path(cwd).expanduser().resolve(strict=True)
     except OSError:
         return None
-    if cwd_path == ws or ws in cwd_path.parents:
-        return cwd_path
-    return None
+    return ws if ws.is_dir() else None
 
 
 def _snapshot_host_files(scan_root: Path, workspace_root: Path) -> _HostSnapshot:
-    """Bounded preimage snapshot + full existence index under scan_root for Flow host commands."""
+    """Bounded preimages + fixed-size metadata under scan_root for Flow host commands."""
     captured: dict[str, tuple[bytes, int]] = {}
-    existing: set[str] = set()
+    metadata: dict[str, _HostFileFacts | None] = {}
+    uncovered: list[tuple[str, str]] = []
+    uncovered_seen: set[tuple[str, str]] = set()
     total_bytes = 0
     truncated = False
 
-    def _on_walk_error(_exc: OSError) -> None:
+    def _relative(path: Path) -> str:
+        try:
+            relative = path.relative_to(workspace_root).as_posix()
+        except ValueError:
+            return "."
+        return relative or "."
+
+    def _note_uncovered(path: Path, reason: str) -> None:
+        relative = _relative(path)
+        item = (relative, reason)
+        if item in uncovered_seen:
+            return
+        if relative == "." or len(uncovered) < _HOST_UNDO_MAX_UNCOVERED_PATHS:
+            uncovered.append(item)
+            uncovered_seen.add(item)
+            return
+        overflow = (
+            ".",
+            "host undo coverage warning limit reached; additional excluded paths are not listed",
+        )
+        if overflow not in uncovered_seen:
+            uncovered.append(overflow)
+            uncovered_seen.add(overflow)
+
+    def _on_walk_error(exc: OSError) -> None:
         nonlocal truncated
         truncated = True
+        failed_path = Path(exc.filename) if exc.filename else scan_root
+        _note_uncovered(
+            failed_path,
+            "host undo scan could not read this path; command changes there are excluded",
+        )
 
     for cur, dirs, files in os.walk(scan_root, topdown=True, followlinks=False, onerror=_on_walk_error):
-        dirs[:] = [d for d in sorted(dirs) if d not in _HOST_UNDO_IGNORE_DIRS]
         cur_path = Path(cur)
+        scanned_dirs: list[str] = []
+        for name in sorted(dirs):
+            directory = cur_path / name
+            if name in _HOST_UNDO_IGNORE_DIRS:
+                _note_uncovered(
+                    directory,
+                    "directory is excluded from host undo snapshots; command changes there are uncovered",
+                )
+                continue
+            try:
+                if is_link(directory):
+                    _note_uncovered(
+                        directory,
+                        "symlinked directory is not traversed by host undo snapshots",
+                    )
+                    continue
+            except OSError:
+                truncated = True
+                _note_uncovered(
+                    directory,
+                    "host undo scan could not inspect this directory; command changes there are excluded",
+                )
+                continue
+            scanned_dirs.append(name)
+        dirs[:] = scanned_dirs
         for name in sorted(files):
             file_path = cur_path / name
             try:
                 rel = file_path.relative_to(workspace_root).as_posix()
             except ValueError:
-                continue
-            if len(existing) >= _HOST_UNDO_MAX_SEEN_PATHS:
                 truncated = True
-                return _HostSnapshot(captured, frozenset(existing), truncated)
-            existing.add(rel)
-            if len(captured) >= _HOST_UNDO_MAX_FILES:
+                _note_uncovered(
+                    scan_root,
+                    "host undo scan encountered a path outside the workspace root",
+                )
                 continue
+            if len(metadata) >= _HOST_UNDO_MAX_SEEN_PATHS:
+                truncated = True
+                _note_uncovered(
+                    scan_root,
+                    "host undo path-index limit reached; remaining workspace paths were not scanned",
+                )
+                return _HostSnapshot(captured, metadata, truncated, tuple(uncovered))
             try:
                 info = file_path.lstat()
-                if not stat.S_ISREG(info.st_mode) or info.st_size > _HOST_UNDO_MAX_FILE_BYTES:
-                    continue
-                if total_bytes + info.st_size > _HOST_UNDO_MAX_TOTAL_BYTES:
-                    continue
+            except OSError:
+                metadata[rel] = None
+                continue
+            facts = _host_file_facts(info)
+            metadata[rel] = facts
+            if len(captured) >= _HOST_UNDO_MAX_FILES:
+                _note_uncovered(
+                    scan_root,
+                    "host undo file-count snapshot limit reached; additional files are uncovered",
+                )
+                continue
+            if (not stat.S_ISREG(info.st_mode)
+                    or info.st_size > _HOST_UNDO_MAX_FILE_BYTES
+                    or total_bytes + info.st_size > _HOST_UNDO_MAX_TOTAL_BYTES):
+                continue
+            try:
                 data = file_path.read_bytes()
+                final_facts = _host_file_facts(file_path.lstat())
             except (OSError, ValueError):
+                _note_uncovered(
+                    file_path,
+                    "host undo scan could not capture this file; command changes there are excluded",
+                )
+                metadata[rel] = None
+                continue
+            if len(data) > _HOST_UNDO_MAX_FILE_BYTES:
+                _note_uncovered(
+                    file_path,
+                    "file exceeded the host undo per-file limit while being captured",
+                )
+                continue
+            if total_bytes + len(data) > _HOST_UNDO_MAX_TOTAL_BYTES:
+                _note_uncovered(
+                    file_path,
+                    "file exceeded the remaining host undo total-byte budget while being captured",
+                )
+                continue
+            if final_facts != facts or len(data) != facts.size:
+                # A concurrent mutation makes both the payload and metadata inconclusive.
+                metadata[rel] = None
                 continue
             captured[rel] = (data, stat.S_IMODE(info.st_mode))
             total_bytes += len(data)
-    return _HostSnapshot(captured, frozenset(existing), truncated)
+    return _HostSnapshot(captured, metadata, truncated, tuple(uncovered))
 
 
 def _record_host_turn_changes(
@@ -286,79 +410,72 @@ def _record_host_turn_changes(
     *,
     cancelled: bool = False,
 ) -> None:
-    """Record verifiable host-command file changes into the active TurnJournal.
+    """Record host-command workspace deltas as uncovered, never undoable.
 
-    Never infers a creation (``before_sha256 = None``) for a path that already
-    existed before the command (even if skipped for size/budget) or when the
-    pre-snapshot walk was truncated. Such paths are marked uncovered instead of
-    being exposed to destructive deletion on ``/undo``.
+    A before/after snapshot proves only that bytes changed while the command
+    ran. The command, a person, and another process share the same writable
+    namespace, so the snapshot cannot establish which writer owns a delta.
+    Keeping these paths out of ``entries`` ensures ``/undo`` cannot delete or
+    overwrite concurrent human work.
     """
     after = _snapshot_host_files(scan_root, workspace_root)
-    all_paths = sorted(set(before.captured) | set(after.captured) | (after.existing - before.existing))
+    for relative, reason in sorted(set(before.uncovered) | set(after.uncovered)):
+        journal.note_uncovered(relative, reason)
+    if before.truncated or after.truncated:
+        journal.note_uncovered(
+            ".",
+            "host undo scan was incomplete; paths outside the metadata index are excluded from automatic undo",
+        )
+    metadata_only = ((set(before.files) - set(before.captured))
+                     | (set(after.files) - set(after.captured)))
+    if metadata_only:
+        journal.note_uncovered(
+            ".",
+            f"{len(metadata_only)} host paths had metadata-only snapshots; content changes may be excluded from automatic undo",
+        )
+    all_paths = sorted(
+        set(before.files) | set(after.files) | set(before.captured) | set(after.captured)
+    )
     for rel in all_paths:
         old_entry = before.captured.get(rel)
         new_entry = after.captured.get(rel)
+        old_seen = rel in before.files
+        new_seen = rel in after.files
+        old_facts = before.files.get(rel)
+        new_facts = after.files.get(rel)
         try:
-            if old_entry is None and new_entry is not None:
-                if rel in before.existing:
-                    # Pre-existing file was not preimaged (e.g. >4 MiB or over sample budget).
-                    # Never record as newly created — undo must NOT delete it!
-                    journal.note_uncovered(
-                        rel,
-                        "pre-existing file exceeded host undo snapshot limit; excluded from automatic undo",
-                    )
-                    continue
-                if before.truncated:
-                    journal.note_uncovered(
-                        rel,
-                        "host pre-snapshot was truncated; pre-command existence unverified",
-                    )
-                    continue
-                new_bytes, _ = new_entry
-                journal.capture(rel, None, None)
-                journal.note_after(rel, hashlib.sha256(new_bytes).hexdigest())
-            elif old_entry is not None and new_entry is None:
-                old_bytes, old_mode = old_entry
-                if rel in after.existing:
-                    # Still exists on disk (e.g. grew past the 4 MiB snapshot cap or unreadable).
-                    # Never pretend it was deleted; record current sha if readable or mark uncovered.
-                    journal.note_uncovered(
-                        rel,
-                        "modified file exceeded host undo snapshot limit after command; excluded from automatic undo",
-                    )
-                    continue
-                if after.truncated:
-                    # Verify real deletion on disk before claiming absent.
-                    try:
-                        (workspace_root / rel).lstat()
-                    except FileNotFoundError:
-                        pass
-                    else:
-                        journal.note_uncovered(
-                            rel,
-                            "host post-snapshot was truncated; post-command state unverified",
-                        )
-                        continue
-                journal.capture(rel, old_bytes, old_mode)
-                journal.note_after(rel, None)
-            elif old_entry is not None and new_entry is not None:
-                old_bytes, old_mode = old_entry
-                new_bytes, new_mode = new_entry
-                if old_bytes != new_bytes or old_mode != new_mode:
-                    journal.capture(rel, old_bytes, old_mode)
-                    journal.note_after(rel, hashlib.sha256(new_bytes).hexdigest())
-            elif old_entry is None and new_entry is None and rel in after.existing and rel not in before.existing:
-                journal.note_uncovered(
-                    rel,
-                    "created file exceeded host undo snapshot limit; excluded from automatic undo",
-                )
-        except Exception:
-            continue
-    if cancelled:
+            if (old_seen and old_facts is None) or (new_seen and new_facts is None):
+                reason = "host snapshot metadata was inconclusive; excluded from automatic undo"
+            elif old_entry != new_entry or old_facts != new_facts or old_seen != new_seen:
+                reason = "host command delta has ambiguous writer provenance; excluded from automatic undo"
+            else:
+                continue
+            journal.note_uncovered(rel, reason)
+        except Exception as exc:
+            journal.note_uncovered(
+                rel,
+                f"host undo journal failed to record this path ({type(exc).__name__}); undo coverage is unavailable",
+            )
+
+    try:
+        scan_scope = scan_root.relative_to(workspace_root).as_posix() or "."
+    except ValueError:
+        scan_scope = "."
+    try:
         journal.note_uncovered(
-            ".",
-            "host command was cancelled; captured workspace file changes were reconciled",
+            scan_scope,
+            "host command workspace effects lack writer provenance; excluded from automatic undo",
         )
+    except Exception:
+        pass
+    if cancelled:
+        try:
+            journal.note_uncovered(
+                scan_scope,
+                "host command was cancelled; its workspace effects remain excluded from automatic undo",
+            )
+        except Exception:
+            pass
 
 
 def _resolve_host_cwd(root: Path, cwd: object) -> Path:
@@ -598,6 +715,11 @@ class CommandRunOwner:
         from isycode.turn_journal import TurnJournal
         journal = TurnJournal.active(self.root)
         scan_root = _host_turn_scan_root(self.root, preview.cwd) if journal is not None else None
+        if journal is not None and scan_root is None:
+            journal.note_uncovered(
+                ".",
+                "host undo scan could not resolve the workspace root; command changes are uncovered",
+            )
         preimages = (
             await asyncio.to_thread(_snapshot_host_files, scan_root, self.root)
             if journal is not None and scan_root is not None
@@ -646,8 +768,16 @@ class CommandRunOwner:
                         _record_host_turn_changes(
                             journal, self.root, scan_root, preimages, cancelled=True
                         )
-                    except Exception:
-                        pass
+                    except Exception as exc:
+                        try:
+                            journal.note_uncovered(
+                                ".",
+                                f"cancelled host command could not be reconciled ({type(exc).__name__}); undo coverage is unavailable",
+                            )
+                        except Exception as journal_exc:
+                            raise RuntimeError(
+                                "cancelled host command effects could not be recorded"
+                            ) from journal_exc
                 raise
             result: dict = {
                 "argv": list(preview.argv),
@@ -668,7 +798,31 @@ class CommandRunOwner:
             return ActionOutcome("Command could not start.", "ERROR", None,
                                  f"host command failed to start ({detail[:200]})")
         if journal is not None and scan_root is not None and preimages is not None:
-            await asyncio.to_thread(_record_host_turn_changes, journal, self.root, scan_root, preimages)
+            try:
+                await asyncio.to_thread(
+                    _record_host_turn_changes, journal, self.root, scan_root, preimages
+                )
+            except Exception as exc:
+                unavailable_reason = (
+                    "host command finished, but durable undo coverage is unavailable"
+                )
+                try:
+                    await asyncio.to_thread(
+                        journal.note_uncovered,
+                        ".",
+                        f"host command could not be reconciled ({type(exc).__name__}); undo coverage is unavailable",
+                    )
+                except Exception:
+                    unavailable_reason = (
+                        "host command finished, but neither durable undo coverage nor an "
+                        "uncovered marker could be persisted"
+                    )
+                return ActionOutcome(
+                    "Command effects could not be journaled.",
+                    "NOT_VERIFIABLE",
+                    None,
+                    unavailable_reason,
+                )
         if "rtk" in result:
             from isycode.rtk_integration import archive_result, record_stats
             try:

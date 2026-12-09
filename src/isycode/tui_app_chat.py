@@ -56,7 +56,10 @@ def _recovery_label(kind: str) -> str:
     return {"STREAM": "Stream interrupted", "NETWORK": "Connection lost",
             "TIMEOUT": "Provider timed out", "PROVIDER": "Provider error",
             "RATE_LIMIT": "Provider rate limited"}.get(kind, "Provider failure")
-from isycode.agent_loop import compact_turn, split_history, summary_messages, summary_system_message, total_chars
+from isycode.agent_loop import (
+    AgentBudget, AgentLimitError, AgentLimits, compact_turn, split_history,
+    summary_messages, summary_system_message, total_chars,
+)
 from isycode.opencode_compaction import (
     KEEP_RECENT_TOKENS,
     NUDGE_PROMPT,
@@ -125,6 +128,16 @@ CONTENT_PAINT_INTERVAL_S = 1 / 30
 
 
 class ChatMixin:
+    def _turn_agent_limits(self) -> AgentLimits:
+        """Resolve the bounded default, including an explicit saved extension."""
+        try:
+            from isycode.user_defaults import UserDefaultsStore
+            defaults = UserDefaultsStore().load()
+            defaults.update(self._workspace_preference_values())
+            return AgentLimits.from_defaults(defaults)
+        except (OSError, TypeError, ValueError):
+            return AgentLimits()
+
     def _effective_lane_model(self) -> tuple[str, str]:
         """Return the provider/model this lane will actually use for its turn."""
         from isycode.providers import resolved_chat_model, selected_provider_name
@@ -1294,8 +1307,18 @@ class ChatMixin:
                 "temperature_supported": provider.temperature_supported,
                 "tools": chat_tools,
             }
+            image_requests_sent = 0
+            image_payload_bytes_sent = 0
 
             async def send_provider_request():
+                nonlocal image_requests_sent, image_payload_bytes_sent
+                image_requests_sent, image_payload_bytes_sent = (
+                    self._image_attachments.account_turn_request(
+                        messages,
+                        requests_sent=image_requests_sent,
+                        payload_bytes_sent=image_payload_bytes_sent,
+                    )
+                )
                 return await self._complete_accounted_chat(provider, messages,
                                                max_tokens=request_material["max_tokens"],
                                                on_chunk=on_chunk, tools=chat_tools)
@@ -1308,11 +1331,13 @@ class ChatMixin:
                               if message.get("role") == "user"), default=len(messages))
             context_shrunk = False
             step_index = 0
+            turn_budget = AgentBudget(self._turn_agent_limits())
             try:
                 if provider_supports_tools and self._idea_nudge_timer is None and self._lane_on_screen():
                     self._idea_nudge_timer = self.set_interval(
                         IDEA_NUDGE_SECONDS, self._mark_idea_nudge_due)
                 while True:
+                    turn_budget.begin_step()
                     holder["widget"] = None
                     step_content.clear()
                     step_reason.clear()
@@ -1340,6 +1365,7 @@ class ChatMixin:
                         messages, turn_start, _ = await self._maybe_proactive_compact(
                             provider, owner, messages, turn_start, chat_tools, context_plan)
                     step_index += 1
+                    self._image_attachments.validate_request(messages)
                     request_material["messages"] = messages
                     self._begin_lane_operation(tr("Waiting for provider response"), kind="provider_wait")
                     self._chat_request_task = asyncio.create_task(provider_step(
@@ -1551,7 +1577,7 @@ class ChatMixin:
                         on_chunk("content", response["text"])
                     _content_line(force=True)
                     finish_step()
-                    calls = response.get("tool_calls", [])
+                    calls = turn_budget.accept_tool_batch(response.get("tool_calls"))
                     if not calls:
                         if self._pending_steering:
                             messages.append(assistant_turn(response))
@@ -1656,14 +1682,37 @@ class ChatMixin:
                                     "content": f"Image loaded by workspace_read_image ({img_path}) could not be sent natively.\n\n{guidance}",
                                 })
                             continue
-                        messages.append({
-                            "role": "user",
-                            "content": self._image_attachments.content_for_label(
+                        try:
+                            image_content = self._image_attachments.content_for_label(
                                 img_label,
                                 f"Image loaded by workspace_read_image ({img_path}).",
-                            ),
-                        })
+                                messages=messages,
+                            )
+                        except ValueError as exc:
+                            messages.append({
+                                "role": "user",
+                                "content": f"Additional workspace image was not attached: {exc}.",
+                            })
+                            self._append("  " + tr(
+                                "Picture not sent · image attachment request limit reached."), YELLOW)
+                            continue
+                        messages.append({"role": "user", "content": image_content})
                         image_sent = True
+            except AgentLimitError as exc:
+                _write_session_event(
+                    ctx_file.append_interrupted,
+                    "turn_budget_exhausted",
+                    provider=provider.name,
+                    model=provider.model,
+                    partial_text="".join(content_buf).strip(),
+                    partial_reasoning="".join(reason_buf).strip(),
+                    error_reason=str(exc),
+                )
+                self._append(
+                    "  " + tr("Agent stopped · {reason}. Start a new turn; saved step limits can explicitly extend provider rounds.",
+                              reason=str(exc)), YELLOW)
+                self.notify_semantic(tr("Agent stopped at its turn-work limit"), kind="warning")
+                return
             except asyncio.CancelledError:
                 _write_session_event(
                     ctx_file.append_interrupted,

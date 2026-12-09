@@ -30,7 +30,7 @@ from isycode.staging import (
 )
 from isycode.streaming import StreamError, async_stream_complete
 from isycode.turn_control import (
-    OperationJournal, RetryCancelled, TransportRetry, tool_arguments_complete,
+    OperationError, OperationJournal, RetryCancelled, TransportRetry, tool_arguments_complete,
 )
 from isycode.workspace_authority import WorkspaceAuthority
 
@@ -218,6 +218,108 @@ def test_g6_02_lost_publish_response_is_not_a_second_publish(tmp_path, monkeypat
     assert calls == [(REMOTE, "main", DIGEST)]
 
 
+def test_forged_publish_receipt_is_uncertain_and_does_not_suppress_as_success(
+        tmp_path, monkeypatch):
+    _isolate(monkeypatch, tmp_path)
+    root = _root(tmp_path)
+    authority = WorkspaceAuthority(root, state_directory=tmp_path / "authority")
+    authority.set_grant("git.push", enabled=True, targets=[REMOTE])
+    approvals = ActionApprovalStore()
+    journal = OperationJournal(root, state_directory=tmp_path / "operations")
+    owner = PublishOwner(root, authority, approvals, operations=journal)
+    preview = owner.prepare(REMOTE, "main", DIGEST)
+    journal.claim_effect(preview.request.digest, kind="publish")
+    payload = json.loads(journal.path.read_text(encoding="utf-8"))
+    forged = payload["operations"][preview.request.digest]
+    forged["phase"] = "receipt"
+    forged["result"] = "published"
+    journal.path.write_text(json.dumps(payload), encoding="utf-8")
+    calls = []
+
+    outcome = owner.run(
+        preview, approvals.issue(preview.request),
+        lambda remote, ref, digest: calls.append((remote, ref, digest)))
+
+    assert outcome.decision == "UNCERTAIN"
+    assert "verify the remote ref and content" in outcome.reason
+    assert calls == []
+
+
+def test_restarted_publish_replays_only_after_exact_remote_reconciliation(
+        tmp_path, monkeypatch):
+    _isolate(monkeypatch, tmp_path)
+    root = _root(tmp_path)
+    authority = WorkspaceAuthority(root, state_directory=tmp_path / "authority")
+    authority.set_grant("git.push", enabled=True, targets=[REMOTE])
+    operations = tmp_path / "operations"
+    approvals = ActionApprovalStore()
+    owner = PublishOwner(
+        root, authority, approvals,
+        operations=OperationJournal(root, state_directory=operations))
+    preview = owner.prepare(REMOTE, "main", DIGEST)
+    calls = []
+
+    first = owner.run(
+        preview, approvals.issue(preview.request),
+        lambda remote, ref, digest: calls.append((remote, ref, digest)))
+    checked = []
+    restarted = PublishOwner(
+        root, authority, ActionApprovalStore(),
+        operations=OperationJournal(root, state_directory=operations))
+    replay = restarted.run(
+        preview, None,
+        lambda remote, ref, digest: calls.append((remote, ref, digest)),
+        reconcile=lambda remote, ref, digest: checked.append((remote, ref, digest)) or True)
+
+    assert first.decision == replay.decision == "ALLOW"
+    assert checked == [(REMOTE, "main", DIGEST)]
+    assert calls == [(REMOTE, "main", DIGEST)]
+
+
+@pytest.mark.parametrize("mutate", [
+    lambda record: record.update(attacker_field="receipt"),
+    lambda record: record.update(applied="a.txt"),
+    lambda record: record.update(phase="receipt", result=""),
+    lambda record: record.update(kind="publish", applied=["a.txt"]),
+])
+def test_operation_journal_rejects_malformed_nested_records(tmp_path, mutate):
+    root = _root(tmp_path)
+    operation_id = "ef" * 32
+    journal = OperationJournal(root, state_directory=tmp_path / "operations")
+    journal.claim_effect(operation_id, kind="promote", applied=["a.txt"])
+    payload = json.loads(journal.path.read_text(encoding="utf-8"))
+    mutate(payload["operations"][operation_id])
+    journal.path.write_text(json.dumps(payload), encoding="utf-8")
+
+    with pytest.raises(OperationError):
+        journal.lookup(operation_id)
+
+
+def test_forged_promotion_receipt_must_match_workspace_bytes(tmp_path):
+    root = _root(tmp_path)
+    (root / "a.txt").write_text("a\n", encoding="utf-8")
+    operation_id = "de" * 32
+    journal = OperationJournal(root, state_directory=tmp_path / "operations")
+    journal.claim_effect(operation_id, kind="promote", applied=["a.txt"])
+    payload = json.loads(journal.path.read_text(encoding="utf-8"))
+    forged = payload["operations"][operation_id]
+    forged["phase"] = "receipt"
+    forged["result"] = "committed"
+    journal.path.write_text(json.dumps(payload), encoding="utf-8")
+    staging = prepare_staging(root)
+    try:
+        (staging.root / "a.txt").write_text("A\n", encoding="utf-8")
+        book = EffectLedger(root, state_directory=tmp_path / "ledger")
+        with pytest.raises(LedgerDenied) as blocked:
+            promote_accounted(staging, measure_changes(staging), ledger=book,
+                              operation_id=operation_id, operations=journal)
+        assert blocked.value.effect_state == "uncertain"
+        assert (root / "a.txt").read_text(encoding="utf-8") == "a\n"
+        assert book.status()["churn_bytes"] == 0
+    finally:
+        cleanup_staging(staging)
+
+
 def test_g6_02_a_committed_promotion_is_not_charged_twice(tmp_path):
     root = _root(tmp_path)
     (root / "a.txt").write_text("a\n", encoding="utf-8")
@@ -333,6 +435,46 @@ def test_g6_04_truncated_tool_calls_are_not_executable(monkeypatch):
             {"index": 0, "function": {"arguments": '{"path": "a"}'}}]}, "finish_reason": "tool_calls"}]},
         "[DONE]"])
     assert whole["tool_calls"][0]["function"]["arguments"] == '{"path": "a"}'
+
+
+def test_completion_stream_rejects_aggregate_bytes_and_events(monkeypatch):
+    monkeypatch.setattr("isycode.streaming.MAX_STREAM_RESPONSE_BYTES", 64)
+    with pytest.raises(StreamError, match="aggregate byte limit"):
+        _events(monkeypatch, [
+            {"choices": [{"delta": {"content": "x" * 128}}]}, "[DONE]",
+        ])
+
+    monkeypatch.setattr("isycode.streaming.MAX_STREAM_RESPONSE_BYTES", 16 * 1024 * 1024)
+    monkeypatch.setattr("isycode.streaming.MAX_STREAM_EVENTS", 1)
+    with pytest.raises(StreamError, match="SSE event limit"):
+        _events(monkeypatch, [
+            {"choices": [{"delta": {"content": "ordinary"}}]}, "[DONE]",
+        ])
+
+
+def test_completion_stream_rejects_sparse_and_excess_tool_indices(monkeypatch):
+    sparse = {"choices": [{"delta": {"tool_calls": [
+        {"index": 1, "id": "sparse", "function": {"name": "workspace_read",
+                                                        "arguments": '{}'}},
+    ]}}]}
+    with pytest.raises(StreamError, match="sparse tool call index"):
+        _events(monkeypatch, [sparse, "[DONE]"])
+
+    monkeypatch.setattr("isycode.streaming.MAX_STREAM_TOOL_CALLS", 1)
+    with pytest.raises(StreamError, match="invalid tool call index"):
+        _events(monkeypatch, [sparse, "[DONE]"])
+
+
+def test_completion_deadline_is_absolute(monkeypatch):
+    from isycode.streaming import _CompletionBudget
+
+    with pytest.raises(StreamError, match="finite positive"):
+        _CompletionBudget(None)
+    now = iter((10.0, 12.0))
+    monkeypatch.setattr("isycode.streaming.time.monotonic", lambda: next(now))
+    budget = _CompletionBudget(1.0)
+    with pytest.raises(StreamError, match="completion deadline"):
+        budget.remaining()
 
 
 def test_g6_04_retry_keeps_the_new_draft_and_transcript_order(tmp_path, monkeypatch, capsys):

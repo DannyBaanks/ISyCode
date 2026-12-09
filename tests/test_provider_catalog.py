@@ -91,6 +91,7 @@ def test_nvidia_accepts_nvidia_api_key_alias_with_nim_precedence(monkeypatch, tm
     from isycode.config import credential_state
     from isycode.credentials import set_saved_secret_reader
     from isycode.diagnostics import collect_diagnostics
+    from isycode.platform_storage import storage
     from isycode.providers import load_provider_key, provider_credential_state, provider_key_envs
 
     set_saved_secret_reader(None)
@@ -121,7 +122,7 @@ def test_nvidia_accepts_nvidia_api_key_alias_with_nim_precedence(monkeypatch, tm
     monkeypatch.delenv("NVIDIA_NIM_API_KEY", raising=False)
     monkeypatch.delenv("NVIDIA_API_KEY", raising=False)
     store = tmp_path / "cfg" / "isymotron" / "keys.env"
-    store.parent.mkdir(parents=True)
+    storage.ensure_directory(store.parent)
     store.write_text("NVIDIA_API_KEY=nvapi-stored-alias\n", encoding="utf-8")
     assert load_api_key("nvidia") == "nvapi-stored-alias"
     assert credential_state("nvidia") == "stored"

@@ -7,6 +7,7 @@ import pytest
 from isycode.config import load_api_key
 from isycode.diagnostics import collect_diagnostics, format_diagnostics
 from isycode.launcher import main
+from isycode.platform_storage import storage
 from isycode.workspace_authority import WorkspaceAuthority
 
 
@@ -20,7 +21,9 @@ def isolated_keys(monkeypatch, tmp_path):
     ):
         monkeypatch.delenv(name, raising=False)
     monkeypatch.setenv('XDG_CONFIG_HOME', str(tmp_path / 'config'))
-    monkeypatch.setenv('ISYMOTRON_KEY_STORE', str(tmp_path / 'keys.env'))
+    key_directory = tmp_path / 'provider-keys'
+    storage.ensure_directory(key_directory)
+    monkeypatch.setenv('ISYMOTRON_KEY_STORE', str(key_directory / 'keys.env'))
     return tmp_path
 
 
@@ -46,7 +49,7 @@ def test_anthropic_key_resolves_from_its_own_source(isolated_keys, monkeypatch, 
     if source == 'environment':
         monkeypatch.setenv('ANTHROPIC_API_KEY', ' fixture-anthropic-key ')
     else:
-        (isolated_keys / 'keys.env').write_text(
+        (isolated_keys / 'provider-keys' / 'keys.env').write_text(
             'NVIDIA_NIM_API_KEY=fixture-active-key\n'
             'ANTHROPIC_API_KEY=fixture-anthropic-key\n', encoding='utf-8')
     assert load_api_key('anthropic') == 'fixture-anthropic-key'
@@ -82,7 +85,8 @@ def test_missing_other_provider_key_does_not_fall_back_to_generic(
 def test_explicit_provider_uses_own_store_despite_generic_file(isolated_keys, monkeypatch):
     monkeypatch.setenv('ISYCODE_PROVIDER', 'nvidia')
     monkeypatch.setenv('ISYMOTRON_API_KEY_FILE', str(isolated_keys / 'missing'))
-    (isolated_keys / 'keys.env').write_text('OPENAI_API_KEY=fixture-openai-key\n', encoding='utf-8')
+    store = isolated_keys / 'provider-keys' / 'keys.env'
+    store.write_text('OPENAI_API_KEY=fixture-openai-key\n', encoding='utf-8')
     assert load_api_key('openai') == 'fixture-openai-key'
 
 

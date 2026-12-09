@@ -1,4 +1,5 @@
 """GF-03: a Flow turn can be undone, and a later human change is never overwritten."""
+import asyncio
 import os
 import stat
 import sys
@@ -81,33 +82,36 @@ def test_a_file_changed_after_the_turn_is_a_conflict_and_is_kept(flow):
     assert (root / "doomed.txt").read_text() == "delete me\n"
 
 
-@pytest.mark.skipif(os.name == "nt", reason="binary promotion uses the POSIX effect path")
-def test_binary_and_permissions_from_a_command_promotion_round_trip(flow, tmp_path, monkeypatch):
-    """A command writes a binary file; undo restores the preimage bytes and mode."""
-    from isycode.command_runner import CommandRunOwner, sandbox_executable
-    if sandbox_executable() is None:
-        pytest.skip("bubblewrap is not installed")
+@pytest.mark.skipif(os.name == "nt", reason="POSIX permission bits")
+def test_turn_undo_preserves_host_command_bytes_and_permissions(flow):
+    from isycode.command_runner import CommandRunOwner
+
     owner, root = flow
-    blob = bytes(range(256)) * 8
-    (root / "data.bin").write_bytes(blob)
-    os.chmod(root / "data.bin", 0o640)
-    before_mode = stat.S_IMODE((root / "data.bin").stat().st_mode)
+    binary = root / "data.bin"
+    binary.write_bytes(bytes(range(256)) * 8)
+    binary.chmod(0o640)
     runner = CommandRunOwner(root, owner.authority, ActionApprovalStore())
-    program = str(Path(sys.executable).resolve())
-    monkeypatch.setattr("isycode.command_runner.resolve_program", lambda _root, _argv0: "/usr/bin/python3")
 
     journal = TurnJournal.begin(root)
-    preview = runner.prepare(["python3", "-c",
-                              "open('data.bin','wb').write(b'OVERWRITTEN BY COMMAND')"])
-    import asyncio
-    assert asyncio.run(runner.run(preview, None)).decision == "ALLOW"
+    assert owner.apply(owner.preview("keep.txt", "edited\n"), None).decision == "ALLOW"
+    command = runner.prepare([str(Path(sys.executable).resolve()), "-c",
+                              "from pathlib import Path\n"
+                              "path = Path('data.bin')\n"
+                              "path.write_bytes(b'updated binary')\n"
+                              "path.chmod(0o600)\n"])
+    result = asyncio.run(runner.run(command, None))
+    assert result.decision == "ALLOW", result.reason
     journal.finish()
-    assert (root / "data.bin").read_bytes() == b"OVERWRITTEN BY COMMAND"
 
-    outcome = owner.apply_turn_undo(owner.preview_turn_undo(journal.turn_id), None)
+    saved = TurnJournal.load(root, journal.turn_id)
+    assert any(entry["path"] == "data.bin" for entry in saved.uncovered)
+    preview = owner.preview_turn_undo(journal.turn_id)
+    assert [step["path"] for step in preview.steps] == ["keep.txt"]
+    outcome = owner.apply_turn_undo(preview, None)
     assert outcome.decision == "ALLOW", outcome.reason
-    assert (root / "data.bin").read_bytes() == blob
-    assert stat.S_IMODE((root / "data.bin").stat().st_mode) == before_mode
+    assert (root / "keep.txt").read_text() == "original\n"
+    assert binary.read_bytes() == b"updated binary"
+    assert stat.S_IMODE(binary.stat().st_mode) == 0o600
 
 
 def test_a_full_turn_budget_denies_and_nothing_lands(flow, monkeypatch):

@@ -9,14 +9,17 @@ from __future__ import annotations
 
 import ast
 import json
+import os
 import re
 import shutil
+import stat
 from pathlib import Path
 from typing import Any
 
 from core.isymcp_hub_client import ISyMCPHubClient
 from core.resident import ResidentReader
 from core.runtime.base import ExecutionResult
+from core.sensitive_paths import has_sensitive_path_part, is_sensitive_path_name
 
 VALID_MOTORS = ("planner", "historian", "inspector", "hub_route")
 
@@ -29,6 +32,149 @@ _ENTRYPOINTS = (
     "Cargo.toml",
     "CMakeLists.txt",
 )
+_SOURCE_SUFFIXES = (".py", ".zig", ".ts", ".tsx", ".js", ".rs", ".go")
+_SOURCE_EXCLUDES = frozenset({"node_modules", ".venv", "venv", "target", "zig-out", "__pycache__"})
+
+
+def _is_link_info(info: os.stat_result) -> bool:
+    return stat.S_ISLNK(info.st_mode) or bool(
+        getattr(info, "st_file_attributes", 0) & 0x400
+    )
+
+
+def _windows_final_path(fd: int) -> str:  # pragma: no cover - Windows only
+    """Return the path of the object actually opened by a Windows descriptor."""
+    import ctypes
+    import msvcrt
+    from ctypes import wintypes
+
+    handle = msvcrt.get_osfhandle(fd)
+    get_final = ctypes.windll.kernel32.GetFinalPathNameByHandleW
+    get_final.argtypes = [wintypes.HANDLE, wintypes.LPWSTR, wintypes.DWORD, wintypes.DWORD]
+    get_final.restype = wintypes.DWORD
+    buffer = ctypes.create_unicode_buffer(32768)
+    length = get_final(handle, buffer, len(buffer), 0)
+    if not 0 < length < len(buffer):
+        raise OSError("the final path of the opened project file is unavailable")
+    path = buffer.value
+    if path.startswith("\\\\?\\UNC\\"):
+        return "\\\\" + path[8:]
+    return path[4:] if path.startswith("\\\\?\\") else path
+
+
+def _reject_windows_links(root: Path, relative: Path) -> None:  # pragma: no cover - Windows only
+    current = root
+    for part in relative.parts:
+        current /= part
+        info = os.lstat(current)
+        if _is_link_info(info):
+            raise OSError("project file symlinks and junctions are not followed")
+
+
+def _open_workspace_file(root: Path, path: Path) -> int:
+    """Open one regular project file without following any path component."""
+    root = Path(os.path.abspath(root))
+    candidate = path if path.is_absolute() else root / path
+    candidate = Path(os.path.abspath(candidate))
+    try:
+        relative = candidate.relative_to(root)
+    except ValueError as exc:
+        raise OSError("project file is outside the workspace") from exc
+    if not relative.parts:
+        raise OSError("a project file path is required")
+
+    if os.name == "nt":  # pragma: no cover - Windows only
+        _reject_windows_links(root, relative)
+        flags = os.O_RDONLY | getattr(os, "O_BINARY", 0) | getattr(os, "O_NOINHERIT", 0)
+        fd = os.open(candidate, flags)
+        try:
+            opened = os.fstat(fd)
+            final = Path(os.path.realpath(_windows_final_path(fd)))
+            final.relative_to(Path(os.path.realpath(root)))
+            _reject_windows_links(root, relative)
+            named = os.lstat(candidate)
+            if not os.path.samestat(opened, named):
+                raise OSError("project file changed while it was being opened")
+            if not stat.S_ISREG(opened.st_mode):
+                raise OSError("project reads require a regular file")
+        except (OSError, ValueError):
+            os.close(fd)
+            raise
+        return fd
+
+    if os.open not in os.supports_dir_fd or not hasattr(os, "O_NOFOLLOW"):
+        raise OSError("no-follow project reads are unavailable on this platform")
+    directory_flags = (
+        os.O_RDONLY
+        | getattr(os, "O_DIRECTORY", 0)
+        | os.O_NOFOLLOW
+        | getattr(os, "O_CLOEXEC", 0)
+    )
+    file_flags = (
+        os.O_RDONLY
+        | os.O_NOFOLLOW
+        | getattr(os, "O_NONBLOCK", 0)
+        | getattr(os, "O_CLOEXEC", 0)
+    )
+    directory_fd = os.open(root, directory_flags)
+    try:
+        if not stat.S_ISDIR(os.fstat(directory_fd).st_mode):
+            raise OSError("workspace root is not a directory")
+        for part in relative.parts[:-1]:
+            child_fd = os.open(part, directory_flags, dir_fd=directory_fd)
+            try:
+                if not stat.S_ISDIR(os.fstat(child_fd).st_mode):
+                    raise OSError("project path component is not a directory")
+            except BaseException:
+                os.close(child_fd)
+                raise
+            os.close(directory_fd)
+            directory_fd = child_fd
+        fd = os.open(relative.parts[-1], file_flags, dir_fd=directory_fd)
+        try:
+            if not stat.S_ISREG(os.fstat(fd).st_mode):
+                raise OSError("project reads require a regular file")
+        except BaseException:
+            os.close(fd)
+            raise
+        return fd
+    finally:
+        os.close(directory_fd)
+
+
+def _read_workspace_text(root: Path, path: Path) -> str:
+    if has_sensitive_path_part(path.relative_to(root)):
+        raise OSError("Sensitive project paths cannot be read")
+    fd = _open_workspace_file(root, path)
+    with os.fdopen(fd, "r", encoding="utf-8", errors="replace") as stream:
+        return stream.read()
+
+
+def _iter_workspace_sources(root: Path, suffix: str):
+    """Yield regular source files while refusing linked files and directories."""
+    pending = [root]
+    while pending:
+        directory = pending.pop()
+        try:
+            with os.scandir(directory) as scan:
+                entries = list(scan)
+        except OSError:
+            continue
+        for entry in entries:
+            if (entry.name.startswith(".") or entry.name in _SOURCE_EXCLUDES
+                    or is_sensitive_path_name(entry.name)):
+                continue
+            try:
+                info = entry.stat(follow_symlinks=False)
+            except OSError:
+                continue
+            if _is_link_info(info):
+                continue
+            path = Path(entry.path)
+            if stat.S_ISDIR(info.st_mode):
+                pending.append(path)
+            elif stat.S_ISREG(info.st_mode) and path.suffix == suffix:
+                yield path
 
 
 def detect_available_toolchains() -> list[str]:
@@ -92,8 +238,7 @@ def error_recovery_hint(tool_name: str, error_code: str, stderr: str) -> str:
     return ""
 
 
-def _inspect_python_file(path: Path) -> dict[str, Any]:
-    text = path.read_text(encoding="utf-8", errors="replace")
+def _inspect_python_file(path: Path, text: str) -> dict[str, Any]:
     try:
         tree = ast.parse(text)
     except SyntaxError as exc:
@@ -119,8 +264,7 @@ def _inspect_python_file(path: Path) -> dict[str, Any]:
     }
 
 
-def _inspect_generic_file(path: Path) -> dict[str, Any]:
-    text = path.read_text(encoding="utf-8", errors="replace")
+def _inspect_generic_file(text: str) -> dict[str, Any]:
     lines = text.splitlines()
     defs = [
         f"L{idx}: {line.strip()[:120]}"
@@ -153,7 +297,12 @@ async def run_isycode_motor(workspace: Path, arguments: dict[str, Any]) -> Execu
         )
 
     if motor == "historian":
-        mem = await execute_isycode_readonly_tool(root, "isycode_isymem_recall", {"query": query or root.name, "limit": 6})
+        recall_arguments = {"query": query or root.name, "limit": 6}
+        if "_isymem_access" in arguments:
+            recall_arguments["_isymem_access"] = arguments["_isymem_access"]
+        mem = await execute_isycode_readonly_tool(
+            root, "isycode_isymem_recall", recall_arguments,
+        )
         log = await execute_isycode_readonly_tool(root, "isycode_git_log", {"limit": 12})
         status = await execute_isycode_readonly_tool(root, "isycode_git_status", {})
         resident = ResidentReader(root).context_pack()
@@ -171,19 +320,22 @@ async def run_isycode_motor(workspace: Path, arguments: dict[str, Any]) -> Execu
     if motor == "planner":
         status = await execute_isycode_readonly_tool(root, "isycode_git_status", {})
         worktrees = await execute_isycode_readonly_tool(root, "isycode_worktrees", {})
-        top_entries = sorted(
-            p.name + ("/" if p.is_dir() else "")
-            for p in root.iterdir()
-            if not p.name.startswith(".") and p.name not in {"__pycache__", "node_modules", ".venv"}
-        )[:60]
+        with os.scandir(root) as entries:
+            top_entries = sorted(
+                entry.name + ("/" if entry.is_dir(follow_symlinks=False) else "")
+                for entry in entries
+                if not entry.is_symlink()
+                and not entry.name.startswith(".")
+                and not is_sensitive_path_name(entry.name)
+                and entry.name not in {"__pycache__", "node_modules", ".venv"}
+            )[:60]
         entrypoints: dict[str, str] = {}
         for name in _ENTRYPOINTS:
             fp = root / name
-            if fp.is_file():
-                try:
-                    entrypoints[name] = fp.read_text(encoding="utf-8", errors="replace")[:900]
-                except OSError:
-                    pass
+            try:
+                entrypoints[name] = _read_workspace_text(root, fp)[:900]
+            except OSError:
+                pass
         payload = {
             "motor": "planner",
             "workspace": str(root),
@@ -210,24 +362,33 @@ async def run_isycode_motor(workspace: Path, arguments: dict[str, Any]) -> Execu
                 returncode=1,
                 error_code="TARGET_REQUIRED",
             )
-        candidate = (root / raw_target).resolve()
         try:
-            candidate.relative_to(root)
-            in_workspace = True
-        except ValueError:
-            in_workspace = False
-        if in_workspace and candidate.is_file():
-            info = _inspect_python_file(candidate) if candidate.suffix == ".py" else _inspect_generic_file(candidate)
+            candidate = Path(raw_target)
+            candidate_path = Path(os.path.abspath(candidate if candidate.is_absolute() else root / candidate))
+            if has_sensitive_path_part(candidate_path.relative_to(root)):
+                return ExecutionResult(
+                    False,
+                    stderr="SENSITIVE_PATH_DENIED: las rutas sensibles no están disponibles para el agente.",
+                    returncode=1,
+                    error_code="SENSITIVE_PATH_DENIED",
+                )
+            text = _read_workspace_text(root, candidate_path)
+        except (OSError, ValueError):
+            text = None
+        if text is not None:
+            info = (
+                _inspect_python_file(candidate_path, text)
+                if candidate_path.suffix == ".py"
+                else _inspect_generic_file(text)
+            )
             return ExecutionResult(True, stdout=json.dumps({"motor": "inspector", "target": raw_target, **info}, indent=2, ensure_ascii=False))
         # Symbol search across workspace source files
         matches: list[dict[str, Any]] = []
         pattern = re.compile(re.escape(raw_target))
-        for ext in ("*.py", "*.zig", "*.ts", "*.tsx", "*.js", "*.rs", "*.go"):
-            for fp in root.rglob(ext):
-                if any(part.startswith(".") or part in {"node_modules", ".venv", "venv", "target", "zig-out", "__pycache__"} for part in fp.parts):
-                    continue
+        for suffix in _SOURCE_SUFFIXES:
+            for fp in _iter_workspace_sources(root, suffix):
                 try:
-                    lines = fp.read_text(encoding="utf-8", errors="replace").splitlines()
+                    lines = _read_workspace_text(root, fp).splitlines()
                 except OSError:
                     continue
                 for idx, line in enumerate(lines, 1):

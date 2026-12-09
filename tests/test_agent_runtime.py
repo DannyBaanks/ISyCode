@@ -4,6 +4,7 @@ import json
 import pytest
 
 from isycode.agent_runtime import AgentTurn, TurnPorts
+from isycode.agent_loop import AgentLimitError, AgentLimits
 from isycode.action_runtime import LocalWorkspaceReadOwner
 from isycode.providers import Provider
 from isycode.workspace_authority import WorkspaceAuthority
@@ -83,3 +84,48 @@ def test_cancellation_keeps_completed_tool_protocol(native_root):
             messages, provider=Provider(name='openai', api_key='fake'), tools=[],
             ports=TurnPorts(lambda *args: None, dispatch), transport=transport))
     assert messages[-1] == {'role': 'tool', 'tool_call_id': 'once', 'content': 'verified result'}
+
+
+def test_turn_budget_rejects_excess_tool_batch_before_dispatch(native_root):
+    root, authority = native_root
+    dispatched = []
+
+    async def transport(*args):
+        return {'text': '', 'tool_calls': [
+            {'id': 'one', 'function': {'name': 'read', 'arguments': '{}'}},
+            {'id': 'two', 'function': {'name': 'read', 'arguments': '{}'}},
+        ]}
+
+    async def dispatch(call):
+        dispatched.append(call)
+        return call['id'], 'unexpected'
+
+    with pytest.raises(AgentLimitError, match='1-tool-call'):
+        asyncio.run(AgentTurn(root, authority).run(
+            [{'role': 'user', 'content': 'work'}],
+            provider=Provider(name='openai', api_key='fake'), tools=[],
+            ports=TurnPorts(lambda *args: None, dispatch), transport=transport,
+            limits=AgentLimits(max_steps=2, max_tool_calls=1)))
+    assert dispatched == []
+
+
+def test_turn_budget_stops_more_provider_round_trips(native_root):
+    root, authority = native_root
+    requests = []
+
+    async def transport(*args):
+        requests.append(True)
+        return {'text': '', 'tool_calls': [
+            {'id': 'repeat', 'function': {'name': 'read', 'arguments': '{}'}},
+        ]}
+
+    async def dispatch(call):
+        return call['id'], 'safe result'
+
+    with pytest.raises(AgentLimitError, match='1-step'):
+        asyncio.run(AgentTurn(root, authority).run(
+            [{'role': 'user', 'content': 'work'}],
+            provider=Provider(name='openai', api_key='fake'), tools=[],
+            ports=TurnPorts(lambda *args: None, dispatch), transport=transport,
+            limits=AgentLimits(max_steps=1, max_tool_calls=4)))
+    assert requests == [True]

@@ -6,6 +6,7 @@ import ipaddress
 import json
 import os
 import re
+import secrets
 import shutil
 import signal
 import socket
@@ -16,7 +17,7 @@ import time
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
-from urllib.request import ProxyHandler, build_opener
+from urllib.request import ProxyHandler, Request, build_opener
 
 from isycode.action_runtime import ActionOutcome, ActionReceipt, ProductActionGate
 from isycode.approvals import ActionApproval, ActionApprovalStore
@@ -27,6 +28,8 @@ from isycode.workspace_setup import state_root
 
 MAX_RECIPE_FILE_BYTES = 2_000_000
 MAX_LOG_BYTES = 64 * 1024
+BROKER_TOKEN_BYTES = 32
+BROKER_TOKEN_CHARS = (BROKER_TOKEN_BYTES * 8 + 5) // 6
 RECIPE_FILES = ("Dockerfile", "requirements.txt", "semantic_gateway/app.py",
                 "semantic_gateway/manager.py")
 
@@ -117,7 +120,8 @@ class BrokerRegistry:
 
     def register(self, workspace: Path, project: Path, *, recipe_digest: str,
                  image: str, container: str, network: str, host_port: int,
-                 container_ip: str | None = None, proxy_pid: int | None = None) -> None:
+                 container_ip: str | None = None, proxy_pid: int | None = None,
+                 access_token: str | None = None) -> None:
         root = workspace.resolve(strict=True)
         project = _canonical_project_root(root, project)
         root_id = self.root_id(project)
@@ -127,9 +131,10 @@ class BrokerRegistry:
                 or not re_full_hex(recipe_digest, 64)
                 or image != f"isycode-semantic-broker:{recipe_digest[:16]}"
                 or not isinstance(host_port, int) or not 1 <= host_port <= 65535
-                or (container_ip is None) != (proxy_pid is None)
+                or len({container_ip is None, proxy_pid is None, access_token is None}) != 1
                 or (container_ip is not None and not _is_private_ipv4(container_ip))
-                or (proxy_pid is not None and (type(proxy_pid) is not int or proxy_pid <= 1))):
+                or (proxy_pid is not None and (type(proxy_pid) is not int or proxy_pid <= 1))
+                or (access_token is not None and not _valid_access_token(access_token))):
             raise ValueError("broker registration does not match its deterministic identity")
         state = self._load()
         state["brokers"][root_id] = {
@@ -138,19 +143,21 @@ class BrokerRegistry:
             "network": network, "host_port": host_port,
             "status": "healthy", "updated_at": int(time.time()),
         }
-        if container_ip is not None and proxy_pid is not None:
+        if container_ip is not None and proxy_pid is not None and access_token is not None:
             state["brokers"][root_id].update({
                 "transport": "loopback_proxy", "container_ip": container_ip,
-                "proxy_pid": proxy_pid,
+                "proxy_pid": proxy_pid, "access_token": access_token,
             })
         self._write(state)
 
     def update_proxy(self, workspace: Path, project: Path, *, host_port: int,
-                     container_ip: str, proxy_pid: int) -> dict[str, Any]:
+                     container_ip: str, proxy_pid: int,
+                     access_token: str) -> dict[str, Any]:
         root = workspace.resolve(strict=True)
         project = _canonical_registered_project_path(root, project)
         if (not 1 <= host_port <= 65535 or not _is_private_ipv4(container_ip)
-                or type(proxy_pid) is not int or proxy_pid <= 1):
+                or type(proxy_pid) is not int or proxy_pid <= 1
+                or not _valid_access_token(access_token)):
             raise ValueError("broker proxy metadata is invalid")
         state = self._load()
         item = state["brokers"].get(self.root_id(project))
@@ -158,6 +165,7 @@ class BrokerRegistry:
             raise FileNotFoundError("managed broker is not registered")
         item.update({"transport": "loopback_proxy", "container_ip": container_ip,
                      "host_port": host_port, "proxy_pid": proxy_pid,
+                     "access_token": access_token,
                      "updated_at": int(time.time())})
         self._write(state)
         return dict(item)
@@ -220,32 +228,40 @@ def _is_private_ipv4(value: Any) -> bool:
     return address.version == 4 and address.is_private and not address.is_loopback
 
 
+def _valid_access_token(value: Any) -> bool:
+    return (isinstance(value, str) and len(value) == BROKER_TOKEN_CHARS
+            and all(char.isascii() and (char.isalnum() or char in "-_") for char in value))
+
+
 def _valid_proxy_metadata(item: dict[str, Any]) -> bool:
     transport = item.get("transport")
     if transport is None:  # Legacy registry entry; retained for safe migration.
         return True
+    access_token = item.get("access_token")
     return (transport == "loopback_proxy"
             and _is_private_ipv4(item.get("container_ip"))
-            and type(item.get("proxy_pid")) is int and item["proxy_pid"] > 1)
+            and type(item.get("proxy_pid")) is int and item["proxy_pid"] > 1
+            and (access_token is None or _valid_access_token(access_token)))
 
 
 def _proxy_process_matches(pid: int, broker_id: str, host_port: int,
-                           container_ip: str) -> bool:
+                           container_ip: str, *, require_auth: bool = True) -> bool:
     """Fail closed unless the PID is our exact proxy on this Linux host."""
     try:
         command = Path(f"/proc/{pid}/cmdline").read_bytes().decode("utf-8").split("\0")
     except (OSError, UnicodeError):
         return False
-    return ("-m" in command and "isycode.broker_proxy" in command
+    matches = ("-m" in command and "isycode.broker_proxy" in command
             and "--broker-id" in command and broker_id in command
             and "--port" in command and str(host_port) in command
             and "--target-ip" in command and container_ip in command)
+    return matches and (not require_auth or "--auth-stdin" in command)
 
 
 def _stop_proxy(pid: int | None, broker_id: str, host_port: int,
                 container_ip: str) -> None:
     if not isinstance(pid, int) or pid <= 1 or not _proxy_process_matches(
-            pid, broker_id, host_port, container_ip):
+            pid, broker_id, host_port, container_ip, require_auth=False):
         return
     try:
         os.kill(pid, signal.SIGTERM)
@@ -261,7 +277,7 @@ def _stop_proxy(pid: int | None, broker_id: str, host_port: int,
 
 
 def _start_proxy(broker_id: str, container_ip: str,
-                 preferred_port: int | None = None) -> tuple[int, int]:
+                 preferred_port: int | None = None) -> tuple[int, int, str]:
     if not _is_private_ipv4(container_ip):
         raise ValueError("Docker returned a non-private broker address")
     if os.name != "posix" or not Path("/proc/self/cmdline").exists():
@@ -283,20 +299,29 @@ def _start_proxy(broker_id: str, container_ip: str,
         "PYTHONPATH": str(source_root),
         "PYTHONIOENCODING": "utf-8",
     }
+    access_token = secrets.token_urlsafe(BROKER_TOKEN_BYTES)
     process = subprocess.Popen(
         [sys.executable, "-m", "isycode.broker_proxy", "--broker-id", broker_id,
-         "--target-ip", container_ip, "--port", str(port)],
-        cwd=package_root, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+         "--target-ip", container_ip, "--port", str(port), "--auth-stdin"],
+        cwd=package_root, stdin=subprocess.PIPE, stdout=subprocess.DEVNULL,
         stderr=subprocess.DEVNULL, close_fds=True, start_new_session=True,
         env=proxy_environment,
     )
+    try:
+        if process.stdin is None:
+            raise RuntimeError("loopback broker proxy has no credential channel")
+        process.stdin.write(access_token.encode("ascii"))
+        process.stdin.close()
+    except (BrokenPipeError, OSError, RuntimeError):
+        _stop_proxy(process.pid, broker_id, port, container_ip)
+        raise RuntimeError("loopback broker proxy rejected its credential channel") from None
     deadline = time.monotonic() + 5
     while time.monotonic() < deadline:
         if process.poll() is not None:
             raise RuntimeError("loopback broker proxy exited before binding")
         if (_proxy_process_matches(process.pid, broker_id, port, container_ip)
                 and _tcp_accepts(port)):
-            return port, process.pid
+            return port, process.pid, access_token
         time.sleep(0.05)
     _stop_proxy(process.pid, broker_id, port, container_ip)
     raise RuntimeError("loopback broker proxy did not become ready")
@@ -325,13 +350,19 @@ def _container_ip(docker: str, container: str, network: str) -> str:
     return address
 
 
-def _wait_for_health(port: int, *, timeout_seconds: float = 20) -> dict[str, Any]:
+def _wait_for_health(port: int, access_token: str, *,
+                     timeout_seconds: float = 20) -> dict[str, Any]:
+    if not _valid_access_token(access_token):
+        raise ValueError("broker health credential is invalid")
     deadline = time.monotonic() + timeout_seconds
     opener = build_opener(ProxyHandler({}))
     last_error: OSError | None = None
     while time.monotonic() < deadline:
         try:
-            with opener.open(f"http://127.0.0.1:{port}/health", timeout=1) as response:
+            request = Request(
+                f"http://127.0.0.1:{port}/health",
+                headers={"Authorization": f"Bearer {access_token}"})
+            with opener.open(request, timeout=1) as response:
                 body = response.read(16_384)
                 if response.status == 200 and body:
                     value = json.loads(body)
@@ -634,6 +665,7 @@ class BrokerProvisionOwner:
         proxy_port: int | None = None
         proxy_pid: int | None = None
         container_ip: str | None = None
+        access_token: str | None = None
         try:
             network_create = subprocess.run(
                 [docker, "network", "create", "--driver", "bridge", "--internal",
@@ -670,9 +702,9 @@ class BrokerProvisionOwner:
                 raise RuntimeError("Docker did not start the isolated broker")
             started_container = True
             container_ip = _container_ip(docker, container, network)
-            proxy_port, proxy_pid = _start_proxy(root_id, container_ip)
+            proxy_port, proxy_pid, access_token = _start_proxy(root_id, container_ip)
             host_port = proxy_port
-            _wait_for_health(host_port)
+            _wait_for_health(host_port, access_token)
         except (OSError, RuntimeError, subprocess.TimeoutExpired) as exc:
             # Remove only the deterministic container and network just created
             # by this owner; a failed health check must not leave a ghost broker.
@@ -696,6 +728,7 @@ class BrokerProvisionOwner:
             "status": "healthy", "project_root": str(project), "recipe_digest": recipe.digest,
             "container": container, "image": image, "network": "internal-only",
             "endpoint": f"http://127.0.0.1:{host_port}",
+            "authorization": {"scheme": "Bearer", "token": access_token},
             "transport": "loopback-only host proxy to an internal Docker network",
             "mount_read_only": True, "cap_drop": "ALL", "no_new_privileges": True,
             "pids_limit": 128, "credentials_mounted": False,
@@ -704,7 +737,8 @@ class BrokerProvisionOwner:
             BrokerRegistry().register(
                 self.workspace, project, recipe_digest=recipe.digest, image=image,
                 container=container, network=network, host_port=int(host_port),
-                container_ip=container_ip, proxy_pid=proxy_pid)
+                container_ip=container_ip, proxy_pid=proxy_pid,
+                access_token=access_token)
         except (OSError, RuntimeError, TypeError, ValueError):
             if proxy_pid is not None and proxy_port is not None and container_ip is not None:
                 _stop_proxy(proxy_pid, root_id, proxy_port, container_ip)
@@ -878,6 +912,9 @@ class BrokerManagementOwner:
         network_exists = self._assert_network_identity(item)
         exists, running = self._assert_container_identity(item)
         if operation == "start":
+            if item.get("transport") != "loopback_proxy":
+                raise RuntimeError(
+                    "legacy unauthenticated broker must be removed and provisioned again")
             if not exists:
                 raise RuntimeError("registered broker container no longer exists")
             if not network_exists:
@@ -890,14 +927,23 @@ class BrokerManagementOwner:
                 _stop_proxy(item.get("proxy_pid"), self.registry.root_id(project),
                             item["host_port"], item["container_ip"])
                 container_ip = _container_ip(self.docker, item["container"], item["network"])
-                host_port, proxy_pid = _start_proxy(
+                host_port, proxy_pid, access_token = _start_proxy(
                     self.registry.root_id(project), container_ip,
                     preferred_port=item["host_port"])
+                try:
+                    _wait_for_health(host_port, access_token)
+                except (OSError, RuntimeError, ValueError):
+                    _stop_proxy(proxy_pid, self.registry.root_id(project),
+                                host_port, container_ip)
+                    raise
                 item = self.registry.update_proxy(
                     self.workspace, project, host_port=host_port,
-                    container_ip=container_ip, proxy_pid=proxy_pid)
-                _wait_for_health(host_port)
-            return self._operate("health", project, item)
+                    container_ip=container_ip, proxy_pid=proxy_pid,
+                    access_token=access_token)
+            result = self._operate("health", project, item)
+            result["authorization"] = {
+                "scheme": "Bearer", "token": item["access_token"]}
+            return result
         if operation == "stop":
             if exists and running:
                 stopped = self._run(["stop", "--time", "10", item["container"]], timeout=20)
@@ -919,24 +965,25 @@ class BrokerManagementOwner:
                         "container": item["container"]}
             if item.get("transport") == "loopback_proxy":
                 broker_id = self.registry.root_id(project)
+                if not _valid_access_token(item.get("access_token")):
+                    _stop_proxy(item.get("proxy_pid"), broker_id,
+                                item["host_port"], item["container_ip"])
+                    self.registry.update_status(self.workspace, project, "unverified")
+                    raise RuntimeError("managed loopback proxy has no access credential")
                 if not _proxy_process_matches(item["proxy_pid"], broker_id,
                                               item["host_port"], item["container_ip"]):
+                    _stop_proxy(item.get("proxy_pid"), broker_id,
+                                item["host_port"], item["container_ip"])
+                    self.registry.update_status(self.workspace, project, "unverified")
                     raise RuntimeError("managed loopback proxy is not running")
                 current_ip = _container_ip(self.docker, item["container"], item["network"])
                 if current_ip != item["container_ip"]:
                     raise RuntimeError("broker network address changed; restart the managed proxy")
-                _wait_for_health(item["host_port"])
+                _wait_for_health(item["host_port"], item["access_token"])
                 host_port = item["host_port"]
             else:
-                port = self._run(["port", item["container"], "8791/tcp"])
-                prefix = "127.0.0.1:"
-                port_text = port.stdout.strip()
-                if port.returncode != 0 or not port_text.startswith(prefix):
-                    raise RuntimeError("legacy broker is not published on loopback")
-                host_port = port_text[len(prefix):].splitlines()[0]
-                if not host_port.isdigit() or not 1 <= int(host_port) <= 65535:
-                    raise RuntimeError("Docker returned an invalid port")
-                _wait_for_health(int(host_port))
+                raise RuntimeError(
+                    "legacy unauthenticated broker must be removed and provisioned again")
             self.registry.update_status(self.workspace, project, "healthy")
             return {"status": "healthy", "project_root": str(project),
                     "endpoint": f"http://127.0.0.1:{host_port}",

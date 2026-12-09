@@ -3,6 +3,7 @@ import pytest
 
 from isycode import sensitive_paths
 from isycode.sensitive_paths import is_sensitive_path_name
+from ide.core import sensitive_paths as ide_sensitive_paths
 
 
 @pytest.mark.parametrize("name", [
@@ -47,3 +48,11 @@ def test_the_policy_is_the_single_shared_classifier():
     assert WorkspaceReadSystembility.is_sensitive_name("credentials.json") is True
     assert WorkspaceReadSystembility.is_sensitive_name("id_dsa") is True
     assert sensitive_paths.is_sensitive_path_name("config.json") is False
+
+
+def test_standalone_ide_policy_matches_the_canonical_classifier():
+    """The independently packaged IDE must enforce the exact canonical policy."""
+    assert ide_sensitive_paths.SENSITIVE_NAMES == sensitive_paths.SENSITIVE_NAMES
+    assert ide_sensitive_paths.SENSITIVE_SUFFIXES == sensitive_paths.SENSITIVE_SUFFIXES
+    for name in (".env", ".env.local", "id_ed25519", "server.pem", "config.json", "main.py"):
+        assert ide_sensitive_paths.is_sensitive_path_name(name) is is_sensitive_path_name(name)

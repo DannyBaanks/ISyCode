@@ -164,7 +164,7 @@ async def _run_cmd(app: "TUIApp", arg: str) -> None:
     if not argv:
         app._append("  " + tr("Usage: /run <program> [arguments] · no shell, pipes or redirects"), MUTED)
         return
-    # In Flow a typed command is its own turn, so /undo can put its changes back.
+    # In Flow a typed command gets a record, but host effects stay uncovered by /undo.
     try:
         turn = app._open_flow_turn()
     except (OSError, ValueError):

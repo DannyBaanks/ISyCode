@@ -1,6 +1,7 @@
 """Bounded child conversation. Trusted caller supplies owned transport and tools."""
 from __future__ import annotations
 import json
+from isycode.agent_loop import AgentBudget, AgentLimits
 from isycode.chat_transport import assistant_turn
 
 DELEGATE_TOOL = {'type': 'function', 'function': {
@@ -11,14 +12,17 @@ DELEGATE_TOOL = {'type': 'function', 'function': {
 
 
 async def run_child(provider, task: str, context: list[dict], allowed_tools: list[str],
-                    complete, dispatch, *, on_status=None) -> dict:
+                    complete, dispatch, *, on_status=None,
+                    limits: AgentLimits | None = None) -> dict:
     if not isinstance(task, str) or not task.strip():
         raise ValueError('Child task must not be empty')
     messages = [dict(message) for message in context] + [{'role': 'user', 'content': task}]
     result = {'provider': provider.name, 'model': provider.model, 'status': 'working', 'steps': 0, 'text': ''}
     allowed = set(allowed_tools) - {'delegate_task'}
+    budget = AgentBudget(limits)
     step = 0
     while True:
+        budget.begin_step()
         if on_status:
             on_status(f'working · step {step + 1}')
         response = await complete(messages)
@@ -30,6 +34,7 @@ async def run_child(provider, task: str, context: list[dict], allowed_tools: lis
         calls = response.get('tool_calls', [])
         if not isinstance(calls, list) or len(calls) > 16:
             raise ValueError('Invalid child tool batch')
+        calls = budget.accept_tool_batch(calls)
         if not calls:
             result['status'] = 'completed'
             break

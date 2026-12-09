@@ -77,6 +77,58 @@ def test_isycode_motor_planner_historian_inspector(tmp_path):
     asyncio.run(_run())
 
 
+def test_isycode_motor_planner_omits_linked_entrypoint(tmp_path):
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    (workspace / "README.md").write_text("# Safe project\n", encoding="utf-8")
+    outside = tmp_path / "outside-package.json"
+    outside.write_text('{"credential": "EXTERNAL_PLANNER_SENTINEL"}\n', encoding="utf-8")
+    try:
+        (workspace / "package.json").symlink_to(outside)
+    except OSError:
+        pytest.skip("file symlinks are unavailable")
+
+    result = asyncio.run(run_isycode_motor(workspace, {"motor": "planner"}))
+    assert result.success
+    data = json.loads(result.stdout)
+    assert data["entrypoints_preview"]["README.md"] == "# Safe project\n"
+    assert "package.json" not in data["entrypoints_found"]
+    assert "EXTERNAL_PLANNER_SENTINEL" not in result.stdout
+
+
+def test_isycode_motor_inspector_omits_linked_sources(tmp_path):
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    (workspace / "sample.py").write_text("class WorkspaceSymbol:\n    pass\n", encoding="utf-8")
+    (workspace / "broken.py").write_text("def incomplete(\n", encoding="utf-8")
+    outside_file = tmp_path / "outside.py"
+    outside_file.write_text("class EXTERNAL_FILE_SENTINEL:\n    pass\n", encoding="utf-8")
+    outside_dir = tmp_path / "outside-dir"
+    outside_dir.mkdir()
+    (outside_dir / "nested.py").write_text("class EXTERNAL_DIR_SENTINEL:\n    pass\n", encoding="utf-8")
+    try:
+        (workspace / "linked.py").symlink_to(outside_file)
+        (workspace / "linked-dir").symlink_to(outside_dir, target_is_directory=True)
+    except OSError:
+        pytest.skip("symlinks are unavailable")
+
+    async def _run():
+        direct = await run_isycode_motor(workspace, {"motor": "inspector", "target": "linked.py"})
+        safe = await run_isycode_motor(workspace, {"motor": "inspector", "target": "sample.py"})
+        broken = await run_isycode_motor(workspace, {"motor": "inspector", "target": "broken.py"})
+        safe_symbol = await run_isycode_motor(workspace, {"motor": "inspector", "target": "WorkspaceSymbol"})
+        file_symbol = await run_isycode_motor(workspace, {"motor": "inspector", "target": "EXTERNAL_FILE_SENTINEL"})
+        dir_symbol = await run_isycode_motor(workspace, {"motor": "inspector", "target": "EXTERNAL_DIR_SENTINEL"})
+
+        assert all(result.success for result in (direct, safe, broken, safe_symbol, file_symbol, dir_symbol))
+        assert json.loads(safe.stdout)["kind"] == "python_ast"
+        assert "parse_error" in json.loads(broken.stdout)
+        assert any(match["file"] == "sample.py" for match in json.loads(safe_symbol.stdout)["matches"])
+        assert all(json.loads(result.stdout)["matches"] == [] for result in (direct, file_symbol, dir_symbol))
+
+    asyncio.run(_run())
+
+
 def test_error_recovery_hints_and_tool_guide():
     assert "isycode_motor" in error_recovery_hint("run_command", "EXECUTABLE_MISSING", "")
     assert "inspector" in error_recovery_hint("run_command", "", "TypeError: missing 1 required positional argument")

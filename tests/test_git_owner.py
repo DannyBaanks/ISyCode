@@ -108,7 +108,9 @@ def test_commit_needs_approval_and_commits_exactly_the_reviewed_files(repo):
     outcome = owner.commit(preview, approvals.issue(preview.request))
     assert outcome.decision == "ALLOW"
     assert _git(root, "log", "-1", "--format=%s").strip() == "Update app"
+    assert _git(root, "rev-parse", "HEAD^{tree}").strip() == preview.tree
     assert _git(root, "show", "--name-only", "--format=", "HEAD").split() == ["app.py", "new.py"]
+    assert _git(root, "diff", "--cached", "--name-only").strip() == ""
     assert " M .env" in _git(root, "status", "--porcelain")
 
 
@@ -121,6 +123,50 @@ def test_a_change_after_review_is_not_committed(repo):
     outcome = owner.commit(preview, approvals.issue(preview.request))
     assert outcome.decision == "DENY" and "changed after review" in outcome.reason
     assert _git(root, "log", "--format=%s").split() == ["init"]
+
+
+def test_a_change_during_authorization_is_not_committed(repo, monkeypatch):
+    owner, authority, approvals, root = repo
+    _grant(authority, "git.commit")
+    (root / "app.py").write_text("x = 2\n")
+    preview = owner.preview_commit("Update app")
+    authorize = owner._authorize
+
+    def authorize_then_change(request, approval=None):
+        reason = authorize(request, approval)
+        if reason is None:
+            (root / "app.py").write_text("x = 99\n")
+        return reason
+
+    monkeypatch.setattr(owner, "_authorize", authorize_then_change)
+    outcome = owner.commit(preview, approvals.issue(preview.request))
+    assert outcome.decision == "DENY" and "changed after review" in outcome.reason
+    assert _git(root, "log", "--format=%s").split() == ["init"]
+
+
+def test_a_concurrent_ref_update_is_not_overwritten(repo, monkeypatch):
+    owner, authority, approvals, root = repo
+    _grant(authority, "git.commit")
+    (root / "app.py").write_text("x = 2\n")
+    preview = owner.preview_commit("Update app")
+    run_git = owner._git
+    concurrent = None
+
+    def update_ref_after_commit_tree(*args, **kwargs):
+        nonlocal concurrent
+        result = run_git(*args, **kwargs)
+        if args[0] == "commit-tree" and concurrent is None:
+            old_tree, _ = run_git("rev-parse", f"{preview.parent}^{{tree}}")
+            concurrent, _ = run_git("commit-tree", old_tree.strip(), "-p", preview.parent,
+                                    "-m", "concurrent commit")
+            concurrent = concurrent.strip()
+            run_git("update-ref", preview.ref, concurrent, preview.parent)
+        return result
+
+    monkeypatch.setattr(owner, "_git", update_ref_after_commit_tree)
+    outcome = owner.commit(preview, approvals.issue(preview.request))
+    assert outcome.decision == "ERROR"
+    assert _git(root, "rev-parse", "HEAD").strip() == concurrent
 
 
 def test_hooks_never_run_on_commit(repo):
@@ -180,7 +226,8 @@ def test_commit_paths_must_be_changed_non_sensitive_files(repo, paths):
 
 @pytest.mark.parametrize("change", [
     {"git": "/tmp/git"}, {"message": ""}, {"paths": (".env",)}, {"paths": ()},
-    {"diff_sha256": "x"}, {"extra": 1},
+    {"diff_sha256": "x"}, {"tree": "x"}, {"parent": "x"}, {"ref": "refs/tags/x"},
+    {"extra": 1},
 ])
 def test_boundary_rejects_forged_commit_requests(repo, change):
     owner, authority, approvals, root = repo
