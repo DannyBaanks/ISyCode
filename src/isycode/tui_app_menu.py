@@ -571,6 +571,12 @@ async def _isymem_cmd(app: "TUIApp", arg: str) -> None:
 async def _sessions_cmd(app: "TUIApp", arg: str) -> None:
     await app._manage_sessions(arg)
 
+async def _hive_cmd(app: "TUIApp", arg: str) -> None:
+    from isycode.hive_mailbox_tui import command
+
+    await command(app, arg)
+
+
 async def _msg_cmd(app: "TUIApp", arg: str) -> None:
     await app._deliver_session_message("/msg" if not arg.strip() else "/msg " + arg.strip())
 
@@ -979,6 +985,7 @@ class MenuMixin:
                 PluginCommand("git", "show git branch and changed files", _git_cmd),
                 PluginCommand("diff", "show the git diff (optional path, --staged)", _diff_cmd),
                 PluginCommand("commit", "commit changed files after reviewing the diff", _commit_cmd),
+                PluginCommand("hive", "open the ISyMem Hive mailbox", _hive_cmd),
                 PluginCommand("help", "list commands", _help_cmd),
                 PluginCommand("log", "show recent operational events; not chat messages", _log_cmd),
                 PluginCommand("session", "show current workspace, provider, and chat role", _session_cmd),

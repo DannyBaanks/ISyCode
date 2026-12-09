@@ -4,6 +4,84 @@ msgstr ""
 "Language: en\n"
 "Content-Type: text/plain; charset=UTF-8\n"
 
+msgid "open the ISyMem Hive mailbox"
+msgstr "open the ISyMem Hive mailbox"
+
+msgid "Hive: {count} new · /hive inbox"
+msgstr "Hive: {count} new · /hive inbox"
+
+msgid "Hive message"
+msgstr "Hive message"
+
+msgid "Untrusted message · never runs a prompt or changes permissions."
+msgstr "Untrusted message · never runs a prompt or changes permissions."
+
+msgid "Hive inbox"
+msgstr "Hive inbox"
+
+msgid "Open a message to review it. Reading does not accept the request."
+msgstr "Open a message to review it. Reading does not accept the request."
+
+msgid "Loading Hive inbox…"
+msgstr "Loading Hive inbox…"
+
+msgid "Hive inbox is empty."
+msgstr "Hive inbox is empty."
+
+msgid "Hive inbox is unavailable."
+msgstr "Hive inbox is unavailable."
+
+msgid "Select a message by sender and ID."
+msgstr "Select a message by sender and ID."
+
+msgid "That message is not available in this Hive inbox."
+msgstr "That message is not available in this Hive inbox."
+
+msgid "Send a Hive message"
+msgstr "Send a Hive message"
+
+msgid "Recipient: {nick} · project: {project}. Only the text below is sent."
+msgstr "Recipient: {nick} · project: {project}. Only the text below is sent."
+
+msgid "Write a message of at most 16 KiB."
+msgstr "Write a message of at most 16 KiB."
+
+msgid "Sending Hive message…"
+msgstr "Sending Hive message…"
+
+msgid "Hive message stored: {id}"
+msgstr "Hive message stored: {id}"
+
+msgid "Send not confirmed. Retry the same message, or close."
+msgstr "Send not confirmed. Retry the same message, or close."
+
+msgid "/hive inbox · /hive who · /hive read <id> · /hive send <nick> · /hive wake on|off"
+msgstr "/hive inbox · /hive who · /hive read <id> · /hive send <nick> · /hive wake on|off"
+
+msgid "Hive is not connected in this window."
+msgstr "Hive is not connected in this window."
+
+msgid "Hive wake off · notifications only."
+msgstr "Hive wake off · notifications only."
+
+msgid "Open a saved conversation before enabling Hive wake."
+msgstr "Open a saved conversation before enabling Hive wake."
+
+msgid "Hive wake on for this conversation · review only."
+msgstr "Hive wake on for this conversation · review only."
+
+msgid "Hive peer list is unavailable."
+msgstr "Hive peer list is unavailable."
+
+msgid "Hive project: {project} · you: {nick}"
+msgstr "Hive project: {project} · you: {nick}"
+
+msgid "No other live peers."
+msgstr "No other live peers."
+
+msgid "That peer is not live in this Hive project."
+msgstr "That peer is not live in this Hive project."
+
 msgid "Temporary input-copy budget: {mib} MiB for this command."
 msgstr "Temporary input-copy budget: {mib} MiB for this command."
 
