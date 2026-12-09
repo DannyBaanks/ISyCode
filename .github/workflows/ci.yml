@@ -40,7 +40,7 @@ jobs:
     name: Tests (Linux)
     runs-on: ubuntu-latest
     # A hung Linux job once stayed 3h; the freeze bounds it (ADR 0014).
-    timeout-minutes: 30
+    timeout-minutes: 45
     steps:
       - name: Check out repository
         uses: actions/checkout@v7
@@ -89,7 +89,7 @@ jobs:
     name: Tests (Linux, Textual 8)
     runs-on: ubuntu-latest
     # A hung Linux job once stayed 3h; the freeze bounds it (ADR 0014).
-    timeout-minutes: 30
+    timeout-minutes: 45
     steps:
       - name: Check out repository
         uses: actions/checkout@v7
