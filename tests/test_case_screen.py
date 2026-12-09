@@ -20,10 +20,10 @@ class CaseTestApp(App):
         self.clipboard_requests.append((text, source))
 
 
-async def _until(pilot, condition, *, attempts=50):
+async def _until(pilot, condition, *, attempts=100):
     """Screen pushes and pops settle over several frames on slow runners (Windows CI)."""
     for _ in range(attempts):
-        await pilot.pause()
+        await pilot.pause(0.02)
         if condition():
             return
     assert condition()
@@ -150,6 +150,8 @@ async def test_new_hypothesis_and_memory_preview_never_share_implicitly(store):
         await pilot.press("escape")
         await _until(pilot, lambda: app.screen is board)
         assert app.clipboard_requests == []
+        # Button ignores a click while its press effect (-active) is still showing.
+        await _until(pilot, lambda: not board.query_one("#case-memory").has_class("-active"))
         await pilot.click("#case-memory")
         await _until(pilot, lambda: app.screen is not board)
         await pilot.click("#case-memory-copy")
