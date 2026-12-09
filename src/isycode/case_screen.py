@@ -7,14 +7,13 @@ from collections.abc import Callable
 
 from rich.text import Text
 from textual.app import ComposeResult
-from textual.binding import Binding
-from textual.containers import Horizontal, Vertical, VerticalScroll
-from textual.screen import ModalScreen
+from textual.containers import Horizontal, VerticalScroll
 from textual.widgets import Button, Input, OptionList, Select, Static, TextArea
 from textual.widgets.option_list import Option
 
 from isycode.cases import Case, CaseStore
 from isycode.localization import tr
+from isycode.tui_dialog import Dialog, DialogAction
 
 
 def _literal(value: str) -> str:
@@ -49,17 +48,15 @@ def _status_label(value: str) -> str:
     }.get(value, value)
 
 
-class CaseScreen(ModalScreen[None]):
+class CaseScreen(Dialog):
     """A view over a user-local project ledger; opening it authorizes nothing else."""
 
-    BINDINGS = [Binding("escape", "close", "Close", show=False)]
-    CSS = """
-    CaseScreen { align: center middle; background: #000000 58%; }
-    #case-card {
-        width: 100; max-width: 96%; height: 88%; padding: 0 1;
-        border: solid #718291; background: #000000; color: #edf1f5;
-    }
-    #case-heading { height: 1; text-style: bold; }
+    dialog_width = "wide"
+    dialog_height = "fill"
+    dialog_cancel_result = None
+    AUTO_FOCUS = "#case-search"
+    DEFAULT_CSS = """
+    CaseScreen .isy-dialog-body { overflow-y: hidden; }
     #case-filter { height: 3; }
     #case-search { width: 1fr; height: 3; }
     #case-kind { width: 25; height: 3; margin-left: 1; }
@@ -73,8 +70,6 @@ class CaseScreen(ModalScreen[None]):
     #case-detail:focus { border-left: solid #38e1ee; }
     #case-detail-text { height: auto; }
     #case-note { height: 1; color: #a9b5c2; text-overflow: ellipsis; }
-    #case-actions { height: 3; align-horizontal: right; }
-    #case-actions Button { height: 3; width: auto; min-width: 1; }
     """
 
     def __init__(
@@ -95,31 +90,36 @@ class CaseScreen(ModalScreen[None]):
         self._rows: list[Case] = []
         self._visible: list[Case] = []
 
-    def compose(self) -> ComposeResult:
-        with Vertical(id="case-card", classes="isy-dialog"):
-            heading = tr("Audit · security cases") if self.kind == "security" else tr("Project cases")
-            yield Static(heading, id="case-heading", markup=False, classes="isy-dialog-title")
-            with Horizontal(id="case-filter"):
-                yield Input(placeholder=tr("Filter this list…"), id="case-search")
-                if self.kind is None:
-                    yield Select(
-                        [(tr("All case types"), ""), *[(label, kind) for kind, label in _kind_labels().items()]],
-                        value="", allow_blank=False, id="case-kind",
-                    )
-            with Horizontal(id="case-body"):
-                yield OptionList(id="case-list")
-                with VerticalScroll(id="case-detail"):
-                    yield Static("", id="case-detail-text", markup=False)
-            yield Static(tr("Tab move · Enter inspect · Esc back"), id="case-note", markup=False)
-            with Horizontal(id="case-actions", classes="isy-dialog-actions"):
-                yield Button(tr("New case"), id="case-new")
-                yield Button(tr("Import JSON"), id="case-import")
-                yield Button(tr("Add record"), id="case-add-record", disabled=True)
-                if self.memory_callback is not None:
-                    yield Button("ISyMem", id="case-memory", disabled=True)
-                yield Button(tr("Close"), id="case-close")
+    def dialog_heading(self) -> str:
+        return tr("Audit · security cases") if self.kind == "security" else tr("Project cases")
 
-    def on_mount(self) -> None:
+    def compose_body(self) -> ComposeResult:
+        with Horizontal(id="case-filter"):
+            yield Input(placeholder=tr("Filter this list…"), id="case-search")
+            if self.kind is None:
+                yield Select(
+                    [(tr("All case types"), ""), *[(label, kind) for kind, label in _kind_labels().items()]],
+                    value="", allow_blank=False, id="case-kind",
+                )
+        with Horizontal(id="case-body"):
+            yield OptionList(id="case-list")
+            with VerticalScroll(id="case-detail"):
+                yield Static("", id="case-detail-text", markup=False)
+        yield Static(tr("Tab move · Enter inspect · Esc back"), id="case-note", markup=False)
+
+    def dialog_actions(self) -> tuple[DialogAction, ...]:
+        actions = [
+            DialogAction("case-new", tr("New case")),
+            DialogAction("case-import", tr("Import JSON")),
+            DialogAction("case-add-record", tr("Add record"), disabled=True),
+        ]
+        if self.memory_callback is not None:
+            actions.append(DialogAction("case-memory", "ISyMem", disabled=True))
+        actions.append(DialogAction("case-close", tr("Close")))
+        return tuple(actions)
+
+    def on_mount(self, event) -> None:
+        event.prevent_default()
         self._reload()
         self.query_one("#case-search", Input).focus()
 
@@ -232,9 +232,8 @@ class CaseScreen(ModalScreen[None]):
         if event.option_list.id == "case-list" and self._selected() is not None:
             self.query_one("#case-detail", VerticalScroll).focus()
 
-    def on_button_pressed(self, event: Button.Pressed) -> None:
-        event.stop()
-        action = event.button.id
+    def dismiss_action(self, action_id: str) -> None:
+        action = action_id
         selected = self._selected()
         if action == "case-close":
             self.action_close()
@@ -293,63 +292,55 @@ class CaseScreen(ModalScreen[None]):
 
 
 _FORM_CSS = """
-    _CaseForm, _MemoryPreview, _CaseChoices { align: center middle; background: #000000 58%; }
-    .case-form-card {
-        width: 84; max-width: 94%; height: auto; min-height: 10; max-height: 90%;
-        border: solid #718291; padding: 0 1; background: #000000; color: #edf1f5;
-    }
     .case-form-help { height: auto; max-height: 3; color: #a9b5c2; }
-    .case-form-card Input, .case-form-card Select { height: 3; }
+    .isy-dialog-body Input, .isy-dialog-body Select { height: 3; }
     .case-form-row { height: 3; }
     .case-form-row Input { width: 1fr; }
     .case-form-editor { height: 5; border: solid #718291; background: #000000; }
     .case-form-editor:focus { border: solid #38e1ee; }
     #case-form-error { height: auto; min-height: 1; max-height: 2; color: #f7888e; }
-    .case-form-actions { height: 3; align-horizontal: right; }
-    .case-form-actions Button { width: auto; min-width: 6; height: 3; }
 """
 
 
-class _CaseChoices(ModalScreen[str | None]):
-    CSS = _FORM_CSS + """
+class _CaseChoices(Dialog):
+    dialog_cancel_result = None
+    DEFAULT_CSS = _FORM_CSS + """
         #case-choice-list { height: auto; min-height: 3; max-height: 48vh; border: none; }
         #case-choice-list > .option-list--option-highlighted {
             background: #03252d; color: #38e1ee;
         }
     """
-    BINDINGS = [Binding("escape", "cancel", "Cancel", show=False)]
-
     def __init__(self, heading: str, choices: list[tuple[str, str]]) -> None:
         super().__init__()
         self.heading, self.choices = heading, choices
 
-    def compose(self) -> ComposeResult:
-        with Vertical(classes="isy-dialog case-form-card"):
-            yield Static(self.heading, markup=False, classes="isy-dialog-title")
-            options = [Option(Text(_literal(label)), id=key) for key, label in self.choices]
-            yield OptionList(*options, id="case-choice-list")
-            with Horizontal(classes="isy-dialog-actions case-form-actions"):
-                yield Button(tr("Cancel"), id="case-choice-cancel")
+    def dialog_heading(self) -> str:
+        return self.heading
 
-    def on_mount(self) -> None:
+    def compose_body(self) -> ComposeResult:
+        options = [Option(Text(_literal(label)), id=key) for key, label in self.choices]
+        yield OptionList(*options, id="case-choice-list")
+
+    def dialog_actions(self) -> tuple[DialogAction, ...]:
+        return (DialogAction("case-choice-cancel", tr("Cancel")),)
+
+    def on_mount(self, event) -> None:
+        event.prevent_default()
         self.query_one(OptionList).focus()
 
     def on_option_list_option_selected(self, event: OptionList.OptionSelected) -> None:
+        event.stop()
         self.dismiss(event.option.id)
 
-    def on_button_pressed(self, event: Button.Pressed) -> None:
-        event.stop()
-        self.action_cancel()
-
-    def action_cancel(self) -> None:
+    def dismiss_action(self, action_id: str) -> None:
         self.dismiss(None)
 
 
-class _CaseForm(ModalScreen[list[Case] | None]):
+class _CaseForm(Dialog):
     """Only explicit UI saves write the ledger. Strings never become actions."""
 
-    CSS = _FORM_CSS
-    BINDINGS = [Binding("escape", "cancel", "Cancel", show=False)]
+    dialog_cancel_result = None
+    DEFAULT_CSS = _FORM_CSS
 
     def __init__(
         self, store: CaseStore, operation: str, *, kind: str | None = None, case: Case | None = None,
@@ -357,15 +348,21 @@ class _CaseForm(ModalScreen[list[Case] | None]):
         super().__init__()
         self.store, self.operation, self.kind, self.case = store, operation, kind, case
 
-    def compose(self) -> ComposeResult:
-        with Vertical(classes="isy-dialog case-form-card"):
+    def dialog_heading(self) -> str:
+        return {
+            "import": tr("Import JSON"),
+            "new": tr("New case"),
+            "evidence": tr("Add evidence"),
+            "fix": tr("Add fix"),
+        }.get(self.operation, tr("Record verdict") if self.case is not None else "")
+
+    def compose_body(self) -> ComposeResult:
+        if True:
             if self.operation == "import":
-                yield Static(tr("Import JSON"), markup=False, classes="isy-dialog-title")
                 yield Static(tr("Paste a version 1 case report. It stays in this project."),
                              markup=False, classes="case-form-help")
                 yield TextArea(id="case-form-text", classes="case-form-editor", placeholder='{"version":1,"cases":[]}')
             elif self.operation == "new":
-                yield Static(tr("New case"), markup=False, classes="isy-dialog-title")
                 if self.kind is None:
                     yield Select(
                         [(label, key) for key, label in _kind_labels().items()],
@@ -374,21 +371,18 @@ class _CaseForm(ModalScreen[list[Case] | None]):
                 yield Input(placeholder=tr("Case title"), id="case-form-title", max_length=200)
                 yield TextArea(id="case-form-text", classes="case-form-editor", placeholder=tr("Case summary"))
             elif self.operation == "evidence":
-                yield Static(tr("Add evidence"), markup=False, classes="isy-dialog-title")
                 with Horizontal(classes="case-form-row"):
                     yield Input(placeholder=tr("Repository-relative path"), id="case-form-path")
                     yield Input(placeholder=tr("Line number"), id="case-form-line", max_length=10)
                 yield Input(placeholder=tr("Full commit SHA"), id="case-form-sha", max_length=64)
                 yield TextArea(id="case-form-text", classes="case-form-editor", placeholder=tr("Evidence"))
             elif self.operation == "fix":
-                yield Static(tr("Add fix"), markup=False, classes="isy-dialog-title")
                 yield Input(placeholder=tr("PR URL"), id="case-form-pr")
                 with Horizontal(classes="case-form-row"):
                     yield Input(placeholder=tr("Target branch"), id="case-form-target")
                     yield Input(placeholder=tr("Reported merge SHA"), id="case-form-sha", max_length=64)
                 yield TextArea(id="case-form-text", classes="case-form-editor", placeholder=tr("Fix summary"))
             elif self.case is not None:
-                yield Static(tr("Record verdict"), markup=False, classes="isy-dialog-title")
                 security = self.case.kind == "security"
                 outcomes = ("verified", "reopened") if security else ("confirmed", "refuted", "inconclusive", "reopened")
                 yield Static(
@@ -401,22 +395,27 @@ class _CaseForm(ModalScreen[list[Case] | None]):
                 yield Input(placeholder=tr("Full commit SHA"), id="case-form-sha", max_length=64)
                 yield TextArea(id="case-form-text", classes="case-form-editor", placeholder=tr("Evidence for this verdict"))
             yield Static("", id="case-form-error", markup=False)
-            with Horizontal(classes="isy-dialog-actions case-form-actions"):
-                yield Button(tr("Cancel"), id="case-form-cancel")
-                yield Button(tr("Save"), id="case-form-save", variant="primary")
 
-    def on_mount(self) -> None:
+    def dialog_actions(self) -> tuple[DialogAction, ...]:
+        return (
+            DialogAction("case-form-cancel", tr("Cancel")),
+            DialogAction("case-form-save", tr("Save"), variant="primary"),
+        )
+
+    def on_mount(self, event) -> None:
+        event.prevent_default()
         if self.operation == "new":
             self.query_one("#case-form-title", Input).focus()
         elif self.operation in {"import", "evidence", "fix"}:
             self.query_one("#case-form-text", TextArea).focus()
+        else:
+            self.query_one("#case-form-select", Select).focus()
 
     def _error(self, text: str) -> None:
         self.query_one("#case-form-error", Static).update(Text(text))
 
-    def on_button_pressed(self, event: Button.Pressed) -> None:
-        event.stop()
-        if event.button.id != "case-form-save":
+    def dismiss_action(self, action_id: str) -> None:
+        if action_id != "case-form-save":
             self.action_cancel()
             return
         body = self.query_one("#case-form-text", TextArea).text
@@ -460,40 +459,33 @@ class _CaseForm(ModalScreen[list[Case] | None]):
             return
         self.dismiss(changed)
 
-    def action_cancel(self) -> None:
-        self.dismiss(None)
 
-
-class _MemoryPreview(ModalScreen[None]):
-    CSS = _FORM_CSS + """
-        #case-memory-preview { height: auto; min-height: 3; max-height: 38vh; }
+class _MemoryPreview(Dialog):
+    dialog_title = "ISyMem · review summary"
+    dialog_cancel_result = None
+    DEFAULT_CSS = _FORM_CSS + """
         #case-memory-summary { height: auto; }
     """
-    BINDINGS = [Binding("escape", "close", "Close", show=False)]
 
     def __init__(self, summary: str) -> None:
         super().__init__()
         self.summary = summary
 
-    def compose(self) -> ComposeResult:
-        with Vertical(classes="isy-dialog case-form-card"):
-            yield Static(tr("ISyMem · review summary"), markup=False, classes="isy-dialog-title")
-            yield Static(tr("Nothing is shared automatically. Paste into the intended project in ISyMem."),
-                         markup=False, classes="case-form-help")
-            with VerticalScroll(id="case-memory-preview"):
-                yield Static(Text(self.summary), markup=False, id="case-memory-summary")
-            with Horizontal(classes="isy-dialog-actions case-form-actions"):
-                yield Button(tr("Close"), id="case-memory-close")
-                yield Button(tr("Copy summary"), id="case-memory-copy")
+    def compose_body(self) -> ComposeResult:
+        yield Static(tr("Nothing is shared automatically. Paste into the intended project in ISyMem."),
+                     markup=False, classes="case-form-help")
+        yield Static(Text(self.summary), markup=False, id="case-memory-summary")
 
-    def on_button_pressed(self, event: Button.Pressed) -> None:
-        event.stop()
-        if event.button.id == "case-memory-copy":
+    def dialog_actions(self) -> tuple[DialogAction, ...]:
+        return (
+            DialogAction("case-memory-close", tr("Close"), focused=True),
+            DialogAction("case-memory-copy", tr("Copy summary")),
+        )
+
+    def dismiss_action(self, action_id: str) -> None:
+        if action_id == "case-memory-copy":
             copy = self.app._request_clipboard_copy
             self.dismiss(None)
             self.app.run_worker(copy(self.summary, "case-memory"), group="clipboard-user")
         else:
-            self.action_close()
-
-    def action_close(self) -> None:
-        self.dismiss(None)
+            self.dismiss(None)
