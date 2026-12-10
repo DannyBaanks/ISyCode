@@ -24,10 +24,14 @@ lock = threading.Lock()
 def send(message):
     with lock:
         sys.stdout.write(json.dumps(message) + "\n"); sys.stdout.flush()
-def push(text, delay):
-    time.sleep(delay)
-    send({"jsonrpc": "2.0", "method": "notifications/claude/channel",
-          "params": {"content": text, "meta": {"watch_id": "w1"}}})
+def push(texts):
+    # one thread, in order: a thread per text could reorder on slow runners
+    time.sleep(0.3)
+    for i, text in enumerate(texts):
+        if i:
+            time.sleep(0.05)
+        send({"jsonrpc": "2.0", "method": "notifications/claude/channel",
+              "params": {"content": text, "meta": {"watch_id": "w1"}}})
 for line in sys.stdin:
     message = json.loads(line)
     method, mid = message.get("method"), message.get("id")
@@ -43,8 +47,7 @@ for line in sys.stdin:
         args = message["params"]["arguments"]
         name = message["params"]["name"]
         if name == "arm":
-            for i, text in enumerate(args.get("texts", ["changed"])):
-                threading.Thread(target=push, args=(text, 0.3 + 0.05 * i), daemon=True).start()
+            threading.Thread(target=push, args=(args.get("texts", ["changed"]),), daemon=True).start()
             send({"jsonrpc": "2.0", "id": mid, "result": {"content": [{"type": "text", "text": "armed"}]}})
         else:
             def late(mid=mid, delay=args.get("delay", 0.5)):
