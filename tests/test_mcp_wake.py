@@ -186,3 +186,40 @@ def test_config_wake_and_timeout_are_validated_and_old_digests_unchanged(tmp_pat
         path.write_text(json.dumps({"servers": {"x": {"command": ["isywatch"], **bad}}}))
         with pytest.raises(ValueError):
             load_config(path)
+
+
+def test_tui_wake_starts_a_turn_when_idle_and_queues_when_busy():
+    from types import SimpleNamespace
+    from isycode import tui_app_tools
+
+    calls = []
+
+    class Running:
+        def done(self):
+            return False
+
+    def fake_app(busy):
+        app = SimpleNamespace(
+            _loop_task=Running() if busy else None, _queued_messages=[],
+            _paint_queued_messages=lambda: calls.append("paint"),
+            notify=lambda message, **_: calls.append(("notify", message)),
+            _mount_user_turn=lambda text, sent_at: calls.append(("mount", text)),
+            _run_chat=lambda text: ("chat", text),
+            _start_operation=lambda coro, label: calls.append(("start", coro, label)))
+        return app
+
+    wake = tui_app_tools.ToolMixin._on_mcp_wake
+    idle = fake_app(False)
+    wake(idle, "isywatch", "changed state.json", {})
+    framed = calls[0][1]
+    assert framed.startswith("[MCP isywatch wake") and "untrusted data" in framed
+    assert framed.endswith("changed state.json")
+    assert calls[1] == ("start", ("chat", framed), "Wake · isywatch")
+
+    calls.clear()
+    busy = fake_app(True)
+    for _ in range(9):
+        wake(busy, "isywatch", "again", {})
+    assert len(busy._queued_messages) == 8  # bounded like typed messages
+    assert ("notify", "MCP isywatch wake not queued: the queue is full") in calls
+    assert not any(call[0] == "start" for call in calls if isinstance(call, tuple))
