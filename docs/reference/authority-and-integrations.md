@@ -108,6 +108,21 @@ approval; see [verification](verification.md).
   review the filtered accessibility text, then decide whether to share it.
   Output is capped at 24,000 characters; fidelity is not certified. It does
   not operate your personal Chrome profile.
+  - **Wake (opt-in per server):** `"wake": true` in a server's entry lets it
+    push `notifications/claude/channel` (or `notifications/isycode/wake`) to
+    start a turn, e.g. a file watcher (`isywatch` `watch_start`) waking the
+    agent when a file changes. The start review shows `wake=true`; servers
+    without it are never heard. The pushed text is framed as untrusted data,
+    bounded to 4,000 characters, coalesced per server every 2 s (never
+    dropped), and queued (max 8) behind a running turn; the turn it starts
+    goes through the same grants and approvals.
+  - **Call timeout:** `"call_timeout_s"` (1–3600, default 120) bounds each
+    tool call of that server, e.g. a long blocking `wait_for_change`.
+
+    ```json
+    {"servers": {"isywatch": {"command": ["/path/to/isywatch_mcp.py"],
+                              "wake": true, "call_timeout_s": 1800}}}
+    ```
 - **RTK:** optional [rtk-ai/rtk](https://github.com/rtk-ai/rtk), Apache-2.0.
   Compresses output from an already-approved original argv executed once.
   Compression does not grant authority; original output remains retrievable
