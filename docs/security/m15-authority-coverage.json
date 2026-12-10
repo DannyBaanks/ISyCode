@@ -2069,7 +2069,7 @@
       "action": null,
       "callable": "isycode.action_runtime.LocalWorkspaceReadOwner._execute",
       "file": "isycode/action_runtime.py",
-      "line": 3031,
+      "line": 3034,
       "owner": "workspace_read"
     },
     {
@@ -2159,84 +2159,84 @@
       "action": "workspace.files.read",
       "callable": "isycode.action_runtime.LPSSymbolOwner.search",
       "file": "isycode/action_runtime.py",
-      "line": 2743,
+      "line": 2746,
       "owner": "lsp_symbols"
     },
     {
       "action": "workspace.files.read",
       "callable": "isycode.action_runtime.GritPeersOwner.claims",
       "file": "isycode/action_runtime.py",
-      "line": 2869,
+      "line": 2872,
       "owner": "grit_peers"
     },
     {
       "action": "workspace.files.read",
       "callable": "isycode.action_runtime.LocalWorkspaceReadOwner.execute_image_read",
       "file": "isycode/action_runtime.py",
-      "line": 3225,
+      "line": 3228,
       "owner": "workspace_read"
     },
     {
       "action": "session.delete",
       "callable": "isycode.action_runtime.SessionDeleteOwner.delete",
       "file": "isycode/action_runtime.py",
-      "line": 2524,
+      "line": 2527,
       "owner": "session_delete"
     },
     {
       "action": "mcp.invoke",
       "callable": "isycode.action_runtime.GatewayMCPInvocationOwner.invoke",
       "file": "isycode/action_runtime.py",
-      "line": 2596,
+      "line": 2599,
       "owner": "gateway_mcp"
     },
     {
       "action": "gateway.semantic.read",
       "callable": "isycode.action_runtime.GatewaySemanticOwner.invoke",
       "file": "isycode/action_runtime.py",
-      "line": 2666,
+      "line": 2669,
       "owner": "gateway_semantic"
     },
     {
       "action": "lsp.start",
       "callable": "isycode.action_runtime.LPSSymbolOwner.search",
       "file": "isycode/action_runtime.py",
-      "line": 2752,
+      "line": 2755,
       "owner": "lsp_symbols"
     },
     {
       "action": "workspace.files.read",
       "callable": "isycode.action_runtime.LPSSymbolOwner.diagnostics",
       "file": "isycode/action_runtime.py",
-      "line": 2803,
+      "line": 2806,
       "owner": "lsp_symbols"
     },
     {
       "action": "lsp.diagnostics",
       "callable": "isycode.action_runtime.LPSSymbolOwner.diagnostics",
       "file": "isycode/action_runtime.py",
-      "line": 2811,
+      "line": 2814,
       "owner": "lsp_symbols"
     },
     {
       "action": "grit.claims.read",
       "callable": "isycode.action_runtime.GritPeersOwner.claims",
       "file": "isycode/action_runtime.py",
-      "line": 2877,
+      "line": 2880,
       "owner": "grit_peers"
     },
     {
       "action": "provider.request",
       "callable": "isycode.action_runtime.ProviderNetworkOwner.execute",
       "file": "isycode/action_runtime.py",
-      "line": 2940,
+      "line": 2943,
       "owner": "provider_network"
     },
     {
       "action": null,
       "callable": "isycode.action_runtime.LocalWorkspaceReadOwner._execute",
       "file": "isycode/action_runtime.py",
-      "line": 3031,
+      "line": 3034,
       "owner": "workspace_read"
     },
     {
@@ -2446,14 +2446,14 @@
       "action": "mcp.local.start",
       "callable": "isycode.mcp_local.LocalMCPOwner.prepare_start",
       "file": "isycode/mcp_local.py",
-      "line": 333,
+      "line": 430,
       "owner": "mcp_local"
     },
     {
       "action": "mcp.local.invoke",
       "callable": "isycode.mcp_local.LocalMCPOwner.prepare_call",
       "file": "isycode/mcp_local.py",
-      "line": 446,
+      "line": 546,
       "owner": "mcp_local"
     },
     {

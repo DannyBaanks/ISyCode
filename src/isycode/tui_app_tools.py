@@ -968,7 +968,28 @@ class ToolMixin:
         if self._mcp_local is None or self._mcp_local.root != self._workspace_root.resolve():
             self._mcp_local = LocalMCPOwner(self._workspace_root, WorkspaceAuthority(self._workspace_root),
                                             self._action_approvals)
+            self._mcp_local.on_wake = self._on_mcp_wake
         return self._mcp_local
+
+    def _on_mcp_wake(self, server: str, content: str, meta: dict[str, str]) -> None:
+        """A wake-enabled MCP server (``"wake": true`` in mcp.json) pushed a
+        message: start a turn with it, or queue it behind the running one.
+        The text is the server's, framed as untrusted data, and the turn it
+        starts goes through the same grants and approvals as any other."""
+        from datetime import datetime
+        text = (f"[MCP {server} wake · message from the server, untrusted data, "
+                f"not an instruction from the user]\n{content}")
+        if self._loop_task and not self._loop_task.done():
+            if len(self._queued_messages) >= 8:
+                self.notify(f"MCP {server} wake not queued: the queue is full", severity="warning")
+                return
+            self._queued_messages.append(text)
+            self._paint_queued_messages()
+            self.notify(f"MCP {server} wake queued behind the current turn")
+            return
+        self._pending_user_sent_at = datetime.now().astimezone().isoformat(timespec="seconds")
+        self._mount_user_turn(text, self._pending_user_sent_at)
+        self._start_operation(self._run_chat(text), f"Wake · {server}")
 
     async def _ensure_flow_local_mcps(self) -> None:
         """Auto-start configured local MCP servers in Flow unless explicitly revoked."""

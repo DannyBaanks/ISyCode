@@ -20,9 +20,10 @@ import secrets
 import shutil
 import signal
 import stat
+import time
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 
 from isycode.action_runtime import (
     MCP_ENV_NAME_RE as ENV_NAME_RE, MCP_SERVER_NAME_RE as SERVER_NAME_RE,
@@ -41,6 +42,13 @@ MAX_TOOLS_PER_SERVER = 64
 MAX_LINE_BYTES = 32 * 1024 * 1024  # Bounded 32 MiB frame ceiling prevents OOM on runaway MCP servers.
 START_TIMEOUT_S = 30
 CALL_TIMEOUT_S = 120
+MAX_CALL_TIMEOUT_S = 3600
+# Server-pushed messages that may start a turn, only from servers whose
+# mcp.json entry says "wake": true (Claude Code's channel method is reused so
+# one server works in both clients).
+WAKE_METHODS = frozenset({"notifications/claude/channel", "notifications/isycode/wake"})
+MAX_WAKE_CHARS = 4000
+WAKE_MIN_INTERVAL_S = 2.0
 PROTOCOL_VERSION = "2025-06-18"
 BASE_ENV_KEYS = ("PATH", "HOME", "LANG", "LC_ALL", "TMPDIR", "USER", "SHELL")
 PLAYWRIGHT_COMMAND = ("npx", "-y", "@playwright/mcp@0.0.83")
@@ -68,16 +76,29 @@ class ServerConfig:
     name: str
     argv: tuple[str, ...]
     env: tuple[tuple[str, str], ...] = ()
+    wake: bool = False
+    call_timeout_s: float = CALL_TIMEOUT_S
 
     @property
     def digest(self) -> str:
         # Env values may be secrets: only their names and a digest are bound.
-        material = json.dumps([self.name, self.argv, self.env], ensure_ascii=False)
+        fields: list[Any] = [self.name, self.argv, self.env]
+        extras = {key: value for key, value in (("wake", self.wake),
+                                                ("call_timeout_s", self.call_timeout_s))
+                  if value != {"wake": False, "call_timeout_s": CALL_TIMEOUT_S}[key]}
+        if extras:  # older entries keep their digest, so their grants stay valid
+            fields.append(extras)
+        material = json.dumps(fields, ensure_ascii=False)
         return hashlib.sha256(material.encode("utf-8")).hexdigest()
 
 
 def load_config(path: Path | None = None) -> dict[str, ServerConfig]:
-    """``{"servers": {"name": {"command": ["prog", "arg"], "env": {"KEY": "value"}}}}``."""
+    """``{"servers": {"name": {"command": ["prog", "arg"], "env": {"KEY": "value"},
+    "wake": false, "call_timeout_s": 120}}}``.
+
+    ``wake`` lets the server's pushed messages start a turn; ``call_timeout_s``
+    (1..3600) bounds each tool call, e.g. a long ``wait_for_change``.
+    """
     path = path or config_path()
     try:
         info = path.lstat()
@@ -104,7 +125,14 @@ def load_config(path: Path | None = None) -> dict[str, ServerConfig]:
                 or not all(isinstance(k, str) and ENV_NAME_RE.match(k) and isinstance(v, str)
                            and "\x00" not in v for k, v in env.items())):
             raise ValueError(f"MCP server {name!r} has an invalid name, command or env")
-        result[name] = ServerConfig(name, argv, tuple(sorted(env.items())))
+        wake = entry.get("wake", False)
+        timeout = entry.get("call_timeout_s", CALL_TIMEOUT_S)
+        if (not isinstance(wake, bool) or isinstance(timeout, bool)
+                or not isinstance(timeout, (int, float))
+                or not 1 <= timeout <= MAX_CALL_TIMEOUT_S):
+            raise ValueError(f"MCP server {name!r} needs a boolean wake and call_timeout_s "
+                             f"between 1 and {MAX_CALL_TIMEOUT_S}")
+        result[name] = ServerConfig(name, argv, tuple(sorted(env.items())), wake, float(timeout))
     return result
 
 
@@ -145,14 +173,66 @@ class MCPSession:
     instructions: str = ""
     next_id: int = 1
     lock: asyncio.Lock = field(default_factory=asyncio.Lock)
+    # Called with (method, params) for server notifications; None drops them.
+    on_notification: Callable[[str, dict], None] | None = None
+    pending: dict[int, asyncio.Future] = field(default_factory=dict)
+    reader: asyncio.Task | None = None
 
     async def request(self, method: str, params: dict | None, timeout: float) -> Any:
-        async with self.lock:
-            request_id = self.next_id
-            self.next_id += 1
-            await self._send({"jsonrpc": "2.0", "id": request_id, "method": method,
-                              "params": params or {}})
-            return await asyncio.wait_for(self._receive(request_id), timeout=timeout)
+        """One reader owns stdout for the whole session, so messages a server
+        sends between calls (wake notifications) are read, and concurrent
+        calls are matched to their replies by id."""
+        if self.reader is None:
+            self.reader = asyncio.create_task(self._read_loop())
+        request_id = self.next_id
+        self.next_id += 1
+        future = asyncio.get_running_loop().create_future()
+        self.pending[request_id] = future
+        try:
+            async with self.lock:
+                await self._send({"jsonrpc": "2.0", "id": request_id, "method": method,
+                                  "params": params or {}})
+            return await asyncio.wait_for(future, timeout=timeout)
+        finally:
+            self.pending.pop(request_id, None)
+
+    async def _read_loop(self) -> None:
+        error: BaseException = RuntimeError("MCP server closed its output")
+        try:
+            while True:
+                message = await self._read_message()
+                if message is None:
+                    continue
+                if "method" in message and "id" in message:
+                    await self._answer_server_request(message)
+                    continue
+                if "method" in message:
+                    params = message.get("params")
+                    if self.on_notification is not None and isinstance(message["method"], str):
+                        try:
+                            self.on_notification(message["method"],
+                                                 params if isinstance(params, dict) else {})
+                        except Exception:  # a listener bug never kills the session
+                            pass
+                    continue
+                future = self.pending.get(message.get("id"))
+                if future is None or future.done():
+                    continue
+                if "error" in message:
+                    detail = message["error"] if isinstance(message["error"], dict) else {}
+                    future.set_exception(RuntimeError(
+                        f"MCP error: {str(detail.get('message', 'unknown'))[:200]}"))
+                else:
+                    future.set_result(message.get("result"))
+        except RuntimeError as exc:
+            error = exc
+        except asyncio.CancelledError:
+            error = RuntimeError("MCP session stopped")
+            raise
+        finally:
+            for future in self.pending.values():
+                if not future.done():
+                    future.set_exception(error)
 
     async def notify(self, method: str) -> None:
         await self._send({"jsonrpc": "2.0", "method": method, "params": {}})
@@ -163,29 +243,39 @@ class MCPSession:
         self.process.stdin.write(json.dumps(message, ensure_ascii=False).encode("utf-8") + b"\n")
         await self.process.stdin.drain()
 
+    async def _read_message(self) -> dict | None:
+        """Next JSON object on stdout; None for noise. Raises when the stream ends."""
+        try:
+            line = await self.process.stdout.readline()
+        except (asyncio.LimitOverrunError, ValueError) as exc:
+            await self.stop()
+            raise RuntimeError("MCP server response exceeded maximum message size") from exc
+        if not line:
+            raise RuntimeError("MCP server closed its output")
+        try:
+            message = json.loads(line)
+        except json.JSONDecodeError:
+            return None  # servers may log noise on stdout
+        return message if isinstance(message, dict) else None
+
+    async def _answer_server_request(self, message: dict) -> None:
+        # Server-to-client requests (ping, roots, sampling): answer
+        # ping, refuse everything else. No capability is offered.
+        reply = ({"jsonrpc": "2.0", "id": message["id"], "result": {}}
+                 if message["method"] == "ping" else
+                 {"jsonrpc": "2.0", "id": message["id"],
+                  "error": {"code": -32601, "message": "not supported by ISyCode"}})
+        async with self.lock:
+            await self._send(reply)
+
     async def _receive(self, request_id: int) -> Any:
+        """Read until one reply, without the session reader (startup probes, tests)."""
         while True:
-            try:
-                line = await self.process.stdout.readline()
-            except (asyncio.LimitOverrunError, ValueError) as exc:
-                await self.stop()
-                raise RuntimeError("MCP server response exceeded maximum message size") from exc
-            if not line:
-                raise RuntimeError("MCP server closed its output")
-            try:
-                message = json.loads(line)
-            except json.JSONDecodeError:
-                continue  # servers may log noise on stdout
-            if not isinstance(message, dict):
+            message = await self._read_message()
+            if message is None:
                 continue
             if "method" in message and "id" in message:
-                # Server-to-client requests (ping, roots, sampling): answer
-                # ping, refuse everything else. No capability is offered.
-                reply = ({"jsonrpc": "2.0", "id": message["id"], "result": {}}
-                         if message["method"] == "ping" else
-                         {"jsonrpc": "2.0", "id": message["id"],
-                          "error": {"code": -32601, "message": "not supported by ISyCode"}})
-                await self._send(reply)
+                await self._answer_server_request(message)
                 continue
             if message.get("id") != request_id:
                 continue
@@ -195,6 +285,9 @@ class MCPSession:
             return message.get("result")
 
     async def stop(self) -> None:
+        reader, self.reader = self.reader, None
+        if reader is not None and reader is not asyncio.current_task() and not reader.done():
+            reader.cancel()
         if self.process.returncode is not None:
             return
         try:
@@ -322,6 +415,10 @@ class LocalMCPOwner:
         self.approvals = approvals
         self.gate = ProductActionGate(self.root, authority, owner_id=OWNER_ID)
         self.sessions: dict[str, MCPSession] = {}
+        # (server, content, meta) for wake messages; set by the TUI.
+        self.on_wake: Callable[[str, str, dict[str, str]], None] | None = None
+        self._last_wake: dict[str, float] = {}
+        self._held_wakes: dict[str, list[tuple[str, dict[str, str]]]] = {}
 
     # ── start ────────────────────────────────────────────────────
 
@@ -334,7 +431,8 @@ class LocalMCPOwner:
             "mcp.local.start", self.root, name,
             {"server": name, "argv": config.argv, "executable": resolve_executable(config.argv[0]),
              "cwd": str(self.root), "env_keys": tuple(key for key, _ in config.env),
-             "config_sha256": config.digest},
+             "config_sha256": config.digest,
+             **({"wake": True} if config.wake else {})},
             execution_owner="mcp_local")
         return StartPreview(request, config)
 
@@ -364,6 +462,8 @@ class LocalMCPOwner:
         except OSError as exc:
             return ActionOutcome("MCP server could not start.", "ERROR", None, type(exc).__name__)
         session = MCPSession(config, process)
+        if config.wake:
+            session.on_notification = lambda method, params: self._wake(name, method, params)
         try:
             init_result = await session.request("initialize", {
                 "protocolVersion": PROTOCOL_VERSION, "capabilities": {},
@@ -464,7 +564,7 @@ class LocalMCPOwner:
         try:
             result = await session.request("tools/call", {"name": preview.tool,
                                                           "arguments": preview.arguments},
-                                           CALL_TIMEOUT_S)
+                                           session.config.call_timeout_s)
         except (asyncio.TimeoutError, RuntimeError, OSError) as exc:
             return ActionOutcome("MCP call failed.", "ERROR", None,
                                  f"{type(exc).__name__}: {str(exc)[:160]}")
@@ -493,6 +593,38 @@ class LocalMCPOwner:
     async def stop_all(self) -> None:
         for name in list(self.sessions):
             await self.stop(name)
+
+    def _wake(self, server: str, method: str, params: dict) -> None:
+        """A wake-enabled server pushed a message: hand it to the TUI as data.
+
+        Bounded and rate limited per server; the content is untrusted and
+        never carries authority (the turn it starts re-checks every grant)."""
+        if method not in WAKE_METHODS or self.on_wake is None:
+            return
+        content = params.get("content")
+        if not isinstance(content, str) or not content.strip():
+            return
+        raw_meta = params.get("meta")
+        meta = ({str(k)[:64]: str(v)[:200] for k, v in list(raw_meta.items())[:16]}
+                if isinstance(raw_meta, dict) else {})
+        held = self._held_wakes.setdefault(server, [])
+        held.append((content, meta))
+        wait = self._last_wake.get(server, -WAKE_MIN_INTERVAL_S) + WAKE_MIN_INTERVAL_S - time.monotonic()
+        if wait <= 0:
+            self._flush_wakes(server)
+        elif len(held) == 1:  # bursts are coalesced into one later turn, never dropped
+            asyncio.get_running_loop().call_later(wait, self._flush_wakes, server)
+
+    def _flush_wakes(self, server: str) -> None:
+        held = self._held_wakes.pop(server, [])
+        if not held or self.on_wake is None:
+            return
+        self._last_wake[server] = time.monotonic()
+        content = "\n\n".join(text for text, _ in held)
+        if len(content) > MAX_WAKE_CHARS:
+            content = content[:MAX_WAKE_CHARS - 1] + "…"
+        meta = {**held[-1][1], **({"coalesced": str(len(held))} if len(held) > 1 else {})}
+        self.on_wake(server, content, meta)
 
     def _finish(self, request: ActionRequest, result: dict, reason: str,
                 *, outcome: str = "SUCCESS") -> ActionOutcome:
