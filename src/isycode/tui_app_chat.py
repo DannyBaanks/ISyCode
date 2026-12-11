@@ -1991,7 +1991,21 @@ class ChatMixin:
         self._draft_text = getattr(event.text_area, "pasted_text", None).expand(event.text_area.text) if hasattr(event.text_area, "pasted_text") else event.text_area.text
         if self._draft_timer is not None:
             self._draft_timer.stop()
-        self._draft_timer = self.set_timer(1.0, self._save_draft)
+        self._draft_timer = self.set_timer(1.0, self._save_draft_when_journal_warm)
+
+    def _save_draft_when_journal_warm(self) -> None:
+        """Debounced draft save that never waits on the startup journal check.
+
+        Saving goes through the action gate, which appends to the audit
+        journal; until the startup verification of that journal ends, the
+        append waits on its lock (10-20 s for a large journal) on the UI
+        thread. The draft stays in memory and is saved once the check ends.
+        """
+        if not getattr(self, "_journal_warm", True):
+            self._draft_timer = self.set_timer(1.0, self._save_draft_when_journal_warm)
+            return
+        self._draft_timer = None
+        self._save_draft()
 
     def _navigate_prompt_history(self, delta: int, current: str) -> str | None:
         if not self._prompt_history or (self._prompt_history_idx == -1 and delta > 0):
