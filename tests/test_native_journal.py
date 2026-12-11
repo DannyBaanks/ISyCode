@@ -79,10 +79,26 @@ def test_an_append_by_another_handle_forces_full_verification(env, monkeypatch):
     root, gate = env
     assert _effect(root, gate, 0)
     other = ProductActionGate(root, gate.authority, owner_id="provider_network")
-    assert _effect(root, other, 1)  # a second writer (another ISyCode window)
+    assert _effect(root, other, 1)  # a second writer (another ISyCode window) ...
+    ActionAuditJournal._TAILS.clear()  # ... is another process: it shares no cache
+    ActionAuditJournal._SEALS.clear()
     reads = _count_full_reads(monkeypatch, gate.audit)
     assert _effect(root, gate, 2)
     assert len(reads) == 1
+    assert ActionAuditJournal(root).verify().status == "PASS"
+
+
+def test_handles_in_one_process_share_the_verified_tail(env, monkeypatch):
+    """Gates in one TUI each open the journal; their appends must not keep
+    invalidating each other (that re-verified the whole chain on every append)."""
+    root, gate = env
+    assert _effect(root, gate, 0)
+    other = ProductActionGate(root, gate.authority, owner_id="provider_network")
+    reads = _count_full_reads(monkeypatch, gate.audit)
+    other_reads = _count_full_reads(monkeypatch, other.audit)
+    for n in range(1, 5):
+        assert _effect(root, other if n % 2 else gate, n)
+    assert reads == [] and other_reads == []
     assert ActionAuditJournal(root).verify().status == "PASS"
 
 

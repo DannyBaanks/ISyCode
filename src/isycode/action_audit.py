@@ -44,6 +44,24 @@ def _notify_decision(record: dict[str, Any]) -> None:
             pass
 
 
+@dataclass(frozen=True)
+class _SealedPrefix:
+    """Verified chain state at the end of the sealed segments (never mutated)."""
+    RECENT = 500
+    seals: tuple[tuple[str, tuple[int, int, int, int, int]], ...]
+    root_id: str
+    previous: str
+    decisions: dict[str, list[tuple[str, str, bool]]]
+    receipt_ids: set[str]
+    decisions_count: int
+    receipts_count: int
+    unverifiable: int
+    count: int
+    recent: tuple[dict[str, Any], ...]
+    last_sha: str
+    last_count: int
+
+
 class ActionAuditError(RuntimeError):
     """The private action journal is unsafe, corrupt, or unavailable."""
 
@@ -115,8 +133,6 @@ class ActionAuditJournal:
             directory.chmod(0o700)
         self.path = directory / f"actions-{root_id}.jsonl"
         self.root_id = root_id
-        self._verified_tail: tuple[int, int, int, int, int, str] | None = None
-        self._verified_seals: tuple[tuple[str, tuple[int, int, int, int, int]], ...] = ()
 
     @classmethod
     def for_read_only_inspection(cls, workspace_root: Path,
@@ -128,9 +144,34 @@ class ActionAuditJournal:
         instance = cls.__new__(cls)
         instance.path = directory / f"actions-{root_id}.jsonl"
         instance.root_id = root_id
-        instance._verified_tail = None
-        instance._verified_seals = ()
         return instance
+
+    # ── process-wide verification caches ───────────────────────
+    # Several gates in one process open their own handle on the same journal.
+    # A per-handle tail cache made them invalidate each other on every append,
+    # so nearly every append re-verified the whole chain (26 s at 200k records,
+    # on the TUI thread). The caches are keyed by journal path and shared; the
+    # trust model is unchanged: a hit still needs identical inode, size, mtime
+    # and ctime of the active file and of every sealed segment.
+    _TAILS: dict[str, tuple[int, int, int, int, int, str] | None] = {}
+    _SEALS: dict[str, tuple[tuple[str, tuple[int, int, int, int, int]], ...]] = {}
+    _PREFIXES: dict[str, "_SealedPrefix"] = {}
+
+    @property
+    def _verified_tail(self) -> tuple[int, int, int, int, int, str] | None:
+        return self._TAILS.get(str(self.path))
+
+    @_verified_tail.setter
+    def _verified_tail(self, value: tuple[int, int, int, int, int, str] | None) -> None:
+        self._TAILS[str(self.path)] = value
+
+    @property
+    def _verified_seals(self) -> tuple[tuple[str, tuple[int, int, int, int, int]], ...]:
+        return self._SEALS.get(str(self.path), ())
+
+    @_verified_seals.setter
+    def _verified_seals(self, value: tuple[tuple[str, tuple[int, int, int, int, int]], ...]) -> None:
+        self._SEALS[str(self.path)] = value
 
     # ── segments ───────────────────────────────────────────────
 
@@ -361,31 +402,64 @@ class ActionAuditJournal:
         if not files:
             return ActionAuditReport("NOT_VERIFIABLE", 0, 0, 0, 0, (),
                                      "no durable journal exists for this workspace")
+        # Sealed segments never change once renamed. Their verified chain state
+        # is reused while every sealed file keeps the same inode, size, mtime
+        # and ctime; any difference re-verifies the whole chain as before.
+        try:
+            seals = self._seal_state() if sealed else ()
+        except OSError:
+            return ActionAuditReport("JOURNAL_INVALID", 0, 0, 0, 0, (),
+                                     "journal segments are missing or out of order")
+        prefix = self._PREFIXES.get(str(self.path)) if sealed else None
+        if prefix is not None and (prefix.seals != seals or prefix.root_id != self.root_id):
+            prefix = None
+        read_files = [path for path in files if path == self.path] if prefix is not None else files
         try:
             raws = [
                 active_raw if active_raw is not None and path == self.path
                 else self._read_private_file(path)
-                for path in files
+                for path in read_files
             ]
         except (OSError, ValueError):
             return ActionAuditReport("JOURNAL_INVALID", 0, 0, 0, 0, (),
                                      "journal file is unsafe or exceeds its size limit")
         try:
             lines: list[str] = []
-            boundaries: dict[int, tuple[int, bytes, int]] = {}
-            prev_count = 0
-            for index, raw in enumerate(raws):
-                if index:
-                    # The first line of each later file must anchor the file before it.
-                    boundaries[len(lines) + 1] = (index, raws[index - 1], prev_count)
-                seg_lines = self._split_lf_records(raw)
-                prev_count = len(seg_lines)
-                lines.extend(seg_lines)
-            previous = "0" * 64
+            # line number -> (sealed index, sha256 of the file before, its record count)
+            boundaries: dict[int, tuple[int, str, int]] = {}
+            sealed_lines = 0
+            last_sealed: tuple[str, int] | None = None
+            if prefix is not None:
+                if raws:
+                    boundaries[1] = (len(sealed), prefix.last_sha, prefix.last_count)
+                    lines.extend(self._split_lf_records(raws[0]))
+            else:
+                prev_count = 0
+                for index, raw in enumerate(raws):
+                    if index:
+                        # The first line of each later file must anchor the file before it.
+                        boundaries[len(lines) + 1] = (index, hashlib.sha256(raws[index - 1]).hexdigest(),
+                                                      prev_count)
+                    seg_lines = self._split_lf_records(raw)
+                    prev_count = len(seg_lines)
+                    lines.extend(seg_lines)
+                    if index == len(sealed) - 1:
+                        sealed_lines = len(lines)
+                        last_sealed = (hashlib.sha256(raw).hexdigest(), prev_count)
+            previous = prefix.previous if prefix is not None else "0" * 64
+            # Decisions and receipt ids from the sealed prefix are read-only;
+            # this run only adds to its own dict/set.
+            base_decisions: dict[str, list[tuple[str, str, bool]]] = (
+                prefix.decisions if prefix is not None else {})
+            base_receipts: set[str] = prefix.receipt_ids if prefix is not None else set()
             decisions_by_digest: dict[str, list[tuple[str, str, bool]]] = {}
             receipt_ids: set[str] = set()
-            records: list[dict[str, Any]] = []
-            decisions = receipts = unverifiable = 0
+            records: list[dict[str, Any]] = list(prefix.recent) if prefix is not None else []
+            dropped = prefix.count - len(prefix.recent) if prefix is not None else 0
+            decisions = prefix.decisions_count if prefix is not None else 0
+            receipts = prefix.receipts_count if prefix is not None else 0
+            unverifiable = prefix.unverifiable if prefix is not None else 0
+            new_prefix: _SealedPrefix | None = None
             for line_number, line in enumerate(lines, 1):
                 if len(line.encode("utf-8")) > self.MAX_RECORD_BYTES:
                     raise ValueError(f"record {line_number} exceeds the record limit")
@@ -408,7 +482,7 @@ class ActionAuditJournal:
                 if kind == "segment" or boundary is not None:
                     if (kind != "segment" or boundary is None
                             or body.get("sealed_index") != boundary[0]
-                            or body.get("sealed_sha256") != hashlib.sha256(boundary[1]).hexdigest()
+                            or body.get("sealed_sha256") != boundary[1]
                             or body.get("sealed_records") != boundary[2]
                             or body.get("workspace") != getattr(self, "root_id", body.get("workspace"))):
                         raise ValueError(f"record {line_number} is not a valid segment anchor")
@@ -471,15 +545,16 @@ class ActionAuditJournal:
                     receipt_id = body.get("receipt_id")
                     result_digest = body.get("result_digest")
                     outcome = body.get("outcome", "SUCCESS")
-                    decision_bindings = decisions_by_digest.get(request_digest, [])
+                    bound = ((action, owner, True) in base_decisions.get(request_digest, ())
+                             or (action, owner, True) in decisions_by_digest.get(request_digest, ()))
                     if (not isinstance(receipt_id, str) or not receipt_id
-                            or receipt_id in receipt_ids
+                            or receipt_id in receipt_ids or receipt_id in base_receipts
                             or (outcome != "SUCCESS" and
                                 not (action in self.FAILURE_RECEIPT_ACTIONS
                                      and outcome == "FAILURE"))
                             or not isinstance(result_digest, str) or len(result_digest) != 64
                             or any(char not in "0123456789abcdef" for char in result_digest)
-                            or (action, owner, True) not in decision_bindings):
+                            or not bound):
                         raise ValueError(f"receipt {line_number} is invalid, replayed, or unbound")
                     receipt_ids.add(receipt_id)
                     receipts += 1
@@ -487,6 +562,16 @@ class ActionAuditJournal:
                         unverifiable += 1
                 records.append(body)
                 previous = digest
+                if line_number == sealed_lines and last_sealed is not None:
+                    keep = records[-_SealedPrefix.RECENT:]
+                    new_prefix = _SealedPrefix(
+                        seals, self.root_id, previous, decisions_by_digest, receipt_ids,
+                        decisions, receipts, unverifiable, dropped + len(records),
+                        tuple(keep), last_sealed[0], last_sealed[1])
+                    base_decisions, base_receipts = decisions_by_digest, receipt_ids
+                    decisions_by_digest, receipt_ids = {}, set()
+                    dropped += len(records) - len(keep)
+                    records = list(keep)
             safe_recent = tuple({
                 "kind": item["kind"], "time": item["time"], "action": item["action"],
                 "owner": item["owner"], "request_digest": item["request_digest"],
@@ -500,7 +585,9 @@ class ActionAuditJournal:
                 "outcome": item.get("outcome", "SUCCESS") if item["kind"] == "receipt" else None,
             } for item in records[-recent_limit:] if recent_limit)
             status = "NOT_VERIFIABLE" if unverifiable else "PASS"
-            return ActionAuditReport(status, len(records), decisions, receipts,
+            if new_prefix is not None:
+                self._PREFIXES[str(self.path)] = new_prefix
+            return ActionAuditReport(status, dropped + len(records), decisions, receipts,
                                      unverifiable, safe_recent)
         except (OSError, UnicodeError, json.JSONDecodeError, TypeError, ValueError) as exc:
             return ActionAuditReport("JOURNAL_INVALID", 0, 0, 0, 0, (),
