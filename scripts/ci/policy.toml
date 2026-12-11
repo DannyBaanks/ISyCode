@@ -54,7 +54,9 @@ paths = [
 ]
 
 [smoke]
-# Always runs. Chosen from measured per-file times (see docs/testing/tiered-suite.md).
+# Always runs. Chosen from measured per-file times (docs/testing/tiered-suite.md,
+# "Smoke list"): startup, authority/sandbox/audit, workspace writes, commands,
+# MCP wake and the draft-save path. 33 s wall locally on 2026-12-11.
 tests = [
   "tests/test_launcher.py",
   "tests/test_tui_startup.py",
@@ -63,6 +65,21 @@ tests = [
   "tests/test_security_contract.py",
   "tests/test_session_continuity_guard.py",
   "tests/test_gate_validator.py",
+  "tests/test_sensitive_paths.py",
+  "tests/test_workspace_write.py",
+  "tests/test_file_delete_move.py",
+  "tests/test_workspace_transaction.py",
+  "tests/test_credential_owner.py",
+  "tests/test_command_runner.py",
+  "tests/test_native_journal.py",
+  "tests/test_usage.py",
+  "tests/test_tool_call_presentation.py",
+  "tests/test_mcp_wake.py",
+  "tests/test_draft_save_journal_warm.py",
+  "tests/test_workspace_root.py",
+  "tests/test_egress.py",
+  "tests/test_effect_policy.py",
+  "tests/test_platform_sandbox.py",
 ]
 
 [[area]]

@@ -37,8 +37,9 @@ over the whole suite. `Package (*)` waits for all of them.
 End to end: about 38 minutes, bounded by Windows.
 
 **Suite size:** 356 test files, 280 modules under `src/isycode`. A local
-full run (Linux, Python 3.12) took 28 min 56 s for 3,334 passed and 183
-skipped tests. Per-file times: see "Smoke list" below.
+full run with JUnit timings (Linux, Python 3.12, 2026-12-11) took 29 min 01 s:
+3,331 passed, 183 skipped, 6 failed (the known local failures below, plus
+load-sensitive tests that pass alone). Per-file times: see "Smoke list" below.
 
 **Known noisy tests on main:** the last failed main runs failed in
 timing-sensitive TUI tests (`test_gus_session.py::test_gus_window_and_settings_fit_80x24`,
@@ -100,3 +101,31 @@ python3 scripts/ci/classify_changes.py --inventory                    # per-modu
    function bodies, not imports) instead of a wider static depth.
 3. Only then make T1/T2 required on pull requests and keep T3 on `main`,
    on a merge queue or nightly, with the same required-check names.
+
+## Smoke list
+
+Measured 2026-12-11 from a local JUnit run of the full suite (per-file sum of
+test times, Linux, Python 3.12). These times leave out import and collection,
+so the wall time of the smoke run was measured on its own.
+
+- **Whole suite:** 355 files with timed tests, 1,717 s of test time. 197
+  files take under 1 s each (1,792 tests, 27 s together); the 15 slowest
+  files take 881 s, 51 % of the total (`test_tui_ux_adv_fixes.py` 178 s, `test_staging.py` 120 s,
+  `test_visual_tui.py` 102 s, `test_work_list.py` 76 s, `test_agent_events.py` 62 s).
+- **Smoke:** the 22 files in `[smoke]` of `scripts/ci/policy.toml`, 493 tests,
+  about 32 s of test time. Wall time locally: **33 s** (469 passed,
+  24 skipped). CI runners are slower; expect about a minute, inside the
+  1-3 min target.
+
+Rule for adding a file to the smoke list: it guards startup, authority,
+sandbox, audit or a path every session uses, and it takes under 3 s in the
+JUnit report. The slowest smoke file is `test_session_continuity_guard.py`
+(12.4 s), kept because it guards session resume. Refresh the numbers with:
+
+```bash
+uv run --no-project --quiet --with-editable . --with pytest --with pytest-asyncio \
+  python -m pytest -q -p no:cacheprovider --ignore=tests/test_gateway.py --junitxml=junit.xml
+```
+
+and sum `time` per test file in `junit.xml` (cut `classname` at the first
+`test_*` part: class-based tests append the class name).
