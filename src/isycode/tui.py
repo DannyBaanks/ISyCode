@@ -441,6 +441,8 @@ class TUIApp(SessionMixin, RailMixin, ProviderMixin, GusMixin, AuthorityMixin, R
         self._model_env_override = bool(os.environ.get("ISYCODE_MODEL"))
         self._draft_text = initial_prompt
         self._draft_timer = None
+        # False until the startup journal verification ends (see _load_sentinel_journal).
+        self._journal_warm = False
         self._mcp_snapshot = CatalogSnapshot(False, [], "not_checked", "")
         self._skill_snapshot = CatalogSnapshot(False, [], "not_checked", "")
         self._provider_auth_snapshot = CatalogSnapshot(False, [], "not_checked", "")

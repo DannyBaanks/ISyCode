@@ -463,8 +463,12 @@ class RailMixin:
         try:
             report = await asyncio.to_thread(read)
         except Exception as exc:  # noqa: BLE001 - a background journal read must never kill the app
+            self._journal_warm = True
             self._sentinel_feed.journal = f"unreadable · {type(exc).__name__}"
         else:
+            # The verification above also filled the process-wide chain cache,
+            # so the gate's next append is cheap; deferred draft saves may go.
+            self._journal_warm = True
             if report.status == "NOT_VERIFIABLE":
                 self._sentinel_feed.journal = "empty"
             else:
