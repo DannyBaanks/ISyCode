@@ -1,0 +1,80 @@
+name: Tiered suite (shadow)
+
+# Phase 1 of the tiered suite: decide smoke / areas / full for each pull
+# request and time the selected tests, WITHOUT enforcing anything. The
+# required checks in ci.yml still run the whole suite. Comparing this job's
+# selection with ci.yml failures measures the miss rate before any tier
+# becomes binding (docs/testing/tiered-suite.md).
+
+on:
+  pull_request:
+    branches: [main, master]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  classify:
+    name: Tiered suite decision (shadow, informative)
+    runs-on: ubuntu-latest
+    continue-on-error: true
+    timeout-minutes: 45
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v7
+        with:
+          python-version: '3.12'
+
+      - name: Classify the change
+        env:
+          BASE_REF: ${{ github.base_ref || 'main' }}
+          LABELS_JSON: ${{ toJson(github.event.pull_request.labels.*.name) }}
+        run: |
+          set -euo pipefail
+          labels=()
+          while IFS= read -r label; do
+            [ -n "$label" ] && labels+=(--label "$label")
+          done < <(python -c 'import json, os; print("\n".join(json.loads(os.environ.get("LABELS_JSON") or "[]") or []))')
+          python scripts/ci/classify_changes.py --check-policy
+          python scripts/ci/classify_changes.py --base "origin/$BASE_REF" "${labels[@]}" \
+            --summary "$GITHUB_STEP_SUMMARY" > tier-decision.json
+          python scripts/ci/classify_changes.py --base "origin/$BASE_REF" "${labels[@]}" \
+            --print-tests > tier-tests.txt
+          python -c 'import json; d = json.load(open("tier-decision.json")); print("tier:", d["tier"], "| tests:", len(d["tests"]), "of", d["test_files_total"])'
+
+      - name: Upload the decision
+        uses: actions/upload-artifact@v7
+        with:
+          name: tier-decision
+          path: |
+            tier-decision.json
+            tier-tests.txt
+          retention-days: 30
+
+      - name: Install ISyCode and test runner
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y bubblewrap
+          if [ -e /proc/sys/kernel/apparmor_restrict_unprivileged_userns ]; then
+            sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          fi
+          git config --global user.name "ISyCode CI"
+          git config --global user.email "ci@isycode.invalid"
+          python -m pip install --upgrade pip
+          python -m pip install -e '.[test]'
+
+      - name: Time the selected tests (does not gate)
+        run: |
+          set -uo pipefail
+          start=$(date +%s)
+          xargs -a tier-tests.txt python -m pytest -q -m "not integration" -o faulthandler_timeout=120 -p no:cacheprovider
+          rc=$?
+          end=$(date +%s)
+          echo "- selected tests: exit $rc in $((end - start)) s" >> "$GITHUB_STEP_SUMMARY"
+          exit 0

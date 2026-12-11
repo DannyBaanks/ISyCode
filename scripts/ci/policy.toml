@@ -1,0 +1,147 @@
+# Tiered suite policy (shadow mode). Read by scripts/ci/classify_changes.py.
+#
+# Python modules under src/isycode and test files need no entry here: the
+# classifier follows the static import graph. This file covers what the graph
+# cannot see. A path no rule explains runs the full suite, so a missing entry
+# costs time, never coverage. `--check-policy` fails when an entry points at
+# nothing on disk.
+schema = 1
+
+[escalation]
+# A selection above this share of the test files runs the full suite instead.
+full_fraction = 0.5
+# Labels only escalate. Nothing here can lower a tier.
+full_labels = ["ci:full"]
+
+[selection]
+# 1 = test files that import a changed module directly (plus test_<module>*.py).
+# The whole reverse closure ("all") selects more than half the suite for most
+# modules, because isycode.tui imports nearly everything (measured 2026-12-11).
+# Shadow runs report both so the miss rate of depth 1 can be measured.
+import_depth = 1
+name_match = true
+
+[critical]
+# Changing any of these runs everything: they shape every test or every run.
+paths = [
+  "pyproject.toml",
+  "tests/conftest.py",
+  ".github/workflows/ci.yml",
+  ".github/workflows/platform-parity.yml",
+  ".github/workflows/ci-tier-shadow.yml",
+  "scripts/ci/**",
+  ".gitattributes",
+  "src/isycode/__init__.py",
+  "src/isycode/__main__.py",
+  "src/isycode/asyncio_compat.py",
+  "src/isycode/localization.py",
+  "src/isycode/locales/**",
+  # Authority, sandbox, audit and secrets: a miss here is a security miss.
+  "src/isycode/action_runtime.py",
+  "src/isycode/action_audit.py",
+  "src/isycode/authority.py",
+  "src/isycode/workspace_authority.py",
+  "src/isycode/effect_policy.py",
+  "src/isycode/egress.py",
+  "src/isycode/safety.py",
+  "src/isycode/security.py",
+  "src/isycode/sensitive_paths.py",
+  "src/isycode/platform_sandbox.py",
+  "src/isycode/platform_posix_sandbox.py",
+  "src/isycode/platform_windows_sandbox.py",
+  "src/isycode/credentials.py",
+  "src/isycode/credential_owner.py",
+]
+
+[smoke]
+# Always runs. Chosen from measured per-file times (see docs/testing/tiered-suite.md).
+tests = [
+  "tests/test_launcher.py",
+  "tests/test_tui_startup.py",
+  "tests/test_action_audit.py",
+  "tests/test_workspace_modes.py",
+  "tests/test_security_contract.py",
+  "tests/test_session_continuity_guard.py",
+  "tests/test_gate_validator.py",
+]
+
+[[area]]
+name = "tcss"
+reason = "Textual stylesheets are loaded at runtime, not imported"
+paths = ["src/isycode/*.tcss"]
+modules = ["isycode.tui", "isycode.file_preview"]
+
+[[area]]
+name = "assets"
+paths = ["src/isycode/assets/**"]
+modules = ["isycode.startup_art", "isycode.model_catalog", "isycode.village_art", "isycode.tui_theme"]
+
+[[area]]
+name = "bundled-skills"
+paths = ["src/isycode/bundled_skills/**"]
+modules = ["isycode.skill_catalog"]
+
+[[area]]
+name = "agent-prompts"
+paths = ["src/isycode/agents/**"]
+modules = ["isycode.gus_l0", "isycode.gus_role", "isycode.gus_seam"]
+
+[[area]]
+name = "native-journal"
+paths = ["src/isycode/native/**"]
+modules = ["isycode.native_journal"]
+
+[[area]]
+name = "test-fixtures"
+paths = ["tests/fixtures/**"]
+tests_mentioning = ["fixtures"]
+
+[[area]]
+name = "docs"
+reason = "Several tests read docs/ (gate manifests, evidence, guides)"
+paths = ["docs/**"]
+tests_mentioning = ['"docs"', "'docs'", "docs/"]
+
+[[area]]
+name = "root-docs"
+paths = ["README.md", "CONTRIBUTING.md", "SECURITY.md", "AGENTS.md"]
+tests_mentioning = ["README", "CONTRIBUTING", "SECURITY.md", "AGENTS.md"]
+
+[[area]]
+name = "scripts"
+paths = ["scripts/*"]
+tests_mentioning = ["scripts/", '"scripts"', "'scripts'"]
+
+[[area]]
+name = "install"
+paths = ["install.sh", "install.ps1", "Dockerfile", "compose.yaml", "packaging/**"]
+tests_mentioning = ["install.sh", "install.ps1", "install-windows", "install-path", "Dockerfile", "compose.yaml", "packaging"]
+
+[[area]]
+name = "agent-skills"
+paths = [".agents/**"]
+tests_mentioning = [".agents"]
+
+[[area]]
+name = "ide"
+reason = "ide/ has its own workflow (ide-ci.yml); only the release-workflow contract lives here"
+paths = ["ide/**", ".github/workflows/ide-ci.yml", ".github/workflows/ide-release.yml"]
+tests_mentioning = ["ide-release", "ide-ci"]
+
+[[area]]
+name = "gitignore"
+paths = [".gitignore"]
+tests_mentioning = [".gitignore"]
+
+[[area]]
+name = "inert"
+reason = "No test reads these; the smoke tier is enough"
+paths = [
+  ".github/ISSUE_TEMPLATE/**",
+  ".github/pull_request_template.md",
+  "examples/**",
+  "isycode-selftest/**",
+  ".superpowers/**",
+  ".claude/settings.json",
+]
+smoke_only = true
