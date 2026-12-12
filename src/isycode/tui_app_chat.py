@@ -1171,6 +1171,11 @@ class ChatMixin:
                     })
 
         async def _consume_chat_stream() -> None:
+            nonlocal chat_tools
+            from isycode.tool_catalog import SEARCH, ToolCatalog
+            catalog = ToolCatalog(chat_tools or [])
+            if catalog.lazy:
+                chat_tools = catalog.initial()
             nonlocal completed, messages, prompt_persisted, provider, steer_trial, thought_started
             reason_buf: list[str] = []
             content_buf: list[str] = []
@@ -1737,6 +1742,13 @@ class ChatMixin:
                         elif resume is not None and call_id and call_id in resume.denied_tools:
                             tool_result = json.dumps({"error": "tool was previously denied by security authority", "decision": "DENY"})
                             self._append("  " + tr("Tool denied · decision preserved from interrupted turn"), YELLOW)
+                        elif result_name == SEARCH and catalog.lazy:
+                            # Only select existing schemas. No MCP process is invoked here.
+                            selection, schemas = catalog.search(call_function.get("arguments"))
+                            if schemas is not None:
+                                chat_tools = schemas
+                                request_material["tools"] = chat_tools
+                            tool_result = json.dumps(selection)
                         elif is_catalog and last_catalog_id and call_id:
                             tool_result = json.dumps({"status": "already_listed", "previous_call": last_catalog_id,
                                                       "hint": "Use the previous catalog. For downstream MCPs use hub_discover."})

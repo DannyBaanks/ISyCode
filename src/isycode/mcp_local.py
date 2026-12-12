@@ -148,7 +148,12 @@ def resolve_executable(argv0: str) -> str:
 
 def function_name(server: str, tool: str) -> str:
     """Provider-safe function name: only letters, digits, "_" and "-", at most 64 chars."""
-    return re.sub(r"[^A-Za-z0-9_-]", "_", f"mcp__{server}__{tool}")[:64]
+    raw = f"mcp__{server}__{tool}"
+    safe = re.sub(r"[^A-Za-z0-9_-]", "_", raw)
+    if len(raw) <= 64 and raw == safe and "__" not in server:
+        return raw
+    suffix = hashlib.sha256(json.dumps([server, tool]).encode()).hexdigest()[:12]
+    return f"{safe[:50]}__{suffix}"
 
 
 def visible_tools(config: ServerConfig, tools: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -406,14 +411,12 @@ def _bounded_result_data(result: Any, preview: CallPreview,
     # Keep the server's data below the transport envelope. Never promote its
     # fields to trusted flags such as browser_read, tool, or server.
     text = "\n".join(parts)
-    structured = None
-    if len(parts) == 1 and text.lstrip().startswith(("{", "[")):
+    structured = result.get("structuredContent") if isinstance(result, dict) else None
+    if not isinstance(structured, (dict, list)) and len(parts) == 1 and text.lstrip().startswith(("{", "[")):
         try:
             structured = json.loads(text)
         except (ValueError, RecursionError):
             pass
-    elif not parts and isinstance(result, dict):
-        structured = result.get("structuredContent")
     if isinstance(structured, (dict, list)):
         try:
             encoded = json.dumps(structured, ensure_ascii=False, allow_nan=False, separators=(",", ":"))
@@ -529,39 +532,36 @@ class LocalMCPOwner:
 
     # ── tools ────────────────────────────────────────────────────
 
-    def chat_tools(self) -> list[dict]:
-        """Running servers' tools as function definitions (descriptions are untrusted)."""
-        tools = []
-        seen: set[str] = set()
+    def _functions(self):
+        # Resolve exactly the same live, unambiguous set that was advertised.
+        functions = {}
         for name, session in self.sessions.items():
             if session.process.returncode is not None:
                 continue
             for tool in session.tools:
                 function = function_name(name, tool["name"])
-                if function in seen:
-                    continue  # truncated names that collide are not offered
-                seen.add(function)
-                tools.append({"type": "function", "function": {
-                    "name": function,
-                    "description": (f"[MCP server {name}; untrusted description] "
-                                    + tool["description"])[:1000],
-                    "parameters": tool["inputSchema"]}})
-        return tools
+                functions[function] = None if function in functions else (name, tool)
+        return {key: value for key, value in functions.items() if value is not None}
+
+    def chat_tools(self) -> list[dict]:
+        """Running servers' tools as function definitions (descriptions are untrusted)."""
+        return [{"type": "function", "function": {
+            "name": function,
+            "description": (f"[MCP server {name}; untrusted description] " + tool["description"])[:1000],
+            "parameters": tool["inputSchema"]}}
+            for function, (name, tool) in sorted(self._functions().items())]
 
     def session_instructions(self) -> str:
         """Compact server instructions advertised during MCP initialize."""
         parts = []
-        for name, session in self.sessions.items():
+        for name, session in sorted(self.sessions.items()):
             if session.process.returncode is None and session.instructions:
                 parts.append(f"[{name}] {session.instructions}")
         return "\n".join(parts)[:6000]
 
     def resolve_function(self, function: str) -> tuple[str, str] | None:
-        for name, session in self.sessions.items():
-            for tool in session.tools:
-                if function_name(name, tool["name"]) == function:
-                    return name, tool["name"]
-        return None
+        match = self._functions().get(function)
+        return (match[0], match[1]["name"]) if match else None
 
     def prepare_call(self, server: str, tool: str, arguments: Any) -> CallPreview:
         session = self.sessions.get(server)

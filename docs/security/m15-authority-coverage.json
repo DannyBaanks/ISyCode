@@ -2376,7 +2376,7 @@
     },
     {
       "file": "isycode/mcp_local.py",
-      "line": 461,
+      "line": 464,
       "callable": "isycode.mcp_local.LocalMCPOwner.prepare_start",
       "action": "mcp.local.start",
       "owner": "mcp_local"

@@ -1,0 +1,118 @@
+import json
+from types import SimpleNamespace
+
+import pytest
+
+from isycode.mcp_local import LocalMCPOwner, function_name
+from isycode.tool_catalog import PAGE_SIZE, SEARCH, ToolCatalog
+from isycode.tui import TUIApp
+from test_daily_tui import configure
+
+
+def schema(name):
+    return {
+        "type": "function",
+        "function": {
+            "name": name,
+            "description": "widget inventory",
+            "parameters": {"type": "object", "properties": {}},
+        },
+    }
+
+
+def tools():
+    return [schema("workspace_read")] + [schema(f"mcp__demo__widget{i:03d}") for i in range(100)]
+
+
+def test_catalog_is_stable_and_search_has_no_side_effects():
+    definitions = tools()
+    index = ToolCatalog(definitions)
+    assert len(index.initial()) == 2
+    assert ToolCatalog(definitions[:6]).initial() == definitions[:6]
+    raw = '{"query":"demo"}'
+    result, selected = index.search(raw)
+    assert (result, selected) == ToolCatalog(list(reversed(definitions))).search(raw)
+    assert len(selected) == 2 + PAGE_SIZE
+    assert result["available"] == [f"mcp__demo__widget{i:03d}" for i in range(PAGE_SIZE)]
+    cursor = result["next_cursor"]
+    assert index.search(json.dumps({"query": "widget", "cursor": cursor}))[1] is None
+    assert (
+        ToolCatalog(definitions[:-1]).search(json.dumps({"query": "demo", "cursor": cursor}))[1]
+        is None
+    )
+    seen = []
+    while True:
+        seen.extend(result["available"])
+        if not result["next_cursor"]:
+            break
+        result, selected = index.search(
+            json.dumps({"query": "demo", "cursor": result["next_cursor"]})
+        )
+    assert seen == [d["function"]["name"] for d in definitions[1:]]
+    assert index.search('{"query":"widget089"}')[0]["available"] == ["mcp__demo__widget089"]
+    for bad in ("[]", "{}", '{"query": "demo", "action": "run"}', '{"query": null}'):
+        assert index.search(bad)[1] is None
+
+
+def test_routes_are_independent_of_server_order_and_fail_closed_on_collision(tmp_path):
+    from isycode.approvals import ActionApprovalStore
+    from isycode.workspace_authority import WorkspaceAuthority
+
+    owner = LocalMCPOwner(tmp_path, WorkspaceAuthority(tmp_path), ActionApprovalStore())
+    names = ["a" * 61 + "x", "a" * 61 + "y", "a.b", "a_b"]
+    keys = [function_name("demo", name) for name in names]
+    assert len(set(keys)) == 4 and all(len(k) <= 64 for k in keys)
+    session = SimpleNamespace(
+        process=SimpleNamespace(returncode=None),
+        tools=[{"name": n, "description": "demo", "inputSchema": {}} for n in names],
+    )
+    owner.sessions["demo"] = session
+    assert [owner.resolve_function(k) for k in keys] == [("demo", n) for n in names]
+    session.tools.append(session.tools[0])
+    assert owner.resolve_function(keys[0]) is None
+    assert keys[0] not in [t["function"]["name"] for t in owner.chat_tools()]
+    session.process.returncode = 1
+    assert owner.resolve_function(keys[1]) is None
+
+
+@pytest.mark.asyncio
+async def test_large_catalog_promotes_only_requested_schemas_on_next_step(tmp_path, monkeypatch):
+    configure(tmp_path, monkeypatch)
+    app = TUIApp()
+    seen = []
+    calls = []
+    target = "mcp__demo__widget042"
+
+    async def provider(provider, messages, **kwargs):
+        seen.append([t["function"]["name"] for t in kwargs["tools"]])
+        if len(seen) == 1:
+            name, args = SEARCH, {"query": "widget042"}
+        elif len(seen) == 2:
+            name, args = target, {}
+        else:
+            calls.append(json.loads(messages[-1]["content"]))
+            return {"text": "done", "tool_calls": []}
+        return {
+            "text": "",
+            "tool_calls": [
+                {
+                    "id": f"step{len(seen)}",
+                    "function": {"name": name, "arguments": json.dumps(args)},
+                }
+            ],
+        }
+
+    async def fake_mcp(name, arguments):
+        calls.append((name, arguments))
+        return json.dumps({"structuredContent": {"value": 42}, "is_error": False})
+
+    monkeypatch.setattr("isycode.tui.provider_complete", provider)
+    async with app.run_test(size=(120, 40)):
+        await app.wait_for_ready(timeout=30)
+        monkeypatch.setattr(app._local_mcp_owner(), "chat_tools", lambda: tools()[1:])
+        monkeypatch.setattr(app, "_call_local_mcp", fake_mcp)
+        await app._run_chat("look up widget042")
+    assert len(seen) == 3 and SEARCH in seen[0] and target not in seen[0]
+    assert [t for t in seen[1] if t.startswith("mcp__")] == [target]
+    assert calls[0] == (target, {})
+    assert calls[1]["ok"] and calls[1]["data"] == {"value": 42}

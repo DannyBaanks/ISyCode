@@ -500,3 +500,13 @@ def test_structured_mcp_result_and_receipt(mcp, error, body, expected):
         assert data["structuredContent"] == json.loads(body)
     else:
         assert data["structuredContent"]["error"]["code"] == "invalid_arguments"
+
+
+def test_structured_content_wins_over_text_fallback(mcp):
+    result = {"content": [{"type": "text", "text": "fallback"}],
+              "structuredContent": {"error": {"code": "server_unavailable"}}}
+    owner, approvals, preview, *_ = _stub_result(mcp, result)
+    outcome = asyncio.run(owner.call(preview, approvals.issue(preview.request)))
+    data = json.loads(outcome.text)
+    assert data["is_error"] and data["structuredContent"] == result["structuredContent"]
+    assert "text" not in data and outcome.receipt.outcome == "FAILURE"
