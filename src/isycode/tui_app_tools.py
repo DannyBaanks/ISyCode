@@ -112,8 +112,10 @@ class ToolMixin:
             detail = " · ".join(sanitize_historical_text(str(arguments[key]))[:80] for key in ("path", "query", "pattern", "url") if isinstance(arguments.get(key), str))
             if detail:
                 label += " · " + detail
-        self._begin_lane_operation(label, kind="tool")
+        from isycode.lofi_cat import tool_clip
+        lane = self._begin_lane_operation(label, kind="tool")
         started_at = _time.monotonic()
+        lane.cat_cue = (tool_clip(name if isinstance(name, str) else ""), started_at)
         notes = Text()
         body = SelectableText(Text(""), selection_text="", classes="tool-activity-body")
         # Sello ISyCo (display only): a call to a registered ISyCo integration gets

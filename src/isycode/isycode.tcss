@@ -134,6 +134,7 @@
     /* IdeaBox keeps its 20/60/20 proportions in normal mode. Shell mode has
        four visible columns, so its two boxes share the space between statuses. */
     #activity-status { width: 20%; height: 3; padding: 0 1; color: #9aa3ad; background: transparent; overflow-x: hidden; overflow-y: hidden; text-overflow: clip; }
+    #activity-status.lofi { height: 5; content-align: center middle; }
     #usage-status {
         width: 20%; height: 3; padding: 0 1; content-align: right top;
         color: #9aa3ad; text-wrap: nowrap;

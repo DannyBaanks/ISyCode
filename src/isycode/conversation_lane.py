@@ -71,6 +71,8 @@ class ConversationLane:
         self.operation_started_at = None
         self.operation_label = ""
         self.operation_kind = ""
+        # Presentation only. Never save arguments or replay a tool for the animation.
+        self.cat_cue: tuple[str, float] | None = None
         # ("user"|"note"|"assistant", text, sent_at or color); answers add their role name
         self.lines: list = []
         # Operational events stay out of the transcript; /log shows them on demand.

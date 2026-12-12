@@ -814,6 +814,11 @@ class TUIApp(SessionMixin, RailMixin, ProviderMixin, GusMixin, AuthorityMixin, R
         try:
             self.query_one("#idea-box").display = fits and not self._shell_mode
             self.query_one("#idea-box-row").set_class(not fits, "idea-collapsed")
+            viewport = size or self.size
+            self.query_one("#activity-status").set_class(
+                fits and viewport.width >= 112 and viewport.height >= 36 and not self._ascii_only,
+                "lofi",
+            )
         except (NoMatches, NoScreen, ScreenStackError):
             return
         if not fits:
@@ -2867,9 +2872,16 @@ class TUIApp(SessionMixin, RailMixin, ProviderMixin, GusMixin, AuthorityMixin, R
         if self._reduced_motion or not self._cat_is_busy():
             return
         from isycode.cat_activity import walking_cat
+        from isycode.lofi_cat import active_clip, room
         self._activity_frame = getattr(self, "_activity_frame", 0) + 1
         try:
             status = self.query_one("#activity-status", Static)
+            if status.has_class("lofi") and not self._ascii_only:
+                clip = active_clip(self._foreground_lane(), _time.monotonic())
+                scene = room(status.content_size.width, clip, self._activity_frame)
+                if scene is not None:
+                    status.update(scene)
+                    return
             status.update(walking_cat(status.content_size.width, self._activity_frame,
                                       ascii_only=self._ascii_only))
         except (NoMatches, NoScreen, ScreenStackError):
@@ -2901,6 +2913,12 @@ class TUIApp(SessionMixin, RailMixin, ProviderMixin, GusMixin, AuthorityMixin, R
                 if self._cat_is_busy():
                     return
                 from isycode.cat_activity import sleeping_cat
+                if status.has_class("lofi") and not self._ascii_only:
+                    from isycode.lofi_cat import room
+                    scene = room(status.content_size.width, "sleep", caption=message, colour=color)
+                    if scene is not None:
+                        status.update(scene)
+                        return
                 if self.query_one("#idea-box-row").has_class("idea-collapsed"):
                     # One-row status (small terminal): the three-row cat does not
                     # fit, so paint the caption with its sleeping mark on one row.
