@@ -167,6 +167,14 @@ async def test_hub_search_empty_invalid_unavailable_and_denied():
         assert DISCOVER in result["hint"] and "disk report" in result["hint"]
     assert not calls
     result, selected = await catalog.search_with_hub(raw, denied, "3")
-    assert DISCOVER in result["hint"] and "hub_matches" not in result
-    assert selected[-1]["function"]["name"] == DISCOVER
+    assert result["hub_status"] == "denied" and "hub_matches" not in result
+    assert "Do not retry" in result["hint"]
+    assert DISCOVER not in [t["function"]["name"] for t in selected]
     assert len(calls) == 1
+
+    async def offline(call):
+        raise TimeoutError
+
+    result, selected = await catalog.search_with_hub('{"query":"disk"}', offline, "4")
+    assert result["hub_status"] == "unavailable" and DISCOVER in result["hint"]
+    assert selected[-1]["function"]["name"] == DISCOVER

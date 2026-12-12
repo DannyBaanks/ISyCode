@@ -254,7 +254,7 @@ class CommitPreview:
     ref: str = ""
 
 
-_DIFF_BOUNDARY = re.compile(r"^(?:diff --git |@@ -\d+(?:,\d+)? \+\d+(?:,\d+)? @@)", re.M)
+_DIFF_BOUNDARY = re.compile(r"^(?:diff --git |@@ )", re.M)
 _HUNK = re.compile(r"^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@[^\n]*\n", re.M)
 
 
@@ -267,6 +267,10 @@ def _diff_prefix(text: str, start: int) -> str:
     if len(header) == 512:
         header = header[:240] + "…"
     if text[start - 1] == "\n" and text.startswith("@@ ", start):
+        # Repeat the file metadata before a complete hunk, with bounded overhead.
+        first = text.find("\n@@ ", file_start, start + 3)
+        if first >= 0 and first - file_start < 768:
+            return text[file_start:first + 1]
         return header + "\n"
     # Count complete lines only. A single line can span several pages.
     line_start = text.rfind("\n", 0, start) + 1
@@ -289,12 +293,14 @@ def _diff_page_end(text: str, start: int, end: int) -> int:
     if end == len(text):
         return end
     boundary = None
-    seen_hunk = False
-    for match in _DIFF_BOUNDARY.finditer(text, start, end):
+    after_file = False
+    for match in _DIFF_BOUNDARY.finditer(text, start):
+        if match.start() >= end:
+            break
         is_file = match[0].startswith("diff ")
-        if match.start() > start and (is_file or seen_hunk or not text.startswith("diff --git ", start)):
+        if match.start() > start and (is_file or not after_file):
             boundary = match.start()
-        seen_hunk |= not is_file
+        after_file = is_file
     if boundary is not None:
         return boundary
     newline = text.rfind("\n", start, end)
@@ -757,8 +763,8 @@ class GitOwner:
             start = int(match[2])
         prefix = _diff_prefix(text, start)
         result.update(diff=prefix, prefix_chars=len(prefix), next_cursor=None, source_truncated=truncated)
-        # Measure the serialized JSON, including escaped quotes and control bytes.
-        available = DIFF_PAGE_BYTES - len(json.dumps(result, ensure_ascii=False).encode()) - 32
+        # Reserve the longest cursor and the receipt added by native agents.
+        available = DIFF_PAGE_BYTES - len(json.dumps(result, ensure_ascii=False).encode()) - 72
         end, high = start, min(len(text), start + available)
         while end < high:
             mid = (end + high + 1) // 2

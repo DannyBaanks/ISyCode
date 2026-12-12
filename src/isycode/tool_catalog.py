@@ -33,7 +33,7 @@ class ToolCatalog:
         self.base = [t for t in tools if not _name(t).startswith("mcp__")]
         self.remote = sorted((t for t in tools if _name(t).startswith("mcp__")), key=_name)
         self.hub = {_name(t): t for t in self.remote if _name(t) in {DISCOVER, DESCRIBE, EXECUTE}}
-        self._hub_cache: dict[str, tuple[tuple[str, str], ...]] = {}
+        self._hub_cache: dict[str, tuple[str, tuple[tuple[str, str], ...]]] = {}
         self.lazy = len(self.remote) > EAGER_LIMIT
         if self.lazy:
             self.snapshot = _digest(self.remote)
@@ -156,13 +156,14 @@ class ToolCatalog:
                 }
                 try:
                     _, text = await dispatch(call)
-                    matches = _matches(text)
+                    self._hub_cache[query] = _matches(text)
                 except (OSError, ValueError, TimeoutError):
-                    matches = ()
-                self._hub_cache[query] = matches
-            matches = self._hub_cache[query]
+                    self._hub_cache[query] = ("unavailable", ())
+            result["hub_status"], matches = self._hub_cache[query]
+            if result["hub_status"] == "denied":
+                result["hint"] = "Hub discovery was denied. Do not retry it. Local results only."
+                return result, schemas
         if matches and EXECUTE in self.hub:
-            result.pop("hint", None)
             result["hub_matches"] = [
                 {"server": server, "tool": tool, "via": EXECUTE} for server, tool in matches
             ]
@@ -182,20 +183,24 @@ def _hint(query: str) -> str:
     return f"If configured and authorized, try {DISCOVER} query={json.dumps(query, ensure_ascii=False)}"
 
 
-def _matches(text: str) -> tuple[tuple[str, str], ...]:
+def _matches(text: str) -> tuple[str, tuple[tuple[str, str], ...]]:
     """Read only bounded identifiers from an untrusted structured Hub response."""
     try:
         data = json.loads(text)
     except (ValueError, TypeError, RecursionError):
-        return ()
+        return "unavailable", ()
+    if isinstance(data, dict) and (
+        data.get("decision") == "DENY" or data.get("status") == "rejected_by_user"
+    ):
+        return "denied", ()
     if not isinstance(data, dict) or data.get("is_error") or data.get("error"):
-        return ()
+        return "unavailable", ()
     payload = data.get("structuredContent")
     if not isinstance(payload, dict) or payload.get("error"):
-        return ()
+        return "unavailable", ()
     rows = payload.get("matches")
     if not isinstance(rows, list):
-        return ()
+        return "unavailable", ()
     hits = {}
     for row in rows:
         if not isinstance(row, dict):
@@ -205,4 +210,4 @@ def _matches(text: str) -> tuple[tuple[str, str], ...]:
             continue
         score = row.get("score")
         hits[key] = max(hits.get(key, 0), score if type(score) is int else 0)
-    return tuple(sorted(hits, key=lambda k: (-hits[k], k))[:PAGE_SIZE])
+    return "ok", tuple(sorted(hits, key=lambda k: (-hits[k], k))[:PAGE_SIZE])

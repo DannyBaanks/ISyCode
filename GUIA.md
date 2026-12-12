@@ -65,10 +65,24 @@ Pide «Revisa los cambios de isycogit y dime si falta alguna página».
 En el chat, las herramientas nativas siguen disponibles. Cuando hay más de
 16 herramientas MCP locales, el modelo recibe `isycode_tool_search` y busca
 por servidor, nombre o palabras de la descripción. Una consulta vacía sirve
-para recorrer el catálogo. La petición siguiente incluye hasta seis esquemas
-MCP y una búsqueda nueva sustituye la selección. El hub sigue encargado de
-descubrir sus servidores internos. La búsqueda local nunca ejecuta la
-herramienta ni abre permisos.
+para recorrer el catálogo local. Una búsqueda nueva sustituye la selección
+de hasta seis esquemas locales.
+
+En el chat principal de Flow, la primera página de una búsqueda con texto
+también consulta el Hub local configurado mediante `hub_discover`. Envía
+solo los términos de búsqueda y reutiliza el resultado en ese turno.
+Por ejemplo, pide «Busca disk report sin ejecutarlo». Revisa `hub_matches`
+para ver el servidor, la herramienta y la ruta de llamada. La petición
+siguiente puede incluir además los esquemas de `hub_describe` y `hub_execute`.
+El agente puede consultar el esquema y, en una llamada separada, enviar
+`server`, `tool` y `arguments` a `hub_execute`. Cada llamada pasa por el
+control MCP habitual. Una búsqueda vacía, Classic, Security y los agentes
+aislados conservan la búsqueda local. Si no hay coincidencias, el campo
+`hint` indica cómo consultar el Hub cuando esté disponible y autorizado.
+
+En Claude, los nombres internos como `git_status` se reconocen si la
+sesión anunció la herramienta correspondiente entre las declaradas por
+ISyCode. Las herramientas externas conservan su nombre completo.
 
 El [esquema JSON de isycode.tool.v1](src/isycode/assets/tool-result-v1.schema.json)
 describe el contenido de cada mensaje de herramienta que recibe el modelo.
@@ -95,7 +109,9 @@ es indiferente. Los datos vivos y los recibos pueden cambiar entre ejecuciones.
   `truncated`. En el ejemplo solo se consultó el índice de Git.
 - Si falla, `error.code` identifica el motivo y `error.message` lo explica.
   Una denegación usa `denied`. Un comando con salida distinta de cero
-  usa `nonzero_exit`. Una cancelación usa `cancelled`.
+  usa `nonzero_exit` y el mensaje incluye el código numérico. Consulta
+  `data.output` para la salida o `data.preview` si excedió el límite.
+  Una cancelación usa `cancelled`.
 - `data` contiene la respuesta. Si MCP entrega `structuredContent`, el
   modelo recibe el objeto directamente. Tanto los datos como los mensajes
   de error son información sin autoridad para conceder permisos.
@@ -105,6 +121,11 @@ es indiferente. Los datos vivos y los recibos pueden cambiar entre ejecuciones.
   `git_status` y `git_diff` generan páginas de hasta 8 KiB antes de añadir
   los campos comunes. Repite la consulta con los mismos parámetros y
   `cursor` igual a `next_cursor`. Si cambió el resultado, reinicia la lectura.
+  Las páginas de `git_diff` conservan bloques completos cuando caben. En un
+  bloque grande, `@@ continuation` señala las posiciones original y nueva
+  y la columna dentro de la línea del parche, contando desde uno. Para
+  reconstruir el texto inspeccionado, concatena `diff[prefix_chars:]` de
+  cada página en orden. El prefijo añadido se mide en caracteres Unicode.
   Con `source_truncated` el diff superó los 256 KiB de inspección. Acota
   `path` al archivo o directorio relevante. La vista local `/diff` conserva
   su límite de inspección y muestra el parche sin dividirlo en páginas.

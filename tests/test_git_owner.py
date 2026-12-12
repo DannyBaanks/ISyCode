@@ -410,6 +410,7 @@ def test_diff_pages_preserve_small_hunks_and_file_boundaries(repo):
         page = json.loads(result.text)
         assert page["diff"].startswith("diff --git ")
         assert "@@ continuation" not in page["diff"]
+        assert "\n--- a/" in page["diff"] and "\n+++ b/" in page["diff"]
         raw = page["diff"][page["prefix_chars"]:]
         assert raw.startswith(("diff --git ", "@@ -"))
         parts.append(raw)
