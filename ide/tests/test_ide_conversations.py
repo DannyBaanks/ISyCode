@@ -65,3 +65,37 @@ def test_project_migration_retains_old_files_and_conflicts(tmp_path):
     target.write_text(json.dumps({"mode": "plan"}))
     assert migrate_project_metadata(tmp_path)["conflicts"]
     assert (legacy / "mode.json").read_bytes() == original
+
+
+def test_missing_process_identity_cannot_interrupt_live_turn(tmp_path, monkeypatch):
+    import pytest
+    monkeypatch.setattr(ConversationStore, "_process_start", staticmethod(lambda pid: ""))
+    store = ConversationStore(tmp_path)
+    other = ConversationStore(tmp_path)
+    session = store.create()
+    first = store.begin(session, "A", "fixture", "model", "openai")
+    assert other.turn_status(session) == "running"
+    with pytest.raises(ValueError, match="turno activo"):
+        other.begin(session, "B", "fixture", "model", "openai")
+    store.append_response(session, first, "ok")
+    store.finish(first, "completed")
+    assert other.turn_status(session) == "completed"
+
+
+def test_interrupted_process_releases_session_without_procfs(tmp_path, monkeypatch):
+    import subprocess
+    import sys
+    store = ConversationStore(tmp_path)
+    session = store.create()
+    child = """
+from core.conversations import ConversationStore
+import sys
+store = ConversationStore(sys.argv[1])
+store._process_start = lambda pid: ""
+store.begin(sys.argv[2], "abandoned", "fixture", "model", "openai")
+"""
+    subprocess.run([sys.executable, "-c", child, str(tmp_path), session], check=True, timeout=30)
+    assert store.turn_status(session) == "interrupted"
+    second = store.begin(session, "B", "fixture", "model", "openai")
+    store.finish(second, "completed")
+    assert store.turn_status(session) == "completed"
