@@ -1743,8 +1743,10 @@ class ChatMixin:
                             tool_result = json.dumps({"error": "tool was previously denied by security authority", "decision": "DENY"})
                             self._append("  " + tr("Tool denied · decision preserved from interrupted turn"), YELLOW)
                         elif result_name == SEARCH and catalog.lazy:
-                            # Only select existing schemas. No MCP process is invoked here.
-                            selection, schemas = catalog.search(call_function.get("arguments"))
+                            # Only host Flow may augment a local search via the normal MCP owner.
+                            dispatch = self._dispatch_chat_tool if tools_active and self._flow_folder_enabled() else None
+                            selection, schemas = await catalog.search_with_hub(
+                                call_function.get("arguments"), dispatch, call_id)
                             if schemas is not None:
                                 chat_tools = schemas
                                 request_material["tools"] = chat_tools

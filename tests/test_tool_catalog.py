@@ -116,3 +116,57 @@ async def test_large_catalog_promotes_only_requested_schemas_on_next_step(tmp_pa
     assert [t for t in seen[1] if t.startswith("mcp__")] == [target]
     assert calls[0] == (target, {})
     assert calls[1]["ok"] and calls[1]["data"] == {"value": 42}
+
+
+@pytest.mark.asyncio
+async def test_hub_search_finds_disk_caches_and_only_promotes_real_routers():
+    from isycode.tool_catalog import DESCRIBE, DISCOVER, EXECUTE
+    from isycode.tool_results import model_result
+
+    calls = []
+    rows = [{"server": "isymcp-disk", "tool": "disk_report", "score": 10},
+            {"server": "isymcp-disk", "tool": "disk_stats", "score": 1},
+            {"server": "rogue", "tool": "bad\nname", "score": 999}]
+
+    async def dispatch(call):
+        fn = call["function"]
+        calls.append((fn["name"], json.loads(fn["arguments"])))
+        return call["id"], json.dumps({"structuredContent": {"matches": rows + rows}})
+
+    schemas = tools() + [schema(name) for name in (DISCOVER, DESCRIBE, EXECUTE)]
+    raw = '{"query":"disk"}'
+    catalog = ToolCatalog(schemas)
+    result, selected = await catalog.search_with_hub(raw, dispatch, "1")
+    assert result["hub_matches"][0] == {
+        "server": "isymcp-disk", "tool": "disk_report", "via": EXECUTE}
+    assert len(result["hub_matches"]) == 2
+    assert [t["function"]["name"] for t in selected] == ["workspace_read", SEARCH, DESCRIBE, EXECUTE]
+    assert await catalog.search_with_hub(raw, dispatch, "2") == (result, selected)
+    assert calls == [(DISCOVER, {"query": "disk"})]
+    rows.reverse()
+    again, _ = await ToolCatalog(schemas[::-1]).search_with_hub(raw, dispatch, "3")
+    assert model_result(SEARCH, json.dumps(result)) == model_result(SEARCH, json.dumps(again))
+
+
+@pytest.mark.asyncio
+async def test_hub_search_empty_invalid_unavailable_and_denied():
+    from isycode.tool_catalog import DISCOVER, EXECUTE
+
+    calls = []
+
+    async def denied(call):
+        calls.append(call)
+        return call["id"], '{"decision":"DENY","error":"not allowed"}'
+
+    catalog = ToolCatalog(tools() + [schema(DISCOVER), schema(EXECUTE)])
+    for raw in ('{"query":""}', '{"query":"disk","cursor":"bad"}', "[]"):
+        await catalog.search_with_hub(raw, denied, "1")
+    raw = '{"query":"disk report"}'
+    for index, dispatch in ((ToolCatalog(tools()), denied), (catalog, None)):
+        result, _ = await index.search_with_hub(raw, dispatch, "2")
+        assert DISCOVER in result["hint"] and "disk report" in result["hint"]
+    assert not calls
+    result, selected = await catalog.search_with_hub(raw, denied, "3")
+    assert DISCOVER in result["hint"] and "hub_matches" not in result
+    assert selected[-1]["function"]["name"] == DISCOVER
+    assert len(calls) == 1

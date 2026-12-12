@@ -1,7 +1,7 @@
 """Deterministic schema discovery for large, turn-local MCP catalogs.
 
-The index contains only tools already offered by the owner. It cannot run a
-tool or grant access. Actual calls still use the ordinary MCP dispatcher.
+The index only promotes existing schemas. Flow can query the configured Hub
+via the ordinary MCP dispatcher. A match never invokes a downstream tool.
 """
 
 from __future__ import annotations
@@ -13,6 +13,9 @@ import re
 SEARCH = "isycode_tool_search"
 EAGER_LIMIT = 16
 PAGE_SIZE = 6
+DISCOVER = "mcp__isymcp-hub__hub_discover"
+DESCRIBE = "mcp__isymcp-hub__hub_describe"
+EXECUTE = "mcp__isymcp-hub__hub_execute"
 
 
 def _name(schema: dict) -> str:
@@ -29,6 +32,8 @@ class ToolCatalog:
     def __init__(self, tools: list[dict]):
         self.base = [t for t in tools if not _name(t).startswith("mcp__")]
         self.remote = sorted((t for t in tools if _name(t).startswith("mcp__")), key=_name)
+        self.hub = {_name(t): t for t in self.remote if _name(t) in {DISCOVER, DESCRIBE, EXECUTE}}
+        self._hub_cache: dict[str, tuple[tuple[str, str], ...]] = {}
         self.lazy = len(self.remote) > EAGER_LIMIT
         if self.lazy:
             self.snapshot = _digest(self.remote)
@@ -41,6 +46,7 @@ class ToolCatalog:
                         "description": (
                             "Search local MCP tools by server, name or keywords before calling them. "
                             "The next request offers up to six matching schemas, replacing the previous selection. "
+                            "Flow may send nonempty queries to the configured local ISyMCP Hub for discovery. "
                             "Use an empty query to browse. Prefer a direct match over hub_execute. "
                             "Available server prefixes: " + ", ".join(servers)[:512]
                         ),
@@ -127,4 +133,76 @@ class ToolCatalog:
             "total": len(ranked),
             "next_cursor": f"{key}:{end}" if end < len(ranked) else None,
         }
+        if query and not ranked:
+            result["hint"] = _hint(query)
         return result, self.base + selected
+
+    async def search_with_hub(self, raw: str, dispatch, call_id: str) -> tuple[dict, list[dict] | None]:
+        """Augment the first local page. Reuse one bounded discovery per query per turn."""
+        result, schemas = self.search(raw)
+        if schemas is None:
+            return result, None
+        args = json.loads(raw)
+        query = args["query"].casefold().strip()
+        if not query or "cursor" in args:
+            return result, schemas
+        matches = ()
+        if DISCOVER in self.hub and dispatch is not None:
+            if query not in self._hub_cache:
+                call = {
+                    "id": call_id,
+                    "type": "function",
+                    "function": {"name": DISCOVER, "arguments": json.dumps({"query": query})},
+                }
+                try:
+                    _, text = await dispatch(call)
+                    matches = _matches(text)
+                except (OSError, ValueError, TimeoutError):
+                    matches = ()
+                self._hub_cache[query] = matches
+            matches = self._hub_cache[query]
+        if matches and EXECUTE in self.hub:
+            result.pop("hint", None)
+            result["hub_matches"] = [
+                {"server": server, "tool": tool, "via": EXECUTE} for server, tool in matches
+            ]
+            result["hint"] = "Use hub_describe for the schema, then hub_execute with server, tool and arguments."
+        elif not result["available"] or DISCOVER in self.hub:
+            result["hint"] = _hint(query)
+        # Promote the actual local router, never a schema supplied inside a remote result.
+        if "hint" in result and DISCOVER in self.hub:
+            existing = {_name(t) for t in schemas}
+            for name in ([DESCRIBE, EXECUTE] if "hub_matches" in result else [DISCOVER]):
+                if name in self.hub and name not in existing:
+                    schemas.append(self.hub[name])
+        return result, schemas
+
+
+def _hint(query: str) -> str:
+    return f"If configured and authorized, try {DISCOVER} query={json.dumps(query, ensure_ascii=False)}"
+
+
+def _matches(text: str) -> tuple[tuple[str, str], ...]:
+    """Read only bounded identifiers from an untrusted structured Hub response."""
+    try:
+        data = json.loads(text)
+    except (ValueError, TypeError, RecursionError):
+        return ()
+    if not isinstance(data, dict) or data.get("is_error") or data.get("error"):
+        return ()
+    payload = data.get("structuredContent")
+    if not isinstance(payload, dict) or payload.get("error"):
+        return ()
+    rows = payload.get("matches")
+    if not isinstance(rows, list):
+        return ()
+    hits = {}
+    for row in rows:
+        if not isinstance(row, dict):
+            continue
+        key = (row.get("server"), row.get("tool"))
+        if not all(isinstance(v, str) and re.fullmatch(r"[A-Za-z0-9_.-]{1,128}", v) for v in key):
+            continue
+        score = row.get("score")
+        hits[key] = max(hits.get(key, 0), score if type(score) is int else 0)
+    return tuple(sorted(hits, key=lambda k: (-hits[k], k))[:PAGE_SIZE])
