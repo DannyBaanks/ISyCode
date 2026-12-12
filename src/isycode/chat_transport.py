@@ -15,6 +15,29 @@ def uses_anthropic(provider: Any) -> bool:
     return PRESETS.get(getattr(provider, "name", ""), {}).get("api") == "anthropic"
 
 
+def _merge_system_messages(messages: list[dict]) -> list[dict]:
+    """Coalesce multiple system messages into one leading system message.
+
+    Some OpenAI-compatible gateways (e.g. Adaption) reject requests containing
+    more than one ``role == "system"`` message with HTTP 400.
+    """
+    system_parts: list[str] = []
+    other_messages: list[dict] = []
+    for msg in messages:
+        if msg.get("role") == "system":
+            content = msg.get("content")
+            if isinstance(content, str):
+                if content.strip():
+                    system_parts.append(content)
+            elif content is not None:
+                system_parts.append(str(content))
+        else:
+            other_messages.append(msg)
+    if not system_parts:
+        return other_messages
+    return [{"role": "system", "content": "\n\n".join(system_parts)}, *other_messages]
+
+
 async def provider_complete(provider: Any, messages: list[dict], *, max_tokens: int | None = None,
                             on_chunk: Callable[[str, str], None] | None = None,
                             tools: list[dict] | None = None) -> dict:
@@ -55,12 +78,14 @@ async def provider_complete(provider: Any, messages: list[dict], *, max_tokens: 
         from isycode.grok_session import SESSION_HOST, session_headers
         if (urlsplit(provider.base_url).hostname or "").casefold() == SESSION_HOST:
             extra["extra_headers"] = session_headers()
+    preset = PRESETS.get(getattr(provider, "name", ""), {})
     effective_max_tokens = (
         max_tokens if max_tokens is not None
-        else PRESETS.get(getattr(provider, "name", ""), {}).get("default_max_tokens")
+        else preset.get("default_max_tokens")
     )
+    wire_messages = _merge_system_messages(messages) if preset.get("merge_system_messages") else messages
     return await async_stream_complete(
-        provider.base_url, provider.api_key, provider.model, messages, max_tokens=effective_max_tokens,
+        provider.base_url, provider.api_key, provider.model, wire_messages, max_tokens=effective_max_tokens,
         token_limit_field=provider.token_limit_field,
         reasoning_effort=None if thinking is not None else provider.reasoning_effort,
         temperature_supported=provider.temperature_supported,

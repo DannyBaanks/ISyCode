@@ -35,12 +35,34 @@ def test_adaption_preset_applies_default_max_tokens_cap(monkeypatch):
 
     async def fake_stream(base_url, api_key, model, messages, **kwargs):
         seen["max_tokens"] = kwargs.get("max_tokens")
+        seen["messages"] = messages
         return {"text": "OK", "tool_calls": []}
 
     monkeypatch.setattr(chat_transport, "async_stream_complete", fake_stream)
     provider = Provider(name="adaption", model="deepseek-v4-flash", api_key="test-key")
-    asyncio.run(chat_transport.provider_complete(provider, [{"role": "user", "content": "hi"}]))
+    original = [
+        {"role": "system", "content": "Base prompt."},
+        {"role": "system", "content": "Workspace notes."},
+        {"role": "user", "content": "hi"},
+    ]
+    asyncio.run(chat_transport.provider_complete(provider, original))
     assert seen["max_tokens"] == 16384
+    assert seen["messages"] == [
+        {"role": "system", "content": "Base prompt.\n\nWorkspace notes."},
+        {"role": "user", "content": "hi"},
+    ]
+    assert len(original) == 3  # caller list is not mutated
+
+
+def test_adaption_qwen38_reasoning_levels_and_max_input_tokens(monkeypatch, tmp_path):
+    from isycode import reasoning_options as reasoning
+
+    monkeypatch.setenv("ISYCODE_STATE_HOME", str(tmp_path / "state"))
+    assert reasoning.reasoning_levels("adaption", "qwen3.8-27b") == ("none", "low", "medium", "xhigh")
+    assert reasoning.clamp_effort("max", reasoning.reasoning_levels("adaption", "qwen3.8-27b"),
+                                  reasoning.model_overrides("qwen3.8-27b")) == "xhigh"
+    record_model_metadata("adaption", "qwen3.8-27b", {"max_input_tokens": 262_144})
+    assert model_context_limit("adaption", "qwen3.8-27b") == (262_144, "live-catalog")
 
 
 def test_provider_screen_lists_wired_presets_and_unwired_names():

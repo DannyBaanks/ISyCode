@@ -119,6 +119,7 @@ PRESETS: dict[str, dict[str, Any]] = {
                  "key_env": "ADAPTION_API_KEY", "label": "Adaption",
                  "default_model": "deepseek-v4-flash",
                  "default_max_tokens": 16384,
+                 "merge_system_messages": True,
                  "supports_tools": True},
 }
 
@@ -313,7 +314,7 @@ def model_context_limit(provider: str, model: str) -> tuple[int | None, str]:
 def _extract_catalog_context(entry: dict[str, Any]) -> int | None:
     """Prefer concrete runtime caps (max_model_len / n_ctx) over optimistic advertised context_length."""
     candidates = []
-    for key in ("max_model_len", "n_ctx", "context_length", "contextWindow", "context_window"):
+    for key in ("max_model_len", "n_ctx", "context_length", "contextWindow", "context_window", "max_input_tokens"):
         raw = entry.get(key)
         if type(raw) is int and 0 < raw <= 10**9:
             candidates.append(raw)
