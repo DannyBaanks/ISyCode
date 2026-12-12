@@ -67,6 +67,18 @@ msgstr "Enable automatic edits"
 msgid "Alias, e.g. other-project"
 msgstr "Alias, e.g. other-project"
 
+msgid "Device code"
+msgstr "Device code"
+
+msgid "Open browser"
+msgstr "Open browser"
+
+msgid "Keep this window open on the same computer as your browser. Esc stops sign-in. If localhost refuses the connection, choose Device code."
+msgstr "Keep this window open on the same computer as your browser. Esc stops sign-in. If localhost refuses the connection, choose Device code."
+
+msgid "Connect ChatGPT{slot} with a device code (no localhost required)?"
+msgstr "Connect ChatGPT{slot} with a device code (no localhost required)?"
+
 msgid "Cancel sign-in"
 msgstr "Cancel sign-in"
 

@@ -67,6 +67,18 @@ msgstr "启用自动编辑"
 msgid "Alias, e.g. other-project"
 msgstr "别名，例如 other-project"
 
+msgid "Device code"
+msgstr "设备代码"
+
+msgid "Open browser"
+msgstr "打开浏览器"
+
+msgid "Keep this window open on the same computer as your browser. Esc stops sign-in. If localhost refuses the connection, choose Device code."
+msgstr "请在运行浏览器的电脑上保持此窗口打开。按 Esc 会取消登录。如果 localhost 拒绝连接，请选择“设备代码”。"
+
+msgid "Connect ChatGPT{slot} with a device code (no localhost required)?"
+msgstr "是否使用设备代码连接 ChatGPT{slot}，无需 localhost？"
+
 msgid "Cancel sign-in"
 msgstr "取消登录"
 

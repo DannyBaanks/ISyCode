@@ -339,20 +339,32 @@ class ProviderMixin:
         ])
 
     async def _connect_chatgpt(self, method: str, *, logout: bool = False, slot: str | None = None) -> None:
-        from isycode.account_slots import PRIMARY_SLOT, active_slot, set_active_slot, validate_slot_name
+        from isycode.account_slots import active_slot, validate_slot_name
+        target_slot = validate_slot_name(slot) if slot is not None else active_slot('chatgpt')
+        retry = await self._chatgpt_login_attempt(method, logout=logout, target_slot=target_slot)
+        if retry == 'device' and method == 'browser' and not logout:
+            # The previous owner has closed its callback server. A new method
+            # needs its own confirmation and a fresh, method-bound approval.
+            await self._chatgpt_login_attempt('device', logout=False, target_slot=target_slot)
+
+    async def _chatgpt_login_attempt(self, method: str, *, logout: bool, target_slot: str) -> str | None:
+        from isycode.account_slots import PRIMARY_SLOT, set_active_slot
         from isycode.provider_auth import ProviderAuthOwner, AUTH_HOSTS
         from isycode.provider_auth_screens import SubscriptionLoginScreen
         owner = None
         tasks = []
-        target_slot = validate_slot_name(slot) if slot is not None else active_slot('chatgpt')
+        browser = method == 'browser' and not logout
         try:
             authority = WorkspaceAuthority(self._workspace_root)
             owner = ProviderAuthOwner(self._workspace_root, authority, self._action_approvals, slot=target_slot)
             request = owner.request('logout' if logout else 'login', method, slot=target_slot)
             identity = request.parameters['connector']
             slot_suffix = f" [{target_slot}]" if target_slot != PRIMARY_SLOT else ""
+            title = f'Disconnect ChatGPT{slot_suffix}?' if logout else f'Connect ChatGPT subscription{slot_suffix}?'
+            if method == 'device' and not logout:
+                title = tr('Connect ChatGPT{slot} with a device code (no localhost required)?', slot=slot_suffix)
             if not await self._await_screen(ConfirmScreen(
-                    f'Disconnect ChatGPT{slot_suffix}?' if logout else f'Connect ChatGPT subscription{slot_suffix}?',
+                    title,
                     tr("Runs official Codex app-server at {executable}. Account storage: {home} in the OS keyring. Contacts auth.openai.com and chatgpt.com. Connecting explicitly grants this connector and subscription requests in this workspace; file permissions stay separate. ChatGPT plan limits apply; API-key billing remains separate. Never share login codes.", executable=identity['executable'], home=identity['home']),
                     'Disconnect' if logout else 'Connect ChatGPT')):
                 return
@@ -365,6 +377,8 @@ class ProviderMixin:
             outcome, challenge = await owner.begin(request, self._action_approvals.issue(request))
             if outcome.decision != 'ALLOW':
                 self._append("  " + tr("ChatGPT sign-in blocked · {value}", value=outcome.reason[:160]), YELLOW)
+                if browser and outcome.decision == 'ERROR':
+                    return 'device'
                 return
             if logout:
                 self._append("  " + tr("ChatGPT account disconnected. API keys are unchanged."), GREEN)
@@ -377,10 +391,12 @@ class ProviderMixin:
             finished = asyncio.create_task(owner.finish()); tasks.append(finished)
             done, _ = await asyncio.wait({visible, finished}, return_when=asyncio.FIRST_COMPLETED)
             if finished not in done:
+                if browser and visible.result() == 'device':
+                    return 'device'
                 self._append("  " + tr("ChatGPT sign-in cancelled."), MUTED)
                 return
             outcome, account = await finished
-            if screen.is_mounted:
+            if screen.is_mounted and self.screen is screen:
                 screen.dismiss(None)
             await visible
             if outcome.decision == 'ALLOW' and account:
@@ -391,6 +407,8 @@ class ProviderMixin:
                 self._open_scoped_models('chatgpt')
             else:
                 self._append("  " + tr("ChatGPT sign-in not completed · {value}", value=outcome.reason[:160]), YELLOW)
+                if browser and outcome.decision == 'ERROR':
+                    return 'device'
         except (OSError, ValueError, ProviderError, WorkspaceAuthorityError) as exc:
             self._append("  " + tr("ChatGPT connection unavailable ({name}). Install official Codex CLI, unlock the OS keyring and check Authority grants.", name=type(exc).__name__), YELLOW)
         finally:
