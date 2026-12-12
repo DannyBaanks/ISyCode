@@ -288,31 +288,124 @@ def pine(p, x, y, h, color, rim=None):
         p.path(rim, [(x, y - h), *right[:6], (x, y - 0.35 * h)])
 
 
-def cottage(p, x, y, s, phase, smoke=False):
+def cottage(p, x, y, s, phase, smoke=False, style="cabin"):
     def poly(color, *points):
         p.path(color, [(x + s * u, y + s * v) for u, v in points])
 
     def box(color, u, v, w, h):
         p.rect(color, x + s * u, y + s * v, w * s, h * s)
 
+    def window(u, v, w, h):
+        box("ffad3f", u, v, w, h)
+        box("fff4a7", u, v, w * 0.72, h * 0.8)
+        p.glow(
+            "ff912b", x + (u + w / 2) * s, y + (v + h / 2) * s, w * 2, 48 + 13 * sin(phase + u), 3
+        )
+
+    if style == "clock":
+        # Copper spire and luminous clock face above the waterfall village.
+        box("80585a", -13, -45, 28, 45)
+        box("be9676", -13, -44, 19, 44)
+        box("403045", 7, -44, 8, 44)
+        box("2c2336", -16, -24, 33, 3)
+        box("17324a", -16, -48, 33, 5)
+        poly("166175", (-20, -46), (-8, -56), (0, -77), (8, -56), (21, -46))
+        poly("62bcb3", (-20, -46), (-8, -56), (0, -77), (-2, -53))
+        poly("102b43", (0, -77), (8, -56), (21, -46), (8, -46))
+        p.oval("ffcd61", x, y - 77 * s, 2.2 * s)
+        p.oval("15223b", x - 3 * s, y - 34 * s, 9.6 * s)
+        p.oval("ffdf83", x - 3 * s, y - 34 * s, 7.8 * s)
+        p.path(
+            "1d263f",
+            [(x - 3 * s, y - 40 * s), (x - 3 * s, y - 34 * s), (x + s, y - 31 * s)],
+            1.8 * s,
+        )
+        window(-9, -17, 4, 10)
+        window(-1, -17, 4, 10)
+        return
+
+    if style == "chalet":
+        # Steep A-frame with a triangular attic and a broad timber balcony.
+        poly("975039", (-20, 0), (0, -40), (20, 0))
+        poly("24394e", (0, -43), (12, -39), (29, -2), (19, -2))
+        poly("206063", (-26, -1), (0, -46), (24, -1), (17, -1), (0, -34), (-19, -1))
+        poly("7cbabb", (-26, -1), (0, -46), (-3, -34), (-21, -1))
+        poly("ffce6b", (-5, -20), (0, -31), (5, -20))
+        window(-8, -15, 6, 12)
+        window(2, -15, 6, 12)
+        box("412336", -16, -9, 32, 2)
+        box("302134", -16, -3, 32, 4)
+        return
+
+    if style == "shop":
+        box("3d8495", -23, -23, 46, 23)
+        box("1e4158", 15, -23, 8, 23)
+        poly("182e47", (-28, -22), (-17, -34), (15, -34), (28, -22))
+        poly("628198", (-28, -22), (-17, -34), (-10, -34), (-20, -22))
+        box("93bacc", -17, -35, 32, 2)
+        box("16293f", 5, -14, 8, 14)
+        window(-19, -13, 9, 9)
+        window(-8, -13, 9, 9)
+        for i in range(7):
+            u = -21 + 5 * i
+            poly(
+                "e05b47" if i % 2 else "ffe4a6", (u, -21), (u + 5, -21), (u + 3, -14), (u - 2, -14)
+            )
+        return
+
     if smoke:
+        chimney = 53 if style == "tavern" else 36
         for i in range(2):
             a = phase + i * 2.094
             p.path(
                 "c9dfff25",
                 [
-                    (x + 12 * s, y - 36 * s),
+                    (x + 12 * s, y - chimney * s),
                     (
                         x + (12 + 6 * sin(a)) * s,
-                        y - 61 * s,
+                        y - (chimney + 25) * s,
                         x + (43 + 4 * sin(a)) * s,
-                        y - 51 * s,
+                        y - (chimney + 15) * s,
                         x + (41 + 9 * cos(a)) * s,
-                        y - 76 * s,
+                        y - (chimney + 40) * s,
                     ),
                 ],
                 (3 + i) * s,
             )
+    if style == "tavern":
+        # Half-timbered inn, a lantern-lit bar and a hanging tankard sign.
+        box("342338", -32, -32, 64, 33)
+        box("b86340", -29, -31, 46, 30)
+        box("773644", 18, -30, 12, 29)
+        box("4b3141", 9, -52, 7, 19)
+        box("291f33", 8, -54, 9, 3)
+        poly("8a2633", (-37, -29), (-28, -45), (22, -45), (37, -29))
+        poly("ca4835", (-37, -29), (-28, -45), (6, -45), (19, -29))
+        box("ef9356", -28, -46, 51, 2)
+        box("3b2134", -36, -31, 72, 3)
+        poly("e29755", (-24, -27), (-10, -45), (4, -27))
+        poly("351d30", (-29, -27), (-10, -50), (9, -27), (3, -27), (-10, -43), (-23, -27))
+        window(-13, -37, 6, 8)
+        for u in (-26, -15, -4, 7, 21):
+            window(u, -25, 5, 6)
+        box("392137", -33, -18, 66, 3)
+        box("2b1a2c", -10, -15, 10, 16)
+        window(-8, -13, 6, 7)
+        for u in (-28, 2, 20):
+            window(u, -13, 12 if u < 20 else 8, 10)
+            box("783429", u + 5, -13, 1.5, 10)
+        box("241a2e", 30, -29, 19, 2)
+        swing = 1.2 * sin(phase)
+        for u in (37, 45):
+            p.line("b88243", x + u * s, y - 27 * s, x + (u + swing) * s, y - 22 * s, s)
+        box("e19641", 33 + swing, -23, 16, 16)
+        box("492737", 34 + swing, -22, 14, 14)
+        box("ffb325", 36 + swing, -18, 7, 8)
+        box("fff6c5", 35 + swing, -20, 9, 3)
+        box("ffce60", 43 + swing, -17, 4, 5)
+        box("492737", 43 + swing, -16, 2.5, 2.5)
+        p.glow("ffa33c", x + (41 + swing) * s, y - 15 * s, 15 * s, 41 + 20 * cos(phase), 5)
+        return
     box("182035", 9, -37, 6, 18)
     box("0a1427", 8, -38, 8, 3)
     box("432f3d", -21, -18, 42, 19)
@@ -478,14 +571,11 @@ def cliffs(p, t):
         p.line("0f1726", x, y, x, y - 10, 1.8)
         p.oval("ffca4b", x, y - 10, 2.5)
         p.glow("ff9927", x, y - 10, 11, 51, 4)
-    for x, y, s in [
-        (479, 185, 0.76),
-        (508, 192, 0.64),
-        (608, 198, 0.92),
-        (443, 215, 0.82),
-        (369, 264, 1.2),
-    ]:
-        cottage(p, x, y, s, t * 2 + x, x in (479, 369))
+    cottage(p, 479, 185, 0.76, t * 2, smoke=True)
+    cottage(p, 508, 192, 0.64, t * 2 + 1, style="chalet")
+    cottage(p, 608, 198, 0.92, t * 2 + 2)
+    cottage(p, 443, 215, 0.82, t * 2 + 3)
+    cottage(p, 369, 264, 1.2, t * 2 + 4, style="shop")
     for i in range(17):
         x = 397 + 17 * i
         pine(p, x, 321 - 22 * cos(i * 0.32), rng.uniform(30, 75), "092136", "114250")
@@ -608,7 +698,8 @@ def near_shore(p, t):
             x = 437 + 10 * i
             y = 353 + 9 * i + (12 if mirror else 0)
             p.path(
-                "142a40", [(at(x - 28), y), (at(x - 12), y - 5), (at(x + 9), y + 6), (at(x - 4), y + 7)]
+                "142a40",
+                [(at(x - 28), y), (at(x - 12), y - 5), (at(x + 9), y + 6), (at(x - 4), y + 7)],
             )
             p.line("285379", at(x + 5), y + 8, at(x + 18), y + 8, 1.2)
         for i in range(22):
@@ -618,23 +709,47 @@ def near_shore(p, t):
             if not (mirror and 76 < x < 158):
                 pine(p, at(x), y, h, "0d2836", "145052")
         homes = (
-            [(260, 310, 1.13), (216, 304, 0.89), (81, 288, 1.21), (165, 286, 0.91)]
+            [
+                (260, 310, 1.13, "shop"),
+                (216, 304, 0.89, "cabin"),
+                (70, 288, 1.36, "clock"),
+                (165, 286, 0.91, "chalet"),
+            ]
             if mirror
-            else [(337, 327, 1.32), (226, 291, 1.2), (275, 308, 0.87), (106, 280, 1.75)]
+            else [
+                (337, 327, 1.32, "chalet"),
+                (226, 291, 1.2, "cabin"),
+                (275, 308, 0.87, "cabin"),
+                (98, 280, 1.72, "tavern"),
+            ]
         )
-        for x, y, s in homes:
-            cottage(p, at(x), y, s, t * 3 + x, x in (226, 106))
+        for x, y, s, style in homes:
+            cottage(p, at(x), y, s, t * 3 + x, smoke=x in (226, 98), style=style)
         for i in range(21):
             x = i * 22
             y = 370 + 0.16 * x + 17 * cos(0.052 * x)
-            pine(p, at(x), y, rng.uniform(72, 136), "061528", "0b3440")
+            # Keep the inn door and the clock clear without reseeding the forest.
+            height = rng.uniform(72, 136)
+            if 40 < x < 150:
+                height = min(height, y - (282 if mirror else 277))
+            pine(p, at(x), y, height, "061528", "0b3440")
         homes = (
-            [(90, 382, 2.4), (208, 362, 1.48), (292, 393, 1.66), (390, 420, 1.5)]
+            [
+                (90, 382, 2.4, "cabin"),
+                (208, 362, 1.48, "cabin"),
+                (292, 393, 1.66, "chalet"),
+                (390, 420, 1.5, "cabin"),
+            ]
             if mirror
-            else [(48, 402, 1.92), (149, 390, 1.76), (376, 419, 1.45), (273, 422, 2.11)]
+            else [
+                (48, 402, 1.92, "cabin"),
+                (149, 390, 1.76, "chalet"),
+                (376, 419, 1.45, "shop"),
+                (273, 422, 2.11, "cabin"),
+            ]
         )
-        for x, y, s in homes:
-            cottage(p, at(x), y, s, t * 2 + x, x in (48, 273, 208))
+        for x, y, s, style in homes:
+            cottage(p, at(x), y, s, t * 2 + x, smoke=x in (48, 273, 208), style=style)
         for i in range(14):
             x = i * 38
             pine(p, at(x), 515, rng.uniform(112, 245) * (1 - x / 720), "040c19", "0b202b")

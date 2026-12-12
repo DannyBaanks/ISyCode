@@ -23,6 +23,11 @@ se fijan en `LAMP`, `MOON` y `SEA`. La fase va de 0 a 1 en dieciséis segundos.
 La fase 1 vuelve a la fase 0. Las semillas fijas mantienen quietas las montañas
 y el bosque. Los trazos de cada letra se definen en `LETTERING`.
 
+Para variar las casas, edita las listas de `near_shore`. Cada entrada indica
+posición, escala y tipo de edificio. `cabin` es la cabaña clásica, `chalet`
+tiene tejado triangular, `shop` lleva toldo y `clock` añade la torre con reloj.
+La taberna (`tavern`) tiene un letrero oscilante y chimenea.
+
 Desde la raíz de ISyCode, con el paquete de ISyVG disponible en Python,
 genera un programa editable y compílalo a SVG.
 
