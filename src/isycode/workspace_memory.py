@@ -45,7 +45,7 @@ READ_OPERATIONS = frozenset({
 WRITE_OPERATIONS = frozenset({
     "store", "update", "consolidate", "create_memoir", "add_concept", "link_concepts",
 })
-FORGET_OPERATIONS = frozenset({"forget"})
+FORGET_OPERATIONS = frozenset({"forget", "forget_memoir"})
 OPERATION_ACTION = {
     **{name: "workspace.memory.read" for name in READ_OPERATIONS},
     **{name: "workspace.memory.write" for name in WRITE_OPERATIONS},
@@ -131,8 +131,12 @@ def _validate_arguments(operation: str, arguments: Any) -> dict[str, Any]:
             raise ValueError("importance must be critical, high, medium or low")
         if "keywords" in args:
             args["keywords"] = _validate_keywords(args["keywords"])
-    elif operation == "forget":
-        fields({"id"})
+    elif operation in FORGET_OPERATIONS:
+        if operation == "forget_memoir":
+            fields({"id", "name"})
+            args["name"] = _validate_text(args["name"], "memoir name", 96)
+        else:
+            fields({"id"})
         if not isinstance(args["id"], str) or not _IDENTIFIER.fullmatch(args["id"]):
             raise ValueError("memory id is invalid")
     elif operation == "list_topics":
@@ -408,6 +412,17 @@ class MemoryStore:
                            (memoir_id, args["name"], sanitize_historical_text(args["description"]),
                             int(time.time())))
             return {"id": memoir_id, "name": args["name"], "created": True}
+        if operation == "forget_memoir":
+            with self._connection() as db:
+                db.execute("BEGIN IMMEDIATE")
+                memoir = self._memoir(db, args["name"])
+                if memoir["id"] != args["id"] or memoir["name"] != args["name"]:
+                    raise ValueError("memoir identity changed. Verify the exact id and name.")
+                # SQLite cascades cover concepts and links, but not the FTS index.
+                db.execute("DELETE FROM concept_fts WHERE concept_id IN "
+                           "(SELECT id FROM concepts WHERE memoir_id=?)", (memoir["id"],))
+                db.execute("DELETE FROM memoirs WHERE id=?", (memoir["id"],))
+            return {"forgotten": True, "id": memoir["id"], "name": memoir["name"]}
         if operation == "list_memoirs":
             with self._connection() as db:
                 rows = db.execute(
@@ -425,7 +440,7 @@ class MemoryStore:
                 links = db.execute(
                     "SELECT source_id,target_id,relation FROM concept_links WHERE memoir_id=? "
                     "ORDER BY source_id,target_id LIMIT ?", (memoir["id"], MAX_GRAPH_LINKS)).fetchall()
-            return {"memoir": memoir["name"], "description": memoir["description"],
+            return {"id": memoir["id"], "memoir": memoir["name"], "description": memoir["description"],
                     "concepts": [{"id": row["id"], "name": row["name"],
                                   "definition": row["definition"],
                                   "labels": json.loads(row["labels_json"])} for row in concepts],
@@ -633,6 +648,10 @@ MEMORY_TOOLS = [
     _tool("memoir_create", "Create a named, durable knowledge graph for this workspace.",
           {"name": {"type": "string", "maxLength": 96}, "description": {"type": "string", "maxLength": 2048}},
           ["name"]),
+    _tool("memoir_forget", "Permanently delete one graph including its concepts and links. "
+          "Only on explicit user request. Supply exact id and name from memoir_list or memoir_show.",
+          {"id": {"type": "string", "pattern": "^[0-9a-f]{32}$"},
+           "name": {"type": "string", "maxLength": 96}}, ["id", "name"]),
     _tool("memoir_list", "List this workspace's knowledge graphs.", {}),
     _tool("memoir_show", "Read concepts and links from one knowledge graph.",
           {"name": {"type": "string", "maxLength": 96}}, ["name"]),
@@ -658,7 +677,7 @@ MEMORY_TOOL_OPERATIONS = {
     "memory_consolidate": "consolidate", "memoir_create": "create_memoir",
     "memoir_list": "list_memoirs", "memoir_show": "show_memoir",
     "memoir_add_concept": "add_concept", "memoir_link": "link_concepts",
-    "memoir_search": "search_memoir",
+    "memoir_search": "search_memoir", "memoir_forget": "forget_memoir",
 }
 
 __all__ = [

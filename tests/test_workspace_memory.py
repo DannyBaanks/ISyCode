@@ -94,6 +94,18 @@ def test_memoir_graph_and_search_are_workspace_local(tmp_path):
     assert shown["links"] == [{
         "source_id": concept_a["id"], "target_id": concept_b["id"], "relation": "checks",
     }]
+    other = store.perform("create_memoir", {"name": "Keep"})
+    with pytest.raises(ValueError, match="identity"):
+        store.perform("forget_memoir", {"id": other["id"], "name": "Architecture"})
+    assert store.perform("show_memoir", {"name": "Architecture"}) == shown
+    assert store.perform("forget_memoir", {"id": shown["id"], "name": "Architecture"})["forgotten"]
+    assert [m["id"] for m in store.perform("list_memoirs", {})["memoirs"]] == [other["id"]]
+    with store._connection() as db:
+        for table in ("concepts", "concept_links", "concept_fts"):
+            assert not db.execute(f"SELECT 1 FROM {table}").fetchall()
+    store.perform("create_memoir", {"name": "Architecture"})
+    with pytest.raises(ValueError, match="identity"):
+        store.perform("forget_memoir", {"id": shown["id"], "name": "Architecture"})
 
 
 def test_memory_requests_are_bounded_approved_and_journaled(tmp_path, monkeypatch):

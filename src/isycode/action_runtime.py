@@ -1453,7 +1453,7 @@ class WorkspaceMemorySystembility:
                                   "show_memoir", "search_memoir"},
         "workspace.memory.write": {"store", "update", "consolidate", "create_memoir",
                                    "add_concept", "link_concepts"},
-        "workspace.memory.forget": {"forget"},
+        "workspace.memory.forget": {"forget", "forget_memoir"},
     }
 
     def evaluate(self, request: ActionRequest,

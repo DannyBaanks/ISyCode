@@ -1077,6 +1077,12 @@ class ChatMixin:
                 if chat_tools:
                     from isycode.tool_results import GUIDANCE
                     system_content += GUIDANCE
+                    if any(t["function"]["name"] == "memory_recall" for t in chat_tools):
+                        system_content += (
+                            "Use memory_recall and memory_store as the default for private project facts. "
+                            "Use memoir tools only for graphs, isymem for explicitly shared project context, "
+                            "and MCP memory only for an explicitly requested server. Never mirror a fact "
+                            "between stores automatically. Prefer a direct tool over a duplicate hub route. ")
                 messages.insert(0, {"role": "system", "content": system_content})
                 if self._active_skills:
                     from isycode.skill_catalog import guidance

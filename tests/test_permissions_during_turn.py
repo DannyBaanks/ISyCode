@@ -60,7 +60,7 @@ async def test_live_permissions_are_local_and_cover_memory(tmp_path, monkeypatch
                 return json.loads(await app._call_workspace_memory(tool_name, args))
 
             assert (await call("memory_update", id=memory_id, content="new"))["updated"]
-            await call("memoir_create", name="sample", description="test")
+            graph = await call("memoir_create", name="sample", description="test")
             nodes = []
             for node in ("A", "B"):
                 concept = await call(
@@ -79,6 +79,7 @@ async def test_live_permissions_are_local_and_cover_memory(tmp_path, monkeypatch
                 relation="checks",
             )
             assert "error" not in link
+            assert (await call("memoir_forget", id=graph["id"], name="sample"))["forgotten"]
             assert (await call("memory_forget", id=memory_id))["forgotten"]
             (root / "sample.txt").write_text("compare this")
             packed = await app._call_workspace_pack({"paths": ["sample.txt"], "token_budget": 1000})
