@@ -314,7 +314,7 @@ if [ -L "$TARGET_DIR" ]; then
     die "El destino de instalación no puede ser un enlace simbólico."
 elif [ ! -e "$TARGET_DIR" ]; then
     log_info "Clonando ISyCode en $TARGET_DIR (rama: $BRANCH)..."
-    git clone --depth 1 -b "$BRANCH" -- "$REPO_URL" "$TARGET_DIR" || die "No se pudo clonar el repositorio de ISyCode."
+    git clone --depth 1 --no-single-branch -b "$BRANCH" -- "$REPO_URL" "$TARGET_DIR" || die "No se pudo clonar el repositorio de ISyCode."
     log_success "Repositorio clonado correctamente"
 else
     verify_checkout_origin "$TARGET_DIR" ||

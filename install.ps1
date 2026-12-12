@@ -171,7 +171,7 @@ if ($target -and ($target.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
 }
 if (-not $target) {
     Write-Info "Clonando ISyCode en $targetDir (rama: $Branch)..."
-    & git clone --depth 1 -b $Branch -- $RepoUrl $targetDir
+    & git clone --depth 1 --no-single-branch -b $Branch -- $RepoUrl $targetDir
     if ($LASTEXITCODE -ne 0) {
         throw "No se pudo clonar el repositorio de ISyCode."
     }
