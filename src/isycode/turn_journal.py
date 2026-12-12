@@ -119,20 +119,19 @@ class TurnJournal:
 
     @classmethod
     def active(cls, root: Path, *, scope: str | None = None) -> "TurnJournal | None":
-        """The turn that records changes made from here: the pinned one, else an open one."""
+        """Use the pinned turn or an unambiguous owner, never another requested scope."""
         pinned = _PINNED.get()
-        if pinned is not None and pinned.root == Path(root).resolve():
+        if (pinned is not None and pinned.root == Path(root).resolve()
+                and (scope is None or pinned.scope == scope)):
             return pinned
         rk = _root_key(root)
         with _LOCK:
             if scope is not None:
-                match = _ACTIVE.get((rk, str(scope)))
-                if match is not None:
-                    return match
-            global_match = _ACTIVE.get((rk, ""))
-            if global_match is not None:
-                return global_match
-            return next((j for (r, _), j in _ACTIVE.items() if r == rk), None)
+                return _ACTIVE.get((rk, str(scope)))
+            matches = [turn for (key, _), turn in _ACTIVE.items() if key == rk]
+            if len(matches) > 1:
+                raise ValueError("multiple Flow turns are recording this workspace")
+            return matches[0] if matches else None
 
     @classmethod
     def running(cls, root: Path, *, scope: str | None = None) -> "TurnJournal | None":

@@ -205,3 +205,25 @@ def test_scoped_recovery_never_guesses_another_chat_gus_or_legacy_turn(flow):
     assert TurnJournal.latest(root, scope="lane-new", recover_temporary=True) is None
     assert list(TurnJournal.latest(root, scope="gus").entries) == ["c"]
     assert list(TurnJournal.latest(root, scope="lane-a").entries) == ["a"]
+
+
+def test_concurrent_recording_never_selects_an_arbitrary_lane(flow):
+    owner, root = flow
+    a = TurnJournal.begin(root, scope="chat-a")
+    b = TurnJournal.begin(root, scope="chat-b")
+    try:
+        assert TurnJournal.active(root, scope="chat-missing") is None
+        with pytest.raises(ValueError, match="multiple Flow turns"):
+            TurnJournal.active(root)
+        token = b.pin()
+        try:
+            assert TurnJournal.active(root) is b
+            assert TurnJournal.active(root, scope="chat-a") is a
+            assert TurnJournal.active(root, scope="chat-missing") is None
+            assert owner.apply(owner.preview("only-b", "text"), None).decision == "ALLOW"
+            assert not a.entries and list(b.entries) == ["only-b"]
+        finally:
+            b.unpin(token)
+    finally:
+        a.finish()
+        b.finish()
