@@ -418,7 +418,7 @@ async def test_gus_settings_choices_are_drafts_until_save(tmp_path, monkeypatch,
             await pilot.click("#gus-scope-folders")
             await pilot.pause()
             assert form.query_one("#gus-scope-input").has_focus
-            for name in ("gus-settings-toggle", "gus-settings-save", "gus-settings-close",
+            for name in ("gus-settings-toggle", "gus-settings-model", "gus-settings-save", "gus-settings-close",
                          "gus-memory-automatic", "gus-settings-memories", "gus-settings-running"):
                 button = form.query_one("#" + name)
                 assert app.get_widget_at(*map(int, button.region.center))[0] is button
@@ -441,3 +441,92 @@ async def test_gus_settings_choices_are_drafts_until_save(tmp_path, monkeypatch,
             assert not GusState(project).enabled()
     finally:
         configure_locale("en")
+
+
+@pytest.mark.asyncio
+async def test_gus_settings_model_button_picks_gus_model_without_touching_chat(tmp_path, monkeypatch):
+    from test_daily_tui import configure
+    from isycode import gus_slot
+    from isycode.providers import resolved_chat_model, selected_provider_name
+    from isycode.tui import TUIApp
+    from isycode.tui_screens_gus_settings import GusSettingsScreen
+
+    configure(tmp_path, monkeypatch)
+    app = TUIApp()
+    async with app.run_test(size=(80, 24)) as pilot:
+        await app.wait_for_ready(timeout=30)
+        chat_before = (selected_provider_name(), resolved_chat_model())
+        calls = []
+
+        async def pick():
+            calls.append(True)
+            return "Fixture / fixture-model"
+
+        monkeypatch.setattr(app, "_pick_gus_provider_in_screen", pick)
+        task = asyncio.create_task(app._open_gus_settings())
+        await pilot.pause(0.3)
+        form = app.screen
+        assert isinstance(form, GusSettingsScreen)
+        button = form.query_one("#gus-settings-model")
+        assert app.get_widget_at(*map(int, button.region.center))[0] is button
+        await pilot.click("#gus-settings-model")
+        await pilot.pause(0.3)
+        assert calls and str(form.query_one("#gus-model-value").render()) == "Fixture / fixture-model"
+        assert (selected_provider_name(), resolved_chat_model()) == chat_before
+        await pilot.press("escape")
+        await task
+
+
+@pytest.mark.asyncio
+async def test_gus_settings_model_button_runs_the_real_picker_flow(tmp_path, monkeypatch):
+    from test_daily_tui import configure
+    from isycode import gus_slot
+    from isycode.providers import record_model_metadata, resolved_chat_model, selected_provider_name
+    from isycode.tui import TUIApp
+    from isycode.tui_screens_gus import GusProviderPickerScreen
+    from isycode.tui_screens_gus_settings import GusSettingsScreen
+    from isycode.tui_screens_harness import ModelsScreen
+
+    configure(tmp_path, monkeypatch)
+    monkeypatch.setenv("OPENAI_API_KEY", "test-chat-key")
+    monkeypatch.setenv("NVIDIA_NIM_API_KEY", "test-nvidia-key")
+    monkeypatch.setenv("ISYCODE_PROVIDER", "openai")
+    record_model_metadata("nvidia", "nvidia/custom-gus-model", {"context_length": 131_072})
+    monkeypatch.setattr(TUIApp, "_maybe_refresh_provider_quota", lambda self, name=None: None)
+    monkeypatch.setattr(TUIApp, "_load_account_models", lambda self, name=None: asyncio.sleep(0))
+    app = TUIApp()
+    async with app.run_test(size=(80, 24)) as pilot:
+        await app.wait_for_ready(timeout=30)
+        chat_before = (selected_provider_name(), resolved_chat_model())
+        task = asyncio.create_task(app._open_gus_settings())
+        await pilot.pause(0.3)
+        form = app.screen
+        assert isinstance(form, GusSettingsScreen)
+        button = form.query_one("#gus-settings-model")
+        assert app.get_widget_at(*map(int, button.region.center))[0] is button
+        await pilot.click("#gus-settings-model")
+        for _ in range(20):
+            await pilot.pause(0.1)
+            if isinstance(app.screen, GusProviderPickerScreen):
+                break
+        assert isinstance(app.screen, GusProviderPickerScreen)
+        app.screen.dismiss("nvidia")
+        for _ in range(20):
+            await pilot.pause(0.1)
+            if isinstance(app.screen, ModelsScreen):
+                break
+        assert isinstance(app.screen, ModelsScreen)
+        assert app.screen.provider_scope == "nvidia" and app._models_target == "gus"
+        app.screen.dismiss({"kind": "model", "value": "nvidia|nvidia/custom-gus-model"})
+        for _ in range(20):
+            await pilot.pause(0.1)
+            if app.screen is form:
+                break
+        await pilot.pause(0.2)
+        assert app.screen is form
+        assert gus_slot.model_slot("gus") == {"provider": "nvidia", "model": "nvidia/custom-gus-model"}
+        assert "nvidia/custom-gus-model" in str(form.query_one("#gus-model-value").render())
+        assert (selected_provider_name(), resolved_chat_model()) == chat_before
+        assert getattr(app, "_models_target", "chat") == "chat"
+        await pilot.press("escape")
+        await task

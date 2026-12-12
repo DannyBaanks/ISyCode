@@ -118,6 +118,7 @@ class GusMixin:
             elif state == "saved" and not self._saved_key_usable(chosen):
                 if not await self._grant_key_use(chosen):
                     continue
+            self._maybe_refresh_provider_quota(chosen)
             prev_scope = getattr(self, "_models_scope", None)
             prev_target = getattr(self, "_models_target", "chat")
             self._models_scope = chosen
@@ -158,7 +159,8 @@ class GusMixin:
             roots, on_target=lambda target: self._paint_workspace_chrome(),
             on_toggle=self._toggle_gus_setting, on_scope=self._save_gus_scope,
             on_memory_mode=self._gus_memory_mode_changed,
-            on_memories=self._open_gus_memory))
+            on_memories=self._open_gus_memory,
+            model_label=self._gus_slot_label(), on_pick_model=self._pick_gus_provider_in_screen))
 
     def _gus_memory_mode_changed(self, mode: str) -> None:
         self._set_activity(tr("GUS memory mode · {mode}", mode=mode), MUTED)

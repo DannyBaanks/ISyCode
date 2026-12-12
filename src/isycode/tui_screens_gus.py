@@ -294,6 +294,23 @@ class GusScreen(Dialog):
         finally:
             self.busy = False
 
+    async def _open_settings(self) -> None:
+        assert self.settings is not None
+        await self.settings()
+        if not self.is_mounted:
+            return
+        from isycode import gus_slot
+        from isycode.providers import PRESETS
+        slot = gus_slot.gus_model()
+        if slot is not None:
+            label = f"{PRESETS[slot['provider']]['label']} / {slot['model']}"
+            if label != self.model_label:
+                self.model_label = label
+                for title in self.query(".isy-dialog-title").results(Static):
+                    title.update(self.dialog_heading())
+        for field in self.query("#gus-input").results(Input):
+            field.focus()
+
     async def _pick_provider(self) -> None:
         if self.pick_provider is None:
             return
@@ -317,7 +334,7 @@ class GusScreen(Dialog):
             if self.busy:
                 self._status(tr("GUS is still answering."), YELLOW)
             elif self.settings is not None:
-                self.run_worker(self.settings(), exclusive=True, group="gus-settings")
+                self.run_worker(self._open_settings(), exclusive=True, group="gus-settings")
             return
         if action_id == "gus-undo":
             if self.busy:

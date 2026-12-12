@@ -101,6 +101,9 @@ class PromptArea(TextArea):
         Binding("up", "slash_up", show=False, priority=True),
         Binding("down", "slash_down", show=False, priority=True),
         Binding("tab", "slash_complete", show=False, priority=True),
+        # Codex-style: on an empty composer the arrows open and close the sidebar.
+        Binding("left", "cursor_left_or_open_sidebar", show=False, priority=True),
+        Binding("right", "cursor_right_or_close_sidebar", show=False, priority=True),
         Binding("ctrl+v", "paste_clipboard", "Paste clipboard", show=False, priority=True),
         # ctrl+p belongs to the app-wide command palette (see APP_SHORTCUTS
         # and the composer hint). A focused composer must not shadow it.
@@ -220,6 +223,20 @@ class PromptArea(TextArea):
                 self.move_cursor((len(self.document.lines) - 1, len(self.document.lines[-1])))
                 return
         self.action_cursor_down()
+
+    def action_cursor_left_or_open_sidebar(self) -> None:
+        if not self.text:
+            if not getattr(self.app, "_rail_visible", False):
+                self.app.action_toggle_sidebar()
+            return
+        self.action_cursor_left()
+
+    def action_cursor_right_or_close_sidebar(self) -> None:
+        if not self.text:
+            if getattr(self.app, "_rail_visible", False):
+                self.app.action_toggle_sidebar()
+            return
+        self.action_cursor_right()
 
     def action_slash_complete(self) -> None:
         if not self.app._complete_slash(): self.screen.focus_next()

@@ -7829,3 +7829,60 @@ msgstr "Lectura sin cambios. Se guardaron los demás ajustes."
 
 msgid "Choose an existing ISyCode repository with a .git directory."
 msgstr "Elige un repositorio de ISyCode con una carpeta .git válida."
+
+msgid "No active foreground process to send to background."
+msgstr "No hay ningún proceso en primer plano para enviar al fondo."
+
+msgid "No background shells."
+msgstr "No hay shells en segundo plano."
+
+msgid "{job} moved to background"
+msgstr "{job} pasó a segundo plano"
+
+msgid "1 shell"
+msgstr "1 shell"
+
+msgid "{count} shells"
+msgstr "{count} shells"
+
+msgid "Background shells · click to inspect live output"
+msgstr "Shells en segundo plano · haz clic para ver la salida en vivo"
+
+msgid "Background shells"
+msgstr "Shells en segundo plano"
+
+msgid "Live output"
+msgstr "Salida en vivo"
+
+msgid "↑↓ move · Enter live output · Esc back"
+msgstr "↑↓ mover · Enter salida en vivo · Esc volver"
+
+msgid "Stop process"
+msgstr "Detener proceso"
+
+msgid "Copy output"
+msgstr "Copiar salida"
+
+msgid "Live output · Esc back"
+msgstr "Salida en vivo · Esc para volver"
+
+msgid "Which provider and model should GUS use?"
+msgstr "¿Qué proveedor y modelo debe usar GUS?"
+
+msgid "Change"
+msgstr "Cambiar"
+
+msgid "Uses its own model without changing the main chat model."
+msgstr "Usa su propio modelo sin cambiar el del chat principal."
+
+msgid "enter open · esc back · ↑/↓ move · → hide"
+msgstr "enter abrir · esc volver · ↑/↓ mover · → ocultar"
+
+msgid "Send the active process to background shells"
+msgstr "Enviar el proceso activo a los shells en segundo plano"
+
+msgid "Open / close sidebar when composer is empty"
+msgstr "Abrir / cerrar la barra lateral con el campo vacío"
+
+msgid "  2. Ctrl+B sends a live foreground process to background shells; ← / → on an empty composer toggles the sidebar."
+msgstr "  2. Ctrl+B envía al fondo un proceso en primer plano; ← / → con el campo vacío abre o cierra la barra lateral."

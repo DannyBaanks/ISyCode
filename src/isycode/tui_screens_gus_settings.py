@@ -21,6 +21,7 @@ Toggle = Callable[[], Awaitable[bool]]
 SaveScope = Callable[[str, list[str]], Awaitable[bool]]
 SaveMemoryMode = Callable[[str], None]
 OpenMemories = Callable[[], Awaitable[None]]
+PickModel = Callable[[], Awaitable["str | None"]]
 ForgetOne = Callable[[str], Awaitable[bool]]
 ForgetAll = Callable[[], Awaitable[bool]]
 MAX_LISTED = 50
@@ -37,8 +38,11 @@ class GusSettingsScreen(Dialog):
     def __init__(self, roots: GusRoots, *, on_target: SaveTarget,
                  on_toggle: Toggle | None = None, on_scope: SaveScope | None = None,
                  on_memory_mode: SaveMemoryMode | None = None,
-                 on_memories: OpenMemories | None = None) -> None:
+                 on_memories: OpenMemories | None = None,
+                 model_label: str = "", on_pick_model: PickModel | None = None) -> None:
         super().__init__()
+        self.model_label = model_label
+        self.on_pick_model = on_pick_model
         self.roots = roots
         self.on_target = on_target
         self.on_toggle = on_toggle
@@ -69,6 +73,13 @@ class GusSettingsScreen(Dialog):
 
     def compose_body(self) -> ComposeResult:
         with Vertical(id="gus-settings-body"):
+            if self.on_pick_model is not None:
+                yield Static(tr("Which provider and model should GUS use?"), classes="gus-settings-label")
+                with Horizontal(id="gus-model-row"):
+                    yield Static(self.model_label, id="gus-model-value", markup=False)
+                    yield Button(f"{tr('Change')} ▾", id="gus-settings-model")
+                yield Static(tr("Uses its own model without changing the main chat model."),
+                             id="gus-model-help", classes="gus-help")
             yield Static(tr("Where can GUS edit ISyCode?"), classes="gus-settings-label")
             with Horizontal(id="gus-target-row"):
                 yield Input(value=str(self.roots.target or ""),
@@ -109,7 +120,7 @@ class GusSettingsScreen(Dialog):
         compact = height < 33
         self.set_class(compact, "gus-compact")
         body = self.query_one(".isy-dialog-body")
-        body.styles.max_height = max(2, height * 9 // 10 - (7 if compact else 9))
+        body.styles.max_height = max(2, height - 7) if compact else max(2, height * 9 // 10 - 9)
         self.call_after_refresh(self._show_path)
 
     def _show_path(self) -> None:
@@ -186,6 +197,10 @@ class GusSettingsScreen(Dialog):
             if choice == "folders":
                 self.query_one("#gus-scope-input", Input).focus()
             return
+        if action_id == "gus-settings-model":
+            if self.on_pick_model is not None:
+                self.run_worker(self._pick_model(), exclusive=True, group="gus-settings")
+            return
         if action_id == "gus-settings-toggle":
             if self.on_toggle is not None:
                 self.run_worker(self._toggle(), exclusive=True, group="gus-settings")
@@ -220,6 +235,23 @@ class GusSettingsScreen(Dialog):
         finally:
             self.busy = False
             self._refresh()
+
+    async def _pick_model(self) -> None:
+        assert self.on_pick_model is not None
+        self.busy = True
+        try:
+            new_label = await self.on_pick_model()
+        finally:
+            self.busy = False
+        if not self.is_mounted:
+            return
+        if new_label:
+            self.model_label = new_label
+            self.query_one("#gus-model-value", Static).update(new_label)
+            self._dirty()
+            if not self.query_one(".isy-dialog-hint", Static).has_class("gus-notice"):
+                self._error(tr("GUS model · {model}", model=new_label))
+        self.query_one("#gus-settings-model", Button).focus()
 
     async def _open_memories(self) -> None:
         assert self.on_memories is not None

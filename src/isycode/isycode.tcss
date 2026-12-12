@@ -201,7 +201,7 @@
         width: auto; min-width: 0; height: 1; min-height: 1; padding: 0 1;
         border: none; background: $surface; color: #9b5de5;
     }
-    #providers-button, #role-button, #context-button, #inject-context-button { display: none; }
+    #providers-button, #role-button, #context-button, #inject-context-button, #shells-button { display: none; }
     /* Newer Textual adds a tall top border and a focus text style on hover/focus;
        in a one-row bar that border covers the label, so pin every state flat. */
     #command-bar Button:hover, #command-bar Button:focus, #command-bar Button.-active {

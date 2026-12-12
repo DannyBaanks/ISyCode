@@ -56,7 +56,7 @@ def test_load_text_puts_the_cursor_at_the_end_so_typed_text_appends(tmp_path, mo
     asyncio.run(scenario())
 
 
-def test_restored_prompt_after_a_failed_turn_is_not_glued_in_front(tmp_path, monkeypatch):
+def test_restored_prompt_after_a_failed_turn_is_selected_for_replacement(tmp_path, monkeypatch):
     configure(tmp_path, monkeypatch)
 
     # The failure has to happen inside the real _run_chat: its except/finally is
@@ -79,10 +79,12 @@ def test_restored_prompt_after_a_failed_turn_is_not_glued_in_front(tmp_path, mon
                 if app._loop_task is None or app._loop_task.done():
                     break
             assert prompt.text == "ADV:malformed"
+            assert prompt.selected_text == "ADV:malformed"
             assert prompt.cursor_location == (0, len("ADV:malformed"))
             prompt.focus()
             await pilot.press("A", "D", "V")
-            assert prompt.text == "ADV:malformedADV"
+            assert prompt.text == "ADV"
+            assert app._retry_prompt == "ADV:malformed"
 
     asyncio.run(scenario())
 

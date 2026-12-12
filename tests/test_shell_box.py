@@ -1,6 +1,6 @@
 import asyncio
 from types import SimpleNamespace
-from isycode.tui import TUIApp, ShellBox, ShellProcessesScreen
+from isycode.tui import TUIApp, ShellBox, ShellProcessesScreen, LiveShellOutputScreen
 from isycode.command_runner import CommandRunOwner
 from test_daily_tui import configure
 
@@ -67,7 +67,7 @@ def test_ctrl_b_detaches_foreground_process_without_killing_it(tmp_path, monkeyp
             sidebar_before = app._rail_visible
             command = asyncio.create_task(app._run_workspace_command({"argv": ["echo", "fixture"]}))
             await asyncio.wait_for(started.wait(), 3)
-            app.action_toggle_sidebar()
+            await pilot.press("ctrl+b")
             result = await asyncio.wait_for(command, 3)
             import json
             payload = json.loads(result)
@@ -79,6 +79,9 @@ def test_ctrl_b_detaches_foreground_process_without_killing_it(tmp_path, monkeyp
             assert not job["task"].done()
             assert not stopped.is_set()
             assert app._rail_visible == sidebar_before
+            await pilot.pause()
+            button = app.query_one("#shells-button")
+            assert button.display and "1 shell" in str(button.label)
 
             app._open_shell_box()
             await pilot.pause()
@@ -92,7 +95,7 @@ def test_ctrl_b_detaches_foreground_process_without_killing_it(tmp_path, monkeyp
     asyncio.run(scenario())
 
 
-def test_ctrl_b_without_a_foreground_process_still_toggles_sidebar(tmp_path, monkeypatch):
+def test_ctrl_b_without_a_foreground_process_does_not_touch_the_sidebar(tmp_path, monkeypatch):
     configure(tmp_path, monkeypatch)
 
     async def scenario():
@@ -100,10 +103,81 @@ def test_ctrl_b_without_a_foreground_process_still_toggles_sidebar(tmp_path, mon
         async with app.run_test(size=(120, 40)) as pilot:
             await pilot.pause()
             before = app._rail_visible
-            app.action_toggle_sidebar()
-            assert app._rail_visible is not before
-            app.action_toggle_sidebar()
+            await pilot.press("ctrl+b")
             assert app._rail_visible is before
+            assert not app.query_one("#shells-button").display
+
+    asyncio.run(scenario())
+
+
+def test_arrows_toggle_sidebar_only_on_an_empty_composer(tmp_path, monkeypatch):
+    configure(tmp_path, monkeypatch)
+
+    async def scenario():
+        app = TUIApp()
+        async with app.run_test(size=(160, 40)) as pilot:
+            await pilot.pause()
+            prompt = app.query_one("#prompt-input")
+            prompt.focus()
+            assert not app._rail_visible
+            await pilot.press("left")
+            assert app._rail_visible and prompt.has_focus
+            await pilot.press("right")
+            assert not app._rail_visible and prompt.has_focus
+            prompt.load_text("abc")
+            await pilot.press("left")
+            assert not app._rail_visible and prompt.cursor_location == (0, 2)
+            await pilot.press("right")
+            assert not app._rail_visible and prompt.cursor_location == (0, 3)
+
+    asyncio.run(scenario())
+
+
+def test_shells_button_lists_background_shells_and_streams_live_output(tmp_path, monkeypatch):
+    configure(tmp_path, monkeypatch)
+    monkeypatch.setattr(TUIApp, "_command_tool_enabled", lambda self: True)
+    monkeypatch.setattr(TUIApp, "_request_is_quiet", lambda *args: True)
+    monkeypatch.setattr(CommandRunOwner, "prepare", lambda *args, **kwargs: SimpleNamespace(argv=("echo", "fixture"), request=object(), timeout_s=120))
+
+    async def scenario():
+        gate = asyncio.Event()
+        emitted = []
+
+        async def run(self, preview, approval, on_output):
+            on_output("first line\n")
+            await gate.wait()
+            on_output("second line\n")
+            emitted.append(True)
+            await asyncio.Event().wait()
+
+        monkeypatch.setattr(CommandRunOwner, "run", run)
+        app = TUIApp()
+        async with app.run_test(size=(80, 24)) as pilot:
+            await pilot.pause()
+            assert not app.query_one("#shells-button").display
+            await app._run_workspace_command({"argv": ["echo", "fixture"], "background": True})
+            await pilot.pause(0.2)
+            button = app.query_one("#shells-button")
+            assert button.display and "1 shell" in str(button.label)
+            await app._run_workspace_command({"argv": ["echo", "fixture"], "background": True})
+            await pilot.pause(0.2)
+            assert "2 shells" in str(button.label)
+            await pilot.click("#shells-button")
+            await pilot.pause()
+            assert isinstance(app.screen, ShellProcessesScreen) and app.screen.background_only
+            await pilot.press("enter")
+            await pilot.pause()
+            assert isinstance(app.screen, LiveShellOutputScreen)
+            text = lambda: app.screen.query_one("#live-shell-output").selection_text if hasattr(app.screen.query_one("#live-shell-output"), "selection_text") else app.screen._text
+            assert "first line" in app.screen._text and "second line" not in app.screen._text
+            gate.set()
+            for _ in range(20):
+                await pilot.pause(0.05)
+                if "second line" in app.screen._text:
+                    break
+            assert "second line" in app.screen._text
+            await pilot.click("#live-shell-stop")
+            await pilot.pause(0.3)
 
     asyncio.run(scenario())
 

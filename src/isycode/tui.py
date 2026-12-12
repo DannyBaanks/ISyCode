@@ -234,6 +234,7 @@ from isycode.tui_screens_sessions import (
     PastedTextScreen as PastedTextScreen,
     SessionSearchScreen as SessionSearchScreen,
     ShellProcessesScreen as ShellProcessesScreen,
+    LiveShellOutputScreen as LiveShellOutputScreen,
 )
 from isycode.tui_composer import QueuedTitle as QueuedTitle
 from isycode.file_picker import SiblingFolderPickerOwner as SiblingFolderPickerOwner
@@ -517,6 +518,7 @@ class TUIApp(SessionMixin, RailMixin, ProviderMixin, GusMixin, AuthorityMixin, R
                         yield Button(tr("Inject context"), id="inject-context-button")
                         yield Button(tr("Model ▾"), id="model-button")
                         yield BarSpacer(id="bar-spacer")
+                        yield Button("", id="shells-button")
                         yield Button("GUS", id="gus-button")
                         yield Button("", id="mode-button")
                         yield Button(tr("⚙"), id="settings-button")
@@ -580,13 +582,14 @@ class TUIApp(SessionMixin, RailMixin, ProviderMixin, GusMixin, AuthorityMixin, R
             self.query_one("#context-button", Button).label = self._context_button_label()
         except (NoMatches, NoScreen, ScreenStackError):
             pass
+        self._paint_shell_box()
         statics = {
             "#composer-hint": "Enter send · Ctrl+J newline · Esc back · Ctrl+P commands · F1 help",
             "#action-hint": "↑↓ move · Enter open · Click preview · Double-click open · Esc back · Shift+Tab search",
             "#key-entry-label": "API key is stored outside this project.",
             "#file-preview": "Select a file to preview it.",
             "#sidebar-chooser-title": "Open in sidebar",
-            "#rail-footer-hint": "enter open · esc back · ↑/↓ move · ^b hide",
+            "#rail-footer-hint": "enter open · esc back · ↑/↓ move · → hide",
         }
         for widget_id, msgid in statics.items():
             try:
@@ -957,6 +960,8 @@ class TUIApp(SessionMixin, RailMixin, ProviderMixin, GusMixin, AuthorityMixin, R
             self._open_role_menu()
         elif button_id == "settings-button":
             self._open_settings_menu()
+        elif button_id == "shells-button":
+            self._open_background_shells()
         elif button_id == "gus-button":
             self.run_worker(self._open_gus(), exclusive=True, group="gus")
         elif button_id == "mode-button":

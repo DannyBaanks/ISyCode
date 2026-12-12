@@ -32,6 +32,7 @@ from isycode.localization import tr
 from isycode.security import ActionRequest
 from isycode.diff_view import change_counts
 from isycode.tui_diff import DiffView
+from rich.text import Text
 from textual.widgets import Button
 from isycode.tui_widgets import Collapsible
 from isycode.tui_theme import MUTED, GREEN, YELLOW, RED, CYAN, SECURITY
@@ -519,6 +520,21 @@ class WorkspaceMixin:
             self.query_one("#shell-box", ShellBox).update(tr("ShellBox · {active} active · {len} total\nEnter / Space: processes · Ctrl+S: IdeaBox", active=active, len=len(self._shell_jobs)))
         except (NoMatches, NoScreen, ScreenStackError):
             return
+        background = self._background_shell_jobs()
+        try:
+            button = self.query_one("#shells-button", Button)
+        except (NoMatches, NoScreen, ScreenStackError):
+            button = None
+        if button is not None and background:
+            from isycode.tui_theme import ascii_only
+            running = sum(job["status"] in {"queued", "running", "stopping"} for job in background.values())
+            count = len(background)
+            label = tr("1 shell") if count == 1 else tr("{count} shells", count=count)
+            prefix = ("* " if ascii_only() else "● ") if running else ""
+            button.label = Text(prefix + label, style=CYAN if running else MUTED)
+            button.tooltip = tr("Background shells · click to inspect live output")
+        self._update_model_button_visibility()
+        self._notify_shell_list()
 
     def _open_shell_box(self):
         self.push_screen(ShellProcessesScreen())
@@ -534,8 +550,38 @@ class WorkspaceMixin:
         job["background"] = True
         job["detached"].set()
         self._foreground_shell_job_id = None
-        self._set_activity(tr("{job} moved to background · Ctrl+S opens ShellBox", job=job_id), CYAN)
+        self._set_activity(tr("{job} moved to background", job=job_id), CYAN)
+        self._notify_shell_job(job, None)
+        self._paint_shell_box()
         return True
+
+    def action_background_process(self) -> None:
+        """Ctrl+B: send the live foreground command to the background shells."""
+        if not self._detach_foreground_shell_job():
+            self._set_activity(tr("No active foreground process to send to background."), MUTED)
+
+    def _background_shell_jobs(self) -> dict:
+        return {job_id: job for job_id, job in self._shell_jobs.items() if job.get("background")}
+
+    def _open_background_shells(self) -> None:
+        if not self._background_shell_jobs():
+            self._set_activity(tr("No background shells."), MUTED)
+            return
+        self.push_screen(ShellProcessesScreen(background_only=True))
+
+    def _notify_shell_job(self, job: dict, chunk) -> None:
+        for listener in list(job.get("listeners") or ()):
+            try:
+                listener(chunk, job)
+            except Exception:  # noqa: BLE001 - a closing modal never disturbs the command
+                pass
+
+    def _notify_shell_list(self) -> None:
+        for callback in list(getattr(self, "_shell_list_listeners", ())):
+            try:
+                callback()
+            except Exception:  # noqa: BLE001
+                pass
 
     async def _run_workspace_command(self, arguments: dict) -> str:
         """Show one exact command, run it in the sandbox only if approved, return its result."""
@@ -649,6 +695,7 @@ class WorkspaceMixin:
             "task": None,
             "background": background,
             "detached": asyncio.Event(),
+            "listeners": [],
         }
 
         async def execute_job():
@@ -657,6 +704,7 @@ class WorkspaceMixin:
                     job["status"] = "running"
                     job["display_status"] = "running"
                     job["started_at"] = _time.monotonic()
+                    self._notify_shell_job(job, None)
                     if lane is not None:
                         lane.live_command = {"command": shown, "output": "", "status": "running"}
                     if card is not None:
@@ -665,6 +713,7 @@ class WorkspaceMixin:
 
                     def show_output(chunk):
                         job["output"] = (job["output"] + chunk)[-262144:]
+                        self._notify_shell_job(job, chunk)
                         if lane is not None and getattr(lane, "live_command", None) is not None:
                             lane.live_command["output"] = (lane.live_command["output"] + chunk)[-8192:]
                         if card is not None and not getattr(self, "_shutting_down", False):
@@ -714,6 +763,7 @@ class WorkspaceMixin:
                         card.finish(outcome.decision, output=outcome.reason[:300])
                     if lane is not None and not on_screen:
                         lane.lines.append(("note", f"$ {shown}\n[{outcome.decision}] {outcome.reason[:200]}", SECURITY))
+                self._notify_shell_job(job, None)
                 return outcome
             except asyncio.CancelledError:
                 job["status"] = "cancelled"
@@ -730,6 +780,7 @@ class WorkspaceMixin:
                 if (card is not None and getattr(card, "is_mounted", False)
                         and not getattr(self, "_shutting_down", False)):
                     card.finish("Cancelled", output=job["output"])
+                self._notify_shell_job(job, None)
                 raise
             except Exception as exc:
                 crash_path = write_crash_log(exc, context=f"shell_job:{job_id}")
@@ -741,6 +792,7 @@ class WorkspaceMixin:
                 if (card is not None and getattr(card, "is_mounted", False)
                         and not getattr(self, "_shutting_down", False)):
                     card.finish("Failed")
+                self._notify_shell_job(job, None)
                 raise
             finally:
                 if lane is not None and getattr(lane, "live_command", None) is not None:

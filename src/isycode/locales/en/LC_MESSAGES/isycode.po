@@ -7829,3 +7829,60 @@ msgstr "Read access unchanged. Other settings saved."
 
 msgid "Choose an existing ISyCode repository with a .git directory."
 msgstr "Choose an existing ISyCode repository with a .git directory."
+
+msgid "No active foreground process to send to background."
+msgstr "No active foreground process to send to background."
+
+msgid "No background shells."
+msgstr "No background shells."
+
+msgid "{job} moved to background"
+msgstr "{job} moved to background"
+
+msgid "1 shell"
+msgstr "1 shell"
+
+msgid "{count} shells"
+msgstr "{count} shells"
+
+msgid "Background shells · click to inspect live output"
+msgstr "Background shells · click to inspect live output"
+
+msgid "Background shells"
+msgstr "Background shells"
+
+msgid "Live output"
+msgstr "Live output"
+
+msgid "↑↓ move · Enter live output · Esc back"
+msgstr "↑↓ move · Enter live output · Esc back"
+
+msgid "Stop process"
+msgstr "Stop process"
+
+msgid "Copy output"
+msgstr "Copy output"
+
+msgid "Live output · Esc back"
+msgstr "Live output · Esc back"
+
+msgid "Which provider and model should GUS use?"
+msgstr "Which provider and model should GUS use?"
+
+msgid "Change"
+msgstr "Change"
+
+msgid "Uses its own model without changing the main chat model."
+msgstr "Uses its own model without changing the main chat model."
+
+msgid "enter open · esc back · ↑/↓ move · → hide"
+msgstr "enter open · esc back · ↑/↓ move · → hide"
+
+msgid "Send the active process to background shells"
+msgstr "Send the active process to background shells"
+
+msgid "Open / close sidebar when composer is empty"
+msgstr "Open / close sidebar when composer is empty"
+
+msgid "  2. Ctrl+B sends a live foreground process to background shells; ← / → on an empty composer toggles the sidebar."
+msgstr "  2. Ctrl+B sends a live foreground process to background shells; ← / → on an empty composer toggles the sidebar."

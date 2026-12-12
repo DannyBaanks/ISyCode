@@ -52,6 +52,19 @@ class IdeaNoteScreen(ModalScreen):
             self.dismiss()
 
 
+_ACTIVE_JOB = {"queued", "running", "stopping"}
+
+
+def _job_mark(job: dict) -> str:
+    from isycode.tui_theme import ascii_only
+    ascii_mode = ascii_only()
+    if job["status"] in _ACTIVE_JOB:
+        return "*" if ascii_mode else "●"
+    if job["status"] == "completed" and job.get("exit_code") in (0, None):
+        return "-" if ascii_mode else "○"
+    return "x" if ascii_mode else "■"
+
+
 class ShellProcessesScreen(ModalScreen):
     """Inspect session-owned sandbox jobs without entering a host shell."""
     CSS = """
@@ -65,27 +78,52 @@ class ShellProcessesScreen(ModalScreen):
     """
     BINDINGS = [Binding("escape", "close", "Close", show=False)]
 
+    def __init__(self, *, background_only: bool = False) -> None:
+        super().__init__()
+        self.background_only = background_only
+
+    def _jobs(self) -> dict:
+        return self.app._background_shell_jobs() if self.background_only else self.app._shell_jobs
+
     def compose(self):
+        title = tr("Background shells") if self.background_only else tr("ShellBox · sandbox processes · session lifetime")
         with Vertical(id="shell-card", classes="isy-dialog"):
-            yield Static(tr("ShellBox · sandbox processes · session lifetime"), classes="isy-dialog-title")
+            yield Static(title, classes="isy-dialog-title")
             yield OptionList(id="shell-processes", classes="isy-dialog-body")
             with ChatArea(id="shell-output", classes="isy-dialog-body"):
                 yield Static(tr("Select a process to inspect its output."), id="shell-text", markup=False)
             with Horizontal(id="shell-actions", classes="isy-dialog-actions"):
+                yield Button(tr("Live output"), id="shell-open", variant="primary", disabled=True)
                 yield Button(tr("Stop selected"), id="shell-stop", variant="warning", disabled=True)
                 yield Button(tr("Close"), id="shell-close")
-            yield Static(tr("↑↓ move · Esc back"), classes="isy-dialog-hint")
+            yield Static(tr("↑↓ move · Enter live output · Esc back"), classes="isy-dialog-hint")
 
     def on_mount(self):
         self._selected_job = None
         self._known_jobs = ()
+        listeners = getattr(self.app, "_shell_list_listeners", None)
+        if listeners is None:
+            listeners = self.app._shell_list_listeners = []
+        listeners.append(self.refresh_jobs)
         self.set_interval(0.5, self.refresh_jobs)
         self.refresh_jobs()
+        options = self.query_one("#shell-processes", OptionList)
+        if options.option_count:
+            options.highlighted = 0
+        options.focus()
+
+    def on_unmount(self):
+        listeners = getattr(self.app, "_shell_list_listeners", [])
+        if self.refresh_jobs in listeners:
+            listeners.remove(self.refresh_jobs)
 
     def refresh_jobs(self):
-        jobs = self.app._shell_jobs
+        jobs = self._jobs()
         ids = tuple(jobs)
-        options = self.query_one("#shell-processes", OptionList)
+        try:
+            options = self.query_one("#shell-processes", OptionList)
+        except Exception:  # screen is closing
+            return
         if ids != self._known_jobs:
             options.clear_options()
             for job_id in ids:
@@ -94,13 +132,16 @@ class ShellProcessesScreen(ModalScreen):
         for index, job_id in enumerate(ids):
             job = jobs[job_id]
             status_label = job.get("display_status") or job["status"]
-            options.replace_option_prompt_at_index(index, f"{job_id} · {status_label} · {job['command']}")
+            options.replace_option_prompt_at_index(
+                index, f"{_job_mark(job)} {job_id} · {status_label} · {job['command']}")
         if self._selected_job in jobs:
             job = jobs[self._selected_job]
             self.query_one("#shell-text", Static).update(job["output"] or "No output yet.")
             self.query_one("#shell-stop", Button).disabled = job["task"].done()
+            self.query_one("#shell-open", Button).disabled = False
         else:
             self.query_one("#shell-stop", Button).disabled = True
+            self.query_one("#shell-open", Button).disabled = True
             self.query_one("#shell-text", Static).update(
                 tr("No session processes.") if not jobs else tr("Select a process to inspect its output."))
 
@@ -109,18 +150,136 @@ class ShellProcessesScreen(ModalScreen):
             self._selected_job = event.option.id
             self.refresh_jobs()
 
+    def on_option_list_option_selected(self, event):
+        if event.option_list.id == "shell-processes" and event.option.id in self._jobs():
+            event.stop()
+            self.app.push_screen(LiveShellOutputScreen(event.option.id))
+
     def on_button_pressed(self, event):
         if event.button.id == "shell-close":
             self.dismiss()
+        elif event.button.id == "shell-open" and self._selected_job in self._jobs():
+            self.app.push_screen(LiveShellOutputScreen(self._selected_job))
         elif event.button.id == "shell-stop" and self._selected_job:
             job = self.app._shell_jobs[self._selected_job]
             if not job["task"].done():
                 job["task"].cancel()
                 job["status"] = "stopping"
                 job["display_status"] = "stopping"
+                self.app._notify_shell_job(job, None)
+                self.app._paint_shell_box()
 
     def action_close(self):
         self.dismiss()
+
+
+class LiveShellOutputScreen(Dialog):
+    """Real-time output of one shell: new chunks arrive as the process writes them."""
+
+    dialog_width = "wide"
+    dialog_height = "fill"
+    dialog_tone = "plain"
+    dialog_cancel_result = None
+    DEFAULT_CSS = """
+    LiveShellOutputScreen #live-shell-status { height: auto; margin-bottom: 1; color: #a9b5c2; }
+    LiveShellOutputScreen #live-shell-scroll { height: 1fr; min-height: 4; border: round #414650; padding: 0 1; background: #000000; }
+    LiveShellOutputScreen #live-shell-scroll:focus { border: round #00d7ff; }
+    LiveShellOutputScreen #live-shell-output { height: auto; width: 100%; color: #ffffff; }
+    LiveShellOutputScreen .isy-dialog-body { overflow-y: hidden; }
+    """
+
+    def __init__(self, job_id: str) -> None:
+        super().__init__()
+        self.job_id = job_id
+        self._text = ""
+        self._subscribed_job = None
+
+    def _job(self):
+        return self.app._shell_jobs.get(self.job_id)
+
+    def dialog_heading(self) -> str:
+        job = self.app._shell_jobs.get(self.job_id) if self.is_attached else None
+        command = (job or {}).get("command", "")
+        return f"{self.job_id} · {command[:80]}" if command else self.job_id
+
+    def dialog_hint(self) -> str:
+        return tr("Live output · Esc back")
+
+    def compose_body(self):
+        yield Static("", id="live-shell-status", markup=False)
+        with ChatArea(id="live-shell-scroll"):
+            yield SelectableText(Text(tr("Waiting for output…"), style="#a9b5c2"),
+                                 id="live-shell-output", markup=False)
+
+    def dialog_actions(self):
+        return (DialogAction("live-shell-stop", tr("Stop process"), variant="warning"),
+                DialogAction("live-shell-copy", tr("Copy output")),
+                DialogAction("live-shell-close", tr("Back"), focused=True))
+
+    def on_mount(self) -> None:
+        job = self._job()
+        if job is None:
+            return
+        self._text = job.get("output") or ""
+        self._paint_output(follow=True)
+        self._paint_status()
+        job.setdefault("listeners", []).append(self._on_job_event)
+        self._subscribed_job = job
+        self.query_one("#live-shell-scroll").focus()
+        for title in self.query(".isy-dialog-title").results(Static):
+            title.update(self.dialog_heading())
+
+    def on_unmount(self) -> None:
+        job = self._subscribed_job
+        if job is not None and self._on_job_event in job.get("listeners", []):
+            job["listeners"].remove(self._on_job_event)
+
+    def _paint_output(self, *, follow: bool) -> None:
+        output = self.query_one("#live-shell-output", SelectableText)
+        scroll = self.query_one("#live-shell-scroll", ChatArea)
+        if self._text:
+            output.set_selectable_content(Text(self._text), self._text)
+        if follow:
+            scroll.scroll_end(animate=False)
+            self.call_after_refresh(scroll.scroll_end, animate=False)
+
+    def _paint_status(self) -> None:
+        job = self._job()
+        if job is None:
+            return
+        label = job.get("display_status") or job["status"]
+        self.query_one("#live-shell-status", Static).update(f"{_job_mark(job)} {label}")
+        self.query_one("#live-shell-stop", Button).disabled = bool(job["task"].done())
+
+    def _on_job_event(self, chunk, job) -> None:
+        if not self.is_mounted or getattr(self.app, "_shutting_down", False):
+            return
+        scroll = self.query_one("#live-shell-scroll", ChatArea)
+        follow = scroll.max_scroll_y == 0 or scroll.scroll_y >= scroll.max_scroll_y - 1
+        if chunk is not None:
+            self._text = (self._text + chunk)[-262144:]
+        else:
+            final = job.get("output") or ""
+            if final and final != self._text:
+                self._text = final
+        self._paint_output(follow=follow)
+        self._paint_status()
+
+    def dismiss_action(self, action_id: str) -> None:
+        job = self._job()
+        if action_id == "live-shell-stop" and job is not None:
+            if not job["task"].done():
+                job["task"].cancel()
+                job["status"] = "stopping"
+                job["display_status"] = "stopping"
+                self.app._notify_shell_job(job, None)
+                self.app._paint_shell_box()
+            return
+        if action_id == "live-shell-copy":
+            self.app.run_worker(self.app._request_clipboard_copy(self._text, "shell_output"),
+                                group="clipboard-user")
+            return
+        self.dismiss(None)
 
 
 class PastedTextScreen(ModalScreen):

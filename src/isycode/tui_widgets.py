@@ -571,7 +571,7 @@ class SidePanel(Vertical):
             yield CopyTextArea("", id="doc-code", read_only=True, show_line_numbers=True, theme="monokai")
             with VerticalScroll(id="doc-markdown-scroll"):
                 yield SelectableText("", id="doc-markdown", classes="rail-doc-markdown")
-        yield Static(tr("enter open · esc back · ↑/↓ move · ^b hide"),
+        yield Static(tr("enter open · esc back · ↑/↓ move · → hide"),
                      id="rail-footer-hint", classes="rail-footer-hint")
 
     def on_mount(self) -> None:
