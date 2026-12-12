@@ -1058,6 +1058,7 @@ class SessionMixin:
         """Drop the open chat. Does not create or delete a saved session."""
         lane = self._foreground_lane()
         lane.full_access_scope = None
+        lane.interrupted_turn = None
         self._paint_workspace_chrome()
         self.query_one("#prompt-input", PromptArea).load_text("")
         self._draft_text = ""
@@ -1185,6 +1186,7 @@ class SessionMixin:
     async def _load_session_into_lane(self, lane, session) -> None:
         """Replace a lane's transcript, notes and draft with exactly this saved session."""
         lane.full_access_scope = None
+        lane.interrupted_turn = None
         lane.divergence_prompted = False
         lane.history = [{"role": message["role"], "content": message["content"]}
                         for message in session.messages]

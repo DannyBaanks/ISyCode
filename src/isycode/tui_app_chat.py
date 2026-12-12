@@ -35,6 +35,16 @@ from isycode.chat_transport import assistant_turn
 from isycode.integration_tools import ISYCODE_CATALOG_TOOL_NAME, canonical_integration_name
 
 
+def _provider_diagnostic(exc: BaseException, *, step: int = 0, results: int = 0,
+                         retries: int = 0) -> str:
+    """Only allowlisted protocol fields and counters go into durable diagnostics."""
+    from isycode.provider_errors import classify_provider_error
+    info = classify_provider_error(exc)
+    return (f"{info['error_kind']} · phase={info['phase']} · HTTP={info['http_status'] or '-'} "
+            f"· code={info['provider_code'] or '-'} · step={step} · tool_results={results} "
+            f"· retries={retries}")
+
+
 def _transport_reason(exc: BaseException) -> str:
     """Bounded transport category for the UI; provider bodies never echo."""
     import re
@@ -668,9 +678,11 @@ class ChatMixin:
         if resume is not None:
             self._append("  " + tr("Resuming interrupted turn…"), CYAN)
             self.notify_semantic(tr("Resuming interrupted turn…"), kind="info")
-        elif self._lane_on_screen():
-            self._dismiss_idle()
         else:
+            self._interrupted_turn = None
+        if resume is None and self._lane_on_screen():
+            self._dismiss_idle()
+        elif resume is None:
             sent_at = self._pending_user_sent_at or datetime.now().astimezone().isoformat(timespec="seconds")
             self._pending_user_sent_at = sent_at
             self._mount_user_turn(original_prompt, sent_at)
@@ -1335,6 +1347,7 @@ class ChatMixin:
             steer_trial = None
             recovery_failures = 0
             last_catalog_id = None
+            executed_tools = dict(resume.executed_tools) if resume is not None else {}
             # Where this turn starts: its user prompt. Everything before it may be
             # replaced by the capsule if the provider says the request is too long.
             turn_start = max((index for index, message in enumerate(messages)
@@ -1686,7 +1699,9 @@ class ChatMixin:
                                     tool_result,
                                 )
                                 self._save_draft()
-                        messages.append(tool_message(call_id, tool_result))
+                        result_message = tool_message(call_id, tool_result)
+                        messages.append(result_message)
+                        executed_tools[call_id] = result_message["content"]
                         if (isinstance(call_function, dict)
                                 and call_function.get("name") == "workspace_read_image"):
                             try:
@@ -1759,22 +1774,25 @@ class ChatMixin:
                 if self._history and self._history[-1] == {"role": "user", "content": text}:
                     self._history.pop()
                 raise
-            except StreamError as exc:
+            except (StreamError, ProviderError) as exc:
+                # Provider rejections before any tools retain the normal prompt-only path.
+                # Later failures must keep completed results for an explicit /resume.
+                provider_failure = isinstance(exc, ProviderError)
+                if provider_failure and not executed_tools:
+                    raise
                 from isycode.turn_resume import InterruptedTurn
+                diagnostic = _provider_diagnostic(exc, step=step_index, results=len(executed_tools),
+                                                  retries=recovery_failures)
                 _write_session_event(
                     ctx_file.append_interrupted,
-                    "stream_error",
+                    "provider_error" if provider_failure else "stream_error",
                     provider=provider.name,
                     model=provider.model,
                     partial_text="".join(content_buf).strip(),
                     partial_reasoning="".join(reason_buf).strip(),
-                    error_reason=str(exc),
+                    error_reason=diagnostic,
                 )
-                executed_tools = {}
-                denied_tools = set()
-                for m in messages:
-                    if m.get("role") == "tool" and m.get("tool_call_id"):
-                        executed_tools[m["tool_call_id"]] = str(m.get("content", ""))
+                denied_tools = set(resume.denied_tools) if resume is not None else set()
                 if getattr(self, "_denied_tool_calls", None):
                     denied_tools.update(self._denied_tool_calls)
                 self._interrupted_turn = InterruptedTurn(
@@ -1784,9 +1802,12 @@ class ChatMixin:
                     partial_reasoning="".join(reason_buf).strip(),
                     executed_tools=executed_tools,
                     denied_tools=denied_tools,
-                    error_reason=str(exc),
+                    error_reason=diagnostic,
                 )
                 self._retry_prompt = text
+                if provider_failure:
+                    self._append(f"  {self._provider_failure(exc, 'Chat')} · {tr('Use /resume to retry.')}", RED)
+                    return
                 if content_buf or reason_buf:
                     if content_buf:
                         _content_line(force=True)
@@ -1952,10 +1973,10 @@ class ChatMixin:
                 "provider_error",
                 provider=getattr(provider, "name", "") or selected_provider_name(),
                 model=getattr(provider, "model", ""),
-                error_reason=str(e),
+                error_reason=_provider_diagnostic(e),
             )
             if resume is not None:
-                self._append("  " + tr("The model provider rejected turn continuation ({text}). Use /retry to submit the prompt again.", text=str(e)), RED)
+                self._append("  " + tr("The model provider rejected turn continuation ({text}). Use /retry to submit the prompt again.", text=self._provider_failure(e, "Chat")), RED)
                 self.notify_semantic(tr("Turn continuation rejected by provider"), kind="error")
                 return
             if "[IMAGE#" in text:
@@ -1988,7 +2009,8 @@ class ChatMixin:
         """Resume this lane's interrupted turn without repeating completed tools."""
         lane = self._active_lane()
         if ((lane.chat_turn_task is not None and not lane.chat_turn_task.done())
-                or (lane.loop_task is not None and not lane.loop_task.done())):
+                or (lane.loop_task is not None and lane.loop_task is not asyncio.current_task()
+                    and not lane.loop_task.done())):
             self.notify_semantic(tr("A response is already running"), kind="warning")
             return
         interrupted = lane.interrupted_turn

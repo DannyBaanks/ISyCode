@@ -468,6 +468,8 @@ async def _clear_cmd(app: "TUIApp", arg: str) -> None:
     lane.stream_block = None
     lane.retry_prompt = None
     lane.interrupted_turn = None
+    lane.full_access_scope = None
+    app._paint_workspace_chrome()
     app._retry_prompt = None
     app._clear_pending_plan()
     app._repaint_conversation()
