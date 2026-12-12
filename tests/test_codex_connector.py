@@ -381,8 +381,8 @@ def test_invalid_codex_request_is_never_retried_as_network(tmp_path, scenario):
     ("error:badRequest", "REQUEST", False),
     ("error:modelNotFound", "MODEL", False),
     ("error:contextWindowExceeded", "CONTEXT", False),
-    ("error:rateLimitExceeded", "RATE_LIMIT", False),
-    ("error:serverOverloaded", "PROVIDER", False),
+    ("error:rateLimitExceeded", "RATE_LIMIT", True),
+    ("error:serverOverloaded", "PROVIDER", True),
     ("error:SECRET", "UNKNOWN", False),
 ])
 def test_codex_turn_error_recovery(tmp_path, scenario, kind, retry):

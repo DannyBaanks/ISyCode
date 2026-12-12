@@ -594,6 +594,8 @@ async def async_stream_complete(
             f"Content-Length: {len(payload)}\r\n\r\n".encode("ascii") + payload)
         await bounded(writer.drain())
         status_line = await bounded(reader.readline())
+        if not status_line:
+            raise StreamError("provider closed a truncated response")
         try:
             status_parts = status_line.decode("latin-1").strip().split(" ", 2)
             version, status_text = status_parts[:2]
@@ -649,6 +651,8 @@ async def async_stream_complete(
         async def read_chunked() -> None:
             while True:
                 size_line = await bounded(reader.readline())
+                if not size_line:
+                    raise StreamError("provider closed a truncated chunked stream")
                 try:
                     size = int(size_line.split(b";", 1)[0].strip(), 16)
                 except ValueError as error:
@@ -708,6 +712,14 @@ async def async_stream_complete(
         }
     except asyncio.TimeoutError as error:
         raise StreamError("provider request timed out") from error
+    except asyncio.IncompleteReadError as error:
+        raise StreamError("provider closed a truncated chunked stream") from error
+    except PermissionError:
+        raise
+    except (ConnectionError, ssl.SSLError, OSError) as error:
+        if isinstance(error, ssl.SSLCertVerificationError):
+            raise StreamError("provider TLS certificate verification failed") from error
+        raise StreamError("provider connection failed") from error
     finally:
         writer.close()
         try:

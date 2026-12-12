@@ -16,28 +16,46 @@ from test_daily_tui import configure
 @pytest.mark.parametrize("error, kind", [
     (StreamError("provider closed a truncated chunked stream"), "STREAM"),
     (StreamError("provider connection failed"), "NETWORK"),
+    (StreamError("provider request timed out"), "TIMEOUT"),
+    (StreamError("provider returned HTTP 503", status=503), "PROVIDER"),
+    (StreamError("provider returned HTTP 429", status=429, provider_code="rate_limit_exceeded"), "RATE_LIMIT"),
 ])
-def test_delay_is_fixed_for_every_attempt_and_the_budget_is_bounded(error, kind):
+def test_delay_is_stepped_and_the_budget_is_bounded_at_ten_minutes(error, kind):
     policy = POLICIES[kind]
+    expected_schedule = policy.schedule()
+    assert expected_schedule[:4] == [3.0, 4.0, 4.0, 10.0]
+    assert sum(expected_schedule) <= 600.0
+    assert sum(expected_schedule) + expected_schedule[-1] > 600.0
     delays = [plan_recovery(error, n).delay_s for n in range(1, policy.max_attempts + 1)]
-    assert delays == [policy.delay_s] * policy.max_attempts          # no backoff multiplier
+    assert delays == expected_schedule
     assert all(plan_recovery(error, n).retry for n in range(1, policy.max_attempts + 1))
     exhausted = plan_recovery(error, policy.max_attempts + 1)
     assert not exhausted.retry and exhausted.reason == "recovery budget exhausted"
 
 
-def test_retry_after_is_advisory_only():
+def test_retry_after_is_honored_within_budget_and_stops_when_too_long():
     error = ProviderError("x", status=429)
     error.retry_after = 11
-    assert not plan_recovery(error, 1).retry
+    decision = plan_recovery(error, 1, elapsed_s=0.0)
+    assert decision.retry and decision.delay_s == 11.0
     assert "11s" in TUIApp._provider_failure(error, "Chat")
+
+    too_long = ProviderError("x", status=429)
+    too_long.retry_after = 601
+    stopped = plan_recovery(too_long, 1, elapsed_s=0.0)
+    assert not stopped.retry and "601s" in stopped.reason
+
+    exceeds_remaining = ProviderError("x", status=429)
+    exceeds_remaining.retry_after = 30
+    stopped_late = plan_recovery(exceeds_remaining, 2, elapsed_s=580.0)
+    assert not stopped_late.retry
 
 
 @pytest.mark.parametrize("error", [
-    ProviderError("x", status=503), ProviderError("x", status=429),
     ProviderError("unknown", transport=True), StreamError("provider returned invalid tool call deltas"),
-    StreamError("provider request timed out"), ProviderError("x", status=401), ProviderError("x", status=402), ProviderError("x", status=403),
+    ProviderError("x", status=401), ProviderError("x", status=402), ProviderError("x", status=403),
     ProviderError("x", status=400), ProviderError("x", status=404),
+    StreamError("quota", status=429, provider_code="insufficient_quota"),
     StreamError("provider URL must be an HTTP(S) URL with a host"),
     StreamError("provider tool arguments exceed 64 KiB"),
     StreamError("provider reported a streaming API error"),          # unknown in-stream error
@@ -47,10 +65,19 @@ def test_terminal_failures_are_never_retried(error):
     assert not plan_recovery(error, 1).retry
 
 
-def test_local_denial_is_not_a_connection_failure():
+def test_local_denial_and_bad_tls_cert_are_not_connection_failures():
+    import ssl
     error = StreamError("provider connection failed")
     error.__cause__ = PermissionError("denied")
     assert not plan_recovery(error, 1).retry
+
+    cert_err = StreamError("provider TLS certificate verification failed")
+    cert_err.__cause__ = ssl.SSLCertVerificationError("bad cert")
+    assert not plan_recovery(cert_err, 1).retry
+
+    eof_err = StreamError("provider connection failed")
+    eof_err.__cause__ = ssl.SSLEOFError("EOF occurred in violation of protocol")
+    assert plan_recovery(eof_err, 1).retry
 
 
 # ── The chat turn ─────────────────────────────────────────────────────
@@ -201,7 +228,11 @@ def test_provider_failure_clears_previous_speed_without_replaying(chat, monkeypa
                 monkeypatch.setattr(egress, "review_destination", denied)
             await app._run_chat("Hola")
             await pilot.pause()
-            assert len(calls) == (0 if dns else 1) and not waits
+            assert len(calls) == (0 if dns else 1)
+            if dns is True:
+                assert waits == POLICIES["NETWORK"].schedule()
+            else:
+                assert not waits
             assert app._throughput.last_rate is None and not app._throughput.measuring
             assert "5.5 t/s" not in app._usage_status_text()
             assert ("El DNS" if dns else "Agotaste la cuota de Codex") in transcript_text(app)
@@ -363,3 +394,133 @@ def test_retries_do_not_leave_orphaned_message_clocks(chat, monkeypatch, capsys)
 
     with capsys.disabled():
         run_app(scenario)
+
+
+def test_transient_dns_and_rate_limit_recover_with_stepped_backoff(chat, monkeypatch, capsys):
+    from isycode import egress
+    _, waits = chat
+    dns_calls = 0
+    api_calls = 0
+
+    def flaky_dns(url):
+        nonlocal dns_calls
+        dns_calls += 1
+        if dns_calls <= 2:
+            raise egress.EgressDenied("provider host did not resolve")
+        return egress.ReviewedDestination("integrate.api.nvidia.com", 443, ("93.184.216.34",), "https")
+
+    async def flaky_complete(provider, messages, **kwargs):
+        nonlocal api_calls
+        api_calls += 1
+        if api_calls <= 2:
+            raise StreamError("provider returned HTTP 429", status=429, provider_code="rate_limit_exceeded")
+        return {"text": "Recovered cleanly.", "tool_calls": [], "usage": {"prompt_tokens": 5, "completion_tokens": 2}}
+
+    monkeypatch.setattr(egress, "review_destination", flaky_dns)
+    monkeypatch.setattr("isycode.tui.provider_complete", flaky_complete)
+
+    async def scenario(app, pilot):
+        await app._run_chat("Keep going")
+        await pilot.pause()
+        assert dns_calls == 5 and api_calls == 3
+        assert waits == [3.0, 4.0, 4.0, 10.0]
+        assert app._history[-1] == {"role": "assistant", "content": "Recovered cleanly."}
+
+    with capsys.disabled():
+        run_app(scenario)
+
+
+def test_multistep_http_error_shows_real_http_status_not_transport_error(chat, monkeypatch, capsys):
+    root, waits = chat
+    (root / "notes.txt").write_text("ok\n")
+    calls = []
+
+    async def complete(provider, messages, **kwargs):
+        calls.append(True)
+        if len(calls) == 1:
+            kwargs["on_chunk"]("content", "Checking notes.")
+            return {"text": "Checking notes.", "tool_calls": [{"id": "r1", "function": {
+                "name": "workspace_read", "arguments": '{"path":"notes.txt"}'}}],
+                "usage": {"prompt_tokens": 5, "completion_tokens": 2}}
+        raise StreamError("provider returned HTTP 400", status=400)
+
+    monkeypatch.setattr("isycode.tui.provider_complete", complete)
+
+    async def scenario(app, pilot):
+        await app._run_chat("Read notes")
+        await pilot.pause()
+        shown = transcript_text(app)
+        assert not waits
+        assert "HTTP 400" in shown
+        assert "transport error before the first answer" not in shown
+
+    with capsys.disabled():
+        run_app(scenario)
+
+
+def test_multistep_workspace_read_image_http_400_falls_back_to_text(chat, monkeypatch, capsys):
+    import base64
+    root, waits = chat
+    png = base64.b64decode(
+        "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aX1sAAAAASUVORK5CYII="
+    )
+    (root / "shot.png").write_bytes(png)
+    calls = []
+
+    async def complete(provider, messages, **kwargs):
+        calls.append(list(messages))
+        if len(calls) == 1:
+            kwargs["on_chunk"]("content", "Opening image.")
+            return {"text": "Opening image.", "tool_calls": [{"id": "img1", "function": {
+                "name": "workspace_read_image", "arguments": '{"path":"shot.png"}'}}],
+                "usage": {"prompt_tokens": 5, "completion_tokens": 2}}
+        if len(calls) == 2:
+            assert any(isinstance(m.get("content"), list) for m in messages)
+            raise StreamError("provider returned HTTP 400", status=400)
+        assert not any(isinstance(m.get("content"), list) for m in messages)
+        return {"text": "Continued without image.", "tool_calls": [], "usage": {"prompt_tokens": 5, "completion_tokens": 2}}
+
+    monkeypatch.setattr("isycode.tui.provider_complete", complete)
+
+    async def scenario(app, pilot):
+        await app._run_chat("Inspect shot.png")
+        await pilot.pause()
+        assert len(calls) == 3 and not waits
+        assert "Continued without image." in app._history[-1]["content"]
+
+    with capsys.disabled():
+        run_app(scenario)
+
+
+def test_async_stream_midstream_eof_and_chunked_eof_are_retryable(monkeypatch):
+    from isycode.streaming import async_stream_complete
+    monkeypatch.setattr("urllib.request.getproxies", lambda: {})
+
+    async def scenario(raw_response: bytes):
+        async def handler(reader, writer):
+            try:
+                headers = await reader.readuntil(b"\r\n\r\n")
+                length = next(int(line.split(b":", 1)[1]) for line in headers.split(b"\r\n")
+                              if line.lower().startswith(b"content-length:"))
+                await reader.readexactly(length)
+                if raw_response:
+                    writer.write(raw_response)
+                    await writer.drain()
+            finally:
+                writer.close()
+                await writer.wait_closed()
+
+        server = await asyncio.start_server(handler, "127.0.0.1", 0)
+        port = server.sockets[0].getsockname()[1]
+        async with server:
+            with pytest.raises(StreamError) as caught:
+                await async_stream_complete(f"http://127.0.0.1:{port}/v1", "", "fixture", [], timeout_s=2)
+            return caught.value
+
+    empty_eof = asyncio.run(scenario(b""))
+    assert plan_recovery(empty_eof, 1).retry
+
+    chunked_eof = asyncio.run(scenario(
+        b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n5\r\ndata:\r\n"
+    ))
+    assert plan_recovery(chunked_eof, 1).retry

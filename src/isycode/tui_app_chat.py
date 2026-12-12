@@ -48,6 +48,20 @@ def _provider_diagnostic(exc: BaseException, *, step: int = 0, results: int = 0,
 def _transport_reason(exc: BaseException) -> str:
     """Bounded transport category for the UI; provider bodies never echo."""
     import re
+    import ssl
+    cause = getattr(exc, "__cause__", None)
+    if isinstance(cause, ConnectionResetError):
+        return "connection reset by the provider"
+    if isinstance(cause, ConnectionRefusedError):
+        return "connection refused"
+    if isinstance(cause, TimeoutError):
+        return "connection timed out"
+    if isinstance(cause, ssl.SSLCertVerificationError):
+        return "TLS handshake failed"
+    if isinstance(cause, ssl.SSLEOFError):
+        return "connection closed mid-stream"
+    if isinstance(cause, ssl.SSLError):
+        return "TLS handshake failed"
     message = str(exc).casefold()
     for pattern, label in (
             (r"reset", "connection reset by the provider"),
@@ -55,8 +69,8 @@ def _transport_reason(exc: BaseException) -> str:
             (r"timed? ?out|timeout", "connection timed out"),
             (r"dns|name or service|getaddrinfo", "DNS lookup failed"),
             (r"tls|ssl|certificate", "TLS handshake failed"),
-            (r"eof|closed|disconnect", "connection closed mid-stream"),
-            (r"unreachable|network", "provider unreachable"),
+            (r"eof|closed|disconnect|truncated|incomplete", "connection closed mid-stream"),
+            (r"unreachable|network|connection failed", "provider unreachable"),
     ):
         if re.search(pattern, message):
             return label
@@ -1218,6 +1232,7 @@ class ChatMixin:
             known_blind = image_turn and model_accepts_images is False
             image_sent = image_turn and not known_blind
             image_fallback_used = False
+            tool_image_labels: list[str] = []
 
             def _blind_guidance_for_labels(labels: list[str]) -> str:
                 staged = self._image_attachments.stage_for_labels(labels)
@@ -1429,6 +1444,7 @@ class ChatMixin:
 
             steer_trial = None
             recovery_failures = 0
+            recovery_elapsed_s = 0.0
             last_catalog_id = None
             executed_tools = dict(resume.executed_tools) if resume is not None else {}
             # Where this turn starts: its user prompt. Everything before it may be
@@ -1509,14 +1525,19 @@ class ChatMixin:
                         from isycode.image_attachments import image_failure_should_continue, record_image_result
                         from isycode.provider_errors import classify_provider_error
                         error_kind = classify_provider_error(exc)["error_kind"]
-                        saw_output = bool(content_buf or reason_buf or step_content or step_reason)
+                        saw_output = bool(step_content or step_reason)
                         if (not steered and image_failure_should_continue(
                                 exc, sent=image_sent, used=image_fallback_used, saw_output=saw_output)):
                             image_fallback_used = True
+                            image_sent = False
                             if error_kind == "IMAGES":
                                 record_image_result(provider.name, provider.model, False)
                             discard_failed_step(content_mark, reason_mark)
-                            guidance = _blind_guidance_for_labels(labels_in_messages(messages))
+                            fallback_labels = list(dict.fromkeys([
+                                *labels_in_messages(messages),
+                                *tool_image_labels,
+                            ]))
+                            guidance = _blind_guidance_for_labels(fallback_labels)
                             messages = self._image_attachments.without_images(messages, blind_guidance=guidance)
                             self._append(
                                 "  " + tr("Picture not accepted · sending the question as text."), YELLOW)
@@ -1588,13 +1609,17 @@ class ChatMixin:
                                     "  " + tr("Context capsule · the request was larger than the model window; {removed} earlier messages or tool results condensed and sent again · no tool effects repeated", removed=removed), MUTED)
                             continue
                         # ADR 0008: this step failed before dispatching any tool, so
-                        # re-sending its messages cannot repeat an effect. Fixed delay
-                        # per failure class, small budget, never for terminal classes.
+                        # re-sending its messages cannot repeat an effect. Stepped
+                        # backoff (3-4s then 10s up to 10 min), never for terminal classes.
                         from isycode.continuity_recovery import plan_recovery, wait_fixed
-                        decision = plan_recovery(exc, recovery_failures + 1)
+                        decision = plan_recovery(
+                            exc, recovery_failures + 1, elapsed_s=recovery_elapsed_s)
                         if not steered and decision.retry:
                             recovery_failures += 1
+                            recovery_elapsed_s += decision.delay_s
                             discard_failed_step(content_mark, reason_mark)
+                            self._throughput.clear_sample()
+                            self._refresh_usage()
                             self._set_activity(
                                 tr("↻ {recovery_label} · retrying in {delay_s}s ({attempt}/{max_attempts})", recovery_label=_recovery_label(decision.kind), delay_s=format(decision.delay_s, '.1f'), attempt=decision.attempt, max_attempts=decision.max_attempts),
                                 YELLOW)
@@ -1633,6 +1658,36 @@ class ChatMixin:
                             continue
                         raise
                     if provider_result.decision != "ALLOW" or not isinstance(response, dict):
+                        if (steer_trial is None
+                                and provider_result.decision == "DENY"
+                                and provider_result.reason == "provider host did not resolve"):
+                            from isycode.continuity_recovery import plan_recovery, wait_fixed
+                            dns_error = StreamError("provider DNS lookup failed")
+                            dns_error.connection_failure = True
+                            decision = plan_recovery(
+                                dns_error, recovery_failures + 1, elapsed_s=recovery_elapsed_s)
+                            if decision.retry:
+                                recovery_failures += 1
+                                recovery_elapsed_s += decision.delay_s
+                                discard_failed_step(content_mark, reason_mark)
+                                self._throughput.clear_sample()
+                                self._refresh_usage()
+                                self._set_activity(
+                                    tr("↻ {recovery_label} · retrying in {delay_s}s ({attempt}/{max_attempts})",
+                                       recovery_label=_recovery_label(decision.kind),
+                                       delay_s=format(decision.delay_s, '.1f'),
+                                       attempt=decision.attempt,
+                                       max_attempts=decision.max_attempts),
+                                    YELLOW)
+                                await wait_fixed(decision.delay_s)
+                                continue
+                            if recovery_failures:
+                                self._append(
+                                    "  " + (tr("⚠ Recovery stopped after {count} automatic attempts · {reason} · no tool effects were repeated.",
+                                               count=recovery_failures, reason=decision.reason)
+                                            if recovery_failures != 1 else
+                                            tr("⚠ Recovery stopped after 1 automatic attempt · {reason} · no tool effects were repeated.",
+                                               reason=decision.reason)), YELLOW)
                         if steer_trial is not None:
                             messages[:] = steer_trial["messages"]
                             self._history[:] = steer_trial["history"]
@@ -1644,6 +1699,21 @@ class ChatMixin:
                         elif reason == "provider host resolved to an unexpected private address":
                             reason = tr("DNS returned an unexpected non-public address for {provider}. Check DNS and VPN before retrying",
                                         provider=provider.name)
+                        if executed_tools and provider_result.reason == "provider host did not resolve":
+                            from isycode.turn_resume import InterruptedTurn
+                            denied_tools = set(resume.denied_tools) if resume is not None else set()
+                            if getattr(self, "_denied_tool_calls", None):
+                                denied_tools.update(self._denied_tool_calls)
+                            self._interrupted_turn = InterruptedTurn(
+                                prompt=text,
+                                messages=list(messages),
+                                partial_text="".join(content_buf).strip(),
+                                partial_reasoning="".join(reason_buf).strip(),
+                                executed_tools=executed_tools,
+                                denied_tools=denied_tools,
+                                error_reason=provider_result.reason,
+                                tool_history_start=turn_tool_start,
+                            )
                         self._append("  " + tr(
                             "Provider request {decision} · {reason}; no further request was sent.",
                             decision=provider_result.decision,
@@ -1662,11 +1732,14 @@ class ChatMixin:
                             error_reason=provider_result.reason,
                         )
                         return
+                    if image_sent:
+                        image_sent = False
                     if recovery_failures:
                         self._append(
                             "  " + (tr("✓ Response recovered after {count} automatic retries · no tool effects repeated", count=recovery_failures) if recovery_failures != 1 else tr("✓ Response recovered after 1 automatic retry · no tool effects repeated")), MUTED)
                         self._set_activity(tr("Response recovered"), GREEN)
                         recovery_failures = 0
+                        recovery_elapsed_s = 0.0
                     if steer_trial is not None and not step_content and not response.get("text") and not response.get("tool_calls"):
                         messages[:] = steer_trial["messages"]
                         self._history[:] = steer_trial["history"]
@@ -1885,6 +1958,7 @@ class ChatMixin:
                                 "Picture not sent · image attachment request limit reached."), YELLOW)
                             continue
                         messages.append({"role": "user", "content": image_content})
+                        tool_image_labels.append(img_label)
                         image_sent = True
             except AgentLimitError as exc:
                 _write_session_event(
@@ -1953,23 +2027,24 @@ class ChatMixin:
                     tool_history_start=turn_tool_start,
                 )
                 self._retry_prompt = text
+                if content_buf:
+                    _content_line(force=True)
                 if provider_failure:
                     self._append(f"  {self._provider_failure(exc, 'Chat')} · {tr('Use /resume to retry.')}", RED)
                     return
+                switch_hint = tr("If it keeps failing, switch model.")
+                if exc.status is not None or getattr(exc, "provider_code", None):
+                    self._append(f"  {self._provider_failure(exc, 'Chat')} · {tr('Use /resume to retry.')} {switch_hint}", RED)
+                    self.notify_semantic(tr("Stream interrupted · use /resume"), kind="warning")
+                    return
                 if content_buf or reason_buf:
-                    if content_buf:
-                        _content_line(force=True)
                     self._append(
                         "  " + tr("Stream interrupted ({transport_reason}). Use /resume to continue without repeating completed tools.", transport_reason=_transport_reason(exc)),
                         YELLOW)
                     self.notify_semantic(tr("Stream interrupted · use /resume"), kind="warning")
                     return
-                switch_hint = tr("If it keeps failing, switch model.")
-                if exc.status is not None:
-                    self._append(f"  {self._provider_failure(exc, 'Chat')} · {tr('Use /resume to retry.')} {switch_hint}", RED)
-                else:
-                    self._append(
-                        "  " + tr("The stream failed before an answer ({transport_reason}). Use /resume to retry.", transport_reason=_transport_reason(exc)) + " " + switch_hint, RED)
+                self._append(
+                    "  " + tr("The stream failed before an answer ({transport_reason}). Use /resume to retry.", transport_reason=_transport_reason(exc)) + " " + switch_hint, RED)
                 self.notify_semantic(tr("Stream interrupted · use /resume"), kind="warning")
                 return
 

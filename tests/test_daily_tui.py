@@ -51,7 +51,7 @@ def configure(tmp_path, monkeypatch):
     return project
 
 
-@pytest.mark.parametrize('partial, status', [(False, 429), (False, 503), (True, None)])
+@pytest.mark.parametrize('partial, status', [(False, 401), (False, 402), (True, None)])
 def test_failed_turn_recovers_original_prompt_without_replaying(tmp_path, monkeypatch, capsys, partial, status):
     configure(tmp_path, monkeypatch)
     calls = []
@@ -64,7 +64,7 @@ def test_failed_turn_recovers_original_prompt_without_replaying(tmp_path, monkey
         raise ProviderError('private raw response', status=status)
 
     monkeypatch.setattr('isycode.tui.provider_complete', fail)
-    # Only the disconnect qualifies. Both HTTP responses stop immediately.
+    # Only the disconnect qualifies. Terminal HTTP responses (401/402) stop immediately.
     from isycode import continuity_recovery
     waits = []
 
@@ -73,7 +73,8 @@ def test_failed_turn_recovers_original_prompt_without_replaying(tmp_path, monkey
 
     monkeypatch.setattr(continuity_recovery, 'wait_fixed', no_wait)
     expected = continuity_recovery.POLICIES['NETWORK']
-    retries = expected.max_attempts if partial else 0
+    expected_waits = expected.schedule() if partial else []
+    retries = len(expected_waits)
 
     async def scenario():
         app = TUIApp()
@@ -86,7 +87,7 @@ def test_failed_turn_recovers_original_prompt_without_replaying(tmp_path, monkey
             app._prepare_retry()
             assert app.query_one(PromptArea).text == 'my newer draft'
             assert len(calls) == 1 + retries
-            assert waits == [expected.delay_s] * retries  # fixed, never growing
+            assert waits == expected_waits
     with capsys.disabled():
         asyncio.run(scenario())
 

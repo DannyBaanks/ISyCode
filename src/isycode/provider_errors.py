@@ -183,8 +183,10 @@ def error_signals(body, headers=None):
     try:
         code, raw_message = _extract_error_fields(body)
         message = raw_message.casefold()
-        if "credit balance is too low" in message:
-            code = "credit_balance_too_low"
+        if any(phrase in message for phrase in (
+                "credit balance is too low", "exceeded your current quota",
+                "insufficient quota", "billing hard limit")):
+            code = "credit_balance_too_low" if "credit balance is too low" in message else "insufficient_quota"
         elif (not any(pattern.search(raw_message) for pattern in _CONTEXT_EXCLUSIONS)
               and (any(phrase in message for phrase in CONTEXT_PHRASES) or _NEGATIVE_OUTPUT.search(message))):
             code = "context_length_exceeded"
