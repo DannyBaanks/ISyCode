@@ -40,6 +40,7 @@ from isycode.terminal_safety import strip_controls, strip_terminal_controls
 from isycode.workspace_authority import WorkspaceAuthority, WorkspaceAuthorityError
 
 MAX_WORKSPACE_INSTRUCTIONS_CHARS = 16_384
+MAX_STDIN_CHARS = 256 * 1024
 
 EXIT_OK = 0
 EXIT_FAILED = 1
@@ -466,7 +467,11 @@ def main(arguments: list[str], stdin: TextIO = sys.stdin) -> int:
         return EXIT_USAGE
     prompt = " ".join(prompt_parts).strip()
     if not prompt or prompt == "-":
-        prompt = stdin.read(256 * 1024).strip()
+        data = stdin.read(MAX_STDIN_CHARS + 1)
+        if len(data) > MAX_STDIN_CHARS:
+            _terminal(sys.stderr, f"isycode: stdin exceeds {MAX_STDIN_CHARS} characters; nothing sent")
+            return EXIT_USAGE
+        prompt = data.strip()
     if not prompt:
         _terminal(sys.stderr, "isycode: empty prompt")
         return EXIT_USAGE

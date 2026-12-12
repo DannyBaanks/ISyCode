@@ -368,7 +368,7 @@ class ChatSessionOwner:
                 if operation == "fork":
                     return ChatSession(target, self.store._auto_title(f"Fork: {parent.title}"),
                                        [dict(m) for m in parent.messages], now, now,
-                                       self.store.validate_state(parent.state))
+                                       self.store.fork_state(parent.state))
                 if operation == "state":
                     session = ChatSession(target, "Draft conversation", [], now, now)
                     session.state = state

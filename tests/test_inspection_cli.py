@@ -101,3 +101,23 @@ def test_session_rename_and_delete_reuse_owners_and_receipts(tmp_path, monkeypat
     deleted = json.loads(text)
     assert code == 0 and deleted["decision"] == "ALLOW" and deleted["receipt"]
     assert store.list_sessions() == []
+
+
+def test_forks_copy_history_but_only_count_new_requests(tmp_path, monkeypatch):
+    from isycode.session_owner import ChatSessionOwner
+    root, authority, store, sid = setup_workspace(tmp_path, monkeypatch)
+    owner = ChatSessionOwner(root, authority, store.root)
+    parent = store.load(sid)
+    direct = store.fork(sid)
+    outcome, child = owner.manage("fork", sid)
+    assert outcome.decision == "ALLOW"
+    for session in [direct, store.load(child)]:
+        assert session.messages == parent.messages
+        assert session.state["usage"] == UsageLedger().to_state()
+    assert json.loads(invoke(root, ["stats", "--json"])[1])["usage"] == parent.state["usage"]
+    ledger = UsageLedger()
+    ledger.record({"prompt_tokens": 7, "completion_tokens": 3})
+    saved, _ = owner.record(child, "assistant", "new result", state={"usage": ledger.to_state()})
+    assert saved.decision == "ALLOW"
+    assert json.loads(invoke(root, ["stats", "--json"])[1])["usage"] == {
+        "requests": 2, "input_tokens": 18, "output_tokens": 7, "unknown_requests": 0}

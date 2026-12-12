@@ -249,3 +249,20 @@ def test_headless_fails_fast_when_required_api_key_is_missing(workspace, monkeyp
     assert code == EXIT_FAILED
     assert "no API key configured for nvidia" in log.getvalue()
     assert "NVIDIA_NIM_API_KEY or NVIDIA_API_KEY" in log.getvalue()
+
+
+@pytest.mark.parametrize("flag", [["-p"], ["-p", "-"]])
+def test_stdin_limit_counts_unicode_and_rejects_before_send(monkeypatch, capsys, flag):
+    from isycode.headless import MAX_STDIN_CHARS
+    received = []
+
+    async def send(prompt, **kwargs):
+        received.append(prompt)
+        return EXIT_OK
+
+    monkeypatch.setattr("isycode.headless.run_headless", send)
+    exact = "ñ" * MAX_STDIN_CHARS
+    assert main(flag, stdin=io.StringIO(exact)) == EXIT_OK
+    assert main(flag, stdin=io.StringIO(exact + "Z")) == EXIT_USAGE
+    assert received == [exact]
+    assert str(MAX_STDIN_CHARS) in capsys.readouterr().err
