@@ -7763,3 +7763,69 @@ msgstr "Git agotó el tiempo · solo se muestran los cambios en staging"
 
 msgid "DNS returned an unexpected non-public address for {provider}. Check DNS and VPN before retrying"
 msgstr "El DNS devolvió una dirección no pública inesperada para {provider}. Revisa el DNS y la VPN antes de reintentar"
+
+msgid "Active here"
+msgstr "Activo aquí"
+
+msgid "Off here"
+msgstr "Inactivo aquí"
+
+msgid "Enable"
+msgstr "Activar"
+
+msgid "Where can GUS edit ISyCode?"
+msgstr "¿Dónde puede editar ISyCode?"
+
+msgid "Use current"
+msgstr "Usar actual"
+
+msgid "Only on a gus/* branch. The L0 kernel stays protected."
+msgstr "Solo en una branch gus/*. El núcleo L0 está protegido."
+
+msgid "What else can GUS read?"
+msgstr "¿Qué más puede leer GUS?"
+
+msgid "Computer"
+msgstr "Equipo"
+
+msgid "Home folder"
+msgstr "Carpeta personal"
+
+msgid "Choose folders"
+msgstr "Elegir carpetas"
+
+msgid "Enter folders separated by {separator}"
+msgstr "Separa las rutas con {separator}"
+
+msgid "Always includes this workspace and the target. Excludes secrets."
+msgstr "Incluye siempre el workspace y el destino. Excluye credenciales."
+
+msgid "When can GUS save memories?"
+msgstr "¿Cuándo puede guardar recuerdos?"
+
+msgid "Ask me first"
+msgstr "Preguntarme antes"
+
+msgid "Automatically"
+msgstr "Automáticamente"
+
+msgid "You approve each memory. Memories are shared across workspaces."
+msgstr "Apruebas cada recuerdo. Se comparte entre workspaces."
+
+msgid "GUS can save across workspaces without asking each time."
+msgstr "GUS puede guardar recuerdos entre workspaces sin preguntar."
+
+msgid "Tab to move · Enter to choose · Esc to close"
+msgstr "Tab para moverte · Enter para elegir · Esc para cerrar"
+
+msgid "Unsaved changes"
+msgstr "Cambios sin guardar"
+
+msgid "Settings saved"
+msgstr "Ajustes guardados"
+
+msgid "Read access unchanged. Other settings saved."
+msgstr "Lectura sin cambios. Se guardaron los demás ajustes."
+
+msgid "Choose an existing ISyCode repository with a .git directory."
+msgstr "Elige un repositorio de ISyCode con una carpeta .git válida."

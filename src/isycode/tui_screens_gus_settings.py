@@ -5,14 +5,16 @@ import os
 from pathlib import Path
 from typing import Any, Awaitable, Callable
 
+from rich.text import Text
 from textual.app import ComposeResult
-from textual.containers import Vertical
-from textual.widgets import Input, Static
+from textual.containers import Horizontal, Vertical
+from textual.widgets import Button, Input, Static
 
 from isycode.gus_memory import GusMemoryStore
 from isycode.gus_roots import GusRoots, GusRootsError, configured_target, running_checkout, validate_target
 from isycode.localization import tr
 from isycode.tui_dialog import Dialog, DialogAction
+from isycode.tui_theme import ascii_only
 
 SaveTarget = Callable[[Any], None]
 Toggle = Callable[[], Awaitable[bool]]
@@ -45,73 +47,151 @@ class GusSettingsScreen(Dialog):
         self.on_memories = on_memories
         self.busy = False
 
+        self.scope_mode = roots.read_scope()["mode"]
+        self.memory_mode = roots.memory_mode()
+        self.scopes = ({"machine": tr("Computer"), "home": tr("Home folder"),
+                        "folders": tr("Choose folders")} if on_scope else {})
+        self.memories = ({"explicit": tr("Ask me first"), "automatic": tr("Automatically")}
+                         if on_memory_mode else {})
+
     def dialog_heading(self) -> str:
-        return tr("GUS settings")
+        state = tr("Active here") if self.roots.enabled() else tr("Off here")
+        return f"{tr('GUS settings')}   ·   {state}"
+
+    def dialog_header_actions(self) -> tuple[DialogAction, ...]:
+        if not self.on_toggle:
+            return ()
+        label = tr("Disable") if self.roots.enabled() else tr("Enable")
+        return (DialogAction("gus-settings-toggle", label),)
 
     def dialog_hint(self) -> str:
-        return tr("GUS reads the machine except credentials. It edits only the target checkout, "
-                  "on a gus/* branch, and never L0.")
+        return tr("Tab to move · Enter to choose · Esc to close")
 
     def compose_body(self) -> ComposeResult:
         with Vertical(id="gus-settings-body"):
-            yield Static(self._status(), id="gus-settings-status", markup=False)
-            yield Static(tr("Editable ISyCode checkout"), classes="gus-settings-label")
-            target = self.roots.target
-            yield Input(value=str(target) if target is not None else "",
-                        placeholder=tr("/path/to/ISyCode checkout"), id="gus-target-input")
+            yield Static(tr("Where can GUS edit ISyCode?"), classes="gus-settings-label")
+            with Horizontal(id="gus-target-row"):
+                yield Input(value=str(self.roots.target or ""),
+                            placeholder=tr("/path/to/ISyCode checkout"), id="gus-target-input")
+                yield Button(tr("Use current"), id="gus-settings-running")
+            yield Static(tr("Only on a gus/* branch. The L0 kernel stays protected."), classes="gus-help")
             if self.on_scope is not None:
-                yield Static(tr("Read scope"), classes="gus-settings-label")
-                yield Input(value=self._scope_value(),
-                            placeholder=tr("all, home, or folders separated by {separator}",
-                                           separator=os.pathsep),
+                yield Static(tr("What else can GUS read?"), classes="gus-settings-label")
+                with Horizontal(classes="gus-options"):
+                    for key, label in self.scopes.items():
+                        yield Button(label, id=f"gus-scope-{key}")
+                yield Input(value=os.pathsep.join(self.roots.read_scope().get("folders", [])),
+                            placeholder=tr("Enter folders separated by {separator}", separator=os.pathsep),
                             id="gus-scope-input")
+                yield Static(tr("Always includes this workspace and the target. Excludes secrets."),
+                             classes="gus-help")
             if self.on_memory_mode is not None:
-                yield Static(tr("Memory mode · explicit or automatic"), classes="gus-settings-label")
-                yield Input(value=self.roots.memory_mode(), id="gus-memory-input")
-            yield Static("", id="gus-settings-error", markup=False)
-    def _scope_value(self) -> str:
-        scope = self.roots.read_scope()
-        mode = scope.get("mode")
-        if mode in {"machine", "home"}:
-            return str(mode)
-        folders = scope.get("folders") or []
-        return os.pathsep.join(str(folder) for folder in folders)
+                yield Static(tr("When can GUS save memories?"), classes="gus-settings-label")
+                with Horizontal(classes="gus-options"):
+                    for key, label in self.memories.items():
+                        yield Button(label, id=f"gus-memory-{key}")
+                yield Static("", id="gus-memory-help", classes="gus-help")
 
-    def _status(self) -> str:
-        target = self.roots.target
-        return tr("GUS here: {state}\nTarget: {target}\nRead scope: {scope}",
-                  state=tr("on") if self.roots.enabled() else tr("off"),
-                  target=target if target is not None else tr("none · GUS talks and reads only"),
-                  scope=self._scope_value() or tr("none"))
+    def on_mount(self) -> None:
+        self._paint_choices()
+        self._fit_form()
+        if self.scopes:
+            self.call_after_refresh(self.query_one(f"#gus-scope-{self.scope_mode}", Button).focus)
+        else:
+            self.call_after_refresh(self.query_one("#gus-target-input", Input).focus)
+
+    def on_resize(self) -> None:
+        if self.is_mounted:
+            self._fit_form()
+
+    def _fit_form(self) -> None:
+        height = self.app.size.height
+        compact = height < 33
+        self.set_class(compact, "gus-compact")
+        body = self.query_one(".isy-dialog-body")
+        body.styles.max_height = max(2, height * 9 // 10 - (7 if compact else 9))
+        self.call_after_refresh(self._show_path)
+
+    def _show_path(self) -> None:
+        for field in self.query(Input):
+            if not field.has_focus:
+                field.tooltip = Text(field.value)
+                # Textual reserves one extra cell for the caret, even when blurred.
+                field.scroll_to(x=max(0, field.max_scroll_x - 1), animate=False, force=True)
+
+    def _paint_choices(self) -> None:
+        yes, no = ("(*) ", "( ) ") if ascii_only() else ("● ", "○ ")
+        for group, labels, selected in (("scope", self.scopes, self.scope_mode),
+                                         ("memory", self.memories, self.memory_mode)):
+            for key, label in labels.items():
+                button = self.query_one(f"#gus-{group}-{key}", Button)
+                button.label = Text((yes if selected == key else no) + label)
+                button.set_class(selected == key, "chosen")
+        self.set_class(self.scope_mode == "folders", "gus-folders")
+        if self.scopes:
+            self.query_one("#gus-scope-input", Input).display = self.scope_mode == "folders"
+        if self.memories:
+            self.query_one("#gus-memory-help", Static).update(
+                tr("You approve each memory. Memories are shared across workspaces.")
+                if self.memory_mode == "explicit" else
+                tr("GUS can save across workspaces without asking each time."))
 
     def _error(self, text: str = "") -> None:
-        try:
-            field = self.query_one("#gus-settings-error", Static)
-        except Exception:
+        if not self.query(".isy-dialog-hint"):
             return
-        field.update(text)
+        hint = self.query_one(".isy-dialog-hint", Static)
+        hint.update(text or self.dialog_hint())
+        hint.set_class(bool(text), "gus-notice")
 
     def _refresh(self) -> None:
-        try:
-            self.query_one("#gus-settings-status", Static).update(self._status())
-        except Exception:
-            pass
+        if not self.query(".isy-dialog-title"):
+            return
+        self.query_one(".isy-dialog-title", Static).update(self.dialog_heading())
+        if self.on_toggle:
+            self.query_one("#gus-settings-toggle", Button).label = self.dialog_header_actions()[0].label
+
+    def on_input_changed(self, event: Input.Changed) -> None:
+        if self.is_mounted and not self.busy:
+            event.input.tooltip = Text(event.value)
+            self._dirty()
+
+    def _dirty(self) -> None:
+        target = self.query_one("#gus-target-input", Input).value.strip()
+        scope = self.roots.read_scope()
+        changed = (target != str(self.roots.target or "") or self.scope_mode != scope["mode"]
+                   or self.memory_mode != self.roots.memory_mode())
+        if self.scopes and self.scope_mode == "folders":
+            changed |= self.query_one("#gus-scope-input", Input).value != os.pathsep.join(scope["folders"])
+        self._error(tr("Unsaved changes") if changed else "")
 
     def dialog_actions(self) -> tuple[DialogAction, ...]:
-        actions = [DialogAction("gus-settings-toggle", tr("Turn GUS on or off here"))]
-        actions.append(DialogAction("gus-settings-running", tr("Use the running checkout")))
+        actions = []
         if self.on_memories is not None:
             actions.append(DialogAction("gus-settings-memories", tr("Memories")))
+        actions.append(DialogAction("gus-settings-close", tr("Close")))
         actions.append(DialogAction("gus-settings-save", tr("Save"), variant="primary"))
-        return tuple(actions) + (DialogAction("gus-settings-close", tr("Close")),)
+        return tuple(actions)
 
     def dismiss_action(self, action_id: str) -> None:
+        if self.busy:
+            return
+        if action_id.startswith(("gus-scope-", "gus-memory-")):
+            choice = action_id.rsplit("-", 1)[-1]
+            if choice in self.scopes:
+                self.scope_mode = choice
+            elif choice in self.memories:
+                self.memory_mode = choice
+            self._paint_choices()
+            self._dirty()
+            if choice == "folders":
+                self.query_one("#gus-scope-input", Input).focus()
+            return
         if action_id == "gus-settings-toggle":
-            if self.on_toggle is not None and not self.busy:
+            if self.on_toggle is not None:
                 self.run_worker(self._toggle(), exclusive=True, group="gus-settings")
             return
         if action_id == "gus-settings-memories":
-            if self.on_memories is not None and not self.busy:
+            if self.on_memories is not None:
                 self.run_worker(self._open_memories(), exclusive=True, group="gus-settings")
             return
         if action_id == "gus-settings-running":
@@ -120,14 +200,14 @@ class GusSettingsScreen(Dialog):
                 self._error(tr("This ISyCode is not running from a checkout."))
                 return
             self.query_one("#gus-target-input", Input).value = str(candidate)
-            self._error("")
+            self._dirty()
             return
         if action_id == "gus-settings-save":
             if self.on_scope is None:
                 if self._save():
                     self._error("")
                     self._refresh()
-            elif not self.busy:
+            else:
                 self.run_worker(self._save_with_scope(), exclusive=True, group="gus-settings")
             return
         self.dismiss(None)
@@ -148,17 +228,21 @@ class GusSettingsScreen(Dialog):
             await self.on_memories()
         finally:
             self.busy = False
-            self._refresh()
 
     def _save(self) -> bool:
         """Save target and memory mode. The read scope has its own confirmation."""
         try:
             text = self.query_one("#gus-target-input", Input).value.strip()
-            target = validate_target(text) if text else configured_target(self.roots.data)
-            settings = {**self.roots.data,
+            try:
+                target = validate_target(text) if text else configured_target(self.roots.data)
+            except GusRootsError:
+                self._error(tr("Choose an existing ISyCode repository with a .git directory."))
+                self.query_one("#gus-target-input", Input).focus()
+                return False
+            settings = {**self.roots.settings.read(),
                         "target": str(target) if target is not None else None}
             if self.on_memory_mode is not None:
-                mode = self.query_one("#gus-memory-input", Input).value.strip().casefold()
+                mode = self.memory_mode
                 if mode not in {"explicit", "automatic"}:
                     raise GusRootsError(tr("Memory mode must be explicit or automatic"))
                 settings["memory_mode"] = mode
@@ -178,30 +262,40 @@ class GusSettingsScreen(Dialog):
         """Target and memory first; a changed read scope only after its confirmation."""
         self.busy = True
         try:
-            if not self._save():
-                return
+            mode, folders = self.scope_mode, []
             try:
-                mode, folders = self._parse_scope(
-                    self.query_one("#gus-scope-input", Input).value)
+                if mode == "folders":
+                    folders = self._parse_folders(self.query_one("#gus-scope-input", Input).value)
             except GusRootsError as exc:
                 self._error(tr("Not saved · {reason}", reason=str(exc)[:180]))
                 return
-            assert self.on_scope is not None
-            if not await self.on_scope(mode, folders):
+            if not self._save():
                 return
-            self.roots.data = self.roots.settings.read()
-            self._error("")
+            assert self.on_scope is not None
+            confirmed = await self.on_scope(mode, folders)
+            try:
+                self.roots.data = self.roots.settings.read()
+            except (GusRootsError, OSError, ValueError) as exc:
+                self._error(tr("GUS settings unavailable · {reason}", reason=str(exc)[:160]))
+                return
+            if not self.query("#gus-target-input"):
+                return
+            if not confirmed:
+                self.scope_mode = self.roots.read_scope()["mode"]
+                self._paint_choices()
+            with self.prevent(Input.Changed):
+                if self.scope_mode == "folders":
+                    self.query_one("#gus-scope-input", Input).value = os.pathsep.join(
+                        self.roots.read_scope()["folders"])
+                self.query_one("#gus-target-input", Input).value = str(self.roots.target or "")
             self._refresh()
+            self._error(tr("Settings saved") if confirmed else
+                        tr("Read access unchanged. Other settings saved."))
         finally:
             self.busy = False
 
     @staticmethod
-    def _parse_scope(value: str) -> tuple[str, list[str]]:
-        text = value.strip().casefold()
-        if text in {"", "machine", "all", "/"}:
-            return "machine", []
-        if text in {"home", "~"}:
-            return "home", []
+    def _parse_folders(value: str) -> list[str]:
         folders = [part.strip() for part in value.split(os.pathsep) if part.strip()]
         if not folders:
             raise GusRootsError(tr("A folder scope needs at least one folder"))
@@ -209,12 +303,12 @@ class GusSettingsScreen(Dialog):
         for folder in folders:
             try:
                 path = Path(folder).expanduser().resolve(strict=True)
-            except (OSError, RuntimeError) as exc:
+            except (OSError, RuntimeError, ValueError) as exc:
                 raise GusRootsError(tr("Folder unavailable · {folder}", folder=folder)) from exc
             if not path.is_dir():
                 raise GusRootsError(tr("Not a folder · {folder}", folder=folder))
             resolved.append(str(path))
-        return "folders", resolved
+        return resolved
 
 
 class GusMemoryScreen(Dialog):

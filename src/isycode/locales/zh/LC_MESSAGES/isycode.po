@@ -7763,3 +7763,69 @@ msgstr "Git 超时 · 仅显示已暂存的更改"
 
 msgid "DNS returned an unexpected non-public address for {provider}. Check DNS and VPN before retrying"
 msgstr "DNS 为 {provider} 返回了意外的非公网地址。请检查 DNS 和 VPN 后再重试"
+
+msgid "Active here"
+msgstr "此处已启用"
+
+msgid "Off here"
+msgstr "此处已停用"
+
+msgid "Enable"
+msgstr "启用"
+
+msgid "Where can GUS edit ISyCode?"
+msgstr "GUS 可在哪里编辑 ISyCode？"
+
+msgid "Use current"
+msgstr "使用当前目录"
+
+msgid "Only on a gus/* branch. The L0 kernel stays protected."
+msgstr "仅限 gus/* branch。L0 内核始终受保护。"
+
+msgid "What else can GUS read?"
+msgstr "GUS 还可以读取哪些位置？"
+
+msgid "Computer"
+msgstr "本机"
+
+msgid "Home folder"
+msgstr "主目录"
+
+msgid "Choose folders"
+msgstr "选择文件夹"
+
+msgid "Enter folders separated by {separator}"
+msgstr "用 {separator} 分隔目录"
+
+msgid "Always includes this workspace and the target. Excludes secrets."
+msgstr "始终包含工作区和目标目录，排除凭据。"
+
+msgid "When can GUS save memories?"
+msgstr "GUS 何时可以保存记忆？"
+
+msgid "Ask me first"
+msgstr "先询问我"
+
+msgid "Automatically"
+msgstr "自动保存"
+
+msgid "You approve each memory. Memories are shared across workspaces."
+msgstr "逐条确认，记忆在工作区之间共享。"
+
+msgid "GUS can save across workspaces without asking each time."
+msgstr "GUS 可以自动保存跨工作区记忆，无需逐次询问。"
+
+msgid "Tab to move · Enter to choose · Esc to close"
+msgstr "Tab 移动 · Enter 选择 · Esc 关闭"
+
+msgid "Unsaved changes"
+msgstr "更改尚未保存"
+
+msgid "Settings saved"
+msgstr "设置已保存"
+
+msgid "Read access unchanged. Other settings saved."
+msgstr "读取范围未变。其他设置已保存。"
+
+msgid "Choose an existing ISyCode repository with a .git directory."
+msgstr "请选择含 .git 目录的 ISyCode 仓库。"

@@ -236,3 +236,31 @@ Dialog.dialog-actions-vertical .isy-dialog-actions Button {
 #side-panel #rail-identity:hover, #side-panel #rail-identity:focus {
     color: $isy-focus; background: $isy-selected-surface !important;
 }
+
+/* GUS settings: keep the actions outside the scrolling form. */
+GusSettingsScreen .isy-dialog-card { padding: 0 2; }
+GusSettingsScreen .isy-dialog-header { height: 2; align: left middle; }
+GusSettingsScreen.gus-compact .isy-dialog-header { height: 1; }
+GusSettingsScreen.gus-compact .gus-options { margin: 0; }
+GusSettingsScreen.gus-compact .isy-dialog-hint { margin-top: 0; }
+GusSettingsScreen.gus-compact.gus-folders .gus-settings-label,
+GusSettingsScreen.gus-compact #gus-settings-body > Static:first-child { margin-top: 0; }
+GusSettingsScreen #gus-settings-body { height: auto; }
+GusSettingsScreen .gus-settings-label { height: 1; margin-top: 1; text-style: bold; }
+GusSettingsScreen .gus-help { height: auto; color: $isy-muted; }
+GusSettingsScreen #gus-target-row { height: 3; }
+GusSettingsScreen Input { overflow-x: hidden; }
+GusSettingsScreen #gus-target-input { width: 1fr; }
+GusSettingsScreen #gus-settings-running { width: auto; min-width: 13; }
+GusSettingsScreen .gus-options { height: 1; margin: 1 0; }
+GusSettingsScreen .gus-options Button {
+    height: 1; min-height: 1; min-width: 0; width: 1fr; padding: 0;
+    text-style: none; text-wrap: nowrap;
+}
+GusSettingsScreen .gus-options Button.chosen { color: $isy-focus !important; text-style: bold; }
+GusSettingsScreen .gus-options Button:focus {
+    color: $isy-surface !important; background: $isy-focus !important;
+}
+GusSettingsScreen .isy-dialog-hint { margin-top: 1; }
+GusSettingsScreen .isy-dialog-hint.gus-notice { color: $isy-warning; }
+GusSettingsScreen .isy-dialog-actions { margin-top: 0; }

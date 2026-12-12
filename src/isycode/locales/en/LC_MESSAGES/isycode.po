@@ -7763,3 +7763,69 @@ msgstr "Git timed out · only staged changes are shown"
 
 msgid "DNS returned an unexpected non-public address for {provider}. Check DNS and VPN before retrying"
 msgstr "DNS returned an unexpected non-public address for {provider}. Check DNS and VPN before retrying"
+
+msgid "Active here"
+msgstr "Active here"
+
+msgid "Off here"
+msgstr "Off here"
+
+msgid "Enable"
+msgstr "Enable"
+
+msgid "Where can GUS edit ISyCode?"
+msgstr "Where can GUS edit ISyCode?"
+
+msgid "Use current"
+msgstr "Use current"
+
+msgid "Only on a gus/* branch. The L0 kernel stays protected."
+msgstr "Only on a gus/* branch. The L0 kernel stays protected."
+
+msgid "What else can GUS read?"
+msgstr "What else can GUS read?"
+
+msgid "Computer"
+msgstr "Computer"
+
+msgid "Home folder"
+msgstr "Home folder"
+
+msgid "Choose folders"
+msgstr "Choose folders"
+
+msgid "Enter folders separated by {separator}"
+msgstr "Enter folders separated by {separator}"
+
+msgid "Always includes this workspace and the target. Excludes secrets."
+msgstr "Always includes this workspace and the target. Excludes secrets."
+
+msgid "When can GUS save memories?"
+msgstr "When can GUS save memories?"
+
+msgid "Ask me first"
+msgstr "Ask me first"
+
+msgid "Automatically"
+msgstr "Automatically"
+
+msgid "You approve each memory. Memories are shared across workspaces."
+msgstr "You approve each memory. Memories are shared across workspaces."
+
+msgid "GUS can save across workspaces without asking each time."
+msgstr "GUS can save across workspaces without asking each time."
+
+msgid "Tab to move · Enter to choose · Esc to close"
+msgstr "Tab to move · Enter to choose · Esc to close"
+
+msgid "Unsaved changes"
+msgstr "Unsaved changes"
+
+msgid "Settings saved"
+msgstr "Settings saved"
+
+msgid "Read access unchanged. Other settings saved."
+msgstr "Read access unchanged. Other settings saved."
+
+msgid "Choose an existing ISyCode repository with a .git directory."
+msgstr "Choose an existing ISyCode repository with a .git directory."

@@ -132,6 +132,24 @@ es indiferente. Los datos vivos y los recibos pueden cambiar entre ejecuciones.
 - Si aparece `truncated` sin cursor, acota la consulta. Para efectos como
   ediciones o comandos, revisa el recibo y el estado antes de repetirlos.
 
+## Ajustes de GUS
+
+En GUS, abre **Ajustes**. El encabezado indica si está activo en este
+workspace. **Activar** y **Desactivar** actúan en el momento. Para el resto,
+usa Tab y Enter o haz clic, y pulsa **Guardar** para aplicar los cambios.
+
+- **Edición**. «Usar actual» elige el repositorio desde el que se ejecuta
+  ISyCode. También puedes escribir la ruta de otra copia de ISyCode. GUS
+  solo edita en una branch `gus/*` y mantiene protegido el núcleo L0.
+- **Lectura**. El workspace y el destino ya están incluidos. Puedes añadir
+  tu carpeta personal, elegir carpetas concretas o ampliar la lectura al
+  equipo. GUS excluye credenciales y puede enviar lo que lee a su modelo.
+  Si cancelas la confirmación de lectura se conserva el alcance anterior.
+  El destino y la opción de memoria ya se habrán guardado.
+- **Recuerdos**. Elige «Preguntarme antes» para revisar cada recuerdo o
+  «Automáticamente» para guardarlos sin preguntar. Se comparten entre
+  workspaces. Puedes revisarlos en **Memorias**.
+
 ## Memoria del proyecto
 
 Para hechos privados del proyecto, el chat usa por defecto `memory_store`

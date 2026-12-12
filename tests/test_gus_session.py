@@ -385,3 +385,59 @@ def test_gus_transcript_scrolls_and_keeps_input_visible(tmp_path, monkeypatch, s
             assert transcript.scroll_y < before
 
     asyncio.run(scenario())
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("locale", ["es", "en", "zh"])
+async def test_gus_settings_choices_are_drafts_until_save(tmp_path, monkeypatch, locale):
+    from test_daily_tui import configure
+    from isycode.localization import configure_locale
+    from isycode.tui import TUIApp
+    from isycode.tui_screens_gus_settings import GusSettingsScreen
+
+    project = configure(tmp_path, monkeypatch)
+    target = _checkout(tmp_path / "editable copy")
+    (target / ".git").mkdir()
+    store = GusSettingsStore()
+    store.consent({**store.read(), "target": str(target)}, at="2026-12-12T00:00:00Z")
+    initial = store.read()
+    app = TUIApp()
+    try:
+        async with app.run_test(size=(120, 40)) as pilot:
+            await app.wait_for_ready(timeout=30)
+            configure_locale(locale)
+            task = asyncio.create_task(app._open_gus_settings())
+            await pilot.pause(0.3)
+            form = app.screen
+            assert isinstance(form, GusSettingsScreen)
+            assert form.query_one("#gus-scope-machine").has_class("chosen")
+            assert not form.query_one("#gus-scope-input").display
+            await pilot.resize_terminal(80, 24)
+            await pilot.pause()
+            assert "editable copy" in "\n".join(row.text for row in form._compositor.render_strips())
+            await pilot.click("#gus-scope-folders")
+            await pilot.pause()
+            assert form.query_one("#gus-scope-input").has_focus
+            for name in ("gus-settings-toggle", "gus-settings-save", "gus-settings-close",
+                         "gus-memory-automatic", "gus-settings-memories", "gus-settings-running"):
+                button = form.query_one("#" + name)
+                assert app.get_widget_at(*map(int, button.region.center))[0] is button
+            await pilot.click("#gus-memory-automatic")
+            await pilot.click("#gus-settings-save")
+            await pilot.pause()
+            assert app.screen is form and store.read() == initial
+            assert form.query_one(".isy-dialog-hint").has_class("gus-notice")
+            await pilot.click("#gus-scope-machine")
+            await pilot.pause(0.4)
+            form.query_one("#gus-settings-save").focus()
+            await pilot.press("enter")
+            await pilot.pause()
+            assert store.read()["memory_mode"] == "automatic"
+            assert store.read()["read_scope"] == initial["read_scope"]
+            await pilot.click("#gus-memory-explicit")
+            await pilot.press("escape")
+            await task
+            assert store.read()["memory_mode"] == "automatic"
+            assert not GusState(project).enabled()
+    finally:
+        configure_locale("en")
