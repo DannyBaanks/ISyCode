@@ -37,6 +37,7 @@ class Pen:
         self.bounds = 0, W
         self.ops = [f"CANVAS {W} {H} #071127", "JOIN round", "CAP round"]
         self.style = {}
+        self.zoom = 1.0
 
     def set(self, key, value):
         if self.style.get(key) != value:
@@ -49,9 +50,13 @@ class Pen:
     def path(self, color, points, width=0):
         self.set("FILL", "none" if width else "#" + color)
         self.set("COLOR", "#" + color if width else "#00000000")
-        self.set("WIDTH", round(width, 3) if width else 1)
+        self.set("WIDTH", round(width * self.zoom, 3) if width else 1)
         for i, p in enumerate(points):
             op = "MOVE" if i == 0 else {2: "LINE", 4: "QUAD", 6: "CURVE"}[len(p)]
+            # A camera move towards the lamp. Each depth plane scales about
+            # the same vanishing point, so the lamp never slips off the beam.
+            if self.zoom != 1:
+                p = tuple(LAMP[j % 2] + (v - LAMP[j % 2]) * self.zoom for j, v in enumerate(p))
             coords = (
                 round(max(0, min(H, v)) if j % 2 else max(self.bounds[0], min(self.bounds[1], v)), 3)
                 for j, v in enumerate(p)
@@ -93,7 +98,7 @@ def sky(p, t):
     p.layer("firmamento")
     p.gradient(0, W, [(0, "070e24"), (62, "142951"), (130, "42558b"), (SEA + 1, "fa9984")])
     rng = random.Random(366)
-    for i in range(128):
+    for i in range(112):
         x, y = rng.uniform(6, W - 6), rng.uniform(4, 125)
         if math.hypot(x - MOON[0], y - MOON[1]) < 46 or abs(x - LAMP[0]) < 35:
             continue
@@ -233,7 +238,7 @@ def water(p, t):
     p.layer("estuario")
     p.gradient(0, W, [(SEA, "6494b7"), (217, "255178"), (299, "123051"), (H, "08152a")], 3)
     rng = random.Random(471)
-    for i in range(178):
+    for i in range(148):
         d = rng.random() ** 2
         x = rng.uniform(0, W)
         y = SEA + 2 + 272 * d
@@ -289,6 +294,11 @@ def pine(p, x, y, h, color, rim=None):
 
 
 def cottage(p, x, y, s, phase, smoke=False, style="cabin"):
+    # A low contact shadow locks each foundation to its own terrace.
+    span = {"tavern": 36, "clock": 16}.get(style, 24) * s
+    p.oval("030e20ab", x, y + s, span * 1.18, 3 * s)
+    p.oval("ff95312e", x - 3 * s, y + 2 * s, span * .78, 2 * s)
+
     def poly(color, *points):
         p.path(color, [(x + s * u, y + s * v) for u, v in points])
 
@@ -571,11 +581,13 @@ def cliffs(p, t):
         p.line("0f1726", x, y, x, y - 10, 1.8)
         p.oval("ffca4b", x, y - 10, 2.5)
         p.glow("ff9927", x, y - 10, 11, 51, 4)
-    cottage(p, 479, 185, 0.76, t * 2, smoke=True)
-    cottage(p, 508, 192, 0.64, t * 2 + 1, style="chalet")
-    cottage(p, 608, 198, 0.92, t * 2 + 2)
-    cottage(p, 443, 215, 0.82, t * 2 + 3)
-    cottage(p, 369, 264, 1.2, t * 2 + 4, style="shop")
+    cottage(p, 474, 181, 0.59, t * 2, smoke=True)
+    cottage(p, 509, 191, 0.5, t * 2 + 1, style="chalet")
+    cottage(p, 614, 197, 0.69, t * 2 + 2)
+    cottage(p, 434, 214, 0.67, t * 2 + 3)
+    p.path("202c45", [(362, 264), (414, 254), (438, 238), (462, 274), (350, 300)])
+    p.line("977051", 365, 265, 410, 261, 3)
+    cottage(p, 386, 262, .84, t * 2 + 4, style="shop")
     for i in range(17):
         x = 397 + 17 * i
         pine(p, x, 321 - 22 * cos(i * 0.32), rng.uniform(30, 75), "092136", "114250")
@@ -607,8 +619,9 @@ def lighthouse(p, t):
     x, y = LAMP
     # A rotating lens seen in projection. The beam folds into a flare face on.
     c, s = cos(t), sin(t)
-    for i in range(1, 53):
-        f = i / 52
+    slices = 52 if abs(c) > 0.001 else 0
+    for i in range(1, slices + 1):
+        f = i / slices
         reach = 481 * c * f
         end = y + f * (33 + 33 * s)
         width = 6 + f * (17 + (i % 7) * 5) * abs(c)
@@ -710,56 +723,73 @@ def near_shore(p, t):
                 pine(p, at(x), y, h, "0d2836", "145052")
         homes = (
             [
-                (260, 310, 1.13, "shop"),
-                (216, 304, 0.89, "cabin"),
-                (70, 288, 1.36, "clock"),
-                (165, 286, 0.91, "chalet"),
+                (291, 313, 0.92, "shop"),
+                (230, 292, 0.70, "cabin"),
+                (91, 281, 1.12, "clock"),
+                (166, 273, 0.74, "chalet"),
             ]
             if mirror
             else [
-                (337, 327, 1.32, "chalet"),
-                (226, 291, 1.2, "cabin"),
-                (275, 308, 0.87, "cabin"),
-                (98, 280, 1.72, "tavern"),
+                (338, 325, 1.03, "chalet"),
+                (211, 283, 0.95, "cabin"),
+                (265, 299, 0.66, "cabin"),
+                (113, 268, 1.34, "tavern"),
             ]
         )
+        # A winding path recedes behind the pines and separates the two rows.
+        lane = [
+            (at(0), 304),
+            (at(100), 283, at(131), 273, at(209), 296),
+            (at(272), 321, at(315), 307, at(371), 350),
+            (at(406), 377, at(359), 383, at(383), 410),
+        ]
+        p.path("283049", lane, 11)
+        p.path("775444", lane, 4)
+        for u, v in ((52, 291), (149, 283), (242, 307), (312, 323)):
+            p.line("152439", at(u), v, at(u), v - 10, 2)
+            p.oval("ffce66", at(u), v - 10, 2.4)
+            p.glow("ff9b38", at(u), v - 10, 9, 62, 3)
         for x, y, s, style in homes:
-            cottage(p, at(x), y, s, t * 3 + x, smoke=x in (226, 98), style=style)
-        for i in range(21):
-            x = i * 22
+            cottage(p, at(x), y, s, t * 3 + x, smoke=x in (211, 113), style=style)
+        for i in range(18):
+            x = i * 25
             y = 370 + 0.16 * x + 17 * cos(0.052 * x)
             # Keep the inn door and the clock clear without reseeding the forest.
             height = rng.uniform(72, 136)
-            if 40 < x < 150:
-                height = min(height, y - (282 if mirror else 277))
+            if 38 < x < 350:
+                height = min(height, y - (295 + max(0, x - 153) * 0.23))
+                height = max(26, height)
             pine(p, at(x), y, height, "061528", "0b3440")
         homes = (
             [
-                (90, 382, 2.4, "cabin"),
-                (208, 362, 1.48, "cabin"),
-                (292, 393, 1.66, "chalet"),
-                (390, 420, 1.5, "cabin"),
+                (78, 385, 1.94, "cabin"),
+                (193, 361, 1.19, "cabin"),
+                (278, 388, 1.28, "chalet"),
+                (383, 420, 1.35, "cabin"),
             ]
             if mirror
             else [
-                (48, 402, 1.92, "cabin"),
-                (149, 390, 1.76, "chalet"),
-                (376, 419, 1.45, "shop"),
-                (273, 422, 2.11, "cabin"),
+                (48, 402, 1.64, "cabin"),
+                (145, 378, 1.46, "chalet"),
+                (376, 419, 1.24, "shop"),
+                (269, 412, 1.7, "cabin"),
             ]
         )
         for x, y, s, style in homes:
-            cottage(p, at(x), y, s, t * 2 + x, smoke=x in (48, 273, 208), style=style)
-        for i in range(14):
-            x = i * 38
-            pine(p, at(x), 515, rng.uniform(112, 245) * (1 - x / 720), "040c19", "0b202b")
+            cottage(p, at(x), y, s, t * 2 + x, smoke=x in (48, 269, 193), style=style)
+        for i in range(12):
+            x = i * 43
+            pine(p, at(x), 515, rng.uniform(102, 189) * (1 - x / 720), "040c19", "0b202b")
         for i in range(11):
             x = i * 40
             pine(p, at(x + 18), 500, rng.uniform(61, 115), "030916")
         for i in range(17):
             x, y = at(rng.uniform(20, 443)), rng.uniform(324, 477)
             p.oval(
-                alpha("ffd56a", 125 + 117 * sin(t * 3 + i)), x + 6 * sin(t + i), y + 7 * cos(t + i), 1.8
+                alpha("ffd56a", 125 + 117 * sin(t * 3 + i)),
+                x + 6 * sin(t + i),
+                y + 7 * cos(t + i),
+                1.8,
             )
 
 
@@ -767,7 +797,10 @@ def sail(p, t):
     p.layer("velero")
     x, y = 775 + 11 * sin(t), 265 + 1.8 * sin(3 * t)
     p.line("06162d", x, y, x, y - 44, 2)
-    p.path("bbe1f5", [(x - 3, y - 42), (x - 3, y - 5), (x - 25, y - 5), (x - 10, y - 17, x - 3, y - 42)])
+    p.path(
+        "bbe1f5",
+        [(x - 3, y - 42), (x - 3, y - 5), (x - 25, y - 5), (x - 10, y - 17, x - 3, y - 42)],
+    )
     p.path("63889f", [(x + 2, y - 31), (x + 16, y - 7), (x + 2, y - 6)])
     p.path("081227", [(x - 27, y - 2), (x + 23, y - 2), (x + 14, y + 5), (x - 16, y + 5)])
     p.glow("ff9f46", x + 9, y - 3, 9, 67, 5)
@@ -777,34 +810,64 @@ def sail(p, t):
         p.line(alpha("96cfea", 114 - 11 * i), u, y + 7 + i * 3, u + 18 - i, y + 7 + i * 3, 1.7)
 
 
-def glare(p, t):
-    """Expose the foreground only when the rotating lens faces the viewer."""
-    front = max(0, sin(t))
-    bloom = front**14
-    if bloom < 0.002:
+def glare(p, t, drift):
+    """Cast the lantern through the mist without bleaching the shoreline."""
+    focus = max(0, sin(t)) ** 14
+    if focus < 0.002:
         return
-
-    p.layer("deslumbramiento")
+    p.layer("contraluz")
     x, y = LAMP
-    # Follow the projected beam across the lens. The warm halo and streak
-    # spread before the centre saturates, then recede on the opposite side.
-    offset = 190 * cos(t)
-    p.glow("ffcf76", x + offset, y + 24, 130 + 370 * bloom, 38 * bloom, 30)
-    p.glow("fff7d8", x, y, 60 + 210 * bloom, 80 * bloom, 20)
+    offset = 185 * cos(t)
+    # Amber falloff, broadest across the water. Keep the sky at the edges.
+    p.rect(alpha("ff8b14", 36 * focus), 0, 0, W, H)
+    for i in range(48):
+        u = 1 - i / 48
+        p.oval(
+            alpha("ffb51b", 28 * focus * (1 - u)),
+            600 + offset,
+            y + 68,
+            (100 + 500 * u) * (0.65 + 0.35 * focus),
+            48 + 270 * u,
+        )
+    p.glow("ffe567", x + offset, y + 35, 110 + 330 * focus, 36 * focus, 24)
+
+    # Shafts between the lantern panes and specks crossing the optical path.
+    rng = random.Random(283)
+    for i in range(22):
+        a = TAU * i / 22 + 0.09 * sin(drift + i)
+        length = rng.uniform(210, 670)
+        width = rng.uniform(0.012, 0.095)
+        p.path(
+            alpha("fff39a", focus * rng.uniform(12, 47)),
+            [
+                (x, y),
+                (x + length * cos(a - width), y + length * sin(a - width)),
+                (x + length * cos(a + width), y + length * sin(a + width)),
+            ],
+        )
+    for i in range(38):
+        u = rng.uniform(100, 1100) + sin(drift * 2 + i) * 25
+        v = rng.uniform(28, 420) + 26 * cos(drift * 2 + i * 3)
+        p.oval(alpha("ffed96", focus * (120 + 110 * sin(drift * 3 + i))), u, v, 1 + i % 4)
+
+    p.glow("fff8c2", x, y, 145, 72 * focus, 16)
+    for i in range(10):
+        p.oval(alpha("fff5ad", 62 * focus), x, y, (540 - i * 47) * focus, 1 + i)
+    for i in range(9):
+        p.oval(alpha("fffef2", 105 * focus), x, y, (37 - 3 * i) * focus)
+    for angle in (0.76, -0.76, math.pi / 2):
+        dx = cos(angle) * 49 * focus
+        dy = sin(angle) * 49 * focus
+        p.path(alpha("ffffff", 207 * focus), [
+            (x - dx, y - dy), (x - dy * .09, y + dx * .09),
+            (x + dx, y + dy), (x + dy * .09, y - dx * .09)])
+    p.oval(alpha("ffffff", 255 * focus), x, y, 14 * focus)
+    # Broken reflections run down the channel between the two shores.
     for i in range(16):
-        u = i / 16
-        radius = (95 + 500 * bloom) * (1 - u * 0.85)
-        p.oval(alpha("fffbe1", 34 * bloom), x, y, radius, 1 + 26 * u**2 * bloom)
-
-    # Ghost reflections move opposite the beam along the optical axis.
-    for depth, radius, color in ((0.7, 16, "ffcb76"), (1.2, 41, "ffe6b5"), (2, 68, "92dfef")):
-        u = x + (W / 2 - x - offset * 1.8) * depth
-        v = y + (H / 2 - y) * depth
-        p.oval(alpha(color, 46 * bloom), u, v, radius)
-        p.glow(color, u, v, radius * 1.5, 16 * bloom, 6)
-
-    # One white frame at a quarter turn. No second flash at the rear crossing.
-    p.rect(alpha("ffffff", 255 * front**34), 0, 0, W, H)
+        u = x + 45 + 8 * sin(i * 2 + drift * 3)
+        v = 333 + i * 7
+        r = 5 + 21 * (.5 + .5 * sin(drift * 4 + i * 1.7))
+        p.line(alpha("ffcc59", focus * (133 - i * 7)), u - r, v, u + r, v, 2.4)
 
 
 # Separate pen strokes let the spark follow each letter's actual geometry.
@@ -834,13 +897,13 @@ LETTERING = (
 )
 
 
-def spark(p, x, y, radius):
+def spark(p, x, y, radius, fade=1):
     if radius < 0.01:
         return
-    for size, color in ((1, "ffad19"), (0.52, "fffbe2")):
+    for size, color in ((1, "da6110"), (0.67, "fffceb")):
         r = radius * size
         p.path(
-            color,
+            alpha(color, 255 * fade),
             [
                 (x + a * r, y + b * r)
                 for a, b in (
@@ -858,11 +921,11 @@ def spark(p, x, y, radius):
 
 
 def wordmark(p, seconds):
-    """Write on white, sweep the lens highlight across the ink, then dissolve."""
-    p.layer("firma")
-    p.rect("ffffff", 0, 0, W, H)
+    """Trace the lettering in front of the lantern, then let it dissolve."""
     if seconds <= 0 or seconds >= HOLD:
         return
+    p.layer("firma")
+    fade = min(1, (HOLD - seconds) / 0.6)
     cursor = None
     letter_time = 0.32
     writing = seconds / letter_time
@@ -872,7 +935,7 @@ def wordmark(p, seconds):
         travel = (writing - i) * sum(
             math.dist(a, b) for stroke in strokes for a, b in pairwise(stroke)
         )
-        ink = "0b2043" if i < 3 else "006abd"
+        ink = "11172f" if i < 3 else "123453"
         paths = []
         for stroke in strokes:
             points = [stroke[0]]
@@ -883,45 +946,58 @@ def wordmark(p, seconds):
                 travel -= length
                 if travel <= 0:
                     break
-            path = [(180 + left + x + 0.12 * (50 - y), 185 + y) for x, y in points]
+            path = [
+                (600 + 0.86 * (left + x + 0.10 * (50 - y) - 420), 141 + 0.87 * y) for x, y in points
+            ]
             paths.append(path)
             cursor = path[-1]
             if travel <= 0:
                 break
 
         for path in paths:
-            p.path("83e3ee", [(x, y + 6) for x, y in path], 27)
+            p.path(alpha("6c320b", 175 * fade), [(x, y + 8) for x, y in path], 29)
+            p.path(alpha("ffec87", 250 * fade), [(x, y + 3) for x, y in path], 29)
         for path in paths:
-            p.path(ink, path, 28)
+            p.path(alpha(ink, 255 * fade), path, 24)
 
     if writing < len(LETTERING):
         x, y = cursor
-        p.glow("ffba36", x, y, 55, 65, 12)
+        p.glow("fff9b0", x, y, 54, 88, 10)
         spark(p, x, y, 34)
     else:
         # A glint races under the signature and settles inside the O.
         k = min(1, (seconds - letter_time * len(LETTERING)) / 0.76)
-        x = 180 + 840 * (1 - (1 - k) ** 2)
-        p.path("05bfcf", [(170, 326), (x, 316), (x, 329)])
-        spark(p, x, 322, 24 * (1 - k))
-        spark(p, 724, 235, 23 * k + 10 * sin(math.pi * k))
-    if seconds > HOLD - 0.6:
-        p.rect(alpha("ffffff", 255 * (seconds - HOLD + 0.6) / 0.6), 0, 0, W, H)
+        x = 256 + 688 * (1 - (1 - k) ** 2)
+        p.path(alpha("672f08", 165 * fade), [(250, 265), (x, 261), (x, 268)])
+        p.line(alpha("ffe888", 248 * fade), 250, 262, x, 262, 3)
+        if x > 600:
+            spark(p, 600, 263, 14 * min(1, (x - 600) / 66), fade)
+        spark(p, x, 263, 24 * (1 - k))
+        spark(p, 707, 185, 21 * k + 9 * sin(math.pi * k), fade)
 
 
 def program(phase=0.0):
     elapsed = (TURN + HOLD) * (phase % 1)
+    title = min(HOLD, max(0, elapsed - TURN / 4))
+    angle = TAU * (elapsed - title) / TURN
+    ambient = TAU * (phase % 1)
+    push = max(0, sin(angle)) ** 8
     pen = Pen()
-    if TURN / 4 <= elapsed <= TURN / 4 + HOLD:
-        wordmark(pen, elapsed - TURN / 4)
-        return "\n".join(pen.ops) + "\n"
-    if elapsed > TURN / 4:
-        elapsed -= HOLD
-    t = TAU * elapsed / TURN
-    sky(pen, t)
+    sky(pen, ambient)
     mountains(pen)
-    for draw in (water, viaduct, cliffs, lighthouse, sail, near_shore, glare):
-        draw(pen, t)
+    water(pen, ambient)
+    pen.zoom = 1 + 0.025 * push
+    viaduct(pen, ambient)
+    pen.zoom = 1 + 0.055 * push
+    cliffs(pen, ambient)
+    lighthouse(pen, angle)
+    pen.zoom = 1 + .09 * push
+    sail(pen, ambient)
+    pen.zoom = 1 + .103 * push
+    near_shore(pen, ambient)
+    pen.zoom = 1
+    glare(pen, angle, ambient)
+    wordmark(pen, title)
     return "\n".join(pen.ops) + "\n"
 
 
@@ -950,14 +1026,16 @@ def compile_scene(destination):
         assert small.get_n_channels() == 4 and small.get_rowstride() == width * 4
         rgb = bytearray(small.get_pixels())
         del rgb[3::4]
-        # The white signature compresses better on its own. Only the landscape
-        # uses independent deltas against frame zero for random access.
+        # Two keyframes keep both the night and the gold scene random-access.
         if index == 0:
-            base = int.from_bytes(rgb, "little")
-        elif not start <= index <= end:
+            night = int.from_bytes(rgb, "little")
+        elif index == start:
+            gold = int.from_bytes(rgb, "little")
+        else:
+            base = gold if start < index <= end else night
             rgb = (int.from_bytes(rgb, "little") ^ base).to_bytes(len(rgb), "little")
         chunks.append(zlib.compress(rgb, 6))
-    header = struct.pack(">8sHHHHH", b"ISYFARO2", width, height, frames, start, end)
+    header = struct.pack(">8sHHHHH", b"ISYFARO3", width, height, frames, start, end)
     sizes = struct.pack(f">{frames}I", *(len(chunk) for chunk in chunks))
     destination.write_bytes(header + sizes + b"".join(chunks))
 

@@ -23,28 +23,41 @@ def test_atlas_is_complete_and_the_lantern_and_moon_stay_in_place():
             return sum(pixels[offset : offset + 3])
 
         assert brightness(84, 5) > 550
-        assert brightness(153, 4) > 620
+        # The moon remains visible but takes on an amber tint at full glare.
+        assert brightness(153, 4) > 500
+        assert brightness(153, 4) > brightness(164, 4)
         frames.append(pixels)
     start, end = art.TITLE_START, art.TITLE_END
     scene = frames[:start] + frames[end:]
     assert len(set(scene)) == len(scene)
     assert frames[0] == art.frame_pixels(art.FRAME_COUNT, box, 90, 18)
 
-    # Only the front crossing saturates the whole picture. The four samples
-    # on either side of it must ease in and out, even at terminal frame rates.
+    # The lamp alone saturates. The surrounding light is warm and the
+    # edges of the village stay visible throughout the four-second hold.
     assert start == len(scene) // 4
+    assert (end - start) * art.FRAME_SECONDS == 4
     exposure = [sum(frame) / len(frame) for frame in frames]
-    assert exposure[start] == exposure[end] == 255
+    assert max(exposure) < 135
     assert all(value < 100 for i, value in enumerate(exposure) if i < start - 4 or i > end + 4)
     for front, step in ((start, -1), (end, 1)):
         ramp = [exposure[front + step * i] for i in range(5)]
-        assert all(0 < a - b < 100 for a, b in pairwise(ramp))
+        assert all(0 < a - b < 30 for a, b in pairwise(ramp))
 
-    # The ink accumulates progressively, stays legible, then fades back to white.
-    assert (end - start) * art.FRAME_SECONDS == 4
-    assert all(a > b for a, b in pairwise(exposure[start : start + 12]))
-    assert frames[end - 5] == frames[end - 3]
-    assert all(a < b for a, b in pairwise(exposure[end - 3 : end + 1]))
+    ink = []
+    for frame in frames[start : end + 1]:
+        lamp = (5 * 180 + 84) * 3
+        halo = (8 * 180 + 90) * 3
+        assert min(frame[lamp : lamp + 3]) >= 248
+        red, green, blue = frame[halo : halo + 3]
+        assert red >= green > blue + 50
+        assert max(frame[:3]) < 110
+        ink.append(sum(frame[3 * (180 * y + x)] < 110 for y in range(10, 18) for x in range(33, 147)))
+
+    # Ink grows across the illuminated scene while the background keeps moving.
+    assert all(a < b for a, b in pairwise(ink[:12]))
+    assert ink[15] > 300
+    assert frames[end - 5] != frames[end - 3]
+    assert all(a > b for a, b in pairwise(ink[-4:]))
 
     # A disappearing train or a snapping beam should not give the seam a spike.
     def distance(a, b):
@@ -64,18 +77,18 @@ def test_animated_strips_match_the_static_layout(width, rows):
     _, _, (left, top, right, bottom) = art.plan_landscape(width, rows)
     assert left < 530 and right > 1052 and top == 0 and bottom >= 180
 
-    # The signature has white space on both sides, even when the landscape
-    # itself is cropped off-centre. Neither endpoint may cut a letter.
-    title = art.animation_strips(width, rows, art.TITLE_END - 4)
+    # A narrow crop eases out to show the full wordmark and returns without
+    # a cut. Wide views keep the same framing as the original village.
+    box = left, top, right, bottom
+    start, end = art.TITLE_START, art.TITLE_END
+    move = [art._camera_box(box, start - i) for i in range(9)]
+    assert move[-1] == box
+    assert move == [art._camera_box(box, end + i) for i in range(9)]
+    assert move[0][0] < 220 and move[0][2] > 980 and move[0][3] >= 285
+    assert all(abs(x - y) < 80 for a, b in pairwise(move) for x, y in zip(a, b))
+    title = art.animation_strips(width, rows, end - 4)
     assert len(title) == len(strips)
-    ink = set()
-    for strip in title:
-        cells = [cell for cell in strip if cell.text.strip()]
-        for i, cell in enumerate(cells):
-            if min(cell.style.color.triplet + cell.style.bgcolor.triplet) < 150:
-                ink.add(i)
-    assert 0 < min(ink) < len(cells) * 0.2
-    assert len(cells) * 0.8 < max(ink) < len(cells) - 1
+    assert all(row.cell_length == width for row in title)
 
 
 def test_every_changed_cell_is_repainted_including_the_centred_strip():
@@ -129,12 +142,14 @@ async def test_motion_only_repaints_the_visible_scene(tmp_path, monkeypatch):
         board._scene_frame = art.TITLE_START - 1
         await board._advance_scene()
         assert board.render_line(n).text == status
-        assert all(
-            cell.style.bgcolor.triplet == (255, 255, 255)
+        colours = [
+            cell.style.bgcolor.triplet
             for strip in board._scene_strips
             for cell in strip
             if cell.text.strip()
-        )
+        ]
+        assert any(r > 230 and g > 170 and b < 140 for r, g, b in colours)
+        assert any(max(rgb) < 100 for rgb in colours)
         app._dismiss_idle()
         await board._advance_scene()
         assert not board._scene_strips and board._scene_timer is None

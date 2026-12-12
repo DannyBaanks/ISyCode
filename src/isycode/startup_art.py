@@ -23,7 +23,7 @@ RASTER_PATH = Path(__file__).resolve().parent / "assets" / "isycode_landscape.rg
 FRAME_PATH = RASTER_PATH.with_name("faro_azul.rgbz")
 FRAME_COUNT = 80
 FRAME_SECONDS = 16 / FRAME_COUNT
-# Both endpoints are blank white, so a change of crop is invisible.
+# The beam faces us while the signature is drawn over the village.
 TITLE_START, TITLE_END = 15, 35
 _HEADER = struct.Struct(">8sHHHHH")
 _WIDTH, _HEIGHT = 600, 240
@@ -52,7 +52,7 @@ def source_size() -> tuple[int, int]:
 def _atlas():
     data = memoryview(FRAME_PATH.read_bytes())
     if _HEADER.unpack_from(data) != (
-        b"ISYFARO2", _WIDTH, _HEIGHT, FRAME_COUNT, TITLE_START, TITLE_END
+        b"ISYFARO3", _WIDTH, _HEIGHT, FRAME_COUNT, TITLE_START, TITLE_END
     ):
         raise ValueError("invalid lighthouse atlas")
     sizes = struct.unpack_from(f">{FRAME_COUNT}I", data, _HEADER.size)
@@ -74,9 +74,9 @@ def _unpack(chunk) -> bytes:
     return rgb
 
 
-@lru_cache(maxsize=1)
-def _base() -> int:
-    return int.from_bytes(_unpack(_atlas()[0]), "little")
+@lru_cache(maxsize=2)
+def _base(index: int) -> int:
+    return int.from_bytes(_unpack(_atlas()[index]), "little")
 
 
 def frame_pixels(frame, box, columns, rows):
@@ -84,8 +84,9 @@ def frame_pixels(frame, box, columns, rows):
     try:
         index = frame % FRAME_COUNT
         rgb = _unpack(_atlas()[index])
-        if index and not TITLE_START <= index <= TITLE_END:
-            rgb = (int.from_bytes(rgb, "little") ^ _base()).to_bytes(len(rgb), "little")
+        keyframe = TITLE_START if TITLE_START <= index <= TITLE_END else 0
+        if index != keyframe:
+            rgb = (int.from_bytes(rgb, "little") ^ _base(keyframe)).to_bytes(len(rgb), "little")
     except (OSError, ValueError, struct.error, zlib.error):
         return sample_region(RASTER_PATH, box, 2 * columns, 2 * rows)
     left, top, right, bottom = (v // 2 for v in box)
@@ -131,6 +132,21 @@ def _cell(quarters: bytes):
     return Segment(line.plain, Style.parse(line.spans[0].style))
 
 
+def _camera_box(box, frame):
+    """Ease tight crops out to fit the lettering without cutting away the village."""
+    index = frame % FRAME_COUNT
+    distance = max(0, TITLE_START - index, index - TITLE_END)
+    if distance >= 8:
+        return box
+    left, top, right, bottom = box
+    width = max(950, right - left)
+    centre = _WIDTH  # Half of the 1200-unit vector canvas.
+    target = centre - width // 2, top, centre + width // 2, max(292, bottom)
+    u = 1 - distance / 8
+    ease = u * u * (3 - 2 * u)
+    return tuple(round(a + (b - a) * ease) for a, b in zip(box, target))
+
+
 def animation_strips(width: int, budget: int, frame: int):
     """Paint just the picture, leaving Textual's layout and status text untouched."""
     from rich.segment import Segment
@@ -140,12 +156,7 @@ def animation_strips(width: int, budget: int, frame: int):
     if not plan:
         return ()
     columns, rows, box = plan
-    if TITLE_START <= frame % FRAME_COUNT <= TITLE_END:
-        # The panorama crops towards the moon. Reframe the signature centrally
-        # and keep the whole pen stroke in view even in a shallow terminal.
-        w = 1080
-        h = max(220, min(480, round(w * rows * 2 / columns)))
-        box = (600 - w // 2, 240 - h // 2, 600 + w // 2, 240 + h // 2)
+    box = _camera_box(box, frame)
     pixels = frame_pixels(frame, box, columns, rows)
     gap = width - columns
     stride = columns * 6
