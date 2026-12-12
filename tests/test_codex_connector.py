@@ -54,6 +54,8 @@ for line in sys.stdin:
             answer(req, {"codexHome": "/wrong", "userAgent": "fake"})
         elif SCENARIO == "rpc_error":
             emit({"id": req["id"], "error": {"code": -1, "message": "SECRET"}})
+        elif SCENARIO == "invalid_init":
+            emit({"id": req["id"], "error": {"code": -32602, "message": "SECRET"}})
         else:
             if SCENARIO == "stderr":
                 sys.stderr.write("SECRET" * 50000); sys.stderr.flush()
@@ -84,6 +86,10 @@ for line in sys.stdin:
     elif method == "account/logout":
         answer(req, {})
     elif method == "thread/start":
+        dynamic = req["params"]["dynamicTools"]
+        if SCENARIO == "invalid_rpc" or any(t["name"].startswith("mcp__") for t in dynamic):
+            emit({"id": req["id"], "error": {"code": -32600, "message": "reserved name SECRET"}})
+            continue
         thread = {"id": "thread-1", "environments": []}
         if SCENARIO == "missing_environments":
             thread.pop("environments")
@@ -97,8 +103,9 @@ for line in sys.stdin:
             sys.exit(0)
         if SCENARIO == "turn_timeout":
             time.sleep(30)
-        if SCENARIO in ("tool", "unknown_tool", "approval", "wrong_tool_turn", "large_arguments"):
+        if SCENARIO in ("tool", "unknown_tool", "approval", "wrong_tool_turn", "large_arguments", "mcp_call"):
             params = dict(base, callId="call-1", namespace=None, tool="workspace_read", arguments={"path": "file.txt"})
+            if SCENARIO == "mcp_call": params["tool"] = dynamic[-1]["name"]
             if SCENARIO == "unknown_tool": params["tool"] = "exec"
             if SCENARIO == "wrong_tool_turn": params["turnId"] = "other"
             if SCENARIO == "large_arguments": params["arguments"] = {"path": "x" * 65537}
@@ -303,6 +310,106 @@ def test_dynamic_call_returns_one_openai_call_and_stops_before_execution(tmp_pat
             assert connection._process.returncode is not None
     asyncio.run(run())
     assert not any(r.get("id") == "server-1" for r in requests(connection))
+
+
+def test_mcp_tool_round_trip_and_history_keep_owner_names(tmp_path):
+    from isycode.mcp_local import function_name
+    name = function_name("sample", "lookup" * 12)
+    assert len(name) == 64
+    tools = TOOLS + [{"type": "function", "function": {**TOOLS[0]["function"], "name": name}}]
+    history = json.loads(json.dumps(MESSAGES))
+    history[2]["tool_calls"][0]["function"]["name"] = name
+    history[3]["name"] = name
+    history[3]["content"] = name
+    original = json.dumps([tools, history])
+    connection = connector(tmp_path, "mcp_call")
+
+    async def run():
+        async with connection:
+            result = await connection.complete("m1", history, tools)
+            assert result["tool_calls"][0]["function"]["name"] == name
+
+    asyncio.run(run())
+    sent = requests(connection)
+    thread = next(r["params"] for r in sent if r.get("method") == "thread/start")
+    assert "isy__<server>__<tool>" in thread["developerInstructions"]
+    alias = thread["dynamicTools"][-1]["name"]
+    assert not alias.startswith("mcp__") and len(alias) <= 64
+    turn = next(r["params"] for r in sent if r.get("method") == "turn/start")
+    transcript = json.loads(turn["input"][0]["text"])["messages"]
+    assert transcript[2]["tool_calls"][0]["function"]["name"] == alias
+    assert transcript[3]["name"] == alias and transcript[3]["content"] == name
+    assert json.dumps([tools, history]) == original
+
+
+@pytest.mark.parametrize("scenario", ["invalid_init", "invalid_rpc"])
+def test_invalid_codex_request_is_never_retried_as_network(tmp_path, scenario):
+    from isycode.continuity_recovery import plan_recovery
+    connection = connector(tmp_path, scenario)
+
+    async def run():
+        with pytest.raises(CodexConnectorError) as caught:
+            async with connection:
+                await connection.complete("m1", MESSAGES, TOOLS)
+        decision = plan_recovery(caught.value, 1)
+        assert decision.kind == "REQUEST" and not decision.retry
+        assert "SECRET" not in str(caught.value) and not caught.value.body
+
+    asyncio.run(run())
+    assert not any(r.get("method") == "turn/start" for r in requests(connection))
+
+
+def test_codex_disconnect_still_allows_recovery(tmp_path):
+    from isycode.continuity_recovery import plan_recovery
+    connection = connector(tmp_path, "eof")
+
+    async def run():
+        async with connection:
+            with pytest.raises(CodexConnectorError) as caught:
+                await connection.complete("m1", MESSAGES, TOOLS)
+            decision = plan_recovery(caught.value, 1)
+            assert decision.kind == "NETWORK" and decision.retry
+
+    asyncio.run(run())
+
+
+def test_mcp_catalog_has_room_alongside_native_tools(tmp_path):
+    from isycode.mcp_local import function_name
+    names = [function_name(f"server{s}", f"tool{n}") for s in range(5) for n in range(30)]
+    tools = TOOLS + [{"type": "function", "function": {**TOOLS[0]["function"], "name": name}}
+                     for name in names]
+    connection = connector(tmp_path, "mcp_call")
+
+    async def run():
+        async with connection:
+            result = await connection.complete("m1", MESSAGES, tools)
+            assert result["tool_calls"][0]["function"]["name"] == names[-1]
+
+    asyncio.run(run())
+    declared = next(r["params"]["dynamicTools"] for r in requests(connection)
+                    if r.get("method") == "thread/start")
+    assert len({d["name"] for d in declared}) == len(tools)
+
+
+@pytest.mark.parametrize("names", [
+    ["mcp__sample__lookup", "isy__sample__lookup"],
+    [f"native_{n}" for n in range(129)],
+], ids=["alias-collision", "native-limit"])
+def test_invalid_tool_catalog_stops_before_thread_without_replay(tmp_path, names):
+    from isycode.continuity_recovery import plan_recovery
+    tools = [{"type": "function", "function": {**TOOLS[0]["function"], "name": name}}
+             for name in names]
+    connection = connector(tmp_path)
+
+    async def run():
+        async with connection:
+            with pytest.raises(CodexConnectorError) as caught:
+                await connection.complete("m1", MESSAGES, tools)
+            decision = plan_recovery(caught.value, 1)
+            assert decision.kind == "REQUEST" and not decision.retry
+
+    asyncio.run(run())
+    assert not any(r.get("method") == "thread/start" for r in requests(connection))
 
 
 @pytest.mark.parametrize("scenario", ["missing_environments", "nonempty_environments"])

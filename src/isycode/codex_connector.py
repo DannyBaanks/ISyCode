@@ -79,6 +79,38 @@ class CodexConnectorError(ProviderError):
         super().__init__(message, transport=True)
 
 
+class _InvalidRequest(CodexConnectorError):
+    """A rejected request cannot be repaired by replaying the same payload."""
+
+    provider_code = "invalid_request_error"
+
+    def __init__(self, message: str):
+        super().__init__(message)
+        self.transport = False
+
+
+def _wire_name(name: str) -> str:
+    # Codex reserves mcp__ for its native tools. ISyCode owns these tools.
+    # Keep the same length even when a local name already uses all 64 chars.
+    return "isy__" + name[5:] if name.startswith("mcp__") else name
+
+
+def _wire_message(message: dict) -> dict:
+    """Translate only structured names, never text, arguments or saved history."""
+    copied = dict(message)
+    if message["role"] == "tool" and isinstance(message.get("name"), str):
+        copied["name"] = _wire_name(message["name"])
+    if message["role"] == "assistant" and isinstance(message.get("tool_calls"), list):
+        calls = []
+        for call in message["tool_calls"]:
+            function = call.get("function") if isinstance(call, dict) else None
+            if isinstance(function, dict) and isinstance(function.get("name"), str):
+                call = {**call, "function": {**function, "name": _wire_name(function["name"])}}
+            calls.append(call)
+        copied["tool_calls"] = calls
+    return copied
+
+
 def _string(value: Any, limit: int = 256) -> str:
     if not isinstance(value, str) or not value or len(value) > limit or any(
             ord(c) < 32 or ord(c) == 127 for c in value):
@@ -141,7 +173,7 @@ class CodexConnector:
         self._login_starting = False
         self._events: asyncio.Queue | None = None
         self._event_bytes = 0
-        self._tools: set[str] = set()
+        self._tools: dict[str, str] = {}  # declared wire name -> execution owner name
         self._thread_id: str | None = None
         self._turn_id: str | None = None
         self._next_id = 0
@@ -241,7 +273,7 @@ class CodexConnector:
                 raise CodexConnectorError("Codex protocol or managed home is unsupported")
             await asyncio.wait_for(self._send({"method": "initialized"}), self.timeout_s)
             return self
-        except asyncio.CancelledError:
+        except (asyncio.CancelledError, _InvalidRequest):
             await self.close()
             raise
         except Exception as exc:
@@ -396,7 +428,12 @@ class CodexConnector:
                     if future.done():
                         raise CodexConnectorError("Codex sent a duplicate response")
                     if "error" in msg:
-                        future.set_exception(CodexConnectorError("Codex rejected the request"))
+                        error = msg["error"]
+                        code = error.get("code") if isinstance(error, dict) else None
+                        if code in (-32600, -32601, -32602):
+                            future.set_exception(_InvalidRequest("Codex rejected the request"))
+                        else:
+                            future.set_exception(CodexConnectorError("Codex rejected the request"))
                     elif not isinstance(msg["result"], dict):
                         raise CodexConnectorError("Codex response is invalid")
                     else:
@@ -583,7 +620,7 @@ class CodexConnector:
             try:
                 return await asyncio.wait_for(self._complete(model, messages, tools, on_chunk, effort),
                                               self.timeout_s)
-            except asyncio.CancelledError:
+            except (asyncio.CancelledError, _InvalidRequest):
                 await self.close()
                 raise
             except asyncio.TimeoutError:
@@ -610,7 +647,7 @@ class CodexConnector:
         transcript_messages = []
         image_inputs = []
         for message in messages:
-            copied = dict(message)
+            copied = _wire_message(message)
             if message.get("role") == "user" and isinstance(message.get("content"), list):
                 text_parts = []
                 for block in message["content"]:
@@ -624,26 +661,37 @@ class CodexConnector:
                 copied["content"] = "\n".join(text_parts)
             transcript_messages.append(copied)
         transcript = _encode({"messages": transcript_messages}).decode("utf-8")
-        if tools is not None and (not isinstance(tools, list) or len(tools) > 128):
-            raise CodexConnectorError("Codex tool definitions are invalid")
+        from isycode.mcp_local import MAX_SERVERS, MAX_TOOLS_PER_SERVER
+        # Bound the native catalog and the independently bounded MCP catalog
+        # separately, so several active servers don't crowd out workspace tools.
+        mcp_limit = MAX_SERVERS * MAX_TOOLS_PER_SERVER
+        if tools is not None and (not isinstance(tools, list) or len(tools) > 128 + mcp_limit):
+            raise _InvalidRequest("Codex tool definitions are invalid")
+        mcp_count = 0
         dynamic = []
         for tool in tools or []:
             if not isinstance(tool, dict) or tool.get("type") != "function":
-                raise CodexConnectorError("Codex supports declared function tools only")
+                raise _InvalidRequest("Codex supports declared function tools only")
             function = tool.get("function")
             if not isinstance(function, dict):
-                raise CodexConnectorError("Codex tool definition is invalid")
-            name = _string(function.get("name"), 64)
-            if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_-]*", name) or name in self._tools:
-                raise CodexConnectorError("Codex tool name is invalid")
+                raise _InvalidRequest("Codex tool definition is invalid")
+            name = function.get("name")
+            if not isinstance(name, str) or not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_-]{0,63}", name):
+                raise _InvalidRequest("Codex tool name is invalid")
+            wire_name = _wire_name(name)
+            if wire_name in self._tools:
+                raise _InvalidRequest("Codex tool names collide")
+            mcp_count += int(name.startswith("mcp__"))
+            if mcp_count > mcp_limit or len(dynamic) + 1 - mcp_count > 128:
+                raise _InvalidRequest("Codex tool catalog is too large")
             schema = function.get("parameters")
             description = function.get("description", "")
             if (not isinstance(schema, dict) or schema.get("type") != "object"
                     or not isinstance(description, str) or len(description) > 8192):
-                raise CodexConnectorError("Codex tool schema is invalid")
-            dynamic.append({"type": "function", "name": name,
+                raise _InvalidRequest("Codex tool schema is invalid")
+            dynamic.append({"type": "function", "name": wire_name,
                             "description": description, "inputSchema": schema})
-            self._tools.add(name)
+            self._tools[wire_name] = name
         _encode(dynamic)
         if not (await self.account())["authenticated"]:
             raise CodexConnectorError("Codex requires ChatGPT subscription authentication")
@@ -652,11 +700,17 @@ class CodexConnector:
             if not catalog:
                 raise CodexConnectorError('Codex account returned no available models')
             model = catalog[0]
+        guidance = _GUIDANCE
+        if mcp_count:
+            guidance += (
+                " ISyCode refers to local MCP tools as mcp__<server>__<tool> in the transcript."
+                " Request them only by their declared isy__<server>__<tool> names."
+            )
         result = await self.request("thread/start", {
             "model": model, "modelProvider": "openai", "allowProviderModelFallback": False,
             "environments": [], "ephemeral": True, "approvalPolicy": "untrusted",
             "sandbox": "read-only", "cwd": str(self.home), "config": _CONFIG,
-            "baseInstructions": _GUIDANCE, "developerInstructions": _GUIDANCE,
+            "baseInstructions": guidance, "developerInstructions": guidance,
             "dynamicTools": dynamic})
         thread = result.get("thread")
         if not isinstance(thread, dict) or thread.get("environments") != []:
@@ -700,7 +754,7 @@ class CodexConnector:
                 raise CodexConnectorError("Codex event belongs to an unexpected turn")
             if method == "item/tool/call":
                 call = {"id": params["callId"], "type": "function", "function": {
-                    "name": params["tool"], "arguments": _encode(params["arguments"],
+                    "name": self._tools[params["tool"]], "arguments": _encode(params["arguments"],
                                                                MAX_ARGUMENTS).decode("utf-8")}}
                 await self.close()
                 result = {"text": "".join(content), "tool_calls": [call]}
