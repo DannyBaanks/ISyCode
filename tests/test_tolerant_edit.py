@@ -148,7 +148,7 @@ def test_the_chat_shows_how_the_edit_was_matched_and_tells_the_model(tmp_path, m
             assert reviewed
             assert (root / "app.py").read_text() == SOURCE.replace("return None", "return []")
             result = json.loads([m for m in seen[-1] if m["role"] == "tool"][0]["content"])
-            assert result["status"] == "written" and result["matched_ignoring"] == "indentation"
+            assert result["status"] == "written" and result["data"]["matched_ignoring"] == "indentation"
             shown = " ".join(plain_text(item) for item in app.query(Static))
             assert "matched ignoring indentation" in shown
 

@@ -465,7 +465,7 @@ class WorkspaceMixin:
             return json.dumps({"error": "git action failed", "reason": outcome.reason[:300]})
         if outcome.decision != "ALLOW" or outcome.receipt is None:
             self._append("  " + tr("Git {decision} · {action} · {value}", decision=outcome.decision, action=action, value=outcome.reason[:180]), SECURITY)
-            return json.dumps({"error": "ISyCode denied the git action", "reason": outcome.reason[:300]})
+            return json.dumps({"error": "ISyCode denied the git action", "decision": outcome.decision, "reason": outcome.reason[:300]})
         if action == "git.status":
             result = json.loads(outcome.text)
             changes = result["changes"]

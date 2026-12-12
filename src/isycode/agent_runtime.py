@@ -36,46 +36,17 @@ async def provider_step(owner, provider, material, send):
     return await owner.execute(provider, material, send)
 
 
-TOOL_TOKEN_BUDGET = 4096
+def call_name(call: dict) -> str:
+    function = call.get("function")
+    name = function.get("name") if isinstance(function, dict) else None
+    return name if isinstance(name, str) else "tool"
 
 
-def bounded_tool_result(text: str) -> str:
-    """Bound only model input, keeping receipts and the interactive raw view intact."""
-    from isycode.opencode_compaction import CHARS_PER_TOKEN
-    limit = int(TOOL_TOKEN_BUDGET * CHARS_PER_TOKEN)
-    if len(text) <= limit and len(text.encode("utf-8")) <= limit:
-        return text
-    try:
-        value = json.loads(text)
-    except (ValueError, RecursionError):
-        value = None
-    result = {"truncated": True, "original_chars": len(text),
-              "hint": "Partial result. Narrow the query or use the next cursor if available."}
-    if isinstance(value, dict):
-        for key in ("server", "tool", "is_error", "status", "decision", "exit_code",
-                    "timed_out", "receipt", "next_cursor", "total_changes", "error"):
-            field = value.get(key)
-            if (isinstance(field, int) and field.bit_length() <= 64
-                    or isinstance(field, str) and len(field) <= 160):
-                result[key] = field
-        if value.get("error"):
-            result["is_error"] = True
-    # The preview itself may contain control characters, quotes or multibyte text.
-    length = limit
-    while True:
-        result["preview"] = text[:length]
-        encoded = json.dumps(result, ensure_ascii=False, separators=(",", ":"))
-        size = len(encoded.encode())
-        if size <= limit:
-            return encoded
-        if length == 0:
-            return '{"truncated":true,"hint":"Result metadata exceeded the input budget."}'
-        length = max(0, min(length - 1, length * (limit - 512) // size))
-
-
-def tool_message(call_id: str, text: str) -> dict:
-    text = bounded_tool_result(text)
-    return {'role': 'tool', 'tool_call_id': call_id, 'content': text}
+def tool_message(call_id: str, text: str, name: str = "tool", *, replay: bool = False) -> dict:
+    from isycode.tool_results import model_result
+    # InterruptedTurn stores the already encoded, bounded content in memory.
+    content = text if replay else model_result(name, text)
+    return {"role": "tool", "tool_call_id": call_id, "content": content}
 
 
 class ToolCallLedger:
@@ -182,7 +153,7 @@ class AgentTurn:
                             raise ValueError('Tool returned a mismatched protocol identity')
                         ledger.record(call_id, digest, result)
                         ports.emit('tool.result', {'call_id': call_id, 'result': result})
-                    messages.append(tool_message(call_id, result))
+                    messages.append(tool_message(call_id, result, call_name(call)))
                     if ports.checkpoint:
                         ports.checkpoint(messages)
         except asyncio.CancelledError:

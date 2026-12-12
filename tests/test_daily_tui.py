@@ -236,8 +236,8 @@ def test_full_chat_read_edit_and_policy_gated_git_diff_uses_real_owners(tmp_path
             if trusted_git:
                 assert '+value = 2' in json.dumps(tool_results[-1])
             if real_command:
-                assert tool_results[2]['exit_code'] == 0
-                assert 'Ran 1 test' in tool_results[2]['output']
+                assert tool_results[2]['data']['exit_code'] == 0
+                assert 'Ran 1 test' in tool_results[2]['data']['output']
             assert ActionAuditJournal(root).verify().status == 'PASS'
             assert app._retry_prompt is None
     with capsys.disabled():

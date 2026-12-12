@@ -9,7 +9,7 @@ Edits, commands, commits and anything else stay unavailable.
 """
 from __future__ import annotations
 
-from isycode.agent_runtime import ToolCallLedger, provider_step, tool_message
+from isycode.agent_runtime import ToolCallLedger, call_name, provider_step, tool_message
 from isycode.agent_loop import AgentBudget, AgentLimitError
 
 import asyncio
@@ -176,7 +176,7 @@ def _dispatch(root: Path, authority: WorkspaceAuthority, call: dict, log: TextIO
     if outcome.decision != "ALLOW" or outcome.receipt is None:
         _terminal(log, f"isycode: {name} {outcome.decision} · {outcome.reason[:200]}")
         err = "read failed" if outcome.decision == "ERROR" else "ISyCode denied the action"
-        return call_id, json.dumps({"error": err, "reason": outcome.reason[:300]})
+        return call_id, json.dumps({"error": err, "decision": outcome.decision, "reason": outcome.reason[:300]})
     _terminal(log, f"isycode: {name} ALLOW · receipt {outcome.receipt.receipt_id}")
     return call_id, outcome.text
 
@@ -319,6 +319,9 @@ async def run_headless(prompt: str, *, root: Path | None = None, out: TextIO = s
                if tools else "No workspace tools are enabled; answer from the prompt alone. ")
             + "Never claim to have inspected or changed anything you did not. Answer concisely."
         )
+    if tools:
+        from isycode.tool_results import GUIDANCE
+        system_prompt += GUIDANCE
     messages: list[dict] = [{"role": "system", "content": system_prompt}]
     if tool_profile != "none":
         workspace_instructions = load_workspace_instructions(root, authority)
@@ -408,7 +411,7 @@ async def run_headless(prompt: str, *, root: Path | None = None, out: TextIO = s
                     ledger.record(call_id, digest, result)
                     tool_calls += 1
                     events.emit("tool.result", {"tool_call_id": call_id})
-                messages.append(tool_message(call_id, result))
+                messages.append(tool_message(call_id, result, call_name(call)))
             if not json_output and streamed:
                 out.write("\n")
     except (AgentLimitError, ProviderError, StreamError, OSError) as exc:

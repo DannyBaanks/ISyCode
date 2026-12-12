@@ -4,7 +4,7 @@ The phases keep the same statements. TUIApp inherits this mixin.
 """
 from __future__ import annotations
 
-from isycode.agent_runtime import provider_step, tool_message
+from isycode.agent_runtime import call_name, provider_step, tool_message
 
 import asyncio
 from typing import Any, TYPE_CHECKING
@@ -1074,6 +1074,9 @@ class ChatMixin:
                         + shell_trailer
                         + "ISySentinel and Workspace Authority govern product actions; IsyMotron is an optional adapter."
                     )
+                if chat_tools:
+                    from isycode.tool_results import GUIDANCE
+                    system_content += GUIDANCE
                 messages.insert(0, {"role": "system", "content": system_content})
                 if self._active_skills:
                     from isycode.skill_catalog import guidance
@@ -1706,11 +1709,13 @@ class ChatMixin:
                     self._batch_decisions = await self._review_write_batch(calls)
                     pending_tool_images: list[tuple[str, str]] = []
                     for call in calls:
-                        if self._pending_steering:
-                            messages.append({"role": "tool", "tool_call_id": call.get("id") or "skipped",
-                                             "content": json.dumps({"status": "skipped", "reason": "User steered the task before this call started; no effect."})})
-                            continue
                         call_function = call.get("function") if isinstance(call, dict) else None
+                        result_name = call_name(call)
+                        if self._pending_steering:
+                            messages.append(tool_message(call.get("id") or "skipped", json.dumps({
+                                "status": "skipped", "reason": "User steered before execution. No effect."
+                            }), result_name))
+                            continue
                         call_id = call.get("id") or ""
                         is_idea_box = (isinstance(call_function, dict)
                                        and call_function.get("name") == IDEA_BOX_TOOL_NAME)
@@ -1718,12 +1723,13 @@ class ChatMixin:
                                       and canonical_integration_name(call_function.get("name", "")) == ISYCODE_CATALOG_TOOL_NAME)
                         if not is_catalog:
                             last_catalog_id = None
-                        if resume is not None and call_id and call_id in resume.executed_tools:
+                        replay = resume is not None and bool(call_id) and call_id in resume.executed_tools
+                        if replay:
                             tool_result = resume.executed_tools[call_id]
                             name_str = call_function.get("name", "tool") if isinstance(call_function, dict) else "tool"
                             self._append("  " + tr("Tool result reused · {name_str} · already executed", name_str=name_str), MUTED)
                         elif resume is not None and call_id and call_id in resume.denied_tools:
-                            tool_result = json.dumps({"error": "tool was previously denied by security authority"})
+                            tool_result = json.dumps({"error": "tool was previously denied by security authority", "decision": "DENY"})
                             self._append("  " + tr("Tool denied · decision preserved from interrupted turn"), YELLOW)
                         elif is_catalog and last_catalog_id and call_id:
                             tool_result = json.dumps({"status": "already_listed", "previous_call": last_catalog_id,
@@ -1817,13 +1823,13 @@ class ChatMixin:
                                     tool_result,
                                 )
                                 self._save_draft()
-                        result_message = tool_message(call_id, tool_result)
+                        result_message = tool_message(call_id, tool_result, result_name, replay=replay)
                         messages.append(result_message)
                         executed_tools[call_id] = result_message["content"]
                         if (isinstance(call_function, dict)
                                 and call_function.get("name") == "workspace_read_image"):
                             try:
-                                img_info = json.loads(tool_result)
+                                img_info = json.loads(result_message["content"])["data"]
                             except (TypeError, ValueError):
                                 img_info = {}
                             img_label = img_info.get("image_label") if isinstance(img_info, dict) else None

@@ -196,7 +196,9 @@ def test_questions_rejection_native_reopen_and_divergence(setup):
         key, record = next(iter(service.callbacks.items()))
         await service.handle_update(callback(5, 'r:' + key, record[3]))
         await wait_for(lambda: store.queue()[0]['state'] == 'completed')
-        assert prompts[0] == {'status': 'answered', 'text': 'blue'}
+        assert prompts[0]['tool'] == 'ask_user' and prompts[0]['ok']
+        assert prompts[0]['data'] == {'status': 'answered', 'text': 'blue'}
+        assert not prompts[1]['ok']
         assert (root / 'file.txt').read_text() == 'original'
         await service.handle_update(update(6, 'again'))
         await service.work_once()
