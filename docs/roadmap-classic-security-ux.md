@@ -412,7 +412,25 @@ Aceptación: release solo con G10 aprobado. Si aparece regresión, detener rollo
 
 ## 6. Evidencia y aceptación por hito
 
-Ruta de evidencia: `docs/evidence/classic-security-ux/<hito>/<sha>/`. M0 ya tiene una carpeta para el SHA medido. Los hitos siguientes no. Esa carpeta no certifica la puerta. No guardar secretos, home completo ni dumps de credenciales.
+Cada hito conserva sus registros en `docs/evidence/classic-security-ux/<hito>/<sha>/`.
+No guardar secretos, home completo ni dumps de credenciales.
+
+**Validación previa a una etiqueta**
+
+1. Fijar el commit del producto. Ejecutar los casos para ese SHA y conservar los
+   artefactos con sus hashes. Cada puerta de G0 a G10, incluidas G6A y GF,
+   requiere un único `gate.yaml` para ese SHA y revisión independiente.
+2. Registrar el SHA completo del producto en
+   `docs/evidence/classic-security-ux/release-candidate.txt` y confirmar los
+   documentos revisados en Git. Entre el candidato y la etiqueta solo pueden
+   cambiar archivos dentro de `docs/evidence/classic-security-ux/`.
+3. En un checkout limpio con historial completo, ejecutar
+   `python scripts/validate_gates.py` y `python scripts/validate_gates.py --require-approved`.
+   La primera orden verifica los registros históricos. La segunda también exige
+   la selección explícita y todas las aprobaciones para el candidato. Un cambio
+   de producto requiere evaluar otro commit. Los registros anteriores se conservan.
+   El validador comprueba las declaraciones y los hashes. La identidad y la
+   independencia del revisor se verifican mediante la revisión del repositorio.
 Los nuevos archivos de tests/validator son entregables futuros: elegir sus rutas al implementar y registrar comando/node ID exacto.
 Cada caso debe probar también ausencia de efectos indebidos, no únicamente que salió un mensaje de error.
 Conservar checksums del workspace y procesos/tráfico cuando sean relevantes; nunca usar datos personales para fixtures.

@@ -46,7 +46,13 @@ def test_historical_review_records_are_valid_but_do_not_approve_release():
         pytest.skip("historical artifact hashes are a clean-checkout audit; current branch has local edits")
     validator = _validator()
     assert validator.validate_tree(ROOT) == []
-    errors = validator.validate_tree(ROOT, require_approved=True)
+
+
+def test_selected_review_does_not_approve_release(tmp_path):
+    validator = _validator()
+    gate = _write_gate(tmp_path)
+    (gate.parents[2] / "release-candidate.txt").write_text(gate.parent.name)
+    errors = validator.validate_tree(tmp_path, require_approved=True)
     assert errors and any("EN_REVISION" in error for error in errors)
     assert any("revision" in error.lower() for error in errors)
 
@@ -75,6 +81,7 @@ def test_review_without_artifact_hash_cannot_release(tmp_path):
     text = gate.read_text().replace("resultado: PASS", "resultado: EN_REVISION")
     text = "\n".join(line for line in text.splitlines() if "sha256:" not in line) + "\n"
     gate.write_text(text)
+    (gate.parents[2] / "release-candidate.txt").write_text(gate.parent.name)
     assert validator.validate_tree(tmp_path) == []
     errors = validator.validate_tree(tmp_path, require_approved=True)
     assert any("sha256" in error for error in errors)
@@ -143,8 +150,9 @@ def test_self_approval_is_rejected_and_independent_acceptance_passes(tmp_path):
     assert any("revisor must be different" in error for error in validator.validate_tree(tmp_path))
 
 
-def test_cli_accepts_the_explicit_release_check():
-    assert _validator().main(["--root", str(ROOT), "--require-approved"]) == 1
+def test_cli_accepts_the_explicit_release_check(tmp_path):
+    _write_gate(tmp_path)
+    assert _validator().main(["--root", str(tmp_path), "--require-approved"]) == 1
 
 
 def test_flow_gate_requires_all_seven_cases_and_independent_acceptance():

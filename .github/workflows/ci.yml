@@ -229,6 +229,9 @@ jobs:
     steps:
       - name: Check out repository
         uses: actions/checkout@v7
+        with:
+          # Tag validation resolves both the candidate and all historical manifests.
+          fetch-depth: 0
 
       - name: Set up Python 3.10
         uses: actions/setup-python@v7
