@@ -29,7 +29,7 @@ def _approved_login_url(value: object, *, allowed_hosts: tuple[str, ...] | None 
     return value
 
 
-class SubscriptionLoginScreen(ModalScreen[None]):
+class SubscriptionLoginScreen(ModalScreen[str | None]):
     CSS = '''
     SubscriptionLoginScreen { align: center middle; background: #000000 65%; }
     #subscription-card { width: 90; max-width: 96%; height: 90%; padding: 0 1; border: solid #718291; background: #000000; }
@@ -37,7 +37,7 @@ class SubscriptionLoginScreen(ModalScreen[None]):
     #subscription-copy Static { height: auto; margin-bottom: 1; }
     #subscription-actions { dock: bottom; height: 3; align-horizontal: right; }
     #subscription-actions Button { width: auto; min-width: 18; margin-left: 1; }
-    #subscription-open-link { min-width: 28; }
+    #subscription-actions.chatgpt Button { min-width: 12; }
     '''
     BINDINGS = [Binding('escape','cancel','Cancel')]
     def __init__(self, challenge):
@@ -48,6 +48,7 @@ class SubscriptionLoginScreen(ModalScreen[None]):
         allowed_hosts = ((ANTIGRAVITY_AUTH_HOSTS[0],) if self.provider == 'antigravity'
                          else ('claude.com', 'claude.ai') if self.provider == 'claude' else AUTH_HOSTS)
         self.login_url = _approved_login_url(challenge.get('url'), allowed_hosts=allowed_hosts)
+        self.browser_login = self.provider == 'chatgpt' and challenge.get('method') == 'browser'
         self.ready = asyncio.Event()
     def compose(self) -> ComposeResult:
         base_title = (tr('Sign in with Google Antigravity') if self.provider == 'antigravity'
@@ -56,20 +57,26 @@ class SubscriptionLoginScreen(ModalScreen[None]):
         with Vertical(id='subscription-card', classes='isy-dialog'):
             yield Static(title, classes='isy-dialog-title', markup=False)
             with VerticalScroll(id='subscription-copy', classes='isy-dialog-body'):
-                yield Static(tr('Open this official link in your browser. Browser login requires the browser on the same computer as ISyCode; use device code for remote/headless machines.'),markup=False)
+                if self.browser_login:
+                    yield Static(tr('Keep this window open on the same computer as your browser. Esc stops sign-in. If localhost refuses the connection, choose Device code.'), markup=False)
+                elif self.challenge.get('user_code'):
+                    yield Static(tr('Enter this one-use code: ')+self.challenge['user_code'], markup=False)
+                else:
+                    yield Static(tr('Open this official link in your browser. Browser login requires the browser on the same computer as ISyCode; use device code for remote/headless machines.'),markup=False)
                 if self.login_url:
                     yield Static(self.login_url, id='subscription-url', markup=False)
                 else:
                     yield Static(tr('Sign-in link failed safety validation; it will not be opened.'),
                                  id='subscription-url', markup=False)
                 yield Static('', id='subscription-open-status', markup=False)
-                if self.challenge.get('user_code'):
-                    yield Static(tr('Enter this one-use code: ')+self.challenge['user_code'],markup=False)
                 yield Static(tr('Waiting for sign-in… Your plan determines available models and usage limits. This does not add API credits.'),markup=False)
-            with Horizontal(id='subscription-actions'):
-                yield Button(tr('Open sign-in in browser'), id='subscription-open-link',
-                             disabled=self.login_url is None)
-                yield Button(tr('Cancel sign-in'),id='subscription-cancel')
+            chatgpt = self.provider == 'chatgpt'
+            with Horizontal(id='subscription-actions', classes='chatgpt' if chatgpt else ''):
+                yield Button(tr('Open browser') if chatgpt else tr('Open sign-in in browser'),
+                             id='subscription-open-link', disabled=self.login_url is None)
+                if self.browser_login:
+                    yield Button(tr('Device code'), id='subscription-device')
+                yield Button(tr('Cancel') if chatgpt else tr('Cancel sign-in'), id='subscription-cancel')
     def on_mount(self):
         self.query_one('#subscription-cancel',Button).focus()
         self.ready.set()
@@ -83,6 +90,8 @@ class SubscriptionLoginScreen(ModalScreen[None]):
                     self.query_one('#subscription-open-status', Static).update(
                         tr('Could not open the browser. Copy the official URL and open it manually.'))
             return
+        if self.browser_login and event.button.id == 'subscription-device':
+            self.dismiss('device')
         if event.button.id == 'subscription-cancel':
             self.dismiss(None)
     def action_cancel(self): self.dismiss(None)
