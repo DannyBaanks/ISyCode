@@ -5,6 +5,12 @@ bienvenida si el chat deja al menos 52 columnas y 8 filas libres. Prueba a
 ocultar la barra lateral para ganar espacio. La escena se adapta al ancho.
 Si caben pocas filas, conserva la luna y el faro y recorta la orilla inferior.
 
+Cada ciclo dura dieciséis segundos. A los tres segundos el haz apunta
+hacia ti y el paisaje se vuelve blanco. El giro se detiene cuatro segundos
+mientras una chispa dibuja ISYCODE, subraya el nombre y deja una estrella en
+la O. Luego el nombre se desvanece y el haz continúa hacia la izquierda.
+El chat y los controles mantienen sus colores.
+
 La animación se pausa bajo los diálogos y queda fija al pasar al historial.
 Activa **Movimiento reducido** en los ajustes para ver el fotograma inicial.
 En modo ASCII se muestra el resumen de estado.
@@ -13,21 +19,22 @@ En modo ASCII se muestra el resumen de estado.
 
 Cada fotograma es un programa ISyVG independiente. En el generador
 `scripts/faro_azul.py`, las coordenadas de la linterna, la luna y el horizonte
-se fijan en `LAMP`, `MOON` y `SEA`. La fase va de 0 a 1 en doce segundos.
+se fijan en `LAMP`, `MOON` y `SEA`. La fase va de 0 a 1 en dieciséis segundos.
 La fase 1 vuelve a la fase 0. Las semillas fijas mantienen quietas las montañas
-y el bosque.
+y el bosque. Los trazos de cada letra se definen en `LETTERING`.
 
 Desde la raíz de ISyCode, con el paquete de ISyVG disponible en Python,
 genera un programa editable y compílalo a SVG.
 
 ```bash
-python3 scripts/faro_azul.py faro.isyvg --phase 0.25
+python3 scripts/faro_azul.py faro.isyvg --phase 0.375
 python3 -m isyvg.cli run faro.isyvg -o faro.svg
 ```
 
 Para preparar la versión de terminal, el generador usa también PyGObject,
 librsvg y GdkPixbuf. Estos convierten los SVG de ISyVG a una secuencia RGB
-con diferencias comprimidas con respecto al primer fotograma.
+comprimida. El paisaje guarda las diferencias respecto al primer fotograma.
+Los fotogramas del rótulo se comprimen por separado.
 
 ```bash
 python3 scripts/faro_azul.py faro-prueba.rgbz

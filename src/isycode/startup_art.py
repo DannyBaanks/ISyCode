@@ -21,8 +21,11 @@ from isycode.terminal_art import _box_resize, quadrant_lines, sample_region
 
 RASTER_PATH = Path(__file__).resolve().parent / "assets" / "isycode_landscape.rgbz"
 FRAME_PATH = RASTER_PATH.with_name("faro_azul.rgbz")
-FRAME_COUNT = 60
-FRAME_SECONDS = 12 / FRAME_COUNT
+FRAME_COUNT = 80
+FRAME_SECONDS = 16 / FRAME_COUNT
+# Both endpoints are blank white, so a change of crop is invisible.
+TITLE_START, TITLE_END = 15, 35
+_HEADER = struct.Struct(">8sHHHHH")
 _WIDTH, _HEIGHT = 600, 240
 # Header height ceiling; the chat can request a smaller viewport.
 MAX_SCENE_ROWS = 36
@@ -48,10 +51,12 @@ def source_size() -> tuple[int, int]:
 @lru_cache(maxsize=1)
 def _atlas():
     data = memoryview(FRAME_PATH.read_bytes())
-    if struct.unpack_from(">8sHHH", data) != (b"ISYFARO1", _WIDTH, _HEIGHT, FRAME_COUNT):
+    if _HEADER.unpack_from(data) != (
+        b"ISYFARO2", _WIDTH, _HEIGHT, FRAME_COUNT, TITLE_START, TITLE_END
+    ):
         raise ValueError("invalid lighthouse atlas")
-    sizes = struct.unpack_from(f">{FRAME_COUNT}I", data, 14)
-    start = 14 + 4 * FRAME_COUNT
+    sizes = struct.unpack_from(f">{FRAME_COUNT}I", data, _HEADER.size)
+    start = _HEADER.size + 4 * FRAME_COUNT
     if start + sum(sizes) != len(data):
         raise ValueError("incomplete lighthouse atlas")
     chunks = []
@@ -79,7 +84,7 @@ def frame_pixels(frame, box, columns, rows):
     try:
         index = frame % FRAME_COUNT
         rgb = _unpack(_atlas()[index])
-        if index:
+        if index and not TITLE_START <= index <= TITLE_END:
             rgb = (int.from_bytes(rgb, "little") ^ _base()).to_bytes(len(rgb), "little")
     except (OSError, ValueError, struct.error, zlib.error):
         return sample_region(RASTER_PATH, box, 2 * columns, 2 * rows)
@@ -135,6 +140,12 @@ def animation_strips(width: int, budget: int, frame: int):
     if not plan:
         return ()
     columns, rows, box = plan
+    if TITLE_START <= frame % FRAME_COUNT <= TITLE_END:
+        # The panorama crops towards the moon. Reframe the signature centrally
+        # and keep the whole pen stroke in view even in a shallow terminal.
+        w = 1080
+        h = max(220, min(480, round(w * rows * 2 / columns)))
+        box = (600 - w // 2, 240 - h // 2, 600 + w // 2, 240 + h // 2)
     pixels = frame_pixels(frame, box, columns, rows)
     gap = width - columns
     stride = columns * 6

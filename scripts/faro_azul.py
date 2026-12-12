@@ -1,4 +1,4 @@
-"""Faro Azul. Emit one complete ISyVG program at any phase of a twelve-second loop.
+"""Faro Azul. Emit one complete ISyVG program at any phase of a sixteen-second loop.
 
 Only the vector pen draws. There are no source images, fonts or external textures.
 Run with the ISyVG repository on PYTHONPATH to compile the terminal animation.
@@ -14,6 +14,8 @@ W, H = 1200, 480
 MOON = (1024, 54)
 LAMP = (563, 75)
 SEA = 187
+TURN = 12
+HOLD = 4
 TAU = math.tau
 sin, cos = math.sin, math.cos
 
@@ -660,17 +662,155 @@ def sail(p, t):
         p.line(alpha("96cfea", 114 - 11 * i), u, y + 7 + i * 3, u + 18 - i, y + 7 + i * 3, 1.7)
 
 
+def glare(p, t):
+    """Expose the foreground only when the rotating lens faces the viewer."""
+    front = max(0, sin(t))
+    bloom = front**14
+    if bloom < 0.002:
+        return
+
+    p.layer("deslumbramiento")
+    x, y = LAMP
+    # Follow the projected beam across the lens. The warm halo and streak
+    # spread before the centre saturates, then recede on the opposite side.
+    offset = 190 * cos(t)
+    p.glow("ffcf76", x + offset, y + 24, 130 + 370 * bloom, 38 * bloom, 30)
+    p.glow("fff7d8", x, y, 60 + 210 * bloom, 80 * bloom, 20)
+    for i in range(16):
+        u = i / 16
+        radius = (95 + 500 * bloom) * (1 - u * 0.85)
+        p.oval(alpha("fffbe1", 34 * bloom), x, y, radius, 1 + 26 * u**2 * bloom)
+
+    # Ghost reflections move opposite the beam along the optical axis.
+    for depth, radius, color in ((0.7, 16, "ffcb76"), (1.2, 41, "ffe6b5"), (2, 68, "92dfef")):
+        u = x + (W / 2 - x - offset * 1.8) * depth
+        v = y + (H / 2 - y) * depth
+        p.oval(alpha(color, 46 * bloom), u, v, radius)
+        p.glow(color, u, v, radius * 1.5, 16 * bloom, 6)
+
+    # One white frame at a quarter turn. No second flash at the rear crossing.
+    p.rect(alpha("ffffff", 255 * front**34), 0, 0, W, H)
+
+
+# Separate pen strokes let the spark follow each letter's actual geometry.
+# Coordinates are local to each glyph, with a common 100-unit cap height.
+LETTERING = (
+    (0, ((0, 0), (70, 0)), ((35, 0), (35, 100)), ((0, 100), (70, 100))),
+    (
+        118,
+        (
+            (78, 0),
+            (14, 0),
+            (0, 14),
+            (0, 36),
+            (14, 50),
+            (64, 50),
+            (78, 64),
+            (78, 86),
+            (64, 100),
+            (0, 100),
+        ),
+    ),
+    (242, ((0, 0), (41, 52), (82, 0)), ((41, 52), (41, 100))),
+    (377, ((78, 0), (20, 0), (0, 20), (0, 80), (20, 100), (78, 100))),
+    (502, ((22, 0), (0, 22), (0, 78), (22, 100), (62, 100), (84, 78), (84, 22), (62, 0), (22, 0))),
+    (637, ((0, 100), (0, 0), (50, 0), (80, 30), (80, 70), (50, 100), (0, 100))),
+    (768, ((72, 0), (0, 0), (0, 100), (72, 100)), ((0, 50), (58, 50))),
+)
+
+
+def spark(p, x, y, radius):
+    if radius < 0.01:
+        return
+    for size, color in ((1, "ffad19"), (0.52, "fffbe2")):
+        r = radius * size
+        p.path(
+            color,
+            [
+                (x + a * r, y + b * r)
+                for a, b in (
+                    (0, -1),
+                    (0.22, -0.22),
+                    (1, 0),
+                    (0.22, 0.22),
+                    (0, 1),
+                    (-0.22, 0.22),
+                    (-1, 0),
+                    (-0.22, -0.22),
+                )
+            ],
+        )
+
+
+def wordmark(p, seconds):
+    """Write on white, sweep the lens highlight across the ink, then dissolve."""
+    p.layer("firma")
+    p.rect("ffffff", 0, 0, W, H)
+    if seconds <= 0 or seconds >= HOLD:
+        return
+    cursor = None
+    letter_time = 0.32
+    writing = seconds / letter_time
+    for i, (left, *strokes) in enumerate(LETTERING):
+        if writing <= i:
+            break
+        travel = (writing - i) * sum(
+            math.dist(a, b) for stroke in strokes for a, b in pairwise(stroke)
+        )
+        ink = "0b2043" if i < 3 else "006abd"
+        paths = []
+        for stroke in strokes:
+            points = [stroke[0]]
+            for a, b in pairwise(stroke):
+                length = math.dist(a, b)
+                k = min(1, travel / length)
+                points.append(tuple(u + k * (v - u) for u, v in zip(a, b)))
+                travel -= length
+                if travel <= 0:
+                    break
+            path = [(180 + left + x + 0.12 * (50 - y), 185 + y) for x, y in points]
+            paths.append(path)
+            cursor = path[-1]
+            if travel <= 0:
+                break
+
+        for path in paths:
+            p.path("83e3ee", [(x, y + 6) for x, y in path], 27)
+        for path in paths:
+            p.path(ink, path, 28)
+
+    if writing < len(LETTERING):
+        x, y = cursor
+        p.glow("ffba36", x, y, 55, 65, 12)
+        spark(p, x, y, 34)
+    else:
+        # A glint races under the signature and settles inside the O.
+        k = min(1, (seconds - letter_time * len(LETTERING)) / 0.76)
+        x = 180 + 840 * (1 - (1 - k) ** 2)
+        p.path("05bfcf", [(170, 326), (x, 316), (x, 329)])
+        spark(p, x, 322, 24 * (1 - k))
+        spark(p, 724, 235, 23 * k + 10 * sin(math.pi * k))
+    if seconds > HOLD - 0.6:
+        p.rect(alpha("ffffff", 255 * (seconds - HOLD + 0.6) / 0.6), 0, 0, W, H)
+
+
 def program(phase=0.0):
-    t = TAU * (phase % 1)
+    elapsed = (TURN + HOLD) * (phase % 1)
     pen = Pen()
+    if TURN / 4 <= elapsed <= TURN / 4 + HOLD:
+        wordmark(pen, elapsed - TURN / 4)
+        return "\n".join(pen.ops) + "\n"
+    if elapsed > TURN / 4:
+        elapsed -= HOLD
+    t = TAU * elapsed / TURN
     sky(pen, t)
     mountains(pen)
-    for draw in (water, viaduct, cliffs, lighthouse, sail, near_shore):
+    for draw in (water, viaduct, cliffs, lighthouse, sail, near_shore, glare):
         draw(pen, t)
     return "\n".join(pen.ops) + "\n"
 
 
-def compile_scene(destination, frames=60):
+def compile_scene(destination):
     """Rasterise the ISyVG frames once, so opening chat needs no SVG toolkit."""
     import struct
     import zlib
@@ -682,6 +822,10 @@ def compile_scene(destination, frames=60):
     gi.require_version("GdkPixbuf", "2.0")
     from gi.repository import GdkPixbuf, Rsvg
 
+    fps = 5
+    frames = fps * (TURN + HOLD)
+    start = fps * TURN // 4
+    end = start + fps * HOLD
     chunks = []
     width, height = W // 2, H // 2
     for index in range(frames):
@@ -691,13 +835,14 @@ def compile_scene(destination, frames=60):
         assert small.get_n_channels() == 4 and small.get_rowstride() == width * 4
         rgb = bytearray(small.get_pixels())
         del rgb[3::4]
-        # Independent deltas against frame zero make phase changes random-access.
+        # The white signature compresses better on its own. Only the landscape
+        # uses independent deltas against frame zero for random access.
         if index == 0:
             base = int.from_bytes(rgb, "little")
-        else:
+        elif not start <= index <= end:
             rgb = (int.from_bytes(rgb, "little") ^ base).to_bytes(len(rgb), "little")
         chunks.append(zlib.compress(rgb, 6))
-    header = struct.pack(">8sHHH", b"ISYFARO1", width, height, frames)
+    header = struct.pack(">8sHHHHH", b"ISYFARO2", width, height, frames, start, end)
     sizes = struct.pack(f">{frames}I", *(len(chunk) for chunk in chunks))
     destination.write_bytes(header + sizes + b"".join(chunks))
 

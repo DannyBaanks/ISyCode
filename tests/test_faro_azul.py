@@ -1,6 +1,7 @@
 """Faro Azul's generated frames and the welcome-board lifecycle."""
 
 import os
+from itertools import pairwise
 
 import pytest
 from rich.cells import cell_len
@@ -24,16 +25,34 @@ def test_atlas_is_complete_and_the_lantern_and_moon_stay_in_place():
         assert brightness(84, 5) > 550
         assert brightness(153, 4) > 620
         frames.append(pixels)
-    assert len(set(frames)) == art.FRAME_COUNT
+    start, end = art.TITLE_START, art.TITLE_END
+    scene = frames[:start] + frames[end:]
+    assert len(set(scene)) == len(scene)
     assert frames[0] == art.frame_pixels(art.FRAME_COUNT, box, 90, 18)
+
+    # Only the front crossing saturates the whole picture. The four samples
+    # on either side of it must ease in and out, even at terminal frame rates.
+    assert start == len(scene) // 4
+    exposure = [sum(frame) / len(frame) for frame in frames]
+    assert exposure[start] == exposure[end] == 255
+    assert all(value < 100 for i, value in enumerate(exposure) if i < start - 4 or i > end + 4)
+    for front, step in ((start, -1), (end, 1)):
+        ramp = [exposure[front + step * i] for i in range(5)]
+        assert all(0 < a - b < 100 for a, b in pairwise(ramp))
+
+    # The ink accumulates progressively, stays legible, then fades back to white.
+    assert (end - start) * art.FRAME_SECONDS == 4
+    assert all(a > b for a, b in pairwise(exposure[start : start + 12]))
+    assert frames[end - 5] == frames[end - 3]
+    assert all(a < b for a, b in pairwise(exposure[end - 3 : end + 1]))
 
     # A disappearing train or a snapping beam should not give the seam a spike.
     def distance(a, b):
         return sum(abs(x - y) for x, y in zip(a, b))
 
-    assert distance(frames[-1], frames[0]) <= max(map(distance, frames, frames[1:]))
+    assert distance(frames[-1], frames[0]) <= max(map(distance, scene, scene[1:]))
     assert sum(frames[0][(7 * 180 + 130) * 3 : (7 * 180 + 131) * 3]) > sum(
-        frames[30][(7 * 180 + 130) * 3 : (7 * 180 + 131) * 3]
+        scene[len(scene) // 2][(7 * 180 + 130) * 3 : (7 * 180 + 131) * 3]
     )
 
 
@@ -44,6 +63,19 @@ def test_animated_strips_match_the_static_layout(width, rows):
     assert all(cell_len(s.text) == s.cell_length == width for s in strips)
     _, _, (left, top, right, bottom) = art.plan_landscape(width, rows)
     assert left < 530 and right > 1052 and top == 0 and bottom >= 180
+
+    # The signature has white space on both sides, even when the landscape
+    # itself is cropped off-centre. Neither endpoint may cut a letter.
+    title = art.animation_strips(width, rows, art.TITLE_END - 4)
+    assert len(title) == len(strips)
+    ink = set()
+    for strip in title:
+        cells = [cell for cell in strip if cell.text.strip()]
+        for i, cell in enumerate(cells):
+            if min(cell.style.color.triplet + cell.style.bgcolor.triplet) < 150:
+                ink.add(i)
+    assert 0 < min(ink) < len(cells) * 0.2
+    assert len(cells) * 0.8 < max(ink) < len(cells) - 1
 
 
 def test_every_changed_cell_is_repainted_including_the_centred_strip():
@@ -94,6 +126,15 @@ async def test_motion_only_repaints_the_visible_scene(tmp_path, monkeypatch):
         await pilot.pause()
         await board._advance_scene()
         assert board._scene_frame == 2 and board.render_line(n).text == status
+        board._scene_frame = art.TITLE_START - 1
+        await board._advance_scene()
+        assert board.render_line(n).text == status
+        assert all(
+            cell.style.bgcolor.triplet == (255, 255, 255)
+            for strip in board._scene_strips
+            for cell in strip
+            if cell.text.strip()
+        )
         app._dismiss_idle()
         await board._advance_scene()
         assert not board._scene_strips and board._scene_timer is None
