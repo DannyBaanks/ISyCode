@@ -34,7 +34,7 @@ class RetryPolicy:
     kind: str
     delays: tuple[float, ...]       # stepped waits; final value repeats until max_total_s
     max_total_s: float = MAX_RECOVERY_BUDGET_S
-    retry_after_cap_s: float = 0.0  # 0: Retry-After is not consulted
+    honor_retry_after: bool = False
 
     @property
     def delay_s(self) -> float:
@@ -67,8 +67,8 @@ POLICIES: dict[str, RetryPolicy] = {
     "STREAM": RetryPolicy("STREAM", _STEPPED_DELAYS, MAX_RECOVERY_BUDGET_S),
     "NETWORK": RetryPolicy("NETWORK", _STEPPED_DELAYS, MAX_RECOVERY_BUDGET_S),
     "TIMEOUT": RetryPolicy("TIMEOUT", _STEPPED_DELAYS, MAX_RECOVERY_BUDGET_S),
-    "PROVIDER": RetryPolicy("PROVIDER", _STEPPED_DELAYS, MAX_RECOVERY_BUDGET_S, retry_after_cap_s=300.0),
-    "RATE_LIMIT": RetryPolicy("RATE_LIMIT", _STEPPED_DELAYS, MAX_RECOVERY_BUDGET_S, retry_after_cap_s=300.0),
+    "PROVIDER": RetryPolicy("PROVIDER", _STEPPED_DELAYS, MAX_RECOVERY_BUDGET_S, honor_retry_after=True),
+    "RATE_LIMIT": RetryPolicy("RATE_LIMIT", _STEPPED_DELAYS, MAX_RECOVERY_BUDGET_S, honor_retry_after=True),
 }
 
 
@@ -131,9 +131,9 @@ def plan_recovery(error: BaseException, failures_so_far: int, *,
     )
     delay = policy.delay_for_attempt(failures_so_far)
     hinted = info.get("retry_after_s")
-    if (policy.retry_after_cap_s and isinstance(hinted, (int, float))
+    if (policy.honor_retry_after and isinstance(hinted, (int, float))
             and not isinstance(hinted, bool) and hinted >= 0):
-        if hinted > policy.retry_after_cap_s or waited + float(hinted) > policy.max_total_s:
+        if waited + float(hinted) > policy.max_total_s:
             return RecoveryDecision(False, kind, float(hinted), failures_so_far, max_attempts,
                                     f"provider asks to wait {hinted:.0f}s")
         delay = max(delay, float(hinted))

@@ -1,4 +1,4 @@
-"""ADR 0008: a failed chat step is re-sent automatically, fixed delay, small budget, no repeated effects."""
+"""ADR 0008: a failed chat step is re-sent automatically, stepped backoff, bounded budget, no repeated effects."""
 import asyncio
 
 import pytest
@@ -39,6 +39,10 @@ def test_retry_after_is_honored_within_budget_and_stops_when_too_long():
     decision = plan_recovery(error, 1, elapsed_s=0.0)
     assert decision.retry and decision.delay_s == 11.0
     assert "11s" in TUIApp._provider_failure(error, "Chat")
+
+    error.retry_after = 450
+    decision = plan_recovery(error, 2, elapsed_s=150)
+    assert decision.retry and decision.delay_s == 450
 
     too_long = ProviderError("x", status=429)
     too_long.retry_after = 601
@@ -462,7 +466,7 @@ def test_multistep_workspace_read_image_http_400_falls_back_to_text(chat, monkey
     import base64
     root, waits = chat
     png = base64.b64decode(
-        "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aX1sAAAAASUVORK5CYII="
+        "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+ip1sAAAAASUVORK5CYII="
     )
     (root / "shot.png").write_bytes(png)
     calls = []
@@ -494,7 +498,7 @@ def test_multistep_workspace_read_image_http_400_falls_back_to_text(chat, monkey
 
 def test_async_stream_midstream_eof_and_chunked_eof_are_retryable(monkeypatch):
     from isycode.streaming import async_stream_complete
-    monkeypatch.setattr("urllib.request.getproxies", lambda: {})
+    monkeypatch.setattr("urllib.request.getproxies", dict)
 
     async def scenario(raw_response: bytes):
         async def handler(reader, writer):
@@ -524,3 +528,36 @@ def test_async_stream_midstream_eof_and_chunked_eof_are_retryable(monkeypatch):
         b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n5\r\ndata:\r\n"
     ))
     assert plan_recovery(chunked_eof, 1).retry
+
+    chunks = (b'{"error":', b'{"code":"insufficient_quota"}}')
+    quota = asyncio.run(scenario(
+        b"HTTP/1.1 429 Too Many Requests\r\nTransfer-Encoding: chunked\r\n\r\n"
+        + b"".join(b"%x\r\n%s\r\n" % (len(part), part) for part in chunks)
+        + b"0\r\n\r\n"
+    ))
+    assert quota.provider_code == "insufficient_quota"
+    assert not plan_recovery(quota, 1).retry
+
+
+@pytest.mark.parametrize("status", [400, 401, 402, 403, 404])
+def test_terminal_http_status_cannot_become_retryable_from_body(status):
+    error = StreamError("rejected", status=status, provider_code="rate_limit_exceeded")
+    assert not plan_recovery(error, 1).retry
+
+
+def test_server_wait_longer_than_an_hour_is_not_discarded():
+    from isycode.provider_errors import error_signals
+    _, retry = error_signals(b"", {"retry-after": "7200"})
+    error = StreamError("busy", status=429, retry_after=retry)
+    assert not plan_recovery(error, 1).retry
+
+def test_retry_after_http_date_respects_remaining_budget(monkeypatch):
+    from email.utils import formatdate
+    from isycode.provider_errors import error_signals
+
+    now = 1_800_000_000
+    monkeypatch.setattr("time.time", lambda: now)
+    _, retry = error_signals(b"", {"retry-after": formatdate(now + 450, usegmt=True)})
+    error = StreamError("busy", status=503, retry_after=retry)
+    assert plan_recovery(error, 1).delay_s == 450
+    assert not plan_recovery(error, 2, elapsed_s=160).retry

@@ -627,8 +627,20 @@ async def async_stream_complete(
             error_body = b""
             async def read_error_body() -> bytes:
                 if "chunked" in headers.get("transfer-encoding", "").casefold():
-                    size = int((await reader.readline()).split(b";", 1)[0].strip(), 16)
-                    return await reader.readexactly(min(size, 65536))
+                    # A quota code can span multiple chunks. Keep the same
+                    # aggregate byte limit and outer read deadline.
+                    body = bytearray()
+                    while len(body) < 65536:
+                        line = await reader.readline()
+                        if not line:
+                            break
+                        size = int(line.split(b";", 1)[0].strip(), 16)
+                        if size <= 0:
+                            break
+                        body.extend(await reader.readexactly(min(size, 65536 - len(body))))
+                        if len(body) == 65536 or await reader.readexactly(2) != b"\r\n":
+                            break
+                    return bytes(body)
                 if "content-length" in headers:
                     return await reader.readexactly(min(max(0, int(headers["content-length"])), 65536))
                 return await reader.read(65536)
