@@ -193,3 +193,15 @@ def test_late_work_into_an_undone_turn_is_refused(flow):
         journal.unpin(token)
     assert denied.decision == "DENY"
     assert (root / "keep.txt").read_text() == "original\n"
+
+
+def test_scoped_recovery_never_guesses_another_chat_gus_or_legacy_turn(flow):
+    owner, root = flow
+    for name, scope in [("a", "lane-a"), ("b", "lane-b"), ("c", "gus"), ("d", "")]:
+        journal = TurnJournal.begin(root, scope=scope)
+        assert owner.apply(owner.preview(name, "text"), None).decision == "ALLOW"
+        journal.finish()
+    assert TurnJournal.latest(root, scope="chat-other") is None
+    assert TurnJournal.latest(root, scope="lane-new", recover_temporary=True) is None
+    assert list(TurnJournal.latest(root, scope="gus").entries) == ["c"]
+    assert list(TurnJournal.latest(root, scope="lane-a").entries) == ["a"]

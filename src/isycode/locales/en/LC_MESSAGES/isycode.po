@@ -5523,8 +5523,8 @@ msgstr "open the provider selector"
 msgid "show credential status grouped by setup state"
 msgstr "show credential status grouped by setup state"
 
-msgid "undo ISyCode's last file change (shows the diff first)"
-msgstr "undo ISyCode's last file change (shows the diff first)"
+msgid "undo this chat's last Flow turn or review the last file change"
+msgstr "undo this chat's last Flow turn or review the last file change"
 
 msgid "native RTK settings; recall <sha256> shows captured original output"
 msgstr "native RTK settings; recall <sha256> shows captured original output"

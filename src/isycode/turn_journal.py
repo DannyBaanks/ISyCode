@@ -170,7 +170,10 @@ class TurnJournal:
         if (not isinstance(data, dict) or data.get("turn_id") != turn_id
                 or data.get("root") != _root_key(root) or not isinstance(data.get("entries"), dict)):
             raise ValueError("turn manifest does not match this workspace")
-        journal = cls(root, turn_id, directory)
+        scope = data.get("scope", "")
+        if not isinstance(scope, str):
+            raise ValueError("invalid turn scope")
+        journal = cls(root, turn_id, directory, scope=scope)
         journal.entries = data["entries"]
         raw_uncovered = data.get("uncovered", [])
         journal.uncovered = [
@@ -185,7 +188,8 @@ class TurnJournal:
         return journal
 
     @classmethod
-    def latest(cls, root: Path) -> "TurnJournal | None":
+    def latest(cls, root: Path, *, scope: str | None = None,
+               recover_temporary: bool = False) -> "TurnJournal | None":
         """Newest nonempty, not-undone turn, also after a process restart.
 
         A corrupt newest record is an error: never silently undo an older turn.
@@ -197,13 +201,23 @@ class TurnJournal:
             return None
         candidates = sorted((p for p in directory.iterdir()
                              if TURN_ID.fullmatch(p.name)), reverse=True)
+        temporary = None
         for path in candidates:
             if path.is_symlink() or not path.is_dir():
                 raise ValueError("turn journal directory is unsafe")
             journal = cls.load(root, path.name)
-            if not journal.undone and journal.changes():
+            if journal.undone or not journal.changes():
+                continue
+            if scope is None or journal.scope == scope:
                 return journal
-        return None
+            # A fresh temporary workspace has no saved session ID after restart.
+            # Only a single identifiable temporary conversation can be resumed.
+            if recover_temporary and journal.scope.startswith("lane-"):
+                if temporary is not None and temporary.scope != journal.scope:
+                    return None
+                if temporary is None:
+                    temporary = journal
+        return temporary
 
     def finish(self) -> None:
         """The turn ended; its record stays for review and undo."""
@@ -320,6 +334,7 @@ class TurnJournal:
     def _save(self) -> None:
         data: dict[str, Any] = {
             "turn_id": self.turn_id, "root": _root_key(self.root), "entries": self.entries,
+            "scope": self.scope,
             "preimage_bytes": self.preimage_bytes, "started_at": self.started_at,
             "finished": self.finished, "undone": self.undone,
         }

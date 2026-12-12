@@ -295,3 +295,49 @@ def test_opening_second_session_while_first_flow_turn_runs_sends_messages_cleanl
 
     with capsys.disabled():
         asyncio.run(scenario())
+
+
+def test_flow_undo_is_scoped_to_saved_chat_after_switch_and_restart(tmp_path, monkeypatch):
+    from isycode.user_defaults import UserDefaultsStore
+    from isycode.tui_app_menu import _undo_cmd
+    root = configure(tmp_path, monkeypatch)
+    UserDefaultsStore().update(new_workspace="recurring")
+    WorkspaceAuthority(root).set_mode("flow")
+    steps = iter(["a", None, "b", None])
+
+    async def complete(provider, messages, **kwargs):
+        path = next(steps)
+        if path is None:
+            return {"text": "Done", "tool_calls": []}
+        args = json.dumps({"path": path, "content": "edited"})
+        return {"text": "", "tool_calls": [{"id": path, "type": "function",
+                "function": {"name": "workspace_write", "arguments": args}}]}
+
+    monkeypatch.setattr("isycode.tui.provider_complete", complete)
+
+    async def scenario():
+        app = TUIApp()
+        async with app.run_test(size=(80, 24)) as pilot:
+            await app.wait_for_ready()
+            await app._run_chat("create a")
+            first = app._foreground_lane()
+            app._start_new_conversation()
+            await pilot.pause()
+            await app._run_chat("create b")
+            second = app._foreground_lane()
+            assert first.session_id and second.session_id and first.session_id != second.session_id
+            assert (root / "a").exists() and (root / "b").exists()
+            app._show_lane(first)
+            await pilot.pause()
+            await _undo_cmd(app, "")
+            assert not (root / "a").exists()
+            await _undo_cmd(app, "")
+            assert (root / "b").read_text() == "edited"
+        reopened = TUIApp()
+        async with reopened.run_test():
+            await reopened.wait_for_ready()
+            await reopened._resume_chat_session(second.session_id)
+            await _undo_cmd(reopened, "")
+            assert not (root / "b").exists()
+
+    asyncio.run(scenario())

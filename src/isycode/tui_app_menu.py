@@ -220,6 +220,8 @@ async def _run_cmd(app: "TUIApp", arg: str) -> None:
         return
     # In Flow a typed command gets a record, but host effects stay uncovered by /undo.
     try:
+        if app._workspace_mode() == "flow":
+            await app._ensure_lane_session_async()
         turn = app._open_flow_turn()
     except (OSError, ValueError):
         app._append("  " + tr("Flow could not prepare recovery. Nothing ran."), RED)
@@ -1025,7 +1027,7 @@ class MenuMixin:
                 PluginCommand("readme", "choose and preview a workspace README.md", _readme_cmd),
                 PluginCommand("providers", "open the provider selector", _providers_cmd),
                 PluginCommand("keys", "show credential status grouped by setup state", _keys_cmd),
-                PluginCommand("undo", "undo ISyCode's last file change (shows the diff first)", _undo_cmd),
+                PluginCommand("undo", "undo this chat's last Flow turn or review the last file change", _undo_cmd),
                 PluginCommand("rtk", "native RTK settings; recall <sha256> shows captured original output", _rtk_cmd),
                 PluginCommand("run", "run one command in the workspace sandbox (asks first)", _run_cmd),
                 PluginCommand("idea", "expand the current idea note", _idea_cmd),

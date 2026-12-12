@@ -5523,8 +5523,8 @@ msgstr "打开提供商选择器"
 msgid "show credential status grouped by setup state"
 msgstr "按设置状态分组显示凭据状态"
 
-msgid "undo ISyCode's last file change (shows the diff first)"
-msgstr "撤销 ISyCode 的上一次文件更改（先显示 diff）"
+msgid "undo this chat's last Flow turn or review the last file change"
+msgstr "撤销本次对话上一个 Flow 回合，或检查最近的文件更改"
 
 msgid "native RTK settings; recall <sha256> shows captured original output"
 msgstr "原生 RTK 设置；recall <sha256> 显示捕获的原始输出"

@@ -28,9 +28,12 @@ detectable workspace deltas are recorded as uncovered and `/undo` never changes
 them. Direct file-owner work started in a turn stays tied to that turn.
 
 After a turn, the conversation lists its attributable changed paths. `/undo`
-restores the newest recorded turn that still has direct-owner changes,
-including after restarting the app. Repeating `/undo` moves to the preceding
-turn. Later human changes to bytes or permission bits are reported as conflicts
+restores the newest turn with direct file changes in the active conversation.
+Resume the saved conversation after restarting to undo its own turns. Repeating
+`/undo` steps back within that conversation. A fresh temporary workspace can
+recover a single unambiguous temporary conversation. If several exist, or
+older records lack a conversation ID, review the files manually. GUS keeps
+a separate undo history. Later human changes to bytes or permission bits are reported as conflicts
 and preserved. Uncovered host-command effects require manual review and remain
 untouched. Corrupt records stop recovery instead of silently selecting an older
 turn. Undo does not remove Git commits: it restores the working files and leaves
