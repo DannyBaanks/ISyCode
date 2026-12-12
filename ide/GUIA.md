@@ -538,3 +538,25 @@ MIT de Lobe Icons están incluidos en el paquete, sin descargas al abrir el IDE.
 Cierra y vuelve a abrir **ISyCode IDE** para cargar una versión instalada nueva.
 Los menús de conversaciones y el despliegue de las listas provider/modelo siguen
 en el plan de interfaz; esta actualización se centra en los iconos.
+
+### Pruebas locales del IDE en Linux
+
+Desde `ide/`, instala el entorno con `python -m pip install -e '.[dev,ui]'` y
+ejecuta `QT_QPA_PLATFORM=offscreen python -m pytest -q`. Las pruebas usan un
+servidor de imágenes de prueba por entrada y salida estándar y un ejecutable
+temporal para comprobar la búsqueda en `~/.local/bin`. El runtime Linux
+requiere Bubblewrap.
+
+Para probar también las instalaciones reales, configura FlowSight y su
+intérprete, Zig en `~/.local/bin/zig` e ISyMCP Hub en el usuario activo.
+El extra `.[flowsight]` instala las bibliotecas de Python para FlowSight.
+Si el servidor usa otro intérprete, instala allí esas dependencias y comprueba
+los imports en ese mismo entorno.
+
+```bash
+python -c "import mcp, PIL, numpy, cv2, scipy"
+ISYCODE_IDE_LIVE=1 QT_QPA_PLATFORM=offscreen python -m pytest -q -rs \
+  tests/test_attachments_rag.py tests/test_isycode_motors_and_hub.py
+```
+
+Revisa las omisiones indicadas por `-rs`. Una integración omitida queda sin verificar.

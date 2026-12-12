@@ -5,8 +5,11 @@ from __future__ import annotations
 import json
 import os
 import struct
+import sys
 import zipfile
 from pathlib import Path
+
+import pytest
 
 os.environ["QT_QPA_PLATFORM"] = "offscreen"
 
@@ -104,7 +107,9 @@ def test_think_stream_splitter_routes_reasoning_and_strips_stray_tags():
     assert "</tool_call>" not in visible
 
 
-def test_attachment_token_and_one_step_flowsight(tmp_path, monkeypatch):
+@pytest.mark.parametrize("live", [False, pytest.param(True, marks=pytest.mark.skipif(
+    os.getenv("ISYCODE_IDE_LIVE") != "1", reason="requires local FlowSight"))])
+def test_attachment_token_and_one_step_flowsight(tmp_path, monkeypatch, live):
     import asyncio
     from PySide6.QtGui import QImage, QColor
     from core.attachment_router import (
@@ -129,15 +134,31 @@ def test_attachment_token_and_one_step_flowsight(tmp_path, monkeypatch):
     hidden = build_hidden_attachment_prompt([img_path], workspace=ws)
     assert f"isycode_see_image(token='{tok}')" in hidden
 
-    if Path("/home/danny/Development/ISyCo Git/FlowSight/flowsight_mcp.py").is_file():
-        res = asyncio.run(see_image_with_flowsight(ws, token=tok))
-        assert res.success, res.stderr
-        assert res.stdout.startswith("ISYCODE VISION (FlowSight, 1 llamada)")
-        assert f"token={tok}" in res.stdout
-        assert "FLOWSIGHT SCREEN" in res.stdout
-        assert "[FIN DE LA VISIÓN]" in res.stdout
-        again = asyncio.run(see_image_with_flowsight(ws, token=tok))
-        assert again.success and "caché" in again.stdout
+    if not live:
+        # Exercise actual stdio framing and caching with a deterministic peer.
+        peer = tmp_path / "screen_peer.py"
+        peer.write_text("""import json, sys
+for line in sys.stdin:
+    request = json.loads(line)
+    if "id" not in request:
+        continue
+    result = {}
+    if request["method"] == "tools/call":
+        assert request["params"]["name"] == "flowsight_screen_run"
+        assert request["params"]["arguments"]["image_path"].endswith("demo.png")
+        result = {"content": [{"type": "text", "text": "FLOWSIGHT SCREEN fixture"}]}
+    print(json.dumps({"jsonrpc": "2.0", "id": request["id"], "result": result}), flush=True)
+""", encoding="utf-8")
+        monkeypatch.setattr("core.isymcp_hub_client.load_local_mcp_servers",
+                            lambda: {"flowsight": {"command": [sys.executable, str(peer)]}})
+    res = asyncio.run(see_image_with_flowsight(ws, token=tok))
+    assert res.success, res.stderr
+    assert res.stdout.startswith("ISYCODE VISION (FlowSight, 1 llamada)")
+    assert f"token={tok}" in res.stdout
+    assert "FLOWSIGHT SCREEN" in res.stdout
+    assert "[FIN DE LA VISIÓN]" in res.stdout
+    again = asyncio.run(see_image_with_flowsight(ws, token=tok))
+    assert again.success and "caché" in again.stdout
 
 
 def test_flowsight_session_regex_and_crop_validation(tmp_path, monkeypatch):

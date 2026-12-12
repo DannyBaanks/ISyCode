@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import asyncio
 import json
+import os
 import shutil
+from pathlib import Path
 
 import pytest
 
@@ -24,14 +26,24 @@ def test_linux_runtime_clamps_timeout_above_120(tmp_path):
     assert req.timeout == 120
 
 
-def test_linux_runtime_allows_user_local_zig(tmp_path):
+@pytest.mark.parametrize("live", [False, pytest.param(True, marks=pytest.mark.skipif(
+    os.getenv("ISYCODE_IDE_LIVE") != "1", reason="requires local Zig"))])
+def test_linux_runtime_allows_user_local_zig(tmp_path, monkeypatch, live):
     if not installation_status()["installed"]:
         pytest.skip("Linux bwrap runtime not available")
-    zig = shutil.which("zig", path="/home/danny/.local/bin:/usr/local/bin:/usr/bin:/bin")
-    if not zig:
-        pytest.skip("zig not installed in ~/.local/bin")
-    rt = LinuxCommandRuntime(tmp_path)
-    req = rt.prepare({"argv": ["zig", "version"], "timeout": 30})
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    rt = LinuxCommandRuntime(workspace)
+    if live:
+        zig = Path.home() / ".local/bin/zig"
+    else:
+        home = tmp_path / "home"
+        monkeypatch.setenv("HOME", str(home))
+        zig = home / ".local/bin/fixture-zig"
+        zig.parent.mkdir(parents=True)
+        shutil.copy2("/usr/bin/echo", zig)
+    req = rt.prepare({"argv": [str(zig) if live else zig.name, "version"], "timeout": 30})
+    assert Path(req.identity.executable) == zig.resolve()
     report = asyncio.run(rt.run_request(req, authorize=lambda: True))
     assert report["returncode"] == 0
     assert report["stdout"].strip() != ""
@@ -162,6 +174,7 @@ def test_isycode_mcp_execute_requires_coder_and_approval(tmp_path):
     asyncio.run(_run())
 
 
+@pytest.mark.skipif(os.getenv("ISYCODE_IDE_LIVE") != "1", reason="requires local ISyMCP Hub")
 def test_isymcp_hub_live_discover_and_route(tmp_path):
     client = ISyMCPHubClient()
     if not client.available:
