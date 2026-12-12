@@ -79,6 +79,42 @@ class CodexConnectorError(ProviderError):
         super().__init__(message, transport=True)
 
 
+_TURN_CODES = {
+    "usageLimitExceeded": "insufficient_quota",
+    "sessionBudgetExceeded": "insufficient_quota",
+    "apiKeySpendLimitExceeded": "billing_hard_limit_reached",
+    "projectSpendLimitExceeded": "billing_hard_limit_reached",
+    "organizationSpendLimitExceeded": "billing_hard_limit_reached",
+    "contextWindowExceeded": "context_length_exceeded",
+    "rateLimitExceeded": "rate_limit_exceeded",
+    "modelNotFound": "model_not_found",
+    "unauthorized": "authentication_error",
+    "badRequest": "invalid_request_error",
+    "serverOverloaded": "overloaded_error",
+    "internalServerError": "overloaded_error",
+}
+
+
+class CodexTurnError(CodexConnectorError):
+    """Keep only known protocol signals. Never retain the peer's free text."""
+
+    def __init__(self, error: Any):
+        super().__init__("Codex turn failed or was interrupted")
+        info = error.get("codexErrorInfo") if isinstance(error, dict) else None
+        self.transport = False
+        self.provider_code = _TURN_CODES.get(info) if isinstance(info, str) else None
+        self.usage_limit = info == "usageLimitExceeded"
+        if isinstance(info, dict) and len(info) == 1:
+            kind, details = next(iter(info.items()))
+            if kind in ("httpConnectionFailed", "responseStreamConnectionFailed",
+                        "responseStreamDisconnected", "responseTooManyFailedAttempts") and isinstance(details, dict):
+                status = details.get("httpStatusCode")
+                if type(status) is int and 400 <= status <= 599:
+                    self.status = status
+                elif status is None:
+                    self.transport = True
+
+
 class _InvalidRequest(CodexConnectorError):
     """A rejected request cannot be repaired by replaying the same payload."""
 
@@ -620,7 +656,7 @@ class CodexConnector:
             try:
                 return await asyncio.wait_for(self._complete(model, messages, tools, on_chunk, effort),
                                               self.timeout_s)
-            except (asyncio.CancelledError, _InvalidRequest):
+            except (asyncio.CancelledError, _InvalidRequest, CodexTurnError):
                 await self.close()
                 raise
             except asyncio.TimeoutError:
@@ -743,15 +779,22 @@ class CodexConnector:
             method = msg["method"]
             if method == "turn/completed":
                 turn = params.get("turn")
-                if (not isinstance(turn, dict) or turn.get("id") != self._turn_id
-                        or turn.get("status") != "completed" or turn.get("error")):
-                    raise CodexConnectorError("Codex turn failed or was interrupted")
+                if not isinstance(turn, dict) or turn.get("id") != self._turn_id:
+                    raise CodexConnectorError("Codex event belongs to an unexpected turn")
+                if turn.get("status") != "completed" or turn.get("error"):
+                    raise CodexTurnError(turn.get("error"))
                 result = {"text": "".join(content), "tool_calls": []}
                 if usage is not None:
                     result["usage"] = usage
                 return result
             if params.get("turnId") != self._turn_id:
                 raise CodexConnectorError("Codex event belongs to an unexpected turn")
+            if method == "error":
+                # An in-flight Codex retry belongs to this same turn. Starting a
+                # second request here would discard the first turn's progress.
+                if params.get("willRetry") is True:
+                    continue
+                raise CodexTurnError(params.get("error"))
             if method == "item/tool/call":
                 call = {"id": params["callId"], "type": "function", "function": {
                     "name": self._tools[params["tool"]], "arguments": _encode(params["arguments"],
@@ -790,4 +833,4 @@ class CodexConnector:
             raise CodexConnectorError("Codex turn returned an error")
 
 
-__all__ = ["CodexConnector", "CodexConnectorError"]
+__all__ = ["CodexConnector", "CodexConnectorError", "CodexTurnError"]

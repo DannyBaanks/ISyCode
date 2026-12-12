@@ -103,6 +103,19 @@ for line in sys.stdin:
             sys.exit(0)
         if SCENARIO == "turn_timeout":
             time.sleep(30)
+        if SCENARIO.startswith(("error:", "completed:")):
+            channel, tag = SCENARIO.split(":", 1)
+            info = {"httpConnectionFailed": {"httpStatusCode": 403}} if tag == "http" else tag
+            error = {"codexErrorInfo": info, "message": "SECRET", "additionalDetails": "SECRET"}
+            if channel == "error":
+                note("error", dict(base, error=error, willRetry=False))
+            else:
+                note("turn/completed", {"threadId": "thread-1", "turn": {
+                    "id": "turn-1", "status": "failed", "items": [], "error": error}})
+            continue
+        if SCENARIO == "recovering":
+            note("error", dict(base, error={"codexErrorInfo": "serverOverloaded",
+                                            "message": "SECRET"}, willRetry=True))
         if SCENARIO in ("tool", "unknown_tool", "approval", "wrong_tool_turn", "large_arguments", "mcp_call"):
             params = dict(base, callId="call-1", namespace=None, tool="workspace_read", arguments={"path": "file.txt"})
             if SCENARIO == "mcp_call": params["tool"] = dynamic[-1]["name"]
@@ -357,6 +370,47 @@ def test_invalid_codex_request_is_never_retried_as_network(tmp_path, scenario):
 
     asyncio.run(run())
     assert not any(r.get("method") == "turn/start" for r in requests(connection))
+
+
+@pytest.mark.parametrize("scenario,kind,retry", [
+    ("error:usageLimitExceeded", "QUOTA", False),
+    ("completed:usageLimitExceeded", "QUOTA", False),
+    ("completed:projectSpendLimitExceeded", "QUOTA", False),
+    ("error:unauthorized", "APIKEY", False),
+    ("error:http", "PERMISSION", False),
+    ("error:badRequest", "REQUEST", False),
+    ("error:modelNotFound", "MODEL", False),
+    ("error:contextWindowExceeded", "CONTEXT", False),
+    ("error:rateLimitExceeded", "RATE_LIMIT", True),
+    ("error:serverOverloaded", "PROVIDER", True),
+    ("error:SECRET", "UNKNOWN", False),
+])
+def test_codex_turn_error_recovery(tmp_path, scenario, kind, retry):
+    from isycode.continuity_recovery import plan_recovery
+    connection = connector(tmp_path, scenario)
+
+    async def run():
+        async with connection:
+            with pytest.raises(CodexConnectorError) as caught:
+                await connection.complete("m1", MESSAGES, TOOLS)
+            decision = plan_recovery(caught.value, 1)
+            assert decision.kind == kind and decision.retry is retry
+            assert "SECRET" not in str(caught.value) + repr(vars(caught.value))
+            assert connection._process.returncode is not None
+
+    asyncio.run(run())
+    assert sum(r.get("method") == "turn/start" for r in requests(connection)) == 1
+
+
+def test_codex_own_retry_keeps_the_same_turn(tmp_path):
+    connection = connector(tmp_path, "recovering")
+
+    async def run():
+        async with connection:
+            assert (await connection.complete("m1", MESSAGES, TOOLS))["text"] == "Hello world"
+
+    asyncio.run(run())
+    assert sum(r.get("method") == "turn/start" for r in requests(connection)) == 1
 
 
 def test_codex_disconnect_still_allows_recovery(tmp_path):
