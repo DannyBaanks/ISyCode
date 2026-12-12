@@ -1,3 +1,4 @@
+import hashlib
 import json
 
 import pytest
@@ -109,3 +110,14 @@ def test_packaged_schema_matches_model_results():
         validator.validate(result)
         assert not validator.is_valid({**result, "ok": not result["ok"]})
         assert not validator.is_valid({**result, "untrusted": False})
+
+def test_nonzero_exit_keeps_output_and_serializes_deterministically():
+    raw = '{"status":"completed","exit_code":2,"output":"missing file"}'
+    first = model_result("workspace_run", raw).encode()
+    second = model_result("workspace_run", raw).encode()
+    assert first == second
+    assert hashlib.sha256(first).digest() == hashlib.sha256(second).digest()
+    result = json.loads(first)
+    assert result["error"] == {"code": "nonzero_exit", "message": "command exited with code 2"}
+    assert result["data"]["output"] == "missing file"
+    assert result["data"]["exit_code"] == 2

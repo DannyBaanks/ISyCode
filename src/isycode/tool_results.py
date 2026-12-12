@@ -67,6 +67,8 @@ def _failure(payload, status):
         code = "unverified"
     elif type(payload.get("exit_code")) is int and payload["exit_code"] != 0:
         code = "nonzero_exit"
+        detail_text = f"command exited with code {payload['exit_code']}"
+        message = f"{detail_text}: {message}"[:480] if message else detail_text
     elif (
         raw
         or payload.get("is_error") is True

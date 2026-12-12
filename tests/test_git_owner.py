@@ -362,3 +362,31 @@ def test_source_truncation_is_distinct_from_paging(repo, monkeypatch):
     assert page["source_truncated"] and page["next_cursor"]
     last = json.loads(owner.diff(cursor=page["next_cursor"]).text)
     assert last["source_truncated"] and last["truncated"] and last["next_cursor"] is None
+
+
+def test_slow_status_respects_config_and_reports_partial_staged_data(repo, monkeypatch):
+    from isycode.tool_results import model_result
+
+    owner, authority, _, root = repo
+    _grant(authority, "git.status")
+    (root / "app.py").write_text("x = 2\n")
+    _git(root, "add", "app.py")
+    (root / "untracked.py").write_text("extra\n")
+    monkeypatch.setenv("ISYCODE_GIT_STATUS_TIMEOUT_S", "17")
+    original = subprocess.run
+    timeouts = []
+
+    def slow_status(argv, **kwargs):
+        if "--untracked-files=normal" in argv:
+            timeouts.append(kwargs["timeout"])
+            raise subprocess.TimeoutExpired(argv, kwargs["timeout"])
+        return original(argv, **kwargs)
+
+    monkeypatch.setattr(subprocess, "run", slow_status)
+    outcome = owner.status()
+    assert timeouts == [17]
+    assert outcome.decision == "ALLOW" and outcome.receipt
+    result = json.loads(model_result("git_status", outcome.text))
+    assert result["status"] == "partial" and result["ok"] and result["error"] is None
+    assert result["data"]["clean"] is None and result["data"]["scope"] == "staged_only"
+    assert result["data"]["changes"] == [{"path": "app.py", "status": "M "}]
