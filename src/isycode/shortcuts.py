@@ -34,7 +34,7 @@ APP_SHORTCUTS: tuple[Shortcut, ...] = (
     Shortcut("shift+f6", "focus_overview", "Overview", "Open and focus the Overview rail", True),
     Shortcut("f7", "widen_sidebar", "Widen rail", "Increase the workspace rail width", True),
     Shortcut("shift+f7", "narrow_sidebar", "Narrow rail", "Decrease the workspace rail width", True),
-    Shortcut("ctrl+c", "quit", "Quit", "Quit ISyCode"),
+    Shortcut("ctrl+c", "quit", "Quit", "Stop active command/turn, or press twice to quit ISyCode"),
 )
 
 

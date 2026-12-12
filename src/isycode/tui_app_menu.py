@@ -482,7 +482,7 @@ async def _settings_cmd(app: "TUIApp", arg: str) -> None:
 
 async def _exit_cmd(app: "TUIApp", arg: str) -> None:
     del arg
-    app.action_quit()
+    app.exit()
 
 async def _doctor_cmd(app: "TUIApp", arg: str) -> None:
     from isycode.diagnostics import collect_diagnostics, format_diagnostics

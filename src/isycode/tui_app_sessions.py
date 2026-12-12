@@ -71,6 +71,7 @@ from isycode.idea_box import (
 )
 from isycode.authority_view import displayed_on
 from isycode.security import ActionRequest
+from textual.app import ScreenStackError
 from textual.css.query import NoMatches
 from textual.dom import NoScreen
 from textual.widgets import (
@@ -429,19 +430,23 @@ class SessionMixin:
     """Chat sessions, the queue, the idea box, and harness import."""
 
     def _paint_queued_messages(self):
-        if not self._lane_on_screen() or not self.is_mounted:
+        if (not self._lane_on_screen() or not self.is_mounted
+                or not self.screen_stack or getattr(self, "_shutting_down", False)):
             return
         if self._selected_queued_message not in self._queued_messages:
             self._selected_queued_message = None
-        base = self.screen_stack[0]
-        base.query_one("#queued-row").display = bool(self._queued_messages)
-        box = base.query_one("#queued-box", QueuedBox)
-        selected = self._selected_queued_message
-        preview = selected or (self._queued_messages[0] if self._queued_messages else "")
-        box.title = tr("Queued · {len}{value}     {fit_cells}", len=len(self._queued_messages), value=" · selected" if selected else "", fit_cells=_fit_cells(" ".join(preview.split()), max(8, box.content_size.width - 25)))
-        listing = base.query_one("#queued-options", OptionList)
-        listing.clear_options()
-        listing.add_options([Option(_fit_cells(" ".join(text.split()), 80), id=str(index)) for index, text in enumerate(self._queued_messages)])
+        try:
+            base = self.screen_stack[0]
+            base.query_one("#queued-row").display = bool(self._queued_messages)
+            box = base.query_one("#queued-box", QueuedBox)
+            selected = self._selected_queued_message
+            preview = selected or (self._queued_messages[0] if self._queued_messages else "")
+            box.title = tr("Queued · {len}{value}     {fit_cells}", len=len(self._queued_messages), value=" · selected" if selected else "", fit_cells=_fit_cells(" ".join(preview.split()), max(8, box.content_size.width - 25)))
+            listing = base.query_one("#queued-options", OptionList)
+            listing.clear_options()
+            listing.add_options([Option(_fit_cells(" ".join(text.split()), 80), id=str(index)) for index, text in enumerate(self._queued_messages)])
+        except (NoMatches, NoScreen, ScreenStackError, IndexError):
+            return
 
     def _select_queued_message(self, index):
         if 0 <= index < len(self._queued_messages):
@@ -455,15 +460,22 @@ class SessionMixin:
         return provider, resolved_chat_model(provider)
 
     def _queue_steer_warning(self):
+        if not self.is_mounted or not self.screen_stack or getattr(self, "_shutting_down", False):
+            return
         from isycode.reasoning_options import steering_support
         provider, model = self._steering_target()
         support = steering_support(provider, model)
         label = self._model_display_label(provider, model)
         message = label + (" no permite steer" if support is False else " · soporte steer sin confirmar")
-        self.screen_stack[0].query_one("#queue-warning", Static).update(Text(message, style=YELLOW))
-        self.screen_stack[0].query_one("#queue-notice").display = True
+        try:
+            self.screen_stack[0].query_one("#queue-warning", Static).update(Text(message, style=YELLOW))
+            self.screen_stack[0].query_one("#queue-notice").display = True
+        except (NoMatches, NoScreen, ScreenStackError, IndexError):
+            return
 
     def _promote_queued_message(self):
+        if not self.screen_stack or getattr(self, "_shutting_down", False):
+            return
         from isycode.reasoning_options import steering_support
         selected = self._selected_queued_message
         if selected is None or selected not in self._queued_messages:
@@ -486,7 +498,11 @@ class SessionMixin:
             self._steering_restore_positions.setdefault(selected, []).append(position)
             self._queued_messages.remove(selected)
             self._selected_queued_message = None
-            self.screen_stack[0].query_one("#queue-notice").display = False
+            if self.screen_stack:
+                try:
+                    self.screen_stack[0].query_one("#queue-notice").display = False
+                except (NoMatches, NoScreen, ScreenStackError, IndexError):
+                    pass
             self._paint_queued_messages()
 
     def _show_operational_log(self, arg: str = "") -> None:
@@ -518,16 +534,21 @@ class SessionMixin:
         if unsupported:
             record_steering_result(*self._steering_target(), False)
         self._paint_queued_messages()
-        if self._lane_on_screen():
+        if self._lane_on_screen() and self.screen_stack and not getattr(self, "_shutting_down", False):
             self._queue_steer_warning()
             if not unsupported:
-                self.screen_stack[0].query_one("#queue-warning", Static).update(Text(tr("Steer got no confirmed response · message returned to the queue"), style=YELLOW))
+                try:
+                    self.screen_stack[0].query_one("#queue-warning", Static).update(Text(tr("Steer got no confirmed response · message returned to the queue"), style=YELLOW))
+                except (NoMatches, NoScreen, ScreenStackError, IndexError):
+                    pass
         message = ("Steer no soportado por provider · mensaje devuelto a queued; continuando el turno original."
                    if unsupported else "Steer no confirmado · devuelto a queued.")
         self._set_activity(message, YELLOW)
         self._append(message, YELLOW, log_only=True)
 
     def _undo_queued_message(self):
+        if not self.screen_stack or getattr(self, "_shutting_down", False):
+            return
         selected = self._selected_queued_message
         if selected is None or selected not in self._queued_messages:
             return
@@ -591,15 +612,19 @@ class SessionMixin:
                 or lane.operation_started_at is not None)
 
     def _paint_idea_box(self) -> None:
-        if not self._lane_on_screen() or not self.is_mounted:
+        if (not self._lane_on_screen() or not self.is_mounted
+                or not self.screen_stack or getattr(self, "_shutting_down", False)):
             return
         for screen in self.screen_stack:
             if isinstance(screen, IdeaNoteScreen) and screen.is_mounted:
-                screen.query_one("#idea-note-content", Static).update(
-                    Text(self._idea_box or tr("Capture an idea · Ctrl+Shift+Enter")))
+                try:
+                    screen.query_one("#idea-note-content", Static).update(
+                        Text(self._idea_box or tr("Capture an idea · Ctrl+Shift+Enter")))
+                except (NoMatches, NoScreen, ScreenStackError):
+                    pass
         try:
             box = self.screen_stack[0].query_one("#idea-box", Static)
-        except NoMatches:
+        except (NoMatches, NoScreen, ScreenStackError, IndexError):
             return
         body = self._idea_box or tr("Capture an idea · Ctrl+Shift+Enter")
         if not box.display:

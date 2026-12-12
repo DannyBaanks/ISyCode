@@ -71,7 +71,7 @@ COMMAND_TOOL = {"type": "function", "function": {
                             "description": "Proposed temporary input-copy budget in bytes; default 536870912 (512 MiB). Above-default proposals always require the user's exact-command approval, even in trusted Classic. Not extra permissions; sandbox and effect limits remain unchanged. Expansion is not supported on Windows. Prefer a smaller scope when possible."},
         "timeout_s": {"type": "integer", "minimum": 1, "maximum": COMMAND_MAX_TIMEOUT_S,
                       "description": f"Seconds before the command is stopped; default {DEFAULT_TIMEOUT_S}."},
-    }, "additionalProperties": False},
+    }, "required": [], "additionalProperties": False},
 }}
 
 
@@ -681,6 +681,7 @@ class CommandRunOwner:
                   approval: ActionApproval | None, *, on_output: Callable[[str], None] | None = None) -> ActionOutcome:
         """Run in staging and promote the measured diff after the process exits."""
         self._on_output = on_output
+        self._last_cancelled_result: dict | None = None
         try:
             return await self._run(preview, approval, promote=True)
         finally:
@@ -822,6 +823,16 @@ class CommandRunOwner:
             except asyncio.CancelledError:
                 self._kill_host(proc)
                 await proc.wait()
+                self._last_cancelled_result = {
+                    "argv": list(preview.argv),
+                    "cwd": preview.cwd,
+                    "exit_code": proc.returncode,
+                    "cancelled": True,
+                    "output": output.decode("utf-8", errors="replace"),
+                    "output_truncated": total > len(output),
+                    "output_bytes": total,
+                    "host_execution": True,
+                }
                 if journal is not None and scan_root is not None and preimages is not None:
                     try:
                         _record_host_turn_changes(
@@ -991,6 +1002,15 @@ class CommandRunOwner:
             except asyncio.CancelledError:
                 self._kill(proc)
                 await proc.wait()
+                self._last_cancelled_result = {
+                    "argv": list(preview.argv),
+                    "cwd": preview.cwd,
+                    "exit_code": proc.returncode,
+                    "cancelled": True,
+                    "output": output.decode("utf-8", errors="replace"),
+                    "output_truncated": total > len(output),
+                    "output_bytes": total,
+                }
                 raise
             result = {"argv": list(preview.argv), "cwd": preview.cwd,
                       "exit_code": proc.returncode, "timed_out": timed_out,

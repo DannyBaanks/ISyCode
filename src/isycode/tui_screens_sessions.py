@@ -93,7 +93,8 @@ class ShellProcessesScreen(ModalScreen):
             self._known_jobs = ids
         for index, job_id in enumerate(ids):
             job = jobs[job_id]
-            options.replace_option_prompt_at_index(index, f"{job_id} · {job['status']} · {job['command']}")
+            status_label = job.get("display_status") or job["status"]
+            options.replace_option_prompt_at_index(index, f"{job_id} · {status_label} · {job['command']}")
         if self._selected_job in jobs:
             job = jobs[self._selected_job]
             self.query_one("#shell-text", Static).update(job["output"] or "No output yet.")
@@ -116,6 +117,7 @@ class ShellProcessesScreen(ModalScreen):
             if not job["task"].done():
                 job["task"].cancel()
                 job["status"] = "stopping"
+                job["display_status"] = "stopping"
 
     def action_close(self):
         self.dismiss()

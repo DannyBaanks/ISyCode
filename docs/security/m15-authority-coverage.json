@@ -2264,14 +2264,14 @@
     },
     {
       "file": "isycode/command_runner.py",
-      "line": 1073,
+      "line": 1093,
       "callable": "isycode.command_runner.CommandRunOwner._revoked_effect",
       "action": "workspace.files.delete",
       "owner": "workspace_write"
     },
     {
       "file": "isycode/command_runner.py",
-      "line": 1078,
+      "line": 1098,
       "callable": "isycode.command_runner.CommandRunOwner._revoked_effect",
       "action": "workspace.files.write",
       "owner": "workspace_write"
@@ -2551,35 +2551,35 @@
     },
     {
       "file": "isycode/tui_app_sessions.py",
-      "line": 1533,
+      "line": 1558,
       "callable": "isycode.tui_app_sessions.SessionMixin._delete_chat_session",
       "action": "session.delete",
       "owner": "session_delete"
     },
     {
       "file": "isycode/tui_app_sessions.py",
-      "line": 1578,
+      "line": 1603,
       "callable": "isycode.tui_app_sessions.SessionMixin._delete_iteration_session",
       "action": "session.delete",
       "owner": "session_delete"
     },
     {
       "file": "isycode/tui_app_tools.py",
-      "line": 373,
+      "line": 385,
       "callable": "isycode.tui_app_tools.ToolMixin._call_gateway_chat_tool",
       "action": "mcp.invoke",
       "owner": "gateway_mcp"
     },
     {
       "file": "isycode/tui_app_workspace.py",
-      "line": 211,
+      "line": 216,
       "callable": "isycode.tui_app_workspace.WorkspaceMixin._confirm_and_load_external_context",
       "action": "workspace.context.inject",
       "owner": "workspace_read"
     },
     {
       "file": "isycode/tui_app_workspace.py",
-      "line": 305,
+      "line": 310,
       "callable": "isycode.tui_app_workspace.WorkspaceMixin._workspace_request",
       "action": null,
       "owner": "workspace_read"
@@ -2728,7 +2728,7 @@
     },
     {
       "file": "isycode/tui_app_workspace.py",
-      "line": 305,
+      "line": 310,
       "callable": "isycode.tui_app_workspace.WorkspaceMixin._workspace_request",
       "action": null,
       "owner": "workspace_read"

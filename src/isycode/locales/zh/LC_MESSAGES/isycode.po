@@ -7739,3 +7739,15 @@ msgstr "证据无效。请检查文本、相对路径、行号和 commit SHA。"
 
 msgid "Invalid fix. Check the text, PR URL, target and merge SHA."
 msgstr "修复无效。请检查文本、PR 网址、目标和 merge SHA。"
+
+msgid "/{name} failed ({kind})."
+msgstr "/{name} 失败 ({kind})。"
+
+msgid "Crash traceback saved · {path}"
+msgstr "崩溃堆栈已保存 · {path}"
+
+msgid "Press Ctrl+C again to exit"
+msgstr "再按一次 Ctrl+C 退出"
+
+msgid "Stopping command…"
+msgstr "正在停止命令…"

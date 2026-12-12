@@ -7739,3 +7739,15 @@ msgstr "Invalid evidence. Check the text, relative path, line and commit SHA."
 
 msgid "Invalid fix. Check the text, PR URL, target and merge SHA."
 msgstr "Invalid fix. Check the text, PR URL, target and merge SHA."
+
+msgid "/{name} failed ({kind})."
+msgstr "/{name} failed ({kind})."
+
+msgid "Crash traceback saved · {path}"
+msgstr "Crash traceback saved · {path}"
+
+msgid "Press Ctrl+C again to exit"
+msgstr "Press Ctrl+C again to exit"
+
+msgid "Stopping command…"
+msgstr "Stopping command…"

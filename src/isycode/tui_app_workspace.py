@@ -13,7 +13,12 @@ if TYPE_CHECKING:
     from isycode.tui import TUIApp
 import json
 import shlex
+import time as _time
 from pathlib import Path
+from textual.app import ScreenStackError
+from textual.css.query import NoMatches
+from textual.dom import NoScreen
+from isycode.crash_log import write_crash_log
 from isycode.workspace_authority import OneShotActionAuthority, WorkspaceAuthority, WorkspaceAuthorityError
 from isycode.file_picker import ContextFilePickerOwner, FilePickerUnavailable
 from isycode.action_runtime import LocalWorkspaceReadOwner, LPSSymbolOwner
@@ -493,8 +498,13 @@ class WorkspaceMixin:
         self._paint_shell_box()
 
     def _paint_shell_box(self):
+        if not self.is_mounted or not self.screen_stack or getattr(self, "_shutting_down", False):
+            return
         active = sum(job["status"] in {"queued", "running", "stopping"} for job in self._shell_jobs.values())
-        self.query_one("#shell-box", ShellBox).update(tr("ShellBox · {active} active · {len} total\nEnter / Space: processes · Ctrl+S: IdeaBox", active=active, len=len(self._shell_jobs)))
+        try:
+            self.query_one("#shell-box", ShellBox).update(tr("ShellBox · {active} active · {len} total\nEnter / Space: processes · Ctrl+S: IdeaBox", active=active, len=len(self._shell_jobs)))
+        except (NoMatches, NoScreen, ScreenStackError):
+            return
 
     def _open_shell_box(self):
         self.push_screen(ShellProcessesScreen())
@@ -534,14 +544,23 @@ class WorkspaceMixin:
                                    "known": sorted(self._shell_jobs.keys())[-16:]})
             out = job.get("output") or ""
             limit = 32_768
-            return json.dumps({
+            payload = {
                 "process_id": pid,
+                "argv": list(job.get("argv") or []),
                 "command": job.get("command", ""),
                 "status": job.get("status", ""),
                 "done": bool(job.get("task") and job["task"].done()),
+                "exit_code": job.get("exit_code"),
+                "timed_out": bool(job.get("timed_out", False)),
+                "cancelled": bool(job.get("cancelled", False)),
                 "output": out[-limit:],
-                "output_truncated": len(out) > limit,
-            }, ensure_ascii=False)
+                "output_truncated": bool(job.get("output_truncated")) or len(out) > limit,
+            }
+            if job.get("elapsed_s") is not None:
+                payload["elapsed_s"] = round(float(job["elapsed_s"]), 3)
+            elif job.get("started_at") is not None:
+                payload["elapsed_s"] = round(_time.monotonic() - float(job["started_at"]), 3)
+            return json.dumps(payload, ensure_ascii=False)
         background = arguments.get("background", False)
         if type(background) is not bool:
             return json.dumps({"error": "background must be a boolean"})
@@ -600,13 +619,30 @@ class WorkspaceMixin:
             chat.mount(card)
             chat.follow_tail()
         job_id = "process-" + str(len(self._shell_jobs) + 1)
-        job = {"command": shown, "status": "queued", "output": "", "task": None,
-               "background": background, "detached": asyncio.Event()}
+        job = {
+            "command": shown,
+            "argv": list(preview.argv),
+            "cwd": str(getattr(preview, "cwd", "")),
+            "status": "queued",
+            "display_status": "queued",
+            "exit_code": None,
+            "timed_out": False,
+            "cancelled": False,
+            "started_at": None,
+            "elapsed_s": None,
+            "output": "",
+            "output_truncated": False,
+            "task": None,
+            "background": background,
+            "detached": asyncio.Event(),
+        }
 
         async def execute_job():
             try:
                 async with self._command_run_lock:
                     job["status"] = "running"
+                    job["display_status"] = "running"
+                    job["started_at"] = _time.monotonic()
                     if lane is not None:
                         lane.live_command = {"command": shown, "output": "", "status": "running"}
                     if card is not None:
@@ -617,18 +653,27 @@ class WorkspaceMixin:
                         job["output"] = (job["output"] + chunk)[-262144:]
                         if lane is not None and getattr(lane, "live_command", None) is not None:
                             lane.live_command["output"] = (lane.live_command["output"] + chunk)[-8192:]
-                        if card is not None:
+                        if card is not None and not getattr(self, "_shutting_down", False):
                             card.append_output(chunk)
-                        if chat is not None and self._lane_on_screen():
+                        if (chat is not None and self._lane_on_screen()
+                                and not getattr(self, "_shutting_down", False)):
                             chat.follow_tail()
 
                     outcome = await owner.run(preview, approval, on_output=show_output)
+                if job["started_at"] is not None:
+                    job["elapsed_s"] = round(_time.monotonic() - job["started_at"], 3)
                 if outcome.decision == "ALLOW":
                     result = json.loads(outcome.text)
-                    job["status"] = (tr("stopped after the time limit") if result["timed_out"]
-                                     else tr("exit code {code}", code=result["exit_code"]))
+                    job["exit_code"] = result.get("exit_code")
+                    job["timed_out"] = bool(result.get("timed_out"))
+                    job["status"] = "timed_out" if result["timed_out"] else "completed"
+                    job["display_status"] = (
+                        tr("stopped after the time limit") if result["timed_out"]
+                        else tr("exit code {code}", code=result["exit_code"])
+                    )
                     job["output"] = result["output"]
-                    truncated = result.get("output_truncated", False)
+                    truncated = bool(result.get("output_truncated", False))
+                    job["output_truncated"] = truncated
                     # Display only: a bounded parse for a recognised ISyCo tool, off the UI
                     # thread. The output, receipt and the agent's result stay untouched.
                     presentation = None
@@ -639,31 +684,48 @@ class WorkspaceMixin:
                                 truncated=truncated)
                         except Exception:  # a display bug never changes the command's outcome
                             presentation = None
-                    if card is not None:
-                        card.finish(job["status"], output=result["output"],
+                    if card is not None and not getattr(self, "_shutting_down", False):
+                        card.finish(job["display_status"], output=result["output"],
                                     receipt=outcome.receipt.receipt_id if outcome.receipt else "",
                                     truncated=truncated, presentation=presentation)
                     if lane is not None and not on_screen:
                         tail_lines = [ln for ln in (result["output"] or "").splitlines() if ln.strip()][-6:]
-                        summary = f"$ {shown}\n" + ("\n".join(tail_lines) + "\n" if tail_lines else "") + f"[{job['status']}]"
+                        summary = f"$ {shown}\n" + ("\n".join(tail_lines) + "\n" if tail_lines else "") + f"[{job['display_status']}]"
                         lane.lines.append(("note", summary, MUTED))
                 else:
-                    job["status"] = outcome.decision
+                    job["status"] = str(outcome.decision).lower()
+                    job["display_status"] = outcome.decision
                     job["output"] = outcome.reason
-                    if card is not None:
+                    if card is not None and not getattr(self, "_shutting_down", False):
                         card.finish(outcome.decision, output=outcome.reason[:300])
                     if lane is not None and not on_screen:
                         lane.lines.append(("note", f"$ {shown}\n[{outcome.decision}] {outcome.reason[:200]}", SECURITY))
                 return outcome
             except asyncio.CancelledError:
                 job["status"] = "cancelled"
-                if card is not None:
-                    card.finish("Cancelled")
+                job["display_status"] = "Cancelled"
+                job["cancelled"] = True
+                if job["started_at"] is not None:
+                    job["elapsed_s"] = round(_time.monotonic() - job["started_at"], 3)
+                cancelled_info = getattr(owner, "_last_cancelled_result", None)
+                if isinstance(cancelled_info, dict):
+                    job["exit_code"] = cancelled_info.get("exit_code")
+                    if isinstance(cancelled_info.get("output"), str):
+                        job["output"] = cancelled_info["output"]
+                    job["output_truncated"] = bool(cancelled_info.get("output_truncated", False))
+                if (card is not None and getattr(card, "is_mounted", False)
+                        and not getattr(self, "_shutting_down", False)):
+                    card.finish("Cancelled", output=job["output"])
                 raise
             except Exception as exc:
+                crash_path = write_crash_log(exc, context=f"shell_job:{job_id}")
                 job["status"] = "failed"
-                job["output"] = type(exc).__name__
-                if card is not None:
+                job["display_status"] = "Failed"
+                if job["started_at"] is not None:
+                    job["elapsed_s"] = round(_time.monotonic() - job["started_at"], 3)
+                job["output"] = type(exc).__name__ + (f" ({crash_path})" if crash_path else "")
+                if (card is not None and getattr(card, "is_mounted", False)
+                        and not getattr(self, "_shutting_down", False)):
                     card.finish("Failed")
                 raise
             finally:
@@ -677,25 +739,49 @@ class WorkspaceMixin:
         self._shell_jobs[job_id] = job
         self._paint_shell_box()
         if background:
-            return json.dumps({"process_id": job_id, "status": "queued", "background": True,
+            return json.dumps({"process_id": job_id, "argv": list(preview.argv), "status": "queued", "background": True,
                                "inspect": "call workspace_run with process_id to read status/output, or Ctrl+S → ShellBox → Enter",
-                               "timeout_s": preview.timeout_s})
+                               "timeout_s": preview.timeout_s}, ensure_ascii=False)
         self._foreground_shell_job_id = job_id
         detach_waiter = asyncio.create_task(job["detached"].wait())
         try:
             await asyncio.wait({job["task"], detach_waiter},
                                return_when=asyncio.FIRST_COMPLETED)
             if job["detached"].is_set() and not job["task"].done():
-                return json.dumps({"process_id": job_id, "status": "running", "background": True,
+                return json.dumps({"process_id": job_id, "argv": list(preview.argv), "status": "running", "background": True,
                                    "inspect": "call workspace_run with process_id to read status/output, or Ctrl+S → ShellBox → Enter",
-                                   "timeout_s": preview.timeout_s})
+                                   "timeout_s": preview.timeout_s}, ensure_ascii=False)
             outcome = await job["task"]
-        except asyncio.CancelledError:
+        except asyncio.CancelledError as cancel_exc:
             # Cancelling the chat turn kills a foreground command, but not one
             # the user deliberately moved to the background.
             if not job["background"]:
                 job["task"].cancel()
-            raise
+                try:
+                    await asyncio.wait_for(asyncio.shield(job["task"]), timeout=2.0)
+                except (asyncio.CancelledError, asyncio.TimeoutError, Exception):
+                    pass
+                elapsed_s = job.get("elapsed_s")
+                if elapsed_s is None and job.get("started_at") is not None:
+                    elapsed_s = round(_time.monotonic() - job["started_at"], 3)
+                out = job.get("output") or ""
+                limit = 32_768
+                self._last_cancelled_tool_result = json.dumps({
+                    "process_id": job_id,
+                    "argv": list(job.get("argv") or preview.argv),
+                    "cwd": str(job.get("cwd") or getattr(preview, "cwd", "")),
+                    "status": "cancelled",
+                    "cancelled": True,
+                    "exit_code": job.get("exit_code"),
+                    "elapsed_s": elapsed_s,
+                    "output": out[-limit:],
+                    "output_truncated": bool(job.get("output_truncated")) or len(out) > limit,
+                    "note": (
+                        "Command was cancelled by the user; completion unverified. "
+                        "Inspect workspace state before retrying; partial effects may remain."
+                    ),
+                }, ensure_ascii=False)
+            raise cancel_exc
         finally:
             detach_waiter.cancel()
         if outcome.decision != "ALLOW" or outcome.receipt is None:

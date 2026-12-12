@@ -133,13 +133,60 @@ def test_background_process_output_can_be_inspected_by_process_id(tmp_path, monk
             await pilot.pause()
             res = json.loads(await app._run_workspace_command({"argv": ["echo", "bg-start"], "background": True}))
             pid = res["process_id"]
+            assert res["argv"] == ["echo", "bg-start"]
             await asyncio.wait_for(done.wait(), 3)
             await asyncio.wait_for(app._shell_jobs[pid]["task"], 3)
             inspected = json.loads(await app._run_workspace_command({"process_id": pid}))
             assert inspected["process_id"] == pid
+            assert inspected["argv"] == ["echo", "bg-start"]
+            assert inspected["status"] == "completed"
+            assert inspected["exit_code"] == 0
+            assert inspected["timed_out"] is False
+            assert inspected["cancelled"] is False
+            assert isinstance(inspected["elapsed_s"], (int, float))
             assert inspected["done"] is True
             assert "bg-start" in inspected["output"]
             missing = json.loads(await app._run_workspace_command({"process_id": "process-999"}))
             assert "unknown process_id" in missing["error"]
+
+    asyncio.run(scenario())
+
+
+def test_background_process_status_stays_machine_readable_under_spanish_locale(tmp_path, monkeypatch):
+    import json
+    from isycode.action_runtime import ActionOutcome, ActionReceipt
+    from isycode.localization import configure_locale
+    from isycode.user_defaults import UserDefaultsStore
+
+    configure(tmp_path, monkeypatch)
+    UserDefaultsStore().update(locale="es")
+    configure_locale("es")
+    monkeypatch.setattr(TUIApp, "_command_tool_enabled", lambda self: True)
+    monkeypatch.setattr(TUIApp, "_request_is_quiet", lambda *args: True)
+    argv = ("python3", "-IBuc", "print('start')")
+    monkeypatch.setattr(CommandRunOwner, "prepare", lambda *args, **kwargs: SimpleNamespace(
+        argv=argv, cwd=str(tmp_path / "project"), request=SimpleNamespace(digest="0" * 64), timeout_s=60))
+
+    async def scenario():
+        async def run(self, preview, approval, on_output):
+            on_output("start\n")
+            payload = json.dumps({"exit_code": 0, "timed_out": False, "output": "start\n", "output_truncated": False})
+            receipt = ActionReceipt("rcpt_abcdef1234567890", "workspace.command.run", preview.request.digest, "ALLOW", "SUCCESS", "0" * 64)
+            return ActionOutcome(payload, "ALLOW", receipt, "ok")
+
+        monkeypatch.setattr(CommandRunOwner, "run", run)
+        app = TUIApp()
+        async with app.run_test(size=(120, 40)) as pilot:
+            await pilot.pause()
+            configure_locale("es")
+            res = json.loads(await app._run_workspace_command({"argv": list(argv), "background": True}))
+            pid = res["process_id"]
+            await asyncio.wait_for(app._shell_jobs[pid]["task"], 3)
+            inspected = json.loads(await app._run_workspace_command({"process_id": pid}))
+            assert inspected["argv"] == list(argv)
+            assert inspected["status"] == "completed"
+            assert inspected["exit_code"] == 0
+            assert "código de salida" not in inspected["status"]
+            assert app._shell_jobs[pid]["display_status"] == "código de salida 0"
 
     asyncio.run(scenario())

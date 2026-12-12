@@ -47,6 +47,9 @@ from isycode.git_owner import GIT_TOOL_NAMES
 from isycode.command_runner import COMMAND_TOOL_NAME
 from isycode.workspace_write import DELETE_TOOL_NAME, EDIT_TOOL, EDIT_TOOL_NAME, MOVE_TOOL_NAME, WRITE_TOOL, WRITE_TOOL_NAME
 from isycode.workspace_transaction import EDIT_PACK_TOOL_NAME
+from textual.app import ScreenStackError
+from textual.css.query import NoMatches
+from textual.dom import NoScreen
 from textual.widgets import Static, Collapsible
 from rich.text import Text
 from isycode.terminal_links import rich_markdown
@@ -202,25 +205,34 @@ class ToolMixin:
             elapsed = _elapsed_label(_time.monotonic() - started_at)
             event["state"] = state
             event["label"] = f"{label} · {state} · {elapsed}"
-            self._begin_lane_operation(tr("Processing tool result"), kind="tool_result")
-            self._append(tr("Tool duration · {label} · {elapsed}", label=label, elapsed=elapsed), MUTED)
-            _tool_display_context.reset(token)
-            if blocked_reason is not None:
-                # Outside the tool display context: a line in the transcript, not
-                # a note hidden inside the collapsed card.
-                self._append("  " + tr("Tool blocked · {name} · {reason} · nothing was executed", name=name, reason=blocked_reason), SECURITY)
-            current_group = event.get("group")
-            current_card = event.get("card")
-            if (sello is not None and isinstance(current_card, CommandOutputCard)
-                    and current_card.is_mounted and self._lane_on_screen()):
-                current_card.notes = str(event.get("notes") or "")
-                current_card.finish(state, output=event.get("raw") or "",
-                                    presentation=event.get("presentation"))
-                self.query_one(ChatArea).follow_tail()
-            elif (current_group is not None and current_card is not None
-                    and current_card.is_mounted and self._lane_on_screen()):
-                current_group.finish_leaf(current_card, event["label"])
-                self.query_one(ChatArea).follow_tail()
+            shutting_down = bool(getattr(self, "_shutting_down", False))
+            try:
+                if state != "Cancelled" and not shutting_down:
+                    self._begin_lane_operation(tr("Processing tool result"), kind="tool_result")
+                if not shutting_down:
+                    self._append(tr("Tool duration · {label} · {elapsed}", label=label, elapsed=elapsed), MUTED)
+            finally:
+                _tool_display_context.reset(token)
+            if not shutting_down:
+                if blocked_reason is not None:
+                    # Outside the tool display context: a line in the transcript, not
+                    # a note hidden inside the collapsed card.
+                    self._append("  " + tr("Tool blocked · {name} · {reason} · nothing was executed", name=name, reason=blocked_reason), SECURITY)
+                current_group = event.get("group")
+                current_card = event.get("card")
+                try:
+                    if (sello is not None and isinstance(current_card, CommandOutputCard)
+                            and current_card.is_mounted and self._lane_on_screen()):
+                        current_card.notes = str(event.get("notes") or "")
+                        current_card.finish(state, output=event.get("raw") or "",
+                                            presentation=event.get("presentation"))
+                        self.query_one(ChatArea).follow_tail()
+                    elif (current_group is not None and current_card is not None
+                            and current_card.is_mounted and self._lane_on_screen()):
+                        current_group.finish_leaf(current_card, event["label"])
+                        self.query_one(ChatArea).follow_tail()
+                except (NoMatches, NoScreen, ScreenStackError, IndexError):
+                    pass
 
     # Errors returned before anything ran: the registry refused the call or its
     # arguments, or the owner denied it. Any other ``error`` (an exception

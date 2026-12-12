@@ -287,6 +287,7 @@ class TUIApp(SessionMixin, RailMixin, ProviderMixin, GusMixin, AuthorityMixin, R
 
     ENABLE_COMMAND_PALETTE = False
     ALLOW_SELECT = True
+    CTRL_C_QUIT_WINDOW_S = 3.0
 
     CSS_PATH = [Path(__file__).with_name("isycode.tcss"),
                 Path(__file__).with_name("design.tcss")]
@@ -372,6 +373,8 @@ class TUIApp(SessionMixin, RailMixin, ProviderMixin, GusMixin, AuthorityMixin, R
         self._armed_context: str | None = None
         self._loop_task: asyncio.Task | None = None
         self._chat_request_task: asyncio.Task | None = None
+        self._quit_armed_until: float = 0.0
+        self._quit_arm_timer = None
         self._workspace_identity = discover_workspace_identity(Path.cwd())
         self._launch_dir = self._workspace_identity.launch_dir
         self._workspace_root = self._workspace_identity.workspace_root
@@ -723,13 +726,16 @@ class TUIApp(SessionMixin, RailMixin, ProviderMixin, GusMixin, AuthorityMixin, R
                 await asyncio.wait_for(runner.stop(), timeout=15)
             except (asyncio.TimeoutError, OSError):
                 pass
-        for name in ("_draft_timer", "_activity_timer", "_idea_nudge_timer"):
+        for name in ("_draft_timer", "_activity_timer", "_idea_nudge_timer", "_quit_arm_timer"):
             timer = getattr(self, name, None)
             if timer is not None:
                 timer.stop()
                 setattr(self, name, None)
         self._save_draft()
         tasks = {job["task"] for job in self._shell_jobs.values() if not job["task"].done()}
+        for task in list(getattr(self, "_live_command_tasks", ()) or ()):
+            if task is not None and not task.done():
+                tasks.add(task)
         for lane in self._lanes.values():
             for task in (lane.loop_task, lane.chat_turn_task, lane.chat_request_task):
                 if task is not None and not task.done():
@@ -1244,6 +1250,81 @@ class TUIApp(SessionMixin, RailMixin, ProviderMixin, GusMixin, AuthorityMixin, R
             "engine": role.get("engine", "ISyCode selected provider and model"),
         }
         self._set_activity(tr("Role · {name}", name=role["name"]), role_color(role["name"]) or GREEN)
+
+    def _handle_exception(self, error: Exception) -> None:
+        from isycode.crash_log import write_crash_log
+        write_crash_log(error, context="textual_app")
+        super()._handle_exception(error)
+
+    def _disarm_quit_confirm(self) -> None:
+        self._quit_armed_until = 0.0
+        timer = getattr(self, "_quit_arm_timer", None)
+        if timer is not None:
+            timer.stop()
+            self._quit_arm_timer = None
+
+    def _expire_quit_confirm(self) -> None:
+        self._quit_armed_until = 0.0
+        self._quit_arm_timer = None
+        if getattr(self, "_shutting_down", False) or not self.is_mounted or not self.screen_stack:
+            return
+        if not self._turn_busy():
+            self._set_activity(tr("Ready"), MUTED)
+
+    def _cancel_active_work_for_ctrl_c(self) -> bool:
+        if self._review_request_task and not self._review_request_task.done():
+            self._review_request_task.cancel()
+            self._set_activity(tr("Stopping external review…"), YELLOW)
+            return True
+        if self._subagent_task and not self._subagent_task.done():
+            self._subagent_task.cancel()
+            self._set_activity(tr("Stopping subagent…"), YELLOW)
+            return True
+        if self._chat_turn_task and not self._chat_turn_task.done():
+            note_cancel_requested(self._chat_turn_task)
+            self._chat_turn_task.cancel()
+            if getattr(self, "_foreground_shell_job_id", None):
+                self._set_activity(tr("Stopping command…"), YELLOW)
+            else:
+                self._set_activity(tr("Stopping response…"), YELLOW)
+            return True
+        if self._chat_request_task and not self._chat_request_task.done():
+            self._chat_request_task.cancel()
+            self._set_activity(tr("Stopping response…"), YELLOW)
+            return True
+        if self._loop_task and not self._loop_task.done():
+            note_cancel_requested(self._loop_task)
+            self._loop_task.cancel()
+            self._set_activity(tr("Stopping response…"), YELLOW)
+            return True
+        fg_id = getattr(self, "_foreground_shell_job_id", None)
+        if fg_id:
+            fg_job = self._shell_jobs.get(fg_id)
+            if fg_job is not None and fg_job.get("task") is not None and not fg_job["task"].done():
+                fg_job["task"].cancel()
+                self._set_activity(tr("Stopping command…"), YELLOW)
+                return True
+        return False
+
+    async def action_quit(self) -> None:
+        """Ctrl+C: cancel active work first; when idle, require a second Ctrl+C to exit."""
+        if self._cancel_active_work_for_ctrl_c():
+            self._disarm_quit_confirm()
+            return
+        now = _time.monotonic()
+        if now <= getattr(self, "_quit_armed_until", 0.0):
+            self._disarm_quit_confirm()
+            self.exit()
+            return
+        self._quit_armed_until = now + self.CTRL_C_QUIT_WINDOW_S
+        timer = getattr(self, "_quit_arm_timer", None)
+        if timer is not None:
+            timer.stop()
+        self._quit_arm_timer = self.set_timer(
+            self.CTRL_C_QUIT_WINDOW_S, self._expire_quit_confirm)
+        message = tr("Press Ctrl+C again to exit")
+        self._set_activity(message, YELLOW)
+        self.notify(message, severity="warning")
 
     def action_escape_to_chat(self) -> None:
         """Cancel active model output; otherwise back out and keep the draft."""
@@ -2367,7 +2448,9 @@ class TUIApp(SessionMixin, RailMixin, ProviderMixin, GusMixin, AuthorityMixin, R
         if log_only:
             lane.record_operational(text)
             return
-        on_screen = self._lane_on_screen() and not getattr(self, "_shutting_down", False)
+        on_screen = (self._lane_on_screen()
+                     and not getattr(self, "_shutting_down", False)
+                     and bool(self.screen_stack))
         if not startup and on_screen:
             self._dismiss_idle()
         context = _tool_display_context.get()
@@ -2390,9 +2473,12 @@ class TUIApp(SessionMixin, RailMixin, ProviderMixin, GusMixin, AuthorityMixin, R
             lane.lines.append(("note", text, color))
         if not on_screen:
             return
-        chat = self.query_one(ChatArea)
-        chat.mount(SelectableText(Text(text, style=color), selection_text=text))
-        chat.follow_tail()
+        try:
+            chat = self.query_one(ChatArea)
+            chat.mount(SelectableText(Text(text, style=color), selection_text=text))
+            chat.follow_tail()
+        except (NoMatches, NoScreen, ScreenStackError):
+            return
 
 
     def _idle_mounted(self) -> bool:
@@ -3115,11 +3201,13 @@ class TUIApp(SessionMixin, RailMixin, ProviderMixin, GusMixin, AuthorityMixin, R
             if self.call_after_refresh(painted.set):
                 await painted.wait()
         except Exception as exc:
+            from isycode.crash_log import write_crash_log
+            write_crash_log(exc, context="startup_workspace")
             # The screen that was current during an awaited load may already be gone.
             # Reporting that must not raise, or Textual fails the worker.
             try:
                 self._append_startup(f"  Workspace startup failed ({type(exc).__name__}).", RED)
-            except (NoMatches, NoScreen):
+            except (NoMatches, NoScreen, ScreenStackError):
                 return
         finally:
             # F-01: release waiters even when startup failed partway through.
@@ -3281,9 +3369,78 @@ class TUIApp(SessionMixin, RailMixin, ProviderMixin, GusMixin, AuthorityMixin, R
 
     @staticmethod
     def _view_command_handlers() -> frozenset:
-        """Built-in handlers allowed while a turn streams (they only change the view)."""
-        from isycode.tui_app_menu import _clear_cmd, _exit_cmd, _new_cmd, _settings_cmd
-        return frozenset({_new_cmd, _clear_cmd, _settings_cmd, _exit_cmd})
+        """Built-in handlers allowed while a turn streams without interrupting it."""
+        from isycode.tui_app_menu import (
+            _accounts_cmd, _audit_cmd, _cases_cmd, _check_cmd, _clear_cmd,
+            _context_cmd, _diff_cmd, _doctor_cmd, _exit_cmd, _git_cmd,
+            _gus_cmd, _harness_cmd, _help_cmd, _hive_cmd, _idea_cmd,
+            _ishyp_cmd, _isymem_cmd, _keys_cmd, _log_cmd, _mcp_cmd,
+            _models_cmd, _msg_cmd, _new_cmd, _permissions_cmd,
+            _providers_cmd, _quota_cmd, _readme_cmd, _rtk_cmd,
+            _session_cmd, _sessions_cmd, _settings_cmd, _skills_cmd,
+            _usage_cmd,
+        )
+        return frozenset({
+            _accounts_cmd, _audit_cmd, _cases_cmd, _check_cmd, _clear_cmd,
+            _context_cmd, _diff_cmd, _doctor_cmd, _exit_cmd, _git_cmd,
+            _gus_cmd, _harness_cmd, _help_cmd, _hive_cmd, _idea_cmd,
+            _ishyp_cmd, _isymem_cmd, _keys_cmd, _log_cmd, _mcp_cmd,
+            _models_cmd, _msg_cmd, _new_cmd, _permissions_cmd,
+            _providers_cmd, _quota_cmd, _readme_cmd, _rtk_cmd,
+            _session_cmd, _sessions_cmd, _settings_cmd, _skills_cmd,
+            _usage_cmd,
+        })
+
+    def _can_run_while_busy(self, cmd, arg: str) -> bool:
+        """True when a slash command can open its UI or report status mid-turn."""
+        if cmd is None or cmd.handler not in self._view_command_handlers():
+            return False
+        from isycode.tui_app_menu import _gus_cmd, _sessions_cmd
+        if cmd.handler is _gus_cmd:
+            head = arg.strip().split(maxsplit=1)[:1]
+            if head in (["branch"], ["seal"]):
+                return False
+        if cmd.handler is _sessions_cmd:
+            op = arg.strip().partition(" ")[0].casefold()
+            if op == "delete":
+                return False
+        return True
+
+    def _launch_live_slash_command(self, cmd, arg: str) -> asyncio.Task:
+        """Run a non-interrupting slash command alongside a streaming turn."""
+        lane = self._foreground_lane()
+        task = self._pin_task(cmd.handler(self, arg), lane)
+        tasks = getattr(self, "_live_command_tasks", None)
+        if tasks is None:
+            tasks = set()
+            self._live_command_tasks = tasks
+        tasks.add(task)
+
+        def _done(done_task: asyncio.Task) -> None:
+            tasks.discard(done_task)
+            try:
+                exc = done_task.exception()
+            except asyncio.CancelledError:
+                exc = None
+            if exc is not None:
+                from isycode.crash_log import write_crash_log
+                crash_path = write_crash_log(exc, context=f"slash:{cmd.name}")
+                if not getattr(self, "_shutting_down", False):
+                    self._append(
+                        "  " + tr("/{name} failed ({kind}).", name=cmd.name, kind=type(exc).__name__),
+                        RED,
+                    )
+                    if crash_path is not None:
+                        self._append(
+                            "  " + tr("Crash traceback saved · {path}", path=str(crash_path)),
+                            MUTED,
+                        )
+            if (lane is self._foreground_lane()
+                    and lane.loop_task is not None and not lane.loop_task.done()):
+                self._sync_visible_activity(lane)
+
+        task.add_done_callback(_done)
+        return task
 
     def _is_slash_command_input(self, text: str) -> bool:
         """True for slash commands, False for absolute filesystem paths like /home/user/..."""
@@ -3302,6 +3459,7 @@ class TUIApp(SessionMixin, RailMixin, ProviderMixin, GusMixin, AuthorityMixin, R
         return True
 
     def _accept_prompt(self, prompt, raw_text: str) -> None:
+        self._disarm_quit_confirm()
         if isinstance(prompt, PromptArea) and hasattr(prompt, "pasted_text"):
             raw_text = prompt.pasted_text.expand(raw_text)
         text = raw_text.strip()
@@ -3335,12 +3493,12 @@ class TUIApp(SessionMixin, RailMixin, ProviderMixin, GusMixin, AuthorityMixin, R
         alias = self.SLASH_ALIASES.get(first.lower())
         if alias is not None:
             text = alias + (" " + rest if rest else "")
-        # Built-in commands that only change the view (/new, /clear, /settings,
-        # /exit, /quit) run even while a turn is streaming: /new leaves the
-        # running lane in the background, the rest do not touch the turn.
-        # Only those handlers: /undo, /commit, /run, /compact, /retry, a user
-        # plugin… would act on the workspace or history under the running turn,
-        # so they keep the "Still working" answer below.
+        # Built-in view, inspection, settings, modal, and permission commands
+        # run even while a turn is streaming without interrupting it: they open
+        # their screen or report status while the running lane continues in the
+        # background. Workspace/turn-mutating commands (/undo, /commit, /run,
+        # /compact, /plan, /retry, /resume, /gus seal/branch, /sessions delete)
+        # still wait so they never race the active turn.
         _plugin, cmd, arg = self._plugins.route(text)
         if (cmd is None and not self._is_slash_command_input(text)
                 and self._ishyp_dashboard_active()):
@@ -3356,12 +3514,16 @@ class TUIApp(SessionMixin, RailMixin, ProviderMixin, GusMixin, AuthorityMixin, R
                     pass
                 return
         if (self._loop_task and not self._loop_task.done()
-                and cmd is not None and cmd.handler in self._view_command_handlers()):
+                and self._can_run_while_busy(cmd, arg)):
             prompt.load_text("") if isinstance(prompt, PromptArea) else setattr(prompt, "value", "")
-            self._append("  " + tr("Running /{name} while the current turn keeps going in the background.", name=cmd.name), MUTED)
+            self._append(
+                "  " + tr("Running /{name} while the current turn keeps going in the background.", name=cmd.name),
+                MUTED,
+                log_only=True,
+            )
             # Not _start_operation: that would replace the running turn's
-            # loop_task and its lane activity with the view command's own.
-            self._pin_task(cmd.handler(self, arg))
+            # loop_task and its lane activity with the live command's own.
+            self._launch_live_slash_command(cmd, arg)
             return
         if self._loop_task and not self._loop_task.done():
             if text.startswith("/steer "):

@@ -133,7 +133,11 @@ from isycode.tui_theme import MUTED, YELLOW, RED, CYAN, GREEN, SECURITY
 from isycode.tui_widgets import ChatArea, SelectableText
 from isycode.tui_composer import PromptArea
 from isycode.tui_widgets import ThoughtBlock
+from textual.app import ScreenStackError
+from textual.css.query import NoMatches
+from textual.dom import NoScreen
 from textual.widgets import TextArea
+from isycode.crash_log import write_crash_log
 
 CONTENT_PAINT_INTERVAL_S = 1 / 30
 
@@ -1743,7 +1747,42 @@ class ChatMixin:
                                 # common case (stock ISyCo), so _dispatch stays
                                 # the only thing that can surface a tool failure.
                                 hive_emit("PreToolUse", self, tool_name=_tool_name, tool_input=call_function)
-                                call_id, tool_result = await self._dispatch_chat_tool(call)
+                                self._last_cancelled_tool_result = None
+                                try:
+                                    call_id, tool_result = await self._dispatch_chat_tool(call)
+                                except asyncio.CancelledError:
+                                    if not is_idea_box:
+                                        cancelled_result = getattr(self, "_last_cancelled_tool_result", None)
+                                        self._last_cancelled_tool_result = None
+                                        if isinstance(cancelled_result, str) and cancelled_result:
+                                            try:
+                                                previous = self._tool_history[:-1] if noted else self._tool_history
+                                                self._tool_history = record_tool_result(
+                                                    previous, call, cancelled_result,
+                                                    after_message=self._tool_history_anchor())
+                                            except ValueError:
+                                                pass
+                                            _write_session_event(
+                                                ctx_file.append_tool,
+                                                call_function.get("name", "tool") if isinstance(call_function, dict) else "tool",
+                                                str(call_function.get("arguments") or "") if isinstance(call_function, dict) else "",
+                                                cancelled_result,
+                                            )
+                                            if not getattr(self, "_shutting_down", False):
+                                                self._save_draft()
+                                        else:
+                                            fallback_note = (
+                                                "Tool attempt cancelled by user; completion unverified. "
+                                                "Inspect current files and the action journal before retrying; "
+                                                "partial effects may remain."
+                                            )
+                                            _write_session_event(
+                                                ctx_file.append_tool,
+                                                call_function.get("name", "tool") if isinstance(call_function, dict) else "tool",
+                                                str(call_function.get("arguments") or "") if isinstance(call_function, dict) else "",
+                                                fallback_note,
+                                            )
+                                    raise
                                 hive_emit("PostToolUse", self, tool_name=_tool_name)
                                 try:
                                     blocked = json.loads(tool_result)
@@ -1967,7 +2006,8 @@ class ChatMixin:
             # The trial lives on the turn. locals() in this function would not see it.
             if getattr(self, "_chat_request_task", None) is not None and not self._chat_request_task.done():
                 self._chat_request_task.cancel()
-            on_screen = self._lane_on_screen()
+            shutting_down = bool(getattr(self, "_shutting_down", False))
+            on_screen = self._lane_on_screen() and not shutting_down and bool(self.screen_stack)
             interrupted_turn = getattr(self, "_interrupted_turn", None) is not None
             if steer_trial is not None:
                 self._history[:] = steer_trial["history"]
@@ -1980,21 +2020,24 @@ class ChatMixin:
                     self._prompt_history.append(original_prompt)
                     self._prompt_history = self._prompt_history[-200:]
                 if cancelled_by_user:
-                    if not interrupted_turn:
+                    if not interrupted_turn and not shutting_down:
                         self._append("  " + tr("Prompt kept in history (↑) · /retry prepares it if needed."), MUTED)
                 else:
                     if on_screen:
-                        prompt = self.query_one("#prompt-input", PromptArea)
-                        if not prompt.text:
-                            prompt.load_text(original_prompt)
+                        try:
+                            prompt = self.query_one("#prompt-input", PromptArea)
+                            if not prompt.text:
+                                prompt.load_text(original_prompt)
+                        except (NoMatches, NoScreen, ScreenStackError):
+                            pass
                     else:
                         parked = self._active_lane()
                         if not parked.draft_text:
                             parked.draft_text = original_prompt
-                    if not interrupted_turn:
+                    if not interrupted_turn and not shutting_down:
                         self._append("  " + tr("Prompt kept · /retry prepares it for review. Any completed tool effects "
                                                "remain; inspect them before sending again."), YELLOW)
-                if blocked_calls and not completed:
+                if blocked_calls and not completed and not shutting_down:
                     names = ", ".join(dict.fromkeys(name for name, _ in blocked_calls))
                     self._append("  " + tr("The turn ended without an answer because a tool call was blocked · {names} · nothing was executed; the prompt is kept in the composer.", names=names), SECURITY)
             self._steering_try_active = False
@@ -2006,13 +2049,17 @@ class ChatMixin:
                         positions.pop()
                 self._pending_steering.clear()
                 if on_screen:
-                    prompt = self.query_one("#prompt-input", PromptArea)
-                    prompt.load_text(pending + ("\n" + prompt.text if prompt.text else ""))
+                    try:
+                        prompt = self.query_one("#prompt-input", PromptArea)
+                        prompt.load_text(pending + ("\n" + prompt.text if prompt.text else ""))
+                    except (NoMatches, NoScreen, ScreenStackError):
+                        pass
                 else:
                     parked = self._active_lane()
                     extra = parked.draft_text
                     parked.draft_text = pending + ("\n" + extra if extra else "")
-                self._append(tr("Unapplied steering kept in the composer for review."), YELLOW)
+                if not shutting_down:
+                    self._append(tr("Unapplied steering kept in the composer for review."), YELLOW)
             self._chat_request_task = None
             self._chat_turn_task = None
             if on_screen and self._idea_nudge_timer is not None:
@@ -2022,7 +2069,8 @@ class ChatMixin:
             lane_close = self._active_lane()
             if not completed and not prompt_persisted and self._sessions_persisting():
                 _clamp_unpersisted_turn_tools(lane_close.persisted_messages)
-            self._save_draft()
+            if not shutting_down:
+                self._save_draft()
             lane = self._active_lane()
             lane.stream_block = None
             lane.stream_widget = None
@@ -2031,8 +2079,11 @@ class ChatMixin:
             lane.partial_reason_chunks = []
             self._finish_lane_operation()
             if block is not None and getattr(block, "is_mounted", False) and on_screen:
-                block.collapse_to(_time.monotonic() - thought_started)
-                self.query_one(ChatArea).follow_tail()
+                try:
+                    block.collapse_to(_time.monotonic() - thought_started)
+                    self.query_one(ChatArea).follow_tail()
+                except (NoMatches, NoScreen, ScreenStackError):
+                    pass
             # A cleanly-completed turn that returns the loop to waiting-for-user
             # IS the idle moment the hive drains inbox mail on (Stop → drain).
             # Guarded by `completed`: cancellations/exceptions leave the turn
@@ -2069,18 +2120,32 @@ class ChatMixin:
                 self._history.pop()
             self._append(f"  {self._provider_failure(e, 'Chat')}", RED)
         except Exception as e:
+            provider_name_log = getattr(provider, "name", "") or selected_provider_name()
+            model_name_log = getattr(provider, "model", "")
+            crash_path = write_crash_log(
+                e,
+                context="chat_turn",
+                provider=provider_name_log,
+                model=model_name_log,
+            )
             _write_session_event(
                 ctx_file.append_interrupted,
                 type(e).__name__,
-                provider=getattr(provider, "name", "") or selected_provider_name(),
-                model=getattr(provider, "model", ""),
+                provider=provider_name_log,
+                model=model_name_log,
                 error_reason=str(e),
+                crash_log=str(crash_path) if crash_path is not None else "",
             )
             if self._history and self._history[-1] == {"role": "user", "content": text}:
                 self._history.pop()
             self._append(
                 "  " + tr("Chat failed ({kind}). The request was not completed.",
                           kind=type(e).__name__), RED)
+            if crash_path is not None:
+                self._append(
+                    "  " + tr("Crash traceback saved · {path}", path=str(crash_path)),
+                    MUTED,
+                )
         finally:
             self._active_lane().turn_message_anchor = None
             _close_chat_turn()

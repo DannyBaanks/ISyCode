@@ -7739,3 +7739,15 @@ msgstr "Evidencia inválida. Revisa el texto, la ruta relativa, la línea y el S
 
 msgid "Invalid fix. Check the text, PR URL, target and merge SHA."
 msgstr "Fix inválido. Revisa el texto, la URL del PR, el destino y el SHA del merge."
+
+msgid "/{name} failed ({kind})."
+msgstr "/{name} falló ({kind})."
+
+msgid "Crash traceback saved · {path}"
+msgstr "Traceback del fallo guardado · {path}"
+
+msgid "Press Ctrl+C again to exit"
+msgstr "Pulsa Ctrl+C otra vez para salir"
+
+msgid "Stopping command…"
+msgstr "Deteniendo comando…"

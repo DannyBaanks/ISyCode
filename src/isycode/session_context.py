@@ -177,12 +177,15 @@ class SessionContextFile:
         partial_text: str = "",
         partial_reasoning: str = "",
         error_reason: str = "",
+        crash_log: str = "",
     ) -> bool:
         tag = f"{provider}/{model}".strip("/")
         meta = f" · model: {tag}" if tag else ""
         parts = [f"### Interrupted ({_now_iso()} · {kind}{meta})"]
         if error_reason:
             parts.append(f"- status: {_clip(error_reason, 400)}")
+        if crash_log:
+            parts.append(f"- crash_log: {_clip(crash_log, 400)}")
         reason_clipped = _clip(partial_reasoning, MAX_REASONING_CHARS)
         if reason_clipped:
             parts.append(f"Partial reasoning:\n{reason_clipped}")

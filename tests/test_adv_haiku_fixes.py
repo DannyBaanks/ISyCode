@@ -395,9 +395,92 @@ def test_only_view_commands_run_while_a_turn_is_streaming(tmp_path, monkeypatch)
                 assert prompt.text == f"/{name}"
             assert ran == []
             assert any("Still working" in line for line in _notes(app))
+            # Mutating subcommands of hybrid commands also wait while streaming.
+            for cmd_text in ("/gus seal", "/gus branch test", "/sessions delete"):
+                prompt.load_text(cmd_text)
+                app._accept_prompt(prompt, prompt.text)
+                await pilot.pause()
+                assert prompt.text == cmd_text
             finish.set()
             for _ in range(50):
                 await pilot.pause(0.02)
+
+    asyncio.run(scenario())
+
+
+def test_permissions_usage_and_ui_slash_commands_run_mid_turn_without_interrupting(tmp_path, monkeypatch):
+    """/permissions, /usage, /models… open or report immediately while a turn streams."""
+    from isycode.tui_screens_approval import ConfirmScreen
+    from isycode.workspace_authority import WorkspaceAuthority
+
+    root = configure(tmp_path, monkeypatch)
+    WorkspaceAuthority(root).set_mode("flow")
+    ready, finish = asyncio.Event(), asyncio.Event()
+    turn_completed = False
+
+    async def chat(self, text, **_kwargs):
+        nonlocal turn_completed
+        self._chat_turn_task = asyncio.current_task()
+        ready.set()
+        await finish.wait()
+        turn_completed = True
+        self._chat_turn_task = None
+
+    monkeypatch.setattr(TUIApp, "_run_chat", chat)
+
+    async def scenario():
+        app = TUIApp()
+        async with app.run_test(size=(120, 36)) as pilot:
+            await pilot.pause()
+            prompt = app.query_one(PromptArea)
+            prompt.load_text("working prompt")
+            await pilot.press("enter")
+            await asyncio.wait_for(ready.wait(), 5)
+            running_loop = app._loop_task
+            assert running_loop is not None and not running_loop.done()
+
+            # 1) /usage runs immediately while the turn keeps running.
+            prompt.load_text("/usage")
+            app._accept_prompt(prompt, prompt.text)
+            for _ in range(25):
+                await pilot.pause(0.02)
+                if any("Provider-reported usage" in line for line in _notes(app)):
+                    break
+            assert prompt.text == ""
+            assert app._loop_task is running_loop and not running_loop.done()
+            assert any("Provider-reported usage" in line for line in _notes(app))
+            assert not any("Still working" in line for line in _notes(app))
+
+            # 2) /permissions opens ConfirmScreen and updates live Flow full access without cancelling the turn.
+            prompt.load_text("/permissions ")
+            app._accept_prompt(prompt, prompt.text)
+            for _ in range(40):
+                await pilot.pause(0.02)
+                if isinstance(app.screen, ConfirmScreen):
+                    break
+            assert isinstance(app.screen, ConfirmScreen)
+            assert app._loop_task is running_loop and not running_loop.done()
+            await pilot.click("#tailscale-confirm")
+            for _ in range(30):
+                await pilot.pause(0.02)
+                if app._flow_full_access():
+                    break
+            assert app._flow_full_access() is True
+            assert app._loop_task is running_loop and not running_loop.done()
+
+            # 3) /model alias opens the models menu mid-turn without interrupting the turn.
+            prompt.load_text("/model")
+            app._accept_prompt(prompt, prompt.text)
+            await pilot.pause(0.05)
+            assert prompt.text == ""
+            assert app._loop_task is running_loop and not running_loop.done()
+
+            finish.set()
+            for _ in range(50):
+                await pilot.pause(0.02)
+                if turn_completed:
+                    break
+            assert turn_completed is True
 
     asyncio.run(scenario())
 
