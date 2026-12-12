@@ -3100,9 +3100,12 @@ class TUIApp(SessionMixin, RailMixin, ProviderMixin, GusMixin, AuthorityMixin, R
                 self._append_startup("  " + tr(
                     "This conversation stays in memory · turn on “Save conversations” in "
                     "Settings → Authority (recurring workspaces only)."), MUTED)
-            # Let Textual lay out the startup notices before signaling that
-            # the workspace is ready or submitting a command-line prompt.
-            await self.wait_for_refresh()
+            # App.run() doesn't set the message-pump task required by
+            # wait_for_refresh(). Wait for the same repaint from this worker
+            # without blocking shutdown if Textual refuses the callback.
+            painted = asyncio.Event()
+            if self.call_after_refresh(painted.set):
+                await painted.wait()
         except Exception as exc:
             # The screen that was current during an awaited load may already be gone.
             # Reporting that must not raise, or Textual fails the worker.

@@ -483,3 +483,35 @@ def test_per_turn_project_context_refresh_is_quiet_until_the_file_changes(tmp_pa
             assert any('Context not loaded' in note for note in notes)
     with capsys.disabled():
         asyncio.run(scenario())
+
+
+@pytest.mark.parametrize("mode", ["classic", "flow"])
+def test_terminal_startup_finishes_without_workspace_error(tmp_path, monkeypatch, capsys, mode):
+    """Use the actual run path. Textual's run_test sets a task that run omits."""
+    root = configure(tmp_path, monkeypatch)
+    (root / ".isyroot").touch()
+    WorkspaceAuthority(root).set_mode(mode)
+    app = TUIApp()
+    notices = []
+    append = app._append_startup
+
+    def record(message, *args, **kwargs):
+        notices.append(message)
+        return append(message, *args, **kwargs)
+
+    async def no_local_servers():
+        pass
+
+    monkeypatch.setattr(app, "_append_startup", record)
+    monkeypatch.setattr(app, "_ensure_flow_local_mcps", no_local_servers)
+
+    async def inspect_startup(pilot):
+        await app.wait_for_ready(timeout=20)
+        assert app._workspace == root
+        assert app._workspace_mode() == mode
+        assert app._chat_session_owner is not None
+        app.exit()
+
+    with capsys.disabled():
+        app.run(headless=True, size=(190, 41), auto_pilot=inspect_startup)
+    assert not [line for line in notices if "Workspace startup failed" in line]
