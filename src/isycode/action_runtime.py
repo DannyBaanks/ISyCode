@@ -3216,9 +3216,9 @@ class LocalWorkspaceReadOwner:
             data = stream.read(max_bytes + 1)
         if len(data) > max_bytes:
             raise ValueError("image grew past the 8 MiB read limit")
-        # Verify the container and decode the same authorized bytes. PNG
-        # verification checks CRCs that a pixel-only load can silently ignore.
+        # PNG verification checks CRCs that a pixel-only load can silently ignore.
         from io import BytesIO
+
         from PIL import Image
 
         formats = ("PNG", "JPEG", "GIF", "WEBP")

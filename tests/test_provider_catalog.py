@@ -29,6 +29,7 @@ def test_added_cloud_provider_preset_and_env_key(monkeypatch, tmp_path,
 
 def test_adaption_preset_applies_default_max_tokens_cap(monkeypatch):
     import asyncio
+
     from isycode import chat_transport
 
     seen = {}

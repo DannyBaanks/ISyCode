@@ -445,11 +445,10 @@ async def test_gus_settings_choices_are_drafts_until_save(tmp_path, monkeypatch,
 
 @pytest.mark.asyncio
 async def test_gus_settings_model_button_picks_gus_model_without_touching_chat(tmp_path, monkeypatch):
-    from test_daily_tui import configure
-    from isycode import gus_slot
     from isycode.providers import resolved_chat_model, selected_provider_name
     from isycode.tui import TUIApp
     from isycode.tui_screens_gus_settings import GusSettingsScreen
+    from test_daily_tui import configure
 
     configure(tmp_path, monkeypatch)
     app = TUIApp()
@@ -479,13 +478,13 @@ async def test_gus_settings_model_button_picks_gus_model_without_touching_chat(t
 
 @pytest.mark.asyncio
 async def test_gus_settings_model_button_runs_the_real_picker_flow(tmp_path, monkeypatch):
-    from test_daily_tui import configure
     from isycode import gus_slot
     from isycode.providers import record_model_metadata, resolved_chat_model, selected_provider_name
     from isycode.tui import TUIApp
     from isycode.tui_screens_gus import GusProviderPickerScreen
     from isycode.tui_screens_gus_settings import GusSettingsScreen
     from isycode.tui_screens_harness import ModelsScreen
+    from test_daily_tui import configure
 
     configure(tmp_path, monkeypatch)
     monkeypatch.setenv("OPENAI_API_KEY", "test-chat-key")
