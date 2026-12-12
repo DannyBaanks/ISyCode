@@ -3214,17 +3214,28 @@ class LocalWorkspaceReadOwner:
             data = stream.read(max_bytes + 1)
         if len(data) > max_bytes:
             raise ValueError("image grew past the 8 MiB read limit")
-        if data.startswith(b"\x89PNG\r\n\x1a\n") and len(data) >= 24 and data[12:16] == b"IHDR":
-            mime = "image/png"
-        elif (data.startswith(b"\xff\xd8\xff") and len(data) >= 4
-              and (data.endswith(b"\xff\xd9") or any(m in data for m in (b"\xff\xc0", b"\xff\xc2", b"\xff\xda")))):
-            mime = "image/jpeg"
-        elif data.startswith((b"GIF87a", b"GIF89a")) and len(data) >= 14:
-            mime = "image/gif"
-        elif data.startswith(b"RIFF") and len(data) >= 16 and data[8:12] == b"WEBP":
-            mime = "image/webp"
-        else:
-            raise ValueError("unsupported or invalid image format (expected PNG, JPEG, GIF, or WebP)")
+        # Verify the container and decode the same authorized bytes. PNG
+        # verification checks CRCs that a pixel-only load can silently ignore.
+        from io import BytesIO
+        from PIL import Image
+
+        formats = ("PNG", "JPEG", "GIF", "WEBP")
+        try:
+            with Image.open(BytesIO(data), formats=formats) as image:
+                # Pillow stops at the IEND type and accepts a missing final CRC.
+                if image.format == "PNG" and not data.endswith(
+                        b"\x00\x00\x00\x00IEND\xae\x42\x60\x82"):
+                    raise ValueError("missing PNG terminator")
+                if image.format == "GIF" and not data.endswith(b";"):
+                    raise ValueError("missing GIF trailer")
+                mime = Image.MIME[image.format]
+                image.verify()
+            with Image.open(BytesIO(data), formats=formats) as image:
+                image.load()
+        except (OSError, ValueError, SyntaxError, EOFError, OverflowError,
+                Image.DecompressionBombError) as exc:
+            raise ValueError(
+                "invalid image: expected a decodable PNG, JPEG, GIF, or WebP") from exc
         return self._display_path(path), mime, data
 
     def execute_image_read(self, path_value: str) -> tuple[ActionOutcome, str | None, bytes | None]:

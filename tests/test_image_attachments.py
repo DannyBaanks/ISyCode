@@ -4,7 +4,7 @@ import isycode.image_attachments as image_attachments
 from isycode.image_attachments import ImageAttachments, record_image_capability
 from isycode.anthropic_provider import to_anthropic
 
-PNG = base64.b64decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aX1sAAAAASUVORK5CYII=")
+PNG = base64.b64decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+ip1sAAAAASUVORK5CYII=")
 
 def test_image_is_real_payload_and_unknown_support_can_be_tried(tmp_path, monkeypatch):
     monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path))
@@ -171,6 +171,28 @@ def test_workspace_read_image_tool_is_exposed_and_reads_valid_images(tmp_path, m
 
     bad, bad_mime, bad_data = owner.execute_image_read("note.txt")
     assert bad.decision == "ERROR" and bad_mime is None and bad_data is None
+
+
+@pytest.mark.parametrize("bad_bytes", [
+    b"not a PNG at all",
+    PNG[:24],  # magic + IHDR, but missing the pixels and IEND
+    PNG[:-8],
+    PNG[:-4],  # Pillow verify() alone accepts missing IEND CRC
+    PNG[:45] + bytes([PNG[45] ^ 1]) + PNG[46:],
+])
+def test_read_image_rejects_invalid_png_before_attachment(tmp_path, monkeypatch, bad_bytes):
+    from isycode.action_runtime import LocalWorkspaceReadOwner
+    from isycode.workspace_authority import WorkspaceAuthority
+
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
+    root = tmp_path / "project"
+    root.mkdir()
+    (root / "bad.png").write_bytes(bad_bytes)
+    authority = WorkspaceAuthority(root)
+    authority.set_grant("workspace.files.read", enabled=True, path_prefixes=[str(root)])
+    outcome, mime, data = LocalWorkspaceReadOwner(root, authority).execute_image_read("bad.png")
+    assert outcome.decision == "ERROR" and "invalid image" in outcome.reason
+    assert outcome.receipt is None and mime is None and data is None
 
 
 def test_reopened_history_image_labels_do_not_block_new_turns_or_collide():
