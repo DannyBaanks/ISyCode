@@ -14,8 +14,10 @@ Built-in tool isolation, enforced in layers on every turn:
 3. ``--strict-mcp-config`` with one schema-only MCP server: ISyCode's declared
    tools are advertised, but ``tools/call`` always fails closed, and
    ``--permission-prompts none`` denies any call before it reaches the server.
-4. The stream parser aborts fail-closed when the session reports any tool
-   that is not a declared ``mcp__isycode__*`` tool. A requested declared tool
+4. The stream parser aborts fail-closed when the session offers any tool
+   that is not a declared ``mcp__isycode__*`` tool. A request for an undeclared
+   name is never run: it is renamed ``undeclared:<name>`` so ISyCode's dispatcher
+   returns a correctable "not registered" error to the model. A requested declared tool
    is captured from the assistant message, the child is stopped, and ISyCode
    routes execution through IsySentinel and its execution owners.
 """
@@ -115,6 +117,16 @@ class ClaudeConnectorError(ProviderError):
 
     def __init__(self, message: str):
         super().__init__(message, transport=True)
+
+
+UNDECLARED_TOOL_PREFIX = "undeclared:"
+
+
+def _undeclared_label(name: Any) -> str:
+    """Printable, bounded label for a tool name the session never declared."""
+    if not isinstance(name, str):
+        return "?"
+    return "".join(c for c in name if 32 < ord(c) < 127)[:96] or "?"
 
 
 def _string(value: Any, limit: int = 256) -> str:
@@ -602,7 +614,11 @@ class ClaudeConnector:
                         continue
                     name = block.get("name")
                     if name not in declared:
-                        raise ClaudeConnectorError("Claude Code requested an undeclared tool")
+                        # Never executed: the reserved prefix can't match a registered tool, so
+                        # ISyCode's dispatcher answers with a correctable error and the turn goes on.
+                        calls.append({"id": _string(block.get("id"), 128), "type": "function", "function": {
+                            "name": UNDECLARED_TOOL_PREFIX + _undeclared_label(name), "arguments": "{}"}})
+                        continue
                     arguments = block.get("input")
                     if not isinstance(arguments, dict):
                         raise ClaudeConnectorError("Claude Code tool arguments are invalid")

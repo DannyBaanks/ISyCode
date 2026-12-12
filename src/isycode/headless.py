@@ -169,7 +169,8 @@ def _dispatch(root: Path, authority: WorkspaceAuthority, call: dict, log: TextIO
         return call_id, json.dumps({"error": "this tool is not available in non-interactive mode"})
     if outcome.decision != "ALLOW" or outcome.receipt is None:
         _terminal(log, f"isycode: {name} {outcome.decision} · {outcome.reason[:200]}")
-        return call_id, json.dumps({"error": "ISyCode denied the action", "reason": outcome.reason[:300]})
+        err = "read failed" if outcome.decision == "ERROR" else "ISyCode denied the action"
+        return call_id, json.dumps({"error": err, "reason": outcome.reason[:300]})
     _terminal(log, f"isycode: {name} ALLOW · receipt {outcome.receipt.receipt_id}")
     return call_id, outcome.text
 
@@ -230,6 +231,7 @@ async def _dispatch_async(
                         arguments.get("old_text"),
                         arguments.get("new_text"),
                         replace_all=bool(arguments.get("replace_all", False)),
+                        exact=bool(arguments.get("exact", False)),
                     )
                 elif name == DELETE_TOOL_NAME:
                     preview = await asyncio.to_thread(writer.preview_delete, arguments.get("path"))

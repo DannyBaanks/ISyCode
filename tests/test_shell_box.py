@@ -106,3 +106,40 @@ def test_ctrl_b_without_a_foreground_process_still_toggles_sidebar(tmp_path, mon
             assert app._rail_visible is before
 
     asyncio.run(scenario())
+
+
+def test_background_process_output_can_be_inspected_by_process_id(tmp_path, monkeypatch):
+    import json
+    from isycode.action_runtime import ActionOutcome, ActionReceipt
+    configure(tmp_path, monkeypatch)
+    monkeypatch.setattr(TUIApp, "_command_tool_enabled", lambda self: True)
+    monkeypatch.setattr(TUIApp, "_request_is_quiet", lambda *args: True)
+    monkeypatch.setattr(CommandRunOwner, "prepare", lambda *args, **kwargs: SimpleNamespace(
+        argv=("echo", "bg-start"), request=SimpleNamespace(digest="0" * 64), timeout_s=120))
+
+    async def scenario():
+        done = asyncio.Event()
+
+        async def run(self, preview, approval, on_output):
+            on_output("bg-start\n")
+            done.set()
+            payload = json.dumps({"exit_code": 0, "timed_out": False, "output": "bg-start\n", "output_truncated": False})
+            receipt = ActionReceipt("rcpt_1234567890abcdef", "workspace.command.run", preview.request.digest, "ALLOW", "SUCCESS", "0" * 64)
+            return ActionOutcome(payload, "ALLOW", receipt, "ok")
+
+        monkeypatch.setattr(CommandRunOwner, "run", run)
+        app = TUIApp()
+        async with app.run_test(size=(120, 40)) as pilot:
+            await pilot.pause()
+            res = json.loads(await app._run_workspace_command({"argv": ["echo", "bg-start"], "background": True}))
+            pid = res["process_id"]
+            await asyncio.wait_for(done.wait(), 3)
+            await asyncio.wait_for(app._shell_jobs[pid]["task"], 3)
+            inspected = json.loads(await app._run_workspace_command({"process_id": pid}))
+            assert inspected["process_id"] == pid
+            assert inspected["done"] is True
+            assert "bg-start" in inspected["output"]
+            missing = json.loads(await app._run_workspace_command({"process_id": "process-999"}))
+            assert "unknown process_id" in missing["error"]
+
+    asyncio.run(scenario())

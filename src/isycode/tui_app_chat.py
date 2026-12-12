@@ -582,7 +582,8 @@ class ChatMixin:
                 if name == EDIT_TOOL_NAME:
                     preview = await asyncio.to_thread(
                         owner.preview_edit, path, arguments.get("old_text"),
-                        arguments.get("new_text"), arguments.get("replace_all", False))
+                        arguments.get("new_text"), arguments.get("replace_all", False),
+                        arguments.get("exact", False))
                 else:
                     content = arguments.get("content")
                     if not isinstance(content, str):
@@ -688,6 +689,41 @@ class ChatMixin:
             self._mount_user_turn(original_prompt, sent_at)
         completed = False
         cancelled_by_user = False
+        prompt_persisted = False
+        turn_persisted_base = lane.persisted_messages
+        resume_tool_start = getattr(resume, "tool_history_start", None) if resume is not None else None
+        turn_tool_start = (
+            resume_tool_start
+            if isinstance(resume_tool_start, int) and 0 <= resume_tool_start <= len(self._tool_history)
+            else len(self._tool_history)
+        )
+
+        def _reanchor_turn_tools(old_anchor: int, new_anchor: int) -> None:
+            if old_anchor == new_anchor or turn_tool_start >= len(self._tool_history):
+                return
+            updated = list(self._tool_history)
+            changed = False
+            for idx in range(turn_tool_start, len(updated)):
+                entry = updated[idx]
+                if isinstance(entry, dict) and entry.get("after_message") == old_anchor:
+                    updated[idx] = {**entry, "after_message": new_anchor}
+                    changed = True
+            if changed:
+                self._tool_history = updated
+
+        def _clamp_unpersisted_turn_tools(limit: int) -> None:
+            if turn_tool_start >= len(self._tool_history):
+                return
+            updated = list(self._tool_history)
+            changed = False
+            for idx in range(turn_tool_start, len(updated)):
+                entry = updated[idx]
+                if (isinstance(entry, dict) and type(entry.get("after_message")) is int
+                        and entry["after_message"] > limit):
+                    updated[idx] = {**entry, "after_message": limit}
+                    changed = True
+            if changed:
+                self._tool_history = updated
         self._chat_turn_task = asyncio.current_task()
         # The answer keeps the color of the role it was asked under, even if
         # the user switches roles while it streams.
@@ -736,6 +772,12 @@ class ChatMixin:
                 )
             elif not self._history or self._history[-1] != {"role": "user", "content": text}:
                 self._history.append({"role": "user", "content": text})
+            lane_turn = self._active_lane()
+            lane_turn.turn_message_anchor = (
+                lane_turn.persisted_messages + 1
+                if self._sessions_persisting()
+                else len(self._history)
+            )
             ishyp_role = getattr(lane, "ishyp_role", None)
             workspace_tools_granted = bool(ishyp_role) or self._workspace_chat_tools_enabled(workspace_root) or self._additional_folder_access()
             provider_name, _ = self._effective_lane_model()
@@ -1106,14 +1148,13 @@ class ChatMixin:
                     })
 
         async def _consume_chat_stream() -> None:
-            nonlocal completed, messages, provider, steer_trial, thought_started
+            nonlocal completed, messages, prompt_persisted, provider, steer_trial, thought_started
             reason_buf: list[str] = []
             content_buf: list[str] = []
             step_reason: list[str] = []
             step_content: list[str] = []
             holder: dict = {"widget": None, "clock": None}
             assistant_sent_at: str | None = None
-            prompt_persisted = False
             last_content_paint_at = 0.0
             last_painted_content: str | None = None
             thought_started = _time.monotonic()
@@ -1592,6 +1633,11 @@ class ChatMixin:
                         record_steering_result(provider.name, provider.model, True)
                         if not prompt_persisted:
                             prompt_persisted = True
+                            if resume is not None and self._sessions_persisting():
+                                _reanchor_turn_tools(
+                                    turn_persisted_base,
+                                    self._active_lane().persisted_messages + 1,
+                                )
                             self._persist_chat_message("user", text, sent_at=self._pending_user_sent_at)
                         for instruction in steer_trial["instructions"]:
                             self._persist_chat_message("user", instruction)
@@ -1600,6 +1646,12 @@ class ChatMixin:
                                 positions.pop(0)
                         steer_trial = None
                         self._steering_try_active = False
+                        lane_steered = self._active_lane()
+                        lane_steered.turn_message_anchor = (
+                            lane_steered.persisted_messages
+                            if self._sessions_persisting()
+                            else len(self._history)
+                        )
                         message = tr("Steering accepted · continuing the turn.")
                         self._set_activity(message, CYAN)
                         self._append(message, CYAN, log_only=True)
@@ -1655,7 +1707,8 @@ class ChatMixin:
                                     self._tool_history = record_tool_result(self._tool_history, call,
                                         "Tool attempt started; completion unverified. Cancellation does not "
                                         "prove no effect. Inspect current files and the action journal before "
-                                        "retrying; never automatically replay this historical attempt.")
+                                        "retrying; never automatically replay this historical attempt.",
+                                        after_message=self._tool_history_anchor())
                                     noted = True
                                     self._save_draft()
                                 except ValueError:
@@ -1689,7 +1742,9 @@ class ChatMixin:
                             if not is_idea_box:
                                 try:
                                     previous = self._tool_history[:-1] if noted else self._tool_history
-                                    self._tool_history = record_tool_result(previous, call, tool_result)
+                                    self._tool_history = record_tool_result(
+                                        previous, call, tool_result,
+                                        after_message=self._tool_history_anchor())
                                 except ValueError:
                                     self._append("  " + tr("Tool note not retained: malformed tool metadata."), YELLOW)
                                 _write_session_event(
@@ -1803,6 +1858,7 @@ class ChatMixin:
                     executed_tools=executed_tools,
                     denied_tools=denied_tools,
                     error_reason=diagnostic,
+                    tool_history_start=turn_tool_start,
                 )
                 self._retry_prompt = text
                 if provider_failure:
@@ -1847,8 +1903,14 @@ class ChatMixin:
                 _content_line(force=True)
             if full:
                 if not prompt_persisted:
+                    if resume is not None and self._sessions_persisting():
+                        _reanchor_turn_tools(
+                            turn_persisted_base,
+                            self._active_lane().persisted_messages + 1,
+                        )
                     await self._persist_chat_message_async(
                         "user", text, sent_at=self._pending_user_sent_at)
+                    prompt_persisted = True
                 self._pending_user_sent_at = None
                 self._history.append({"role": "assistant", "content": full})
                 await self._persist_chat_message_async("assistant", full, sent_at=assistant_sent_at)
@@ -1943,6 +2005,9 @@ class ChatMixin:
                 self._idea_nudge_timer.stop()
                 self._idea_nudge_timer = None
             self._idea_nudge_due = False
+            lane_close = self._active_lane()
+            if not completed and not prompt_persisted and self._sessions_persisting():
+                _clamp_unpersisted_turn_tools(lane_close.persisted_messages)
             self._save_draft()
             lane = self._active_lane()
             lane.stream_block = None
@@ -2003,6 +2068,7 @@ class ChatMixin:
                 "  " + tr("Chat failed ({kind}). The request was not completed.",
                           kind=type(e).__name__), RED)
         finally:
+            self._active_lane().turn_message_anchor = None
             _close_chat_turn()
 
     def action_resume_interrupted_turn(self) -> None:

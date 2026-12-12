@@ -18,3 +18,4 @@ class InterruptedTurn:
     denied_tools: set[str] = field(default_factory=set)           # set of denied tool_call_ids
     created_at: float = field(default_factory=time.monotonic)
     error_reason: str = ""
+    tool_history_start: int | None = None

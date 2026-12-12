@@ -177,3 +177,23 @@ def test_unknown_approval_modes_are_refused():
     with pytest.raises(ValueError):
         ActionApprovalStore().issue(ActionRequest("workspace.files.write", Path("/"), "x", {}),
                                     mode="model")
+
+
+def test_delete_allows_files_larger_than_write_limit_and_binary_files(workspace):
+    owner, authority, approvals, root = workspace
+    _grant(authority, root)
+    big = root / "big.txt"
+    big.write_bytes(b"a" * (200 * 1024))
+    preview = owner.preview_delete("big.txt")
+    assert "204800 bytes" in preview.diff
+    outcome = _apply(owner, approvals, preview)
+    assert outcome.decision == "ALLOW", outcome.reason
+    assert not big.exists()
+    assert "undo unavailable" in outcome.reason
+
+    blob = root / "data.bin"
+    blob.write_bytes(b"\x00\xff\xfe\x01" * 100)
+    bpreview = owner.preview_delete("data.bin")
+    outcome = _apply(owner, approvals, bpreview)
+    assert outcome.decision == "ALLOW", outcome.reason
+    assert not blob.exists()

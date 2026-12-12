@@ -524,6 +524,24 @@ class WorkspaceMixin:
             self._append("  " + tr("Command denied · workspace.command.run · {reason}", reason=reason), SECURITY)
             return json.dumps({"error": "sandboxed commands are not enabled for this workspace",
                                "reason": reason})
+        if "process_id" in arguments:
+            pid = arguments.get("process_id")
+            if not isinstance(pid, str) or not pid.strip():
+                return json.dumps({"error": "process_id must be a non-empty string"})
+            job = self._shell_jobs.get(pid)
+            if job is None:
+                return json.dumps({"error": f"unknown process_id: {pid}",
+                                   "known": sorted(self._shell_jobs.keys())[-16:]})
+            out = job.get("output") or ""
+            limit = 32_768
+            return json.dumps({
+                "process_id": pid,
+                "command": job.get("command", ""),
+                "status": job.get("status", ""),
+                "done": bool(job.get("task") and job["task"].done()),
+                "output": out[-limit:],
+                "output_truncated": len(out) > limit,
+            }, ensure_ascii=False)
         background = arguments.get("background", False)
         if type(background) is not bool:
             return json.dumps({"error": "background must be a boolean"})
@@ -660,7 +678,8 @@ class WorkspaceMixin:
         self._paint_shell_box()
         if background:
             return json.dumps({"process_id": job_id, "status": "queued", "background": True,
-                               "inspect": "Ctrl+S → ShellBox → Enter", "timeout_s": preview.timeout_s})
+                               "inspect": "call workspace_run with process_id to read status/output, or Ctrl+S → ShellBox → Enter",
+                               "timeout_s": preview.timeout_s})
         self._foreground_shell_job_id = job_id
         detach_waiter = asyncio.create_task(job["detached"].wait())
         try:
@@ -668,7 +687,8 @@ class WorkspaceMixin:
                                return_when=asyncio.FIRST_COMPLETED)
             if job["detached"].is_set() and not job["task"].done():
                 return json.dumps({"process_id": job_id, "status": "running", "background": True,
-                                   "inspect": "Ctrl+S → ShellBox → Enter", "timeout_s": preview.timeout_s})
+                                   "inspect": "call workspace_run with process_id to read status/output, or Ctrl+S → ShellBox → Enter",
+                                   "timeout_s": preview.timeout_s})
             outcome = await job["task"]
         except asyncio.CancelledError:
             # Cancelling the chat turn kills a foreground command, but not one
@@ -756,9 +776,22 @@ class WorkspaceMixin:
             self._append("  " + tr("Tool ALLOW · {text} · receipt {receipt_id}", text=outcome.text, receipt_id=outcome.receipt.receipt_id), GREEN)
             if quiet:
                 self._show_applied_diff(preview)
-            return json.dumps({"status": "done", "approved_by_user": not quiet,
-                               "approval_mode": "quiet-profile" if quiet else "reviewed",
-                               "result": outcome.text, "receipt": outcome.receipt.receipt_id})
+            payload = {"status": "done", "approved_by_user": not quiet,
+                       "approval_mode": "quiet-profile" if quiet else "reviewed",
+                       "result": outcome.text, "receipt": outcome.receipt.receipt_id}
+            external = owner._is_external(Path(preview.request.target))
+            if name == MOVE_TOOL_NAME and preview.destination:
+                dest_raw = Path(preview.destination).expanduser()
+                dest_path = (dest_raw if dest_raw.is_absolute()
+                             else self._workspace_root / dest_raw).resolve(strict=False)
+                external = external or owner._is_external(dest_path)
+            if external:
+                payload["folder"] = "host"
+                payload["undoable"] = False
+                payload["note"] = "outside workspace; not recorded for /undo"
+            elif "undo unavailable" in (outcome.reason or ""):
+                payload["undoable"] = False
+            return json.dumps(payload)
         self._append("  " + tr("Tool {decision} · {action} · {value}", decision=outcome.decision, action=action, value=outcome.reason[:180]), SECURITY)
         return json.dumps({"error": "change was not applied", "decision": outcome.decision,
                            "reason": outcome.reason[:300]})
@@ -907,10 +940,16 @@ class WorkspaceMixin:
         verb = "create" if preview.created else "replace whole file" if replaces else "edit"
         diff_reviewed = False  # set when the approval screen showed this exact diff
         quiet = self._request_is_quiet(preview.request)
+        # Ignoring indentation can change meaning (Python blocks, YAML): such a
+        # match is never applied by a standing setting; the person sees the diff.
+        needs_review = edit and preview.match == "indentation"
+        if needs_review:
+            quiet = False
         # A batch gesture applies only to the exact previewed digest; any drift
         # since the batch screen falls back to an individual review.
         batch_approved = batch_digest is not None and batch_digest == preview.request.digest
-        session_trusted = not isolated_lane and self._session_trust_active(folder_alias)
+        session_trusted = (not isolated_lane and not needs_review
+                           and self._session_trust_active(folder_alias))
         if quiet:
             self._append("  " + tr("Tool · quiet {title} · {verb} · {path}", title=self._workspace_mode().title(), verb=verb, path=preview.path), CYAN)
             delegated = False
@@ -936,7 +975,8 @@ class WorkspaceMixin:
             self._append("  " + tr("Tool requested · {verb} · {path} · review the diff{value}", verb=verb, path=preview.path, value=" · " + tr("matched ignoring {match}", match=preview.match) if preview.match != "exact" else ""),
                          CYAN)
             try:
-                delegated = False if isolated_lane else self._folder_store().auto_edit_allowed(folder_alias)
+                delegated = (False if isolated_lane or needs_review
+                             else self._folder_store().auto_edit_allowed(folder_alias))
             except (OSError, ValueError) as exc:
                 return json.dumps({'error': f'Folder approval settings unavailable: {str(exc)[:120]}'})
             diff_reviewed = not delegated
@@ -998,13 +1038,19 @@ class WorkspaceMixin:
                 approval_mode, approved_by_user = "delegated", False
             else:
                 approval_mode, approved_by_user = "reviewed", True
+            external_target = owner._is_external(Path(preview.request.target))
             result = {"status": "written", "approved_by_user": approved_by_user,
-                      "approval_mode": approval_mode, "folder": folder_alias, "path": preview.path,
+                      "approval_mode": approval_mode,
+                      "folder": "host" if external_target else folder_alias,
+                      "path": preview.path,
                       "replaced_whole_file": replaces, "receipt": outcome.receipt.receipt_id}
+            if external_target:
+                result["undoable"] = False
+                result["note"] = "outside workspace; not recorded for /undo"
             if preview.match != "exact":
                 # The model's old_text differed from the file; say how it was located.
                 result["matched_ignoring"] = preview.match
-            internal_target = root == self._workspace_root and not owner._is_external(Path(preview.request.target))
+            internal_target = root == self._workspace_root and not external_target
             problems = await self._post_edit_diagnostics(preview.path, preview.content) if internal_target else None
             if problems is not None:
                 result["diagnostics"] = problems[:50]

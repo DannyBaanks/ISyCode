@@ -188,3 +188,21 @@ def test_partial_fork_drops_excluded_context_and_leaves_usage_on_the_original(tm
     assert original.state['usage'] == usage.to_state()
     for counter, expected in usage.to_state().items():
         assert sum(s.state['usage'][counter] for s in store.list_sessions()) == expected
+
+
+def test_after_message_anchor_roundtrips_and_is_stripped_from_context(tmp_path):
+    normalize, append, context = helpers()
+    call = {"function": {"name": "workspace_read", "arguments": '{"path": "a.py"}'}}
+    anchored = append([], call, '{"text": "ok"}', after_message=3)
+    assert anchored[0]["after_message"] == 3
+    assert normalize(anchored) == anchored
+    for bad in (-1, True, "3", 100_001):
+        with pytest.raises(ChatSessionError):
+            normalize([record(after_message=bad)])
+    rendered = json.loads(context(anchored).splitlines()[1])
+    assert "after_message" not in rendered
+    store = ChatSessionStore(tmp_path / "sessions")
+    session = store.create("Anchored")
+    session.state = {"tool_history": anchored}
+    store.save(session)
+    assert store.load(session.session_id).state["tool_history"] == anchored

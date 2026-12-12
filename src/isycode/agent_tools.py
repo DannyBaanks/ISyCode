@@ -45,8 +45,11 @@ def prepare_write(owner, arguments: dict, *, edit: bool = False):
         replace_all = arguments.get('replace_all', False)
         if type(replace_all) is not bool:
             raise ValueError('replace_all must be a boolean')
+        exact = arguments.get('exact', False)
+        if type(exact) is not bool:
+            raise ValueError('exact must be a boolean')
         return owner.preview_edit(arguments.get('path'), arguments.get('old_text'),
-                                  arguments.get('new_text'), replace_all)
+                                  arguments.get('new_text'), replace_all, exact)
     return owner.preview(arguments.get('path'), arguments.get('content'))
 
 

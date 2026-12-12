@@ -3073,6 +3073,10 @@ class LocalWorkspaceReadOwner:
                 if not isinstance(query, str) or not query.strip() or len(query) > 256:
                     raise ValueError("search query must contain 1–256 characters")
                 result = self._search(query.strip(), Path(target), flow_mode=flow_mode)
+        except FileNotFoundError:
+            display = self._display_path(Path(target))
+            return ActionOutcome("Read action failed; file not found.",
+                                 "ERROR", None, f"No such file or directory: {display}")
         except (OSError, ValueError) as exc:
             return ActionOutcome("Read action failed; no content was returned.",
                                  "ERROR", None, str(exc)[:300])
@@ -3245,6 +3249,10 @@ class LocalWorkspaceReadOwner:
             return ActionOutcome("ISySentinel denied this action.", "DENY", None, reason), None, None
         try:
             shown_path, mime, data = self._read_image_bytes(target, flow_mode=flow_mode)
+        except FileNotFoundError:
+            display = self._display_path(Path(target))
+            return ActionOutcome("Read action failed; file not found.",
+                                 "ERROR", None, f"No such file or directory: {display}"), None, None
         except (OSError, ValueError) as exc:
             return ActionOutcome("Read action failed; no content was returned.",
                                  "ERROR", None, str(exc)[:300]), None, None

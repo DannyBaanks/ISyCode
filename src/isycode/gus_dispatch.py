@@ -157,11 +157,12 @@ class GusToolDispatcher:
         if name == EDIT_TOOL_NAME:
             old_text, new_text = arguments.get("old_text"), arguments.get("new_text")
             replace_all = arguments.get("replace_all", False)
+            exact = arguments.get("exact", False)
             if (not isinstance(old_text, str) or not isinstance(new_text, str)
-                    or not isinstance(replace_all, bool)):
+                    or not isinstance(replace_all, bool) or not isinstance(exact, bool)):
                 return json.dumps({"error": "old_text and new_text must be strings"})
             preview = await asyncio.to_thread(owner.preview_edit, path, old_text, new_text,
-                                              replace_all)
+                                              replace_all, exact)
         else:
             content = arguments.get("content")
             if not isinstance(content, str):

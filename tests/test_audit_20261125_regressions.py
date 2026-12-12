@@ -312,13 +312,37 @@ def test_a2_host_command_snapshot_marks_scan_caps_uncovered(tmp_path, monkeypatc
     (root / "first.txt").write_text("one\n", encoding="utf-8")
     monkeypatch.setattr("isycode.command_runner._HOST_UNDO_MAX_FILES", 0)
 
-    snapshot = _snapshot_host_files(root, root)
+    snapshot = _snapshot_host_files(root, root, focus=frozenset({"first.txt"}))
 
     assert not snapshot.captured
     assert any(
         path == "." and "file-count snapshot limit" in reason
         for path, reason in snapshot.uncovered
     )
+
+
+def test_host_snapshot_walk_budget_never_skips_restorable_paths(tmp_path, monkeypatch):
+    """Flow commands paid two full workspace walks (~3.8 s each on a 50k-file tree).
+
+    The walk is now metadata-only and time-bounded; journal (focus) paths are
+    always captured with their payload, even when the budget is already spent.
+    """
+    root = _env(tmp_path, monkeypatch)
+    deep = root / "zz" / "deep"
+    deep.mkdir(parents=True)
+    (deep / "restorable.txt").write_text("keep\n", encoding="utf-8")
+    (root / "other.txt").write_text("other\n", encoding="utf-8")
+
+    snapshot = _snapshot_host_files(root, root, focus=frozenset({"zz/deep/restorable.txt"}),
+                                    deadline_s=-1.0)
+
+    assert snapshot.truncated
+    assert snapshot.captured == {"zz/deep/restorable.txt": (b"keep\n", snapshot.captured["zz/deep/restorable.txt"][1])}
+    assert "other.txt" not in snapshot.captured
+    assert any("time budget" in reason for _, reason in snapshot.uncovered)
+
+    full = _snapshot_host_files(root, root)
+    assert "other.txt" in full.files and not full.captured  # metadata-only outside the focus
 
 
 def test_a2_host_command_snapshot_marks_scan_failures_uncovered(tmp_path, monkeypatch):

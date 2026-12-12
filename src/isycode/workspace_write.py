@@ -64,20 +64,24 @@ EDIT_TOOL = {"type": "function", "function": {
                     "enough surrounding lines to make it unique. If it is not found exactly, "
                     "whole lines are matched ignoring line endings, trailing whitespace and "
                     "then indentation (new_text is re-indented to fit); the match must still "
-                    "be unique. The user reviews the exact diff and must approve."),
+                    "be unique. An indentation-only match always needs the user's review, "
+                    "even when edits apply automatically. Set exact=true to refuse any "
+                    "non-exact match. The user reviews the exact diff and must approve."),
     "parameters": {"type": "object", "properties": {
         "path": {"type": "string", "description": "Workspace-relative file path."},
         "old_text": {"type": "string", "description": "Exact current text to replace."},
         "new_text": {"type": "string", "description": "Replacement text."},
         "replace_all": {"type": "boolean", "description": "Replace every occurrence."},
+        "exact": {"type": "boolean", "description": "Refuse unless old_text matches byte for byte."},
     }, "required": ["path", "old_text", "new_text"], "additionalProperties": False},
 }}
 
 DELETE_TOOL_NAME = "workspace_delete"
 DELETE_TOOL = {"type": "function", "function": {
     "name": DELETE_TOOL_NAME,
-    "description": ("Propose deleting one UTF-8 text file (up to 128 KiB) in the workspace. The "
-                    "user sees the full content being removed and must approve; /undo restores it."),
+    "description": ("Propose deleting one regular file (up to 16 MiB) in the workspace. UTF-8 "
+                    "text files up to 128 KiB show the full content and can be restored with "
+                    "/undo; larger or binary files show size only. The user must approve."),
     "parameters": {"type": "object", "properties": {
         "path": {"type": "string", "description": "Workspace-relative file path."},
     }, "required": ["path"], "additionalProperties": False},
@@ -135,6 +139,17 @@ def write_tools_for_mode(mode: str | None) -> tuple[dict, dict, dict, dict]:
         "New workspace-relative, ~, or absolute file path."
     )
     return edit_tool, write_tool, delete_tool, move_tool
+
+
+def _default_file_mode() -> int:
+    """Mode for a newly created file, respecting the process umask on Linux."""
+    try:
+        for line in Path("/proc/self/status").read_text(encoding="ascii", errors="ignore").splitlines():
+            if line.startswith("Umask:"):
+                return 0o666 & ~int(line.split(":", 1)[1].strip(), 8)
+    except (OSError, ValueError):
+        pass
+    return 0o644
 
 
 def _sha(data: bytes) -> str:
@@ -510,7 +525,7 @@ class WorkspaceWriteOwner:
         return WritePreview(request, relative, diff, before is None, content)
 
     def preview_edit(self, path: str, old_text: str, new_text: str,
-                     replace_all: bool = False) -> WritePreview:
+                     replace_all: bool = False, exact: bool = False) -> WritePreview:
         """Replace an exact fragment of an existing file; still a reviewed full write."""
         if not isinstance(old_text, str) or not old_text or not isinstance(new_text, str):
             raise ValueError("old_text must be non-empty text and new_text must be text")
@@ -527,6 +542,8 @@ class WorkspaceWriteOwner:
                              "it unique or set replace_all")
         if count:
             return self.preview(path, text.replace(old_text, new_text))
+        if exact:
+            raise ValueError("old_text was not found exactly (exact=true refuses tolerant matches)")
         updated, match = tolerant_replace(text, old_text, new_text)
         return replace(self.preview(path, updated), match=match)
 
@@ -561,10 +578,27 @@ class WorkspaceWriteOwner:
                             "" if before is None else record["before"], removes=before is None)
 
     def preview_delete(self, path: str) -> WritePreview:
-        """Show the whole file being removed; only text files that /undo can restore."""
+        """Show the file being removed; text files <= write limit show full diff and support /undo."""
         target = self._target(path)
         relative = self._display_path(target)
-        current = self._current(target, self._missing_folders(target))
+        missing = self._missing_folders(target)
+        try:
+            current = self._current(target, missing)
+        except ValueError as exc:
+            msg = str(exc)
+            if "exceeds the" not in msg and "not UTF-8 text" not in msg:
+                raise
+            digest = self._file_digest(target, action="removed")
+            if digest is None:
+                raise ValueError("the file does not exist") from None
+            size = self._regular_size(target)
+            diff = (f"--- a/{relative}\n+++ /dev/null\n@@ -1 +0,0 @@\n"
+                    f"-<{size} bytes; too large or binary for inline diff or /undo checkpoint>\n")
+            request = ActionRequest("workspace.files.delete", self.root, str(target), {
+                "path": relative, "before_sha256": digest,
+                "diff_sha256": _sha(diff.encode("utf-8")),
+            }, execution_owner="workspace_write")
+            return WritePreview(request, relative, diff, False, "", removes=True)
         if current is None:
             raise ValueError("the file does not exist")
         diff = self._diff(current, None, relative)
@@ -681,10 +715,22 @@ class WorkspaceWriteOwner:
                      "churn": (0 if before is None else len(before[0]))
                               + (0 if payload is None else len(payload)),
                      "preimage_mode": None if before is None else before[1],
-                     "target_mode": None if payload is None else 0o644 if before is None else before[1],
+                     "target_mode": None if payload is None else _default_file_mode() if before is None else before[1],
                      "typed": True}]
+            before_text: str | None = None
+            can_checkpoint = True
+            if before is not None:
+                if preview.kind == "delete" and len(before[0]) > self.max_write_bytes:
+                    can_checkpoint = False
+                else:
+                    try:
+                        before_text = before[0].decode("utf-8")
+                    except UnicodeDecodeError:
+                        if preview.kind != "delete":
+                            raise
+                        can_checkpoint = False
             record = {"time": time.time(), "path": preview.path,
-                      "before": None if before is None else before[0].decode("utf-8"),
+                      "before": before_text,
                       "after_sha256": "absent" if payload is None else _sha(payload),
                       "new_folders": list(params.get("new_folders", ()))}
             if preview.kind == "delete":
@@ -692,7 +738,9 @@ class WorkspaceWriteOwner:
         if before is not None:
             book.backup_file(reservation_id, preview.path, before[0])
         book.store_plan(reservation_id, plan)
-        checkpoint = "undo" if preview.is_undo else self.checkpoints.save(record)
+        checkpoint = ("undo" if preview.is_undo
+                      else self.checkpoints.save(record) if (preview.kind == "move" or can_checkpoint)
+                      else "")
         book.mark_applying(reservation_id, plan[0]["path"])
         return checkpoint
 
@@ -1050,7 +1098,7 @@ class WorkspaceWriteOwner:
                 return ActionOutcome("Delete failed; check the file.", "ERROR", None, str(exc)[:300])
             return self._finish(preview.request, f"deleted:{params['path']}", f"Deleted {params['path']}",
                                 "Flow host delete applied")
-        paths, deletes, churn = ((preview.path,), 1, len(preview.content.encode("utf-8")))
+        paths, deletes, churn = ((preview.path,), 1, self._regular_size(target))
         reservation = self._reserve_effect("Delete denied.", paths, deletes, churn)
         if isinstance(reservation, ActionOutcome):
             return reservation
@@ -1301,7 +1349,7 @@ class WorkspaceWriteOwner:
             current = self._read_at(parent_fd, target.name)
             if ("absent" if current is None else _sha(current)) != expected_before:
                 raise ValueError("the file changed during approval; nothing was written")
-            mode = 0o644
+            mode = _default_file_mode()
             if current is not None:
                 mode = stat.S_IMODE(os.stat(target.name, dir_fd=parent_fd,
                                             follow_symlinks=False).st_mode)
@@ -1336,7 +1384,28 @@ class WorkspaceWriteOwner:
             return False
         return True
 
-    def _file_digest(self, target: Path) -> str | None:
+    def _digest_at(self, parent_fd: int, name: str, *, action: str = "moved") -> str | None:
+        flags = (os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_CLOEXEC", 0)
+                 | getattr(os, "O_NONBLOCK", 0))
+        try:
+            descriptor = os.open(name, flags, dir_fd=parent_fd)
+        except FileNotFoundError:
+            return None
+        try:
+            if not stat.S_ISREG(os.fstat(descriptor).st_mode):
+                raise ValueError(f"only regular files can be {action}")
+            digest = hashlib.sha256()
+            total = 0
+            while chunk := os.read(descriptor, 1024 * 1024):
+                total += len(chunk)
+                if total > MAX_MOVE_BYTES:
+                    raise ValueError(f"files over 16 MiB cannot be {action} by ISyCode")
+                digest.update(chunk)
+            return digest.hexdigest()
+        finally:
+            os.close(descriptor)
+
+    def _file_digest(self, target: Path, *, action: str = "moved") -> str | None:
         """SHA-256 of any regular file up to 16 MiB, opened without following links."""
         if self._is_external(target):
             if use_verified_fs() or os.name == "nt":
@@ -1347,7 +1416,7 @@ class WorkspaceWriteOwner:
                 except FileNotFoundError:
                     return None
                 if len(data) > MAX_MOVE_BYTES:
-                    raise ValueError("files over 16 MiB cannot be moved by ISyCode")
+                    raise ValueError(f"files over 16 MiB cannot be {action} by ISyCode")
                 return _sha(data)
             if not target.parent.is_dir():
                 return None
@@ -1367,25 +1436,7 @@ class WorkspaceWriteOwner:
             except FileNotFoundError:
                 return None
         try:
-            flags = (os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_CLOEXEC", 0)
-                     | getattr(os, "O_NONBLOCK", 0))
-            try:
-                descriptor = os.open(target.name, flags, dir_fd=parent_fd)
-            except FileNotFoundError:
-                return None
-            try:
-                if not stat.S_ISREG(os.fstat(descriptor).st_mode):
-                    raise ValueError("only regular files can be moved")
-                digest = hashlib.sha256()
-                total = 0
-                while chunk := os.read(descriptor, 1024 * 1024):
-                    total += len(chunk)
-                    if total > MAX_MOVE_BYTES:
-                        raise ValueError("files over 16 MiB cannot be moved by ISyCode")
-                    digest.update(chunk)
-                return digest.hexdigest()
-            finally:
-                os.close(descriptor)
+            return self._digest_at(parent_fd, target.name, action=action)
         finally:
             os.close(parent_fd)
 
@@ -1439,7 +1490,7 @@ class WorkspaceWriteOwner:
             os.close(source_fd)
 
     def _remove(self, target: Path, expected_current: str) -> None:
-        """Remove a file ISyCode created, only if it is still exactly that content."""
+        """Remove a file only if its digest still matches the reviewed preimage."""
         if self._is_external(target):
             if use_verified_fs() or os.name == "nt":
                 current = self._read_back(target)
@@ -1451,8 +1502,8 @@ class WorkspaceWriteOwner:
                 return
             parent_fd = os.open(target.parent, os.O_RDONLY | getattr(os, "O_DIRECTORY", 0))
             try:
-                current = self._read_at(parent_fd, target.name)
-                if current is None or _sha(current) != expected_current:
+                digest = self._digest_at(parent_fd, target.name, action="removed")
+                if digest is None or digest != expected_current:
                     raise ValueError("the file changed; nothing was removed")
                 os.unlink(target.name, dir_fd=parent_fd)
                 os.fsync(parent_fd)
@@ -1460,15 +1511,18 @@ class WorkspaceWriteOwner:
                 os.close(parent_fd)
             return
         if use_verified_fs():
-            current = self._verified_read(target)
+            try:
+                current = VerifiedFS(self.root).read_file(target, MAX_MOVE_BYTES)
+            except FileNotFoundError:
+                current = None
             if current is None or _sha(current) != expected_current:
                 raise ValueError("the file changed; nothing was removed")
             VerifiedFS(self.root).remove(target)
             return
         parent_fd = self._open_directory(target.parent)
         try:
-            current = self._read_at(parent_fd, target.name)
-            if current is None or _sha(current) != expected_current:
+            digest = self._digest_at(parent_fd, target.name, action="removed")
+            if digest is None or digest != expected_current:
                 raise ValueError("the file changed; nothing was removed")
             os.unlink(target.name, dir_fd=parent_fd)
             os.fsync(parent_fd)

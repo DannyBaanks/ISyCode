@@ -35,6 +35,8 @@ class ConversationLane:
         self.session_id = None if str(key).startswith("memory") else key
         self.history: list = []
         self.tool_history: list = []
+        self.persisted_messages: int = 0
+        self.turn_message_anchor: int | None = None
         self.conversation_summary = ""
         self.conversation_recent_context = ""
         self.usage = UsageLedger()

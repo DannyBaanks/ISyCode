@@ -19,6 +19,7 @@ import os
 import secrets
 import shutil
 import stat
+import time
 from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Callable
@@ -62,14 +63,15 @@ COMMAND_TOOL = {"type": "function", "function": {
     "parameters": {"type": "object", "properties": {
         "argv": {"type": "array", "items": {"type": "string"}, "minItems": 1,
                  "description": "Program and arguments, e.g. [\"python3\", \"-m\", \"pytest\", \"-q\"]."},
-        "background": {"type": "boolean", "description": "TUI only: return a process ID immediately after review; inspect or stop it in Ctrl+S ShellBox. Ctrl+B also detaches a live foreground command without killing it. Existing timeout and sandbox still apply."},
+        "background": {"type": "boolean", "description": "TUI only: return a process ID immediately after review; call workspace_run with process_id to read its status and output, or inspect/stop it in Ctrl+S ShellBox. Ctrl+B also detaches a live foreground command without killing it. Existing timeout and sandbox still apply."},
+        "process_id": {"type": "string", "description": "TUI only: inspect the status and captured output of a background process started earlier in this session (e.g. \"process-1\") instead of running a new command."},
         "cwd": {"type": "string", "description": "Workspace-relative folder; defaults to the root."},
         "scope": {"type": "string", "description": "Optional workspace-relative folder to stage in isolation for a small project inside a large workspace. Paths remain workspace-relative; siblings are not mounted."},
         "max_stage_bytes": {"type": "integer", "minimum": 1, "maximum": COMMAND_MAX_STAGE_BYTES,
                             "description": "Proposed temporary input-copy budget in bytes; default 536870912 (512 MiB). Above-default proposals always require the user's exact-command approval, even in trusted Classic. Not extra permissions; sandbox and effect limits remain unchanged. Expansion is not supported on Windows. Prefer a smaller scope when possible."},
         "timeout_s": {"type": "integer", "minimum": 1, "maximum": COMMAND_MAX_TIMEOUT_S,
                       "description": f"Seconds before the command is stopped; default {DEFAULT_TIMEOUT_S}."},
-    }, "required": ["argv"], "additionalProperties": False},
+    }, "additionalProperties": False},
 }}
 
 
@@ -213,6 +215,9 @@ _HOST_UNDO_MAX_FILE_BYTES = 4 * 1024 * 1024
 _HOST_UNDO_MAX_TOTAL_BYTES = 16 * 1024 * 1024
 _HOST_UNDO_MAX_SEEN_PATHS = 50_000
 _HOST_UNDO_MAX_UNCOVERED_PATHS = 500
+# Walk budget per snapshot. Two walks per command used to cost ~3.8 s each on a
+# 50k-file checkout; journal (focus) paths are never subject to it.
+_HOST_UNDO_SCAN_SECONDS = 0.4
 
 
 @dataclass(frozen=True)
@@ -240,6 +245,7 @@ class _HostSnapshot:
     files: dict[str, _HostFileFacts | None]
     truncated: bool
     uncovered: tuple[tuple[str, str], ...] = ()
+    focus: frozenset[str] = frozenset()
 
     @property
     def existing(self) -> frozenset[str]:
@@ -267,8 +273,17 @@ def _host_turn_scan_root(workspace_root: Path, cwd: str) -> Path | None:
     return ws if ws.is_dir() else None
 
 
-def _snapshot_host_files(scan_root: Path, workspace_root: Path) -> _HostSnapshot:
-    """Bounded preimages + fixed-size metadata under scan_root for Flow host commands."""
+def _snapshot_host_files(scan_root: Path, workspace_root: Path, *, focus: frozenset[str] = frozenset(),
+                         deadline_s: float | None = None) -> _HostSnapshot:
+    """Fixed-size metadata under scan_root for Flow host commands, plus exact focus preimages.
+
+    ``focus`` are the paths the turn journal can restore. They are always
+    observed (with payload) first, whatever the walk budget, because only they
+    can become automatic /undo steps. The rest of the tree only feeds the
+    uncovered-delta report: metadata (inode, size, mtime, ctime) detects its
+    changes, and the walk stops at ``deadline_s`` with ``truncated=True``.
+    """
+    deadline = None if deadline_s is None else time.monotonic() + deadline_s
     captured: dict[str, tuple[bytes, int]] = {}
     metadata: dict[str, _HostFileFacts | None] = {}
     uncovered: list[tuple[str, str]] = []
@@ -309,7 +324,76 @@ def _snapshot_host_files(scan_root: Path, workspace_root: Path) -> _HostSnapshot
             "host undo scan could not read this path; command changes there are excluded",
         )
 
+    def _observe(file_path: Path, rel: str, *, capture: bool) -> bool:
+        """Record one path. False once the path index is full (stop scanning)."""
+        nonlocal truncated, total_bytes
+        if len(metadata) >= _HOST_UNDO_MAX_SEEN_PATHS:
+            truncated = True
+            _note_uncovered(
+                scan_root,
+                "host undo path-index limit reached; remaining workspace paths were not scanned",
+            )
+            return False
+        try:
+            info = file_path.lstat()
+        except FileNotFoundError:
+            return True  # an absent focus path is a fact: absent before
+        except OSError:
+            metadata[rel] = None
+            return True
+        facts = _host_file_facts(info)
+        metadata[rel] = facts
+        if not capture:
+            return True
+        if len(captured) >= _HOST_UNDO_MAX_FILES:
+            _note_uncovered(
+                scan_root,
+                "host undo file-count snapshot limit reached; additional files are uncovered",
+            )
+            return True
+        if (not stat.S_ISREG(info.st_mode)
+                or info.st_size > _HOST_UNDO_MAX_FILE_BYTES
+                or total_bytes + info.st_size > _HOST_UNDO_MAX_TOTAL_BYTES):
+            return True
+        try:
+            data = file_path.read_bytes()
+            final_facts = _host_file_facts(file_path.lstat())
+        except (OSError, ValueError):
+            _note_uncovered(
+                file_path,
+                "host undo scan could not capture this file; command changes there are excluded",
+            )
+            metadata[rel] = None
+            return True
+        if len(data) > _HOST_UNDO_MAX_FILE_BYTES:
+            _note_uncovered(
+                file_path,
+                "file exceeded the host undo per-file limit while being captured",
+            )
+            return True
+        if total_bytes + len(data) > _HOST_UNDO_MAX_TOTAL_BYTES:
+            _note_uncovered(
+                file_path,
+                "file exceeded the remaining host undo total-byte budget while being captured",
+            )
+            return True
+        if final_facts != facts or len(data) != facts.size:
+            # A concurrent mutation makes both the payload and metadata inconclusive.
+            metadata[rel] = None
+            return True
+        captured[rel] = (data, stat.S_IMODE(info.st_mode))
+        total_bytes += len(data)
+        return True
+
+    for rel in sorted(focus):
+        if not _observe(workspace_root / rel, rel, capture=True):
+            return _HostSnapshot(captured, metadata, truncated, tuple(uncovered))
+
     for cur, dirs, files in os.walk(scan_root, topdown=True, followlinks=False, onerror=_on_walk_error):
+        if deadline is not None and time.monotonic() > deadline:
+            truncated = True
+            _note_uncovered(scan_root, "host undo scan time budget reached; remaining paths were not scanned")
+            break
         cur_path = Path(cur)
         scanned_dirs: list[str] = []
         for name in sorted(dirs):
@@ -347,59 +431,20 @@ def _snapshot_host_files(scan_root: Path, workspace_root: Path) -> _HostSnapshot
                     "host undo scan encountered a path outside the workspace root",
                 )
                 continue
-            if len(metadata) >= _HOST_UNDO_MAX_SEEN_PATHS:
-                truncated = True
-                _note_uncovered(
-                    scan_root,
-                    "host undo path-index limit reached; remaining workspace paths were not scanned",
-                )
+            if rel in focus:
+                continue  # observed with its payload above
+            if not _observe(file_path, rel, capture=False):
                 return _HostSnapshot(captured, metadata, truncated, tuple(uncovered))
-            try:
-                info = file_path.lstat()
-            except OSError:
-                metadata[rel] = None
-                continue
-            facts = _host_file_facts(info)
-            metadata[rel] = facts
-            if len(captured) >= _HOST_UNDO_MAX_FILES:
-                _note_uncovered(
-                    scan_root,
-                    "host undo file-count snapshot limit reached; additional files are uncovered",
-                )
-                continue
-            if (not stat.S_ISREG(info.st_mode)
-                    or info.st_size > _HOST_UNDO_MAX_FILE_BYTES
-                    or total_bytes + info.st_size > _HOST_UNDO_MAX_TOTAL_BYTES):
-                continue
-            try:
-                data = file_path.read_bytes()
-                final_facts = _host_file_facts(file_path.lstat())
-            except (OSError, ValueError):
-                _note_uncovered(
-                    file_path,
-                    "host undo scan could not capture this file; command changes there are excluded",
-                )
-                metadata[rel] = None
-                continue
-            if len(data) > _HOST_UNDO_MAX_FILE_BYTES:
-                _note_uncovered(
-                    file_path,
-                    "file exceeded the host undo per-file limit while being captured",
-                )
-                continue
-            if total_bytes + len(data) > _HOST_UNDO_MAX_TOTAL_BYTES:
-                _note_uncovered(
-                    file_path,
-                    "file exceeded the remaining host undo total-byte budget while being captured",
-                )
-                continue
-            if final_facts != facts or len(data) != facts.size:
-                # A concurrent mutation makes both the payload and metadata inconclusive.
-                metadata[rel] = None
-                continue
-            captured[rel] = (data, stat.S_IMODE(info.st_mode))
-            total_bytes += len(data)
     return _HostSnapshot(captured, metadata, truncated, tuple(uncovered))
+
+
+def _host_turn_snapshot(journal, scan_root: Path, workspace_root: Path, *,
+                        extra: frozenset[str] = frozenset()) -> _HostSnapshot:
+    """Snapshot focused on the paths this turn's journal can restore."""
+    focus = frozenset(list(getattr(journal, "entries", {}) or {})) | extra
+    snapshot = _snapshot_host_files(scan_root, workspace_root, focus=focus,
+                                    deadline_s=_HOST_UNDO_SCAN_SECONDS)
+    return replace(snapshot, focus=focus)
 
 
 def _record_host_turn_changes(
@@ -418,7 +463,7 @@ def _record_host_turn_changes(
     Keeping these paths out of ``entries`` ensures ``/undo`` cannot delete or
     overwrite concurrent human work.
     """
-    after = _snapshot_host_files(scan_root, workspace_root)
+    after = _host_turn_snapshot(journal, scan_root, workspace_root, extra=before.focus)
     for relative, reason in sorted(set(before.uncovered) | set(after.uncovered)):
         journal.note_uncovered(relative, reason)
     if before.truncated or after.truncated:
@@ -426,6 +471,7 @@ def _record_host_turn_changes(
             ".",
             "host undo scan was incomplete; paths outside the metadata index are excluded from automatic undo",
         )
+    focus = before.focus | after.focus
     metadata_only = ((set(before.files) - set(before.captured))
                      | (set(after.files) - set(after.captured)))
     if metadata_only:
@@ -433,9 +479,15 @@ def _record_host_turn_changes(
             ".",
             f"{len(metadata_only)} host paths had metadata-only snapshots; content changes may be excluded from automatic undo",
         )
-    all_paths = sorted(
-        set(before.files) | set(after.files) | set(before.captured) | set(after.captured)
-    )
+    if before.truncated and after.truncated:
+        # Two partial walks cut at different points must not read as deletions
+        # or creations: compare what both observed, plus every restorable path.
+        all_paths = sorted((set(before.files) & set(after.files)) | focus)
+    else:
+        all_paths = sorted(
+            set(before.files) | set(after.files) | set(before.captured) | set(after.captured)
+        )
+    uncovered_deltas = 0
     for rel in all_paths:
         old_entry = before.captured.get(rel)
         new_entry = after.captured.get(rel)
@@ -450,7 +502,14 @@ def _record_host_turn_changes(
                 reason = "host command delta has ambiguous writer provenance; excluded from automatic undo"
             else:
                 continue
+            if uncovered_deltas >= _HOST_UNDO_MAX_UNCOVERED_PATHS:
+                journal.note_uncovered(
+                    ".",
+                    "host undo uncovered delta limit reached; additional paths are excluded from automatic undo",
+                )
+                break
             journal.note_uncovered(rel, reason)
+            uncovered_deltas += 1
         except Exception as exc:
             journal.note_uncovered(
                 rel,
@@ -721,7 +780,7 @@ class CommandRunOwner:
                 "host undo scan could not resolve the workspace root; command changes are uncovered",
             )
         preimages = (
-            await asyncio.to_thread(_snapshot_host_files, scan_root, self.root)
+            await asyncio.to_thread(_host_turn_snapshot, journal, scan_root, self.root)
             if journal is not None and scan_root is not None
             else None
         )

@@ -6,7 +6,9 @@ from __future__ import annotations
 
 import os
 import asyncio
+from datetime import datetime
 import json
+import re
 import time
 from pathlib import Path
 from typing import Any, TYPE_CHECKING
@@ -207,6 +209,220 @@ def _tool_note_line(index: int, event: dict) -> str:
     from isycode.tui_theme import ascii_only
     head = f"{index}. {operation_icon(name, ascii_only=ascii_only())} {name}"
     return f"{head} · {target} · {summary}" if target else f"{head} · {summary}"
+
+
+def _restored_tool_line_entries(bucket: list[tuple[int, dict]], restored: dict) -> list[tuple]:
+    """Turn one ordered slice of saved tool notes into timeline entries in sequence."""
+    out: list[tuple] = []
+    pending_generic: list[tuple[int, dict]] = []
+    for index, event in bucket:
+        if index in restored:
+            if pending_generic:
+                out.append(("restored_tools", "", {"events": pending_generic}))
+                pending_generic = []
+            out.append(("restored_sello", "", {"restored_call": restored[index]}))
+        else:
+            pending_generic.append((index, event))
+    if pending_generic:
+        out.append(("restored_tools", "", {"events": pending_generic}))
+    return out
+
+
+_CTX_TURN_RE = re.compile(r"^## Turn — (\d{4}-\d{2}-\d{2}T[^\s]+) \[user\]")
+_CTX_TOOL_RE = re.compile(r"^### Tool `([^`]+)` \((\d{4}-\d{2}-\d{2}T[^)]+)\)$")
+_CTX_ASST_RE = re.compile(r"^### Assistant \((\d{4}-\d{2}-\d{2}T[^)]+)\)")
+_CTX_INTR_RE = re.compile(r"^### Interrupted \((\d{4}-\d{2}-\d{2}T[^\s)]+)")
+_CTX_HEADER_MARKER = "<!-- isycode-session-turns -->"
+_UNVERIFIED_TOOL_PREFIX = "Tool attempt started; completion unverified."
+_MAX_LEGACY_CONTEXT_BYTES = 4 * 1024 * 1024
+
+
+def _parse_iso_ts(value: object) -> float | None:
+    if not isinstance(value, str) or not value:
+        return None
+    try:
+        return datetime.fromisoformat(value).timestamp()
+    except ValueError:
+        return None
+
+
+def _infer_legacy_anchors_from_context(
+    messages: list[dict],
+    tool_history: list,
+    context_markdown: str,
+) -> dict[int, int]:
+    """Infer 1-based ``after_message`` anchors for legacy tool notes from SessionContextFile.
+
+    Display only: returns ``{}`` whenever the on-disk session context does not
+    strictly match the unanchored tool sequence, so nothing is ever guessed.
+    """
+    if not tool_history or not context_markdown:
+        return {}
+    unanchored = [
+        (idx, ev)
+        for idx, ev in enumerate(tool_history, start=1)
+        if not (isinstance(ev, dict) and type(ev.get("after_message")) is int and ev["after_message"] >= 0)
+    ]
+    if not unanchored:
+        return {}
+    body = context_markdown
+    if _CTX_HEADER_MARKER in body:
+        _, _, body = body.partition(_CTX_HEADER_MARKER)
+    blocks: list[dict[str, Any]] = []
+    cur: dict[str, Any] | None = None
+    want_preview = False
+    for line in body.splitlines():
+        match = _CTX_TURN_RE.match(line)
+        if match:
+            ts = _parse_iso_ts(match.group(1))
+            if ts is None:
+                return {}
+            cur = {"user_ts": ts, "preview": "", "tools": [], "end": None}
+            blocks.append(cur)
+            want_preview = True
+            continue
+        match = _CTX_TOOL_RE.match(line)
+        if match:
+            if cur is not None:
+                cur["tools"].append(match.group(1))
+            want_preview = False
+            continue
+        if _CTX_ASST_RE.match(line):
+            if cur is not None:
+                cur["end"] = "assistant"
+            want_preview = False
+            continue
+        if _CTX_INTR_RE.match(line):
+            if cur is not None:
+                cur["end"] = "interrupted"
+            want_preview = False
+            continue
+        if want_preview and cur is not None:
+            stripped = line.strip()
+            if stripped:
+                cur["preview"] = stripped[:80]
+                want_preview = False
+    if not blocks:
+        return {}
+    msg_ts = [_parse_iso_ts(m.get("sent_at")) if isinstance(m, dict) else None for m in messages]
+    last_persisted = 0
+    md_tools: list[tuple[str, int]] = []
+    for block in blocks:
+        bts = block["user_ts"]
+        preview = block["preview"]
+        is_completed = block["end"] == "assistant"
+        matched_user: int | None = None
+        for idx in range(last_persisted, len(messages)):
+            msg = messages[idx]
+            if not isinstance(msg, dict) or msg.get("role") != "user":
+                continue
+            content_head = str(msg.get("content") or "").strip()[:80]
+            preview_match = (
+                bool(preview) and bool(content_head)
+                and (content_head.startswith(preview[:40]) or preview.startswith(content_head[:40]))
+            )
+            mts = msg_ts[idx]
+            if mts is not None:
+                delta = bts - mts
+                if is_completed:
+                    if -2.0 <= delta <= 15.0 or (preview_match and -2.0 <= delta <= 60.0):
+                        matched_user = idx + 1
+                        break
+                elif abs(delta) <= 2.0 and preview_match:
+                    matched_user = idx + 1
+                    break
+            elif is_completed and preview_match:
+                matched_user = idx + 1
+                break
+        if matched_user is not None:
+            anchor = matched_user
+            last_persisted = matched_user
+            if is_completed:
+                while (last_persisted < len(messages)
+                       and isinstance(messages[last_persisted], dict)
+                       and messages[last_persisted].get("role") == "user"):
+                    last_persisted += 1
+                if (last_persisted < len(messages)
+                        and isinstance(messages[last_persisted], dict)
+                        and messages[last_persisted].get("role") == "assistant"):
+                    last_persisted += 1
+        else:
+            while (last_persisted < len(messages)
+                   and msg_ts[last_persisted] is not None
+                   and msg_ts[last_persisted] <= bts - 2.0):
+                last_persisted += 1
+            anchor = last_persisted
+        for tool_name in block["tools"]:
+            md_tools.append((tool_name, anchor))
+    if not md_tools:
+        return {}
+    if (len(md_tools) >= len(unanchored)
+            and all(isinstance(ev, dict) and md_tools[k][0] == ev.get("name")
+                    for k, (_, ev) in enumerate(unanchored))):
+        return {unanchored[k][0]: md_tools[k][1] for k in range(len(unanchored))}
+    inferred: dict[int, int] = {}
+    m_pos = 0
+    for note_idx, ev in unanchored:
+        if not isinstance(ev, dict):
+            return {}
+        if m_pos < len(md_tools) and md_tools[m_pos][0] == ev.get("name"):
+            inferred[note_idx] = md_tools[m_pos][1]
+            m_pos += 1
+        elif str(ev.get("result") or "").startswith(_UNVERIFIED_TOOL_PREFIX):
+            fallback = md_tools[m_pos][1] if m_pos < len(md_tools) else md_tools[-1][1]
+            inferred[note_idx] = fallback
+        else:
+            return {}
+    return inferred
+
+
+def _weave_restored_tools(
+    lines: list,
+    tool_history: list,
+    *,
+    inferred_anchors: dict[int, int] | None = None,
+) -> list:
+    """Place saved tool notes in their chronological turn slots instead of at the bottom.
+
+    Notes carrying ``after_message`` (or inferred from ``SessionContextFile``)
+    appear right after that message (after the triggering user prompt, before
+    the assistant reply). Legacy notes without any anchor stay collapsed in a
+    single header at the top when messages exist, so reopening a conversation
+    never floods the bottom below the latest answer.
+    """
+    if not tool_history:
+        return lines
+    if any(entry[0] in {"tool", "restored_sello", "restored_tools", "restored_legacy_tools"}
+           for entry in lines):
+        return lines
+    restored = _restored_sello_notes(tool_history)
+    total_messages = sum(1 for entry in lines if entry[0] in {"user", "assistant"})
+    anchored: dict[int, list[tuple[int, dict]]] = {}
+    unanchored: list[tuple[int, dict]] = []
+    for index, event in enumerate(tool_history, start=1):
+        pos = event.get("after_message") if isinstance(event, dict) else None
+        if not (type(pos) is int and pos >= 0) and inferred_anchors:
+            pos = inferred_anchors.get(index)
+        if type(pos) is int and pos >= 0:
+            anchored.setdefault(min(pos, total_messages), []).append((index, event))
+        else:
+            unanchored.append((index, event))
+    woven: list = []
+    if unanchored:
+        if total_messages > 0:
+            woven.append(("restored_legacy_tools", "", {"entries": unanchored, "restored": restored}))
+        else:
+            woven.extend(_restored_tool_line_entries(unanchored, restored))
+    if 0 in anchored:
+        woven.extend(_restored_tool_line_entries(anchored[0], restored))
+    msg_idx = 0
+    for entry in lines:
+        woven.append(entry)
+        if entry[0] in {"user", "assistant"}:
+            msg_idx += 1
+            if msg_idx in anchored:
+                woven.extend(_restored_tool_line_entries(anchored[msg_idx], restored))
+    return woven
 
 
 class SessionMixin:
@@ -707,6 +923,7 @@ class SessionMixin:
                 self._set_activity(tr("Transcript copy stopped · session id was not returned."), YELLOW)
                 return False
             self._active_chat_session_id = session_id
+            self._active_lane().persisted_messages += 1
 
         self._set_activity(
             tr("Copied transcript from {label} · {len} messages", label=label, len=len(transcript.messages)), GREEN)
@@ -1065,6 +1282,8 @@ class SessionMixin:
         self._retry_prompt = None
         self._history = []
         self._tool_history = []
+        lane.persisted_messages = 0
+        lane.turn_message_anchor = None
         self._idea_box = ""
         self._idea_nudge_due = False
         self._paint_idea_box()
@@ -1183,6 +1402,23 @@ class SessionMixin:
         self._agent_context = dict(context) if isinstance(context, dict) else None
         return True
 
+    def _legacy_context_anchors(self, lane, session) -> dict[int, int]:
+        """Recover display-only per-turn anchors from SessionContextFile for legacy notes."""
+        if not lane.tool_history:
+            return {}
+        if all(isinstance(ev, dict) and type(ev.get("after_message")) is int and ev["after_message"] >= 0
+               for ev in lane.tool_history):
+            return {}
+        ctx_file = self._session_context_file(lane=lane)
+        try:
+            stat = ctx_file.path.stat()
+            if stat.st_size <= 0 or stat.st_size > _MAX_LEGACY_CONTEXT_BYTES:
+                return {}
+            raw = ctx_file.path.read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            return {}
+        return _infer_legacy_anchors_from_context(session.messages, lane.tool_history, raw)
+
     async def _load_session_into_lane(self, lane, session) -> None:
         """Replace a lane's transcript, notes and draft with exactly this saved session."""
         lane.full_access_scope = None
@@ -1190,6 +1426,8 @@ class SessionMixin:
         lane.divergence_prompted = False
         lane.history = [{"role": message["role"], "content": message["content"]}
                         for message in session.messages]
+        lane.persisted_messages = len(session.messages)
+        lane.turn_message_anchor = None
         lane.session_save_warned = False
         state = session.state if isinstance(session.state, dict) else {}
         lane.tool_history = list(state.get("tool_history", []))
@@ -1197,15 +1435,14 @@ class SessionMixin:
         lane.conversation_recent_context = ""
         lane.idea_box = state.get("idea_box", "")
         lane.usage = UsageLedger.from_state(state["usage"]) if "usage" in state else UsageLedger()
+        if "usage" not in state and session.messages:
+            lane.usage.record(None)
         try:
             previous_provider = selected_provider_name()
             previous_model = resolved_chat_model(previous_provider)
         except (ConfigurationError, ProviderError):
             previous_provider, previous_model = None, None
-        self._show_lane(lane)
         lane.throughput = ThroughputMeter()
-        if "usage" not in state and session.messages:
-            lane.usage.record(None)
         lane.retry_prompt = None
         lane.draft_text = state.get("draft", "")
         lane.partial = ""
@@ -1215,12 +1452,14 @@ class SessionMixin:
         lane.stream_block = None
         lane.session_context_key = session.session_id
         lane.session_context_initialized = True
-        lane.lines = []
+        inferred = self._legacy_context_anchors(lane, session)
+        base_lines = []
         for message in session.messages:
             if message["role"] == "user":
-                lane.lines.append(("user", message["content"], message.get("sent_at")))
+                base_lines.append(("user", message["content"], message.get("sent_at")))
             elif message["role"] == "assistant":
-                lane.lines.append(("assistant", message["content"], message.get("sent_at")))
+                base_lines.append(("assistant", message["content"], message.get("sent_at")))
+        lane.lines = _weave_restored_tools(base_lines, lane.tool_history, inferred_anchors=inferred)
         ctx_file = self._session_context_file(lane=lane)
         ctx_file.seed_from_messages(session.messages)
         lane.session_context_digest = ctx_file.file_digest()
@@ -1351,6 +1590,22 @@ class SessionMixin:
         if result.decision == "ALLOW":
             self.run_worker(self._refresh_work_list(), group="work-list")
 
+    def _sessions_persisting(self) -> bool:
+        return bool(
+            self._chat_session_owner is not None
+            and self._sessions_enabled()
+            and not self._session_is_diverged(self._active_chat_session_id)
+        )
+
+    def _tool_history_anchor(self) -> int:
+        """Persisted message index right before the currently running tool's reply."""
+        lane = self._active_lane()
+        if lane.turn_message_anchor is not None:
+            return lane.turn_message_anchor
+        if self._sessions_persisting():
+            return lane.persisted_messages
+        return len(self._history)
+
     def _persist_chat_message(self, role: str, content: str, *, sent_at: str | None = None) -> None:
         """Save one message through the owner when this workspace saves conversations."""
         owner = self._chat_session_owner
@@ -1358,9 +1613,12 @@ class SessionMixin:
             return
         if self._session_is_diverged(self._active_chat_session_id):
             return  # this window keeps the turn in memory; the saved one is not touched
+        lane = self._active_lane()
         state = self._session_state()
         outcome, session_id = owner.record(
             self._active_chat_session_id, role, content, state=state, sent_at=sent_at)
+        if outcome.decision == "ALLOW":
+            lane.persisted_messages += 1
         self._apply_persisted_message(outcome, session_id)
 
     async def _persist_chat_message_async(self, role: str, content: str, *,
@@ -1374,10 +1632,14 @@ class SessionMixin:
             return
         if self._session_is_diverged(self._active_chat_session_id):
             return
+        lane = self._active_lane()
         state = self._session_state()
         target = self._active_chat_session_id
 
         def apply(result) -> None:
+            outcome, _ = result
+            if outcome.decision == "ALLOW":
+                lane.persisted_messages += 1
             if self._active_chat_session_id == target:  # else they switched; keep theirs
                 self._apply_persisted_message(*result)
 
@@ -1492,6 +1754,7 @@ class SessionMixin:
                 lane.divergence_prompted = False
                 return
             lane.usage = owner.saved_usage(new_id)
+            lane.persisted_messages = len(messages)
             rekey_lane(self, lane, new_id)
             if self._foreground_lane() is lane:
                 self._refresh_usage()
@@ -1714,11 +1977,68 @@ class SessionMixin:
         if not lane.lines and not lane.partial and not partial_reason and not lane.tool_history:
             self._mount_idle_board()
             return
-        entries = list(lane.lines)
-        has_tool_timeline = False
+        entries = _weave_restored_tools(list(lane.lines), lane.tool_history)
         index = 0
         while index < len(entries):
             kind, text, extra, *role = entries[index]
+            if kind == "restored_sello" and isinstance(extra, dict) and extra.get("restored_call") is not None:
+                restored_call = extra["restored_call"]
+                card = CommandOutputCard(restored_call.title,
+                                         identification=restored_call.identification)
+                card.add_class("sello-restored")
+                chat.mount(card)
+                card.finish("Earlier · not run again", output=restored_call.raw,
+                            presentation=restored_call.presentation)
+                index += 1
+                continue
+            if kind == "restored_tools" and isinstance(extra, dict):
+                events = extra.get("events") or []
+                if events:
+                    history_text = (
+                        "Earlier tool notes. They may be stale. No tool was run again.\n\n"
+                        + "\n".join(_tool_note_line(idx, ev) for idx, ev in events)
+                    )
+                    chat.mount(Collapsible(
+                        Static(Text(history_text, style=MUTED)),
+                        title=tr("Earlier tools · {len} · not run again", len=len(events)),
+                        collapsed=True,
+                        classes="tool-history",
+                    ))
+                index += 1
+                continue
+            if kind == "restored_legacy_tools" and isinstance(extra, dict):
+                legacy_entries = extra.get("entries") or []
+                restored_map = extra.get("restored") or {}
+                if legacy_entries:
+                    children = []
+                    sello_to_finish = []
+                    pending_lines: list[str] = []
+                    for idx, ev in legacy_entries:
+                        if idx in restored_map:
+                            if pending_lines:
+                                children.append(Static(Text("\n".join(pending_lines), style=MUTED)))
+                                pending_lines = []
+                            rc = restored_map[idx]
+                            card = CommandOutputCard(rc.title, identification=rc.identification)
+                            card.add_class("sello-restored")
+                            children.append(card)
+                            sello_to_finish.append((card, rc))
+                        else:
+                            pending_lines.append(_tool_note_line(idx, ev))
+                    if pending_lines:
+                        children.append(Static(Text("\n".join(pending_lines), style=MUTED)))
+                    box = Collapsible(
+                        *children,
+                        title=tr("Earlier tools · {len} · not run again", len=len(legacy_entries)),
+                        collapsed=True,
+                        classes="tool-history",
+                    )
+                    chat.mount(box)
+                    for card, rc in sello_to_finish:
+                        card.finish("Earlier · not run again", output=rc.raw,
+                                    presentation=rc.presentation)
+                index += 1
+                continue
             if kind == "tool" and isinstance(extra, dict) and extra.get("sello") is not None:
                 # Sello card of a native ISyCo call: rebuilt from the retained
                 # identity, result and parse (in memory only; never authority).
@@ -1729,7 +2049,6 @@ class SessionMixin:
                 if extra.get("state") != "Running":
                     card.finish(str(extra.get("state") or "Completed"), output=str(extra.get("raw") or ""),
                                 presentation=extra.get("presentation"))
-                has_tool_timeline = True
                 index += 1
                 continue
             if kind == "tool":
@@ -1768,7 +2087,6 @@ class SessionMixin:
                 for event, card, _, _ in cards:
                     if event.get("state") != "Running":
                         group.finish_leaf(card, str(event.get("label") or card.title))
-                has_tool_timeline = True
                 continue
             index += 1
             if kind == "user":
@@ -1794,31 +2112,6 @@ class SessionMixin:
                 chat.mount(block)
             elif kind == "note":
                 chat.mount(SelectableText(Text(text, style=extra or TEXT), selection_text=text))
-        if lane.tool_history and not has_tool_timeline:
-            # Sello (phase F): a restored session repaints the saved notes of ISyCo
-            # integrations with their own card, rebuilt from the recorded call name
-            # and arguments only. Every other note stays in the generic history.
-            restored = _restored_sello_notes(lane.tool_history)
-            for restored_call in restored.values():
-                card = CommandOutputCard(restored_call.title,
-                                         identification=restored_call.identification)
-                card.add_class("sello-restored")
-                chat.mount(card)
-                card.finish("Earlier · not run again", output=restored_call.raw,
-                            presentation=restored_call.presentation)
-            remaining = [(index, event) for index, event in enumerate(lane.tool_history, start=1)
-                         if index not in restored]
-            if remaining:
-                history_text = (
-                    "Earlier tool notes. They may be stale. No tool was run again.\n\n"
-                    + "\n".join(_tool_note_line(index, event) for index, event in remaining)
-                )
-                chat.mount(Collapsible(
-                    Static(Text(history_text, style=MUTED)),
-                    title=tr("Earlier tools · {len} · not run again", len=len(remaining)),
-                    collapsed=True,
-                    classes="tool-history",
-                ))
         if partial_reason:
             lane.partial_reason = partial_reason
             block = ThoughtBlock()
@@ -1922,6 +2215,8 @@ class SessionMixin:
         lane.history = [{"role": message["role"], "content": message["content"]}
                         for message in session.messages
                         if message.get("role") in {"user", "assistant"}]
+        lane.persisted_messages = len(session.messages)
+        lane.turn_message_anchor = None
         state = session.state if isinstance(session.state, dict) else {}
         lane.tool_history = list(state.get("tool_history", []))
         lane.conversation_summary = state.get("conversation_summary", "") or ""
@@ -1937,12 +2232,15 @@ class SessionMixin:
         lane.partial_reason_chunks = []
         lane.stream_widget = None
         lane.stream_block = None
-        lane.lines = []
+        lane.session_context_key = session.session_id
+        inferred = self._legacy_context_anchors(lane, session)
+        base_lines = []
         for message in session.messages:
             if message.get("role") == "user":
-                lane.lines.append(("user", message.get("content", ""), message.get("sent_at")))
+                base_lines.append(("user", message.get("content", ""), message.get("sent_at")))
             elif message.get("role") == "assistant":
-                lane.lines.append(("assistant", message.get("content", ""), message.get("sent_at")))
+                base_lines.append(("assistant", message.get("content", ""), message.get("sent_at")))
+        lane.lines = _weave_restored_tools(base_lines, lane.tool_history, inferred_anchors=inferred)
         return lane
 
     def _post_user_text(self, lane, text: str) -> str:

@@ -560,7 +560,8 @@ class ToolMixin:
                                  DELETE_TOOL_NAME, MOVE_TOOL_NAME,
                                  TASK_TOOL_NAME, CONTEXT_ACCESS_TOOL_NAME,
                                  ASK_USER_TOOL_NAME, HUMAN_SHELL_TOOL_NAME, IDEA_BOX_TOOL_NAME, "update_session_title"}):
-            outcome = {"error": "tool is not registered by ISyCode"}
+            outcome = {"error": "tool is not registered by ISyCode",
+                       "hint": "Nothing ran. Retry with one of the tools declared in this request."}
             self._append("  " + tr("Tool denied · unregistered tool name"), SECURITY)
             return tool_call_id, json.dumps(outcome)
         if not isinstance(raw_arguments, str) or len(raw_arguments) > 64 * 1024:
@@ -693,7 +694,8 @@ class ToolMixin:
             if result.decision != "ALLOW" or result.receipt is None or not mime or data is None:
                 reason = result.reason or result.decision
                 self._append(f"  ✗ {summary} · {result.decision} · {reason[:180]}", SECURITY)
-                return tool_call_id, json.dumps({"error": "ISyCode denied the action", "reason": reason[:300]})
+                err = "read failed" if result.decision == "ERROR" else "ISyCode denied the action"
+                return tool_call_id, json.dumps({"error": err, "reason": reason[:300]})
             try:
                 label = self._image_attachments.capture(mime, data)
             except ValueError as exc:
@@ -716,7 +718,8 @@ class ToolMixin:
         if result.decision != "ALLOW" or result.receipt is None:
             reason = result.reason or result.decision
             self._append(f"  ✗ {summary} · {result.decision} · {reason[:180]}", SECURITY)
-            return tool_call_id, json.dumps({"error": "ISyCode denied the action", "reason": reason[:300]})
+            err = "read failed" if result.decision == "ERROR" else "ISyCode denied the action"
+            return tool_call_id, json.dumps({"error": err, "reason": reason[:300]})
         # The outcome and its receipt live inside the tool's own card; no
         # separate box per call.
         if action_id == "workspace.files.read" and isinstance(arguments.get("path"), str):
@@ -918,11 +921,14 @@ class ToolMixin:
                 return response
             async def dispatch(call):
                 self._append("  " + tr("Subagent tool · {name}", name=call['function']['name']), CYAN)
+                anchor = self._tool_history_anchor()
                 self._tool_history = record_tool_result(self._tool_history, call,
-                    "Child tool attempt started; completion unverified. Cancellation does not prove no effect.")
+                    "Child tool attempt started; completion unverified. Cancellation does not prove no effect.",
+                    after_message=anchor)
                 self._save_draft()
                 call_id, output = await self._dispatch_chat_tool(call)
-                self._tool_history = record_tool_result(self._tool_history[:-1], call, output)
+                self._tool_history = record_tool_result(
+                    self._tool_history[:-1], call, output, after_message=anchor)
                 self._save_draft()
                 return call_id, output
             result = await run_child(provider, task, context,
