@@ -684,7 +684,7 @@ class TUIApp(SessionMixin, RailMixin, ProviderMixin, GusMixin, AuthorityMixin, R
         self._paint_workspace_chrome()
         self._apply_rail_width(self.size.width)
         if self.size.width < 80 or (self.size.width < 88 and self._rail_visibility_override is None):
-            self._rail_auto_hidden = True
+            self._rail_auto_hidden = self._rail_auto_hidden or self._rail_visible
             self._rail_visible = False
             self.query_one(SidePanel).display = False
         self._apply_idea_box_visibility()
@@ -815,10 +815,9 @@ class TUIApp(SessionMixin, RailMixin, ProviderMixin, GusMixin, AuthorityMixin, R
             self.query_one("#idea-box").display = fits and not self._shell_mode
             self.query_one("#idea-box-row").set_class(not fits, "idea-collapsed")
             viewport = size or self.size
-            self.query_one("#activity-status").set_class(
-                fits and viewport.width >= 112 and viewport.height >= 36 and not self._ascii_only,
-                "lofi",
-            )
+            lofi = fits and viewport.width >= 112 and viewport.height >= 36 and not self._ascii_only
+            self.query_one("#activity-status").set_class(lofi, "lofi")
+            self.query_one("#idea-box-row").set_class(lofi, "lofi")
         except (NoMatches, NoScreen, ScreenStackError):
             return
         if not fits:
@@ -834,14 +833,15 @@ class TUIApp(SessionMixin, RailMixin, ProviderMixin, GusMixin, AuthorityMixin, R
         self._paint_workspace_chrome()
         self._apply_rail_width(event.size.width)
         if event.size.width < 80:
-            self._rail_auto_hidden = True
+            self._rail_auto_hidden = self._rail_auto_hidden or self._rail_visible
             self._rail_visible = False
             rail.display = False
         elif self._rail_visibility_override is not None:
+            self._rail_auto_hidden = False
             self._rail_visible = self._rail_visibility_override
             rail.display = self._rail_visible
         elif event.size.width < 88:
-            self._rail_auto_hidden = True
+            self._rail_auto_hidden = self._rail_auto_hidden or self._rail_visible
             self._rail_visible = False
             rail.display = False
         elif event.size.width > 90:

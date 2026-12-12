@@ -35,7 +35,10 @@ def test_iteration_three_model_ui_and_sessions_marker(tmp_path, monkeypatch):
         if messages[-1]['role'] == 'user':
             task = json.loads(messages[-1]['content'])
             return {'text':'','tool_calls':[{'id':'read','function':{'name':'read_iteration','arguments':json.dumps({'ref':task['iteration_ref'],'after_seq':0,'through_seq':task['head_seq']})}}]}
-        records = json.loads(messages[-1]['content'])
+        reply = json.loads(messages[-1]['content'])
+        assert reply['v'] == 'isycode.tool.v1' and reply['tool'] == 'read_iteration'
+        assert reply['ok'] and reply['untrusted'] and not reply['truncated']
+        records = reply['data']
         seen.append((provider.model,len(records)))
         return {'text':'TOKEN_A=ui-proof' if provider.model=='fixture-a' else 'HUMAN_HANDOFF: TOKEN_A=ui-proof verified','tool_calls':[]}
     monkeypatch.setattr('isycode.iteration.provider_complete', transport)

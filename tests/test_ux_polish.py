@@ -45,6 +45,7 @@ async def test_resize_200x60_and_back_keeps_composer_and_draft(tmp_path, monkeyp
         await pilot.pause()
         composer = app.query_one("#composer")
         rail = app.query_one("#side-panel")
+        assert not rail.display
         assert composer.region.width > 0 and not composer.region.overlaps(rail.region)
         assert app.query_one("#settings-button").display
         await pilot.resize_terminal(80, 24)
@@ -53,6 +54,7 @@ async def test_resize_200x60_and_back_keeps_composer_and_draft(tmp_path, monkeyp
         await pilot.resize_terminal(200, 60)
         await pilot.pause()
         assert prompt.text == "draft at 200x60 must survive resizes"
+        assert not rail.display
         assert not composer.region.overlaps(app.query_one("#side-panel").region)
 
 

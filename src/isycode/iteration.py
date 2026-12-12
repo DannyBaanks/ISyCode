@@ -332,7 +332,7 @@ class IterationLedger:
 
 
 READ_TOOL = {'type': 'function', 'function': {'name': 'read_iteration',
-    'description': 'Read the authorized iteration state range. No filesystem paths accepted.',
+    'description': 'Read the authorized iteration state range. Records are in data of isycode.tool.v1. If truncated, read smaller sequence ranges. No filesystem paths accepted.',
     'parameters': {'type': 'object', 'properties': {'ref': {'type': 'string'},
         'after_seq': {'type': 'integer'}, 'through_seq': {'type': 'integer'}},
         'required': ['ref', 'after_seq', 'through_seq'], 'additionalProperties': False}}}
