@@ -168,7 +168,6 @@ def test_shells_button_lists_background_shells_and_streams_live_output(tmp_path,
             await pilot.press("enter")
             await pilot.pause()
             assert isinstance(app.screen, LiveShellOutputScreen)
-            text = lambda: app.screen.query_one("#live-shell-output").selection_text if hasattr(app.screen.query_one("#live-shell-output"), "selection_text") else app.screen._text
             assert "first line" in app.screen._text and "second line" not in app.screen._text
             gate.set()
             for _ in range(20):
@@ -176,8 +175,16 @@ def test_shells_button_lists_background_shells_and_streams_live_output(tmp_path,
                 if "second line" in app.screen._text:
                     break
             assert "second line" in app.screen._text
+            job = app.screen._job()
+            assert not app.screen.query_one("#live-shell-stop").disabled
             await pilot.click("#live-shell-stop")
             await pilot.pause(0.3)
+            assert job["status"] == "cancelled"
+            assert app.screen.query_one("#live-shell-stop").disabled
+            await pilot.press("escape")
+            await pilot.pause()
+            assert isinstance(app.screen, ShellProcessesScreen)
+            assert not job["listeners"]
 
     asyncio.run(scenario())
 

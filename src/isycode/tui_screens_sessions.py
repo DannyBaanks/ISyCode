@@ -55,6 +55,11 @@ class IdeaNoteScreen(ModalScreen):
 _ACTIVE_JOB = {"queued", "running", "stopping"}
 
 
+def _can_stop(job: dict) -> bool:
+    # The final status notification runs inside the task, before task.done().
+    return job["status"] in {"queued", "running"} and not job["task"].done()
+
+
 def _job_mark(job: dict) -> str:
     from isycode.tui_theme import ascii_only
     ascii_mode = ascii_only()
@@ -137,7 +142,7 @@ class ShellProcessesScreen(ModalScreen):
         if self._selected_job in jobs:
             job = jobs[self._selected_job]
             self.query_one("#shell-text", Static).update(job["output"] or "No output yet.")
-            self.query_one("#shell-stop", Button).disabled = job["task"].done()
+            self.query_one("#shell-stop", Button).disabled = not _can_stop(job)
             self.query_one("#shell-open", Button).disabled = False
         else:
             self.query_one("#shell-stop", Button).disabled = True
@@ -162,7 +167,7 @@ class ShellProcessesScreen(ModalScreen):
             self.app.push_screen(LiveShellOutputScreen(self._selected_job))
         elif event.button.id == "shell-stop" and self._selected_job:
             job = self.app._shell_jobs[self._selected_job]
-            if not job["task"].done():
+            if _can_stop(job):
                 job["task"].cancel()
                 job["status"] = "stopping"
                 job["display_status"] = "stopping"
@@ -249,7 +254,7 @@ class LiveShellOutputScreen(Dialog):
             return
         label = job.get("display_status") or job["status"]
         self.query_one("#live-shell-status", Static).update(f"{_job_mark(job)} {label}")
-        self.query_one("#live-shell-stop", Button).disabled = bool(job["task"].done())
+        self.query_one("#live-shell-stop", Button).disabled = not _can_stop(job)
 
     def _on_job_event(self, chunk, job) -> None:
         if not self.is_mounted or getattr(self.app, "_shutting_down", False):
@@ -268,7 +273,7 @@ class LiveShellOutputScreen(Dialog):
     def dismiss_action(self, action_id: str) -> None:
         job = self._job()
         if action_id == "live-shell-stop" and job is not None:
-            if not job["task"].done():
+            if _can_stop(job):
                 job["task"].cancel()
                 job["status"] = "stopping"
                 job["display_status"] = "stopping"
