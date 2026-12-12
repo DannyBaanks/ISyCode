@@ -381,22 +381,18 @@ def test_long_draft_saves_in_full_and_claims_no_cap(tmp_path, monkeypatch, capsy
         nonlocal session_id
         app = TUIApp()
         async with app.run_test() as pilot:
-            await pilot.pause()
+            await app.wait_for_ready()
+            assert app._sessions_enabled()
             app.query_one(PromptArea).load_text(draft)
             await pilot.pause()
-            # The chat-session owner is created during startup; a single
-            # immediate save can lose that race on a slow runner. Retry until
-            # the draft is actually saved so the CI cannot flake on timing.
-            for _ in range(100):
-                app._save_draft()
-                if app._active_chat_session_id:
-                    break
-                await pilot.pause(0.05)
+            assert app._draft_text == draft
+            app._save_draft()
             session_id = app._active_chat_session_id
-            assert session_id
+            assert session_id, notices
             assert not any('16,000' in notice for notice in notices), notices
         resumed = TUIApp()
         async with resumed.run_test() as pilot:
+            await resumed.wait_for_ready()
             await pilot.pause()
             await resumed._resume_chat_session(session_id)
             assert resumed.query_one(PromptArea).text == draft

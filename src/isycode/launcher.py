@@ -32,7 +32,8 @@ Usage:
   isycode actualizar --check  Consultar actualizaciones sin instalar ni avanzar la rama
   isycode actualizar --yes    Aceptar de antemano el stash/merge que normalmente se pregunta
   isycode -p "PROMPT"      Answer once and exit (stdin if PROMPT is omitted or -);
-                           add --json for machine-readable output, --provider/--model,
+                           stdin accepts up to 262144 characters, including newlines.
+                           Add --json for machine-readable output, --provider/--model,
                            and --mode flow to allow full Flow edits/commands/isymem
                            without interactive prompts (classic/security stay read-only).
   isycode --help           Show this help

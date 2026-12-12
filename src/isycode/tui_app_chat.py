@@ -607,6 +607,8 @@ class ChatMixin:
     async def _run_chat(self, text: str, *, resume: Any | None = None) -> None:
         """One recoverable Flow unit per provider turn, including cancellation/failure."""
         try:
+            # A first saved turn needs its session ID before opening the journal.
+            await self._ensure_lane_session_async()
             turn = self._open_flow_turn()
         except (OSError, ValueError):
             self._append("  " + tr("Flow could not prepare recovery. Nothing started; prompt kept."), RED)
@@ -627,7 +629,7 @@ class ChatMixin:
         from isycode.turn_journal import TurnJournal
         if self._workspace_mode() != "flow":
             return None
-        scope = getattr(self._active_lane(), "turn_scope", "")
+        scope = self._active_lane().turn_scope
         if TurnJournal.running(self._workspace_root, scope=scope) is not None:
             raise ValueError("another Flow turn is already recording this workspace")
         turn = TurnJournal.begin(self._workspace_root, scope=scope)
@@ -654,7 +656,6 @@ class ChatMixin:
         lane = self._active_lane()
         workspace_root = getattr(lane, "workspace_root_override", None) or self._workspace_root
         workspace_root = workspace_root.resolve() if hasattr(workspace_root, "resolve") else workspace_root
-        await self._ensure_lane_session_async()
         ctx_file = self._session_context_file()
 
         def _write_session_event(writer, *args, **kwargs) -> None:

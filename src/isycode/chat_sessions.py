@@ -494,6 +494,15 @@ class ChatSessionStore:
             self.save(session)
         return session
 
+    @classmethod
+    def fork_state(cls, state: dict) -> dict:
+        """Copy context, keeping consumption on the transcript that incurred it."""
+        clean = cls.validate_state(state)
+        if "usage" in clean:
+            from isycode.usage import UsageLedger
+            clean["usage"] = UsageLedger().to_state()
+        return clean
+
     def fork(self, session_id: str, *, through_message: int | None = None) -> ChatSession:
         parent = self.load(session_id)
         if through_message is None:
@@ -504,7 +513,7 @@ class ChatSessionStore:
             messages = list(parent.messages[:through_message + 1])
         child = self.create(f"Fork: {parent.title}")
         child.messages = messages
-        child.state = self.validate_state(parent.state)
+        child.state = self.fork_state(parent.state)
         if through_message is not None and through_message < len(parent.messages) - 1:
             # Later notes have no message boundary and may reveal excluded turns.
             child.state.pop("tool_history", None)

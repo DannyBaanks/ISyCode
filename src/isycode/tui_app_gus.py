@@ -374,7 +374,7 @@ class GusMixin:
         if on_status:
             on_status(tr("preparing {target}", target=target.name))
         before = await asyncio.to_thread(l0_fingerprint, target)
-        turn = TurnJournal.begin(target)
+        turn = TurnJournal.begin(target, scope="gus")
         token = turn.pin()
         failure: Exception | None = None
         reply = None
@@ -497,7 +497,7 @@ class GusMixin:
             if target is None:
                 self._set_activity(tr("GUS has no configured ISyCode checkout to edit."), YELLOW)
                 return False
-            turn = await asyncio.to_thread(TurnJournal.latest, target)
+            turn = await asyncio.to_thread(TurnJournal.latest, target, scope="gus")
             if turn is None:
                 self._set_activity(tr("No recorded GUS turn to undo."), MUTED)
                 return False

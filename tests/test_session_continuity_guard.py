@@ -329,3 +329,22 @@ def test_own_writes_after_review_do_not_block_delete_but_foreign_ones_do(workspa
     deleted = SessionDeleteOwner(root, authority, owner.store, approvals).delete(
         sid, "t", approvals.issue(request), expected_revision=expected)
     assert deleted.decision == "ALLOW"
+
+
+def test_divergent_fork_retains_only_responses_since_common_revision(workspace):
+    owner, sid, spawn, _ = workspace
+    base = dict(requests=2, input_tokens=100, output_tokens=20, unknown_requests=1)
+    owner.record(sid, "assistant", "baseline", state={"usage": base})
+    peer = spawn()
+    assert peer(op="resume", sid=sid)["decision"] == "ALLOW"
+    other = dict(requests=3, input_tokens=400, output_tokens=50, unknown_requests=1)
+    owner.record(sid, "assistant", "other", state={"usage": other})
+    mine = dict(requests=4, input_tokens=130, output_tokens=27, unknown_requests=2)
+    assert peer(op="record", sid=sid, role="assistant", content="mine",
+                state={"usage": mine})["decision"] == "DENY"
+    reply = peer(op="fork_mine", sid=sid, messages=[{"role": "assistant", "content": "mine"}],
+                 state={"usage": mine}, title="A")
+    assert reply["decision"] == "ALLOW"
+    assert owner.store.load(sid).state["usage"] == other
+    assert owner.store.load(reply["sid"]).state["usage"] == dict(
+        requests=2, input_tokens=30, output_tokens=7, unknown_requests=1)

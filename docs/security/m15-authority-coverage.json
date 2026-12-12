@@ -2502,35 +2502,35 @@
       "action": "session.resume",
       "callable": "isycode.session_owner.ChatSessionOwner._list",
       "file": "isycode/session_owner.py",
-      "line": 256,
+      "line": 277,
       "owner": "chat_sessions"
     },
     {
       "action": "session.create",
       "callable": "isycode.session_owner.ChatSessionOwner.manage",
       "file": "isycode/session_owner.py",
-      "line": 343,
+      "line": 364,
       "owner": "chat_sessions"
     },
     {
       "action": "session.resume",
       "callable": "isycode.session_owner.ChatSessionOwner._note",
       "file": "isycode/session_owner.py",
-      "line": 128,
+      "line": 138,
       "owner": "chat_sessions"
     },
     {
       "action": "session.create",
       "callable": "isycode.session_owner.ChatSessionOwner.record",
       "file": "isycode/session_owner.py",
-      "line": 206,
+      "line": 227,
       "owner": "chat_sessions"
     },
     {
       "action": "session.resume",
       "callable": "isycode.session_owner.ChatSessionOwner._load",
       "file": "isycode/session_owner.py",
-      "line": 285,
+      "line": 306,
       "owner": "chat_sessions"
     },
     {

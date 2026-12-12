@@ -33,6 +33,7 @@ from isycode.chat_sessions import (
     ChatSession, ChatSessionError, ChatSessionStore, SessionDiverged, SessionSummary, revision_of,
 )
 from isycode.security import ActionRequest
+from isycode.usage import UsageLedger
 from isycode.workspace_authority import WorkspaceAuthority
 
 MAX_MESSAGE_BYTES = 1_000_000
@@ -71,10 +72,19 @@ class ChatSessionOwner:
         self.gate = ProductActionGate(self.root, authority, owner_id="chat_sessions")
         # session id -> revision this instance believes is on disk (loaded or written by it).
         self._base: dict[str, str] = {}
+        self._base_usage: dict[str, dict[str, int]] = {}
         # session id -> (expected, current) once another continuity changed it.
         self._diverged: dict[str, tuple[str | None, str | None]] = {}
 
     # ── Continuity tracking ─────────────────────────────────────────────
+    def _remember(self, session: ChatSession, revision: str) -> None:
+        self._base[session.session_id] = revision
+        self._base_usage[session.session_id] = dict(session.state.get("usage", {}))
+
+    def saved_usage(self, session_id: str) -> UsageLedger:
+        counters = self._base_usage.get(session_id)
+        return UsageLedger.from_state(counters) if counters else UsageLedger()
+
     def base_revision(self, session_id: str) -> str | None:
         return self._base.get(session_id)
 
@@ -112,7 +122,7 @@ class ChatSessionOwner:
                 existing = self.store._parse(session_id, raw)
             session = build(existing)
             _, revision = self.store._write(session)
-            self._base[session.session_id] = revision
+            self._remember(session, revision)
             return session
 
     def _note(self, session_id: str, event: str, expected: str | None, current: str | None,
@@ -144,6 +154,17 @@ class ChatSessionOwner:
                                state: dict | None, title: str) -> tuple[ActionOutcome, str | None]:
         """Divergence → keep the original untouched and store this continuity apart."""
         expected, current = self._diverged.get(session_id, (self._base.get(session_id), None))
+        # Subtract only the common revision. The peer's latest usage and this
+        # window's subsequent responses belong to two different conversations.
+        base = self._base_usage.get(session_id)
+        if base and isinstance(state, dict) and "usage" in state:
+            try:
+                current_usage = UsageLedger.from_state(state["usage"]).to_state()
+                delta = UsageLedger.from_state({k: v - base[k] for k, v in current_usage.items()})
+            except ValueError:
+                return ActionOutcome("Session unchanged.", "DENY", None,
+                                     "invalid or inconsistent usage counters"), None
+            state = {**state, "usage": delta.to_state()}
         serialized = json.dumps({"version": 2, "title": f"Fork: {title}"[:80],
                                  "messages": [dict(message) for message in messages],
                                  "state": state or {}}, ensure_ascii=False)
@@ -297,7 +318,7 @@ class ChatSessionOwner:
             return ActionOutcome("Conversation unavailable.", "ERROR", None,
                                  f"transcript could not be read ({type(exc).__name__})"), None, None
         if track and session_id not in self._diverged:
-            self._base[session_id] = revision
+            self._remember(session, revision)
         receipt = self._receipt(request, f"load:{session_id}:{len(session.messages)}")
         if receipt is None:
             return ActionOutcome("Conversation unavailable.", "NOT_VERIFIABLE", None,
@@ -368,7 +389,7 @@ class ChatSessionOwner:
                 if operation == "fork":
                     return ChatSession(target, self.store._auto_title(f"Fork: {parent.title}"),
                                        [dict(m) for m in parent.messages], now, now,
-                                       self.store.validate_state(parent.state))
+                                       self.store.fork_state(parent.state))
                 if operation == "state":
                     session = ChatSession(target, "Draft conversation", [], now, now)
                     session.state = state

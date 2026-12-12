@@ -744,6 +744,7 @@ class TUIApp(SessionMixin, RailMixin, ProviderMixin, GusMixin, AuthorityMixin, R
         if self._mobile_host_owner is not None:
             await self._mobile_host_owner.shutdown()
         self._image_attachments.cleanup()
+        _release_textual_references(self)
 
     @property
     def ready(self) -> bool:
@@ -2399,7 +2400,7 @@ class TUIApp(SessionMixin, RailMixin, ProviderMixin, GusMixin, AuthorityMixin, R
             self._paint_idle()
             return
         chat.mount(IdleBoard(id="idle-board"))
-        self._paint_idle()
+        # Wait for layout instead of rasterizing an estimated size first.
         # The splash starts at the top, then scrolls away with chat history.
         chat.pause_tail()
         self.call_after_refresh(self._paint_idle)
@@ -2429,14 +2430,10 @@ class TUIApp(SessionMixin, RailMixin, ProviderMixin, GusMixin, AuthorityMixin, R
             return
         if board.has_class("startup-archived") != archived:
             return
-        # The paint scheduled by _mount_idle_board can run before the board's
-        # Mount event has set _is_mounted on a slow host. An unmounted board
-        # still takes the text (its refresh is deferred), and IdleBoard's
-        # Resize handler repaints it with the real cells once the layout is
-        # known, so skipping the paint here only left the splash blank until
-        # the first resize.
-        measured_width = board.content_size.width
-        width = measured_width if measured_width > 0 else self._idle_content_width()
+        width = board.content_size.width
+        if width <= 0:
+            # IdleBoard.on_resize requests the real first frame after layout.
+            return
         rows = board._painted_rows if archived else self._landscape_row_budget()
         if self._idle_shows_landscape(width, rows):
             board.styles.height = "auto"
@@ -2446,7 +2443,12 @@ class TUIApp(SessionMixin, RailMixin, ProviderMixin, GusMixin, AuthorityMixin, R
             board.styles.padding = (0, 1)
         board._painted_width = width
         board._painted_rows = rows
-        board.update(self._idle_board_text(width, rows))
+        # Resize, startup notices and tool status can all schedule the same
+        # board. Converting thousands of identical spans blocks the next key.
+        text = self._idle_board_text(width, rows)
+        if getattr(board, "_last_idle_text", None) != text:
+            board.update(text)
+            board._last_idle_text = text
 
     def _idle_content_width(self) -> int:
         chat_width = self.query_one(ChatArea).content_size.width
@@ -3098,6 +3100,9 @@ class TUIApp(SessionMixin, RailMixin, ProviderMixin, GusMixin, AuthorityMixin, R
                 self._append_startup("  " + tr(
                     "This conversation stays in memory · turn on “Save conversations” in "
                     "Settings → Authority (recurring workspaces only)."), MUTED)
+            # Let Textual lay out the startup notices before signaling that
+            # the workspace is ready or submitting a command-line prompt.
+            await self.wait_for_refresh()
         except Exception as exc:
             # The screen that was current during an awaited load may already be gone.
             # Reporting that must not raise, or Textual fails the worker.
@@ -3558,6 +3563,37 @@ import isycode.tui_composer as _split_tui_composer
 import isycode.tui_screens_sessions as _split_tui_screens_sessions
 _split_tui_composer.TUIApp = TUIApp
 _split_tui_screens_sessions.TUIApp = TUIApp
+
+class _ClosedStderr:
+    """Threads created under Textual's stderr redirect may outlive the app."""
+
+    def _print(self, text: str, stderr: bool = True) -> None:
+        if sys.__stderr__ is not None:
+            sys.__stderr__.write(text)
+
+    def _flush(self, stderr: bool = True) -> None:
+        if sys.__stderr__ is not None:
+            sys.__stderr__.flush()
+
+
+def _release_textual_references(app: TUIApp) -> None:
+    # Textual 8 caches a bound method across all apps. Its keys keep each
+    # widget's line cache and rendered strips alive after the widget is gone.
+    # Only invalidate derived styles, never mutate another app's widgets.
+    try:
+        from textual._styles_cache import StylesCache
+    except ImportError:
+        pass
+    else:
+        clear = getattr(getattr(StylesCache, "get_inner_outer", None), "cache_clear", None)
+        if callable(clear):
+            clear()
+    # Python Thread stores the redirected stream at construction. Detach only
+    # this retiring capture, leaving sys.stderr and the threads themselves alone.
+    capture = getattr(app, "_capture_stderr", None)
+    if getattr(capture, "app", None) is app:
+        capture.app = _ClosedStderr()
+
 
 def main():
     app = TUIApp()

@@ -94,7 +94,13 @@ def load_state() -> dict:
 
 
 def save_state(state: dict) -> None:
-    STATE_PATH.write_text(json.dumps(state, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    # The state is polled during a run and handed to the next worker. A
+    # concurrent reader must see the previous or the new complete snapshot.
+    with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=STATE_PATH.parent,
+                                     prefix=STATE_PATH.name + ".", delete=False) as pending:
+        json.dump(state, pending, ensure_ascii=False, indent=2)
+        pending.write("\n")
+    os.replace(pending.name, STATE_PATH)
 
 
 def orphans() -> list[str] | None:
@@ -259,8 +265,10 @@ def evaluate(state):
 
 
 def main() -> int:
-    if STATE_PATH.exists() and "--resume-worker" not in sys.argv:
+    if OUT_PATH.exists() or (STATE_PATH.exists() and "--resume-worker" not in sys.argv):
         raise RuntimeError("existing output state: use a new unique run path")
+    if "--resume-worker" in sys.argv and not STATE_PATH.is_file():
+        raise RuntimeError("cannot resume without a saved state")
     state = load_state()
     source_hash = hashlib.sha256(Path(__file__).read_bytes()).hexdigest()
     if state.get("source_sha256", source_hash) != source_hash:
@@ -305,7 +313,9 @@ def main() -> int:
     state["checks"] = evaluate(state)
     state["status"] = "PASS" if all(state["checks"].values()) else "FAIL"
     save_state(state)
-    OUT_PATH.write_text(json.dumps(state, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    with OUT_PATH.open("x", encoding="utf-8") as output:
+        json.dump(state, output, ensure_ascii=False, indent=2)
+        output.write("\n")
     print(json.dumps({"cycles": state["cycles"], "restarts": state["restarts"],
                       "final_rss_mib": state["final_rss_mib"], "failures": len(state["failures"])}))
     return 0 if state["status"] == "PASS" else 1

@@ -89,6 +89,8 @@ def test_fork_keeps_the_other_window_and_saves_mine_apart(tui_env, capsys):
         mine = [m['content'] for m in owner.store.load(new).messages]
         assert 'A: agrega tests' in mine and 'B: borra el parser' not in mine
         assert owner.store.load(new).title.startswith('Fork:')
+        assert app._usage.requests == 1
+        assert owner.store.load(new).state['usage'] == app._usage.to_state()
 
     with capsys.disabled():
         _run(tui_env, 'fork', check)

@@ -145,6 +145,18 @@ msgstr "Activar ediciones automáticas"
 msgid "Alias, e.g. other-project"
 msgstr "Alias, p. ej. otro-proyecto"
 
+msgid "Device code"
+msgstr "Usar código"
+
+msgid "Open browser"
+msgstr "Abrir navegador"
+
+msgid "Keep this window open on the same computer as your browser. Esc stops sign-in. If localhost refuses the connection, choose Device code."
+msgstr "Deja esta ventana abierta en el mismo equipo que el navegador. Esc cancela el inicio de sesión. Si localhost rechaza la conexión, elige «Usar código»."
+
+msgid "Connect ChatGPT{slot} with a device code (no localhost required)?"
+msgstr "¿Conectar ChatGPT{slot} con un código de dispositivo sin usar localhost?"
+
 msgid "Cancel sign-in"
 msgstr "Cancelar inicio de sesión"
 
@@ -5523,8 +5535,8 @@ msgstr "abrir el selector de proveedores"
 msgid "show credential status grouped by setup state"
 msgstr "mostrar el estado de las credenciales agrupado por configuración"
 
-msgid "undo ISyCode's last file change (shows the diff first)"
-msgstr "deshacer el último cambio de archivo de ISyCode (muestra el diff antes)"
+msgid "undo this chat's last Flow turn or review the last file change"
+msgstr "deshacer el último turno Flow de este chat o revisar el último cambio de archivo"
 
 msgid "native RTK settings; recall <sha256> shows captured original output"
 msgstr "ajustes nativos de RTK; recall <sha256> muestra la salida original capturada"

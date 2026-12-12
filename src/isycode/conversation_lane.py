@@ -24,6 +24,10 @@ MAX_OPERATIONAL_EVENTS = 200
 class ConversationLane:
     """Transcript, queue, and live turn for one conversation."""
 
+    @property
+    def turn_scope(self) -> str:
+        return f"chat-{self.session_id}" if self.session_id else self.temporary_scope
+
     def __init__(self, key: str):
         self.key = key
         self.session_id = None if str(key).startswith("memory") else key
@@ -53,7 +57,7 @@ class ConversationLane:
         self.session_context_key = self.session_id or fresh_session_context_key()
         self.session_context_initialized = False
         self.session_context_digest = ""
-        self.turn_scope = f"lane-{uuid.uuid4().hex[:12]}"
+        self.temporary_scope = f"lane-{uuid.uuid4().hex}"
         self.steering_restore_positions: dict = {}
         self.selected_queued_message = None
         self.idea_nudge_due = False

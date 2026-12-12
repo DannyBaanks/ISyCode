@@ -145,6 +145,18 @@ msgstr "启用自动编辑"
 msgid "Alias, e.g. other-project"
 msgstr "别名，例如 other-project"
 
+msgid "Device code"
+msgstr "设备代码"
+
+msgid "Open browser"
+msgstr "打开浏览器"
+
+msgid "Keep this window open on the same computer as your browser. Esc stops sign-in. If localhost refuses the connection, choose Device code."
+msgstr "请在运行浏览器的电脑上保持此窗口打开。按 Esc 会取消登录。如果 localhost 拒绝连接，请选择“设备代码”。"
+
+msgid "Connect ChatGPT{slot} with a device code (no localhost required)?"
+msgstr "是否使用设备代码连接 ChatGPT{slot}，无需 localhost？"
+
 msgid "Cancel sign-in"
 msgstr "取消登录"
 
@@ -5523,8 +5535,8 @@ msgstr "打开提供商选择器"
 msgid "show credential status grouped by setup state"
 msgstr "按设置状态分组显示凭据状态"
 
-msgid "undo ISyCode's last file change (shows the diff first)"
-msgstr "撤销 ISyCode 的上一次文件更改（先显示 diff）"
+msgid "undo this chat's last Flow turn or review the last file change"
+msgstr "撤销本次对话上一个 Flow 回合，或检查最近的文件更改"
 
 msgid "native RTK settings; recall <sha256> shows captured original output"
 msgstr "原生 RTK 设置；recall <sha256> 显示捕获的原始输出"

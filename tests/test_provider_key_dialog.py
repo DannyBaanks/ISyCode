@@ -28,6 +28,7 @@ def _nvidia_screen(keyring=True):
 def _without_nvidia_key(tmp_path, monkeypatch, *, keyring=True):
     configure(tmp_path, monkeypatch)
     monkeypatch.delenv("NVIDIA_NIM_API_KEY", raising=False)
+    monkeypatch.delenv("NVIDIA_API_KEY", raising=False)
     monkeypatch.delenv("ISYMOTRON_API_KEY", raising=False)
     monkeypatch.setattr("isycode.providers.credential_state", lambda _name: "missing")
     monkeypatch.setattr("isycode.providers._SESSION_KEYS", {})

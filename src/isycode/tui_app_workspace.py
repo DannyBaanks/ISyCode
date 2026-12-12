@@ -335,10 +335,21 @@ class WorkspaceMixin:
             try:
                 if TurnJournal.running(self._workspace_root) is not None:
                     raise ValueError(tr("A turn is still running. Stop it before undoing."))
-                turn = await asyncio.to_thread(TurnJournal.latest, self._workspace_root)
+                lane = self._active_lane()
+                scope = lane.turn_scope
+                fresh = (len(getattr(self, "_lanes", {})) == 1
+                         and self._chat_session_owner is None and not lane.session_id
+                         and not lane.history and not lane.lines)
+                turn = await asyncio.to_thread(TurnJournal.latest, self._workspace_root,
+                                               scope=scope, recover_temporary=fresh)
                 if turn is None:
                     raise ValueError(tr("No recorded Flow turn to undo."))
                 preview = await asyncio.to_thread(owner.preview_turn_undo, turn.turn_id)
+                if (self._active_lane().turn_scope != scope or owner.root != self._workspace_root
+                        or (hasattr(self, "_foreground_lane") and self._foreground_lane().turn_scope != scope)):
+                    return
+                if fresh:
+                    lane.temporary_scope = turn.scope
                 outcome = await self._settled_file_effect(owner.apply_turn_undo, preview, None)
             except (OSError, ValueError) as exc:
                 self._append("  " + tr("Nothing undone · {reason}", reason=str(exc)[:200]), YELLOW)

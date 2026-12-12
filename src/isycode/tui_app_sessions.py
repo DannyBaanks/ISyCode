@@ -1479,13 +1479,16 @@ class SessionMixin:
                         for item in lane.history
                         if item.get("role") in {"user", "assistant"} and isinstance(item.get("content"), str)]
             state = {key: value for key, value in self._session_state().items()} \
-                if self._foreground_lane() is lane else None
+                if self._foreground_lane() is lane else {"usage": lane.usage.to_state()}
             outcome, new_id = owner.save_continuity_as_new(session_id, messages, state, title)
             if outcome.decision != "ALLOW" or not new_id:
                 self._append("  " + tr("Not saved as a new conversation · {value}", value=outcome.reason[:160]), YELLOW)
                 lane.divergence_prompted = False
                 return
+            lane.usage = owner.saved_usage(new_id)
             rekey_lane(self, lane, new_id)
+            if self._foreground_lane() is lane:
+                self._refresh_usage()
             lane.divergence_prompted = False
             self._append("  " + tr("Saved this window's continuity as a new conversation · {value} · the other one stays as it was.", value=new_id[:8]), GREEN)
             await self._refresh_work_list()
