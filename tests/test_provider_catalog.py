@@ -27,6 +27,22 @@ def test_added_cloud_provider_preset_and_env_key(monkeypatch, tmp_path,
     assert load_api_key(name) == "test-provider-key"
 
 
+def test_adaption_preset_applies_default_max_tokens_cap(monkeypatch):
+    import asyncio
+    from isycode import chat_transport
+
+    seen = {}
+
+    async def fake_stream(base_url, api_key, model, messages, **kwargs):
+        seen["max_tokens"] = kwargs.get("max_tokens")
+        return {"text": "OK", "tool_calls": []}
+
+    monkeypatch.setattr(chat_transport, "async_stream_complete", fake_stream)
+    provider = Provider(name="adaption", model="deepseek-v4-flash", api_key="test-key")
+    asyncio.run(chat_transport.provider_complete(provider, [{"role": "user", "content": "hi"}]))
+    assert seen["max_tokens"] == 16384
+
+
 def test_provider_screen_lists_wired_presets_and_unwired_names():
     from isycode.providers import PRESETS, PROVIDER_SCREEN
 

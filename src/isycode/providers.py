@@ -118,6 +118,7 @@ PRESETS: dict[str, dict[str, Any]] = {
     "adaption": {"base_url": "https://api.prod.adaptionlabs.ai/api/v1",
                  "key_env": "ADAPTION_API_KEY", "label": "Adaption",
                  "default_model": "deepseek-v4-flash",
+                 "default_max_tokens": 16384,
                  "supports_tools": True},
 }
 

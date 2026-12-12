@@ -55,8 +55,12 @@ async def provider_complete(provider: Any, messages: list[dict], *, max_tokens: 
         from isycode.grok_session import SESSION_HOST, session_headers
         if (urlsplit(provider.base_url).hostname or "").casefold() == SESSION_HOST:
             extra["extra_headers"] = session_headers()
+    effective_max_tokens = (
+        max_tokens if max_tokens is not None
+        else PRESETS.get(getattr(provider, "name", ""), {}).get("default_max_tokens")
+    )
     return await async_stream_complete(
-        provider.base_url, provider.api_key, provider.model, messages, max_tokens=max_tokens,
+        provider.base_url, provider.api_key, provider.model, messages, max_tokens=effective_max_tokens,
         token_limit_field=provider.token_limit_field,
         reasoning_effort=None if thinking is not None else provider.reasoning_effort,
         temperature_supported=provider.temperature_supported,
