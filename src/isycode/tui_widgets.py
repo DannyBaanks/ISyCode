@@ -157,15 +157,76 @@ class ActivityStatus(Static):
 
 
 class IdleBoard(Static):
-    """One-time ASCII landscape and integration status in the chat history."""
+    """Animate only the visible welcome scene. History keeps the still frame."""
 
     _painted_width = 0
     _painted_rows = 0
+    _scene_timer = None
+    _scene_frame = 0
+    _scene_grid = None
+    _scene_strips = ()
 
     def on_mount(self) -> None:
         self.styles.height = "auto"
         self._painted_width = 0
         self._painted_rows = 0
+
+    def on_show(self) -> None:
+        from isycode.startup_art import FRAME_SECONDS
+        if (self._scene_timer is None and not self.app.is_headless
+                and not self.has_class("startup-archived")):
+            self._scene_timer = self.set_interval(FRAME_SECONDS, self._advance_scene)
+
+    def _stop_scene(self) -> None:
+        if self._scene_timer is not None:
+            self._scene_timer.stop()
+            self._scene_timer = None
+        self._scene_strips = ()
+        self._scene_grid = None
+
+    def on_hide(self) -> None:
+        self._stop_scene()
+
+    def on_unmount(self) -> None:
+        self._stop_scene()
+
+    def _visible_grid(self):
+        if (not self.is_mounted or not self.display or self.has_class("startup-archived")
+                or self.has_class("modal-covered") or self.app.screen is not self.screen
+                or getattr(self.app, "_reduced_motion", False)
+                or self._painted_width != self.content_size.width):
+            return None
+        grid = self._painted_width, self._painted_rows
+        return grid if self.app._idle_shows_landscape(*grid) else None
+
+    async def _advance_scene(self) -> None:
+        import asyncio
+
+        from isycode.startup_art import FRAME_COUNT, animation_strips, scene_changes
+
+        grid = self._visible_grid()
+        if grid is None:
+            if self._scene_strips:
+                self._scene_strips = ()
+                self.refresh()
+            if self.has_class("startup-archived"):
+                self._stop_scene()
+            return
+        index = (self._scene_frame + 1) % FRAME_COUNT
+        strips = await asyncio.to_thread(animation_strips, *grid, index)
+        if grid == self._visible_grid():
+            previous = self._scene_strips if self._scene_grid == grid else ()
+            self._scene_grid = grid
+            self._scene_frame = index
+            self._scene_strips = strips
+            dirty = tuple(scene_changes(previous, strips, grid[0]))
+            if dirty:
+                self.refresh(*dirty)
+
+    def render_line(self, y):
+        if 0 <= y < len(self._scene_strips) and self._scene_grid == self._visible_grid():
+            return self._scene_strips[y].simplify()
+        return super().render_line(y)
 
     def on_resize(self, event) -> None:
         width = self.content_size.width
