@@ -216,6 +216,6 @@ def test_pack_never_skips_a_missing_receipt_or_denial(tmp_path, monkeypatch):
     preview = owner.prepare({"paths": ["."], "token_budget": 1000})
     for status in ("ALLOW", "DENY", "NOT_VERIFIABLE"):
         outcome = ActionOutcome("{}", status, None, "binary or non-UTF-8")
-        monkeypatch.setattr(owner.reader, "execute_pack_read", lambda path: outcome)
+        monkeypatch.setattr(owner.reader, "execute_pack_read", lambda path, value=outcome: value)
         with pytest.raises(RuntimeError, match="read denied"):
             owner.execute(preview)
