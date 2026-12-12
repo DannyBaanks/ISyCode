@@ -70,14 +70,16 @@ def test_restored_prompt_after_a_failed_turn_is_selected_for_replacement(tmp_pat
     async def scenario():
         app = TUIApp()
         async with app.run_test(size=(100, 30)) as pilot:
-            await pilot.pause()
+            await app.wait_for_ready()
             prompt = app.query_one(PromptArea)
             prompt.load_text("ADV:malformed")
             await pilot.press("enter")
-            for _ in range(50):
-                await pilot.pause(0.02)
-                if app._loop_task is None or app._loop_task.done():
-                    break
+            # Recovery runs in the turn's finally block, after journal I/O.
+            task = app._loop_task
+            if task is not None:
+                _, pending = await asyncio.wait({task}, timeout=30)
+                assert not pending, "failed turn did not finish"
+            await pilot.pause()
             assert prompt.text == "ADV:malformed"
             assert prompt.selected_text == "ADV:malformed"
             assert prompt.cursor_location == (0, len("ADV:malformed"))

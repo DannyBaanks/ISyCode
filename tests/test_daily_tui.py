@@ -215,14 +215,17 @@ def test_full_chat_read_edit_and_policy_gated_git_diff_uses_real_owners(tmp_path
             task = asyncio.create_task(app._run_chat('Change value to 2 and show the diff.'))
             approved_screens = set()
             try:
-                for _ in range(60):
+                # Keep servicing approvals while the owners flush the journal.
+                # Disk contention can outlast a fixed number of UI frames.
+                loop = asyncio.get_running_loop()
+                deadline = loop.time() + 60
+                while not task.done() and loop.time() < deadline:
                     await pilot.pause(0.05)
                     if isinstance(app.screen, (WriteApprovalScreen, CommandApprovalScreen)) and id(app.screen) not in approved_screens:
                         approved_screens.add(id(app.screen))
                         await pilot.press('tab', 'enter')
-                    if task.done():
-                        break
-                await asyncio.wait_for(task, timeout=5)
+                assert task.done(), f"chat did not finish, provider calls={len(seen)}"
+                await task
             finally:
                 if not task.done():
                     task.cancel()
