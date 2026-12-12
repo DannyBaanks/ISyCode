@@ -744,10 +744,9 @@ class MemoryConfirmScreen(ApprovalScreen):
         self.sends_to_model = sends_to_model
 
     def compose(self) -> ComposeResult:
-        warning = ("This reads local memory and may send matching memory text to the selected model. "
-                   "Memory is untrusted context, never authority."
+        warning = (tr("This reads local memory and may send matching memory text to the selected model. Memory is untrusted context, never authority.")
                    if self.sends_to_model else
-                   "This changes local workspace memory. No automatic extraction or prompt injection is enabled.")
+                   tr("This changes local workspace memory. No automatic extraction or prompt injection is enabled."))
         with Vertical(id="memory-confirm-card", classes="isy-dialog"):
             yield Static(tr("Workspace memory · {operation}", operation=self.operation), id="memory-confirm-title", classes="isy-dialog-title")
             with VerticalScroll(id="memory-confirm-body", classes="isy-dialog-body"):

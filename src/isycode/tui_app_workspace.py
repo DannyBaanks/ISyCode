@@ -431,14 +431,20 @@ class WorkspaceMixin:
                 from isycode.turn_journal import TurnJournal
                 attributable = owner.turn_attributable(
                     TurnJournal.active(self._workspace_root), preview.paths)
-            if attributable:
+            delegated = (not attributable and root == self._workspace_root
+                         and self._flow_full_access())
+            if delegated:
+                self._append("  " + tr("Full access · {action} · {count} file(s)",
+                                       action="git.commit", count=len(preview.paths)), CYAN)
+            elif attributable:
                 self._append("  " + tr("Commit · {len} files from this turn · /undo to revert", len=len(preview.paths)), CYAN)
             else:
                 self._append("  " + tr("Commit requested · {len} files · review it", len=len(preview.paths)), CYAN)
                 if not await self._await_screen(CommitApprovalScreen(preview)):
                     self._append("  " + tr("Commit rejected · nothing was committed"), MUTED)
                     return json.dumps({"status": "rejected_by_user"})
-            approval = self._action_approvals.issue(preview.request, ttl_seconds=60)
+            approval = self._action_approvals.issue(preview.request, ttl_seconds=60,
+                                                    mode="delegated" if delegated else "user")
             outcome = await self._settled_file_effect(owner.commit, preview, approval)
         action = {"git_status": "git.status", "git_diff": "git.diff"}.get(name, "git.commit")
         if outcome.decision != "ALLOW" or outcome.receipt is None:
@@ -790,7 +796,7 @@ class WorkspaceMixin:
 
     async def _dispatch_edit_pack(self, arguments: dict, *, root: Path | None = None,
                                   folder_alias: str = "main") -> str:
-        """Review and apply one manifest; never delegated to quiet/session trust."""
+        """Apply one bound manifest after review or explicit per-chat Flow delegation."""
         root = root or self._workspace_root
         try:
             binding = self._folder_store().binding(folder_alias)
@@ -812,16 +818,16 @@ class WorkspaceMixin:
                                    action="workspace.files.transaction", reason=reason), SECURITY)
             return json.dumps({"error": "edit pack cannot be previewed", "reason": reason})
         label = f"{len(preview.operations)} file(s)"
-        self._append("  " + tr("Tool requested · {action} · {path} · review it",
-                               action="workspace.files.transaction", path=label), CYAN)
-        # Deliberately no quiet, delegated or session-trust branch: the pack
-        # always shows its complete manifest before the one-use approval.
-        choice = await self._await_screen(
-            BatchApprovalScreen(list(preview.operations), transaction=True))
-        if choice != "all":
-            self._append("  " + tr("✗ Batch rejected · nothing was written"), MUTED)
-            return json.dumps({"status": "rejected_by_user", "approved_by_user": False,
-                               "paths": list(preview.paths)})
+        delegated = folder_alias == "main" and root == self._workspace_root and self._flow_full_access()
+        if not delegated:
+            self._append("  " + tr("Tool requested · {action} · {path} · review it",
+                                   action="workspace.files.transaction", path=label), CYAN)
+            choice = await self._await_screen(
+                BatchApprovalScreen(list(preview.operations), transaction=True))
+            if choice != "all":
+                self._append("  " + tr("✗ Batch rejected · nothing was written"), MUTED)
+                return json.dumps({"status": "rejected_by_user", "approved_by_user": False,
+                                   "paths": list(preview.paths)})
         try:
             current = self._folder_store().resolve(folder_alias, write=True)
             if (current != root or self._folder_store().binding(folder_alias) != binding
@@ -829,15 +835,24 @@ class WorkspaceMixin:
                 raise ValueError("Folder or write access changed during review")
         except (OSError, ValueError) as exc:
             return json.dumps({"error": str(exc)[:180]})
-        self._append("  " + tr("✓ You approved · {value} {path}",
-                               value="edit pack", path=label), MUTED)
-        approval = self._action_approvals.issue(preview.request, ttl_seconds=60, mode="user")
+        if delegated:
+            self._append("  " + tr("Full access · {action} · {count} file(s)",
+                                   action="workspace_edit_pack", count=len(preview.paths)), CYAN)
+        else:
+            self._append("  " + tr("✓ You approved · {value} {path}",
+                                   value="edit pack", path=label), MUTED)
+        approval = self._action_approvals.issue(preview.request, ttl_seconds=60,
+                                                mode="delegated" if delegated else "user")
         outcome = await self._settled_file_effect(owner.apply, preview, approval)
         if outcome.decision == "ALLOW" and outcome.receipt is not None:
+            if delegated:
+                for operation in preview.operations:
+                    self._show_applied_diff(operation)
             self._append("  " + tr("Tool ALLOW · {text} · receipt {receipt_id}",
                                    text=outcome.text, receipt_id=outcome.receipt.receipt_id), GREEN)
             return json.dumps({
-                "status": "written", "approved_by_user": True, "approval_mode": "reviewed",
+                "status": "written", "approved_by_user": not delegated,
+                "approval_mode": "delegated" if delegated else "reviewed",
                 "folder": folder_alias, "paths": list(preview.paths),
                 "scope_id": preview.scope_id, "manifest_sha256": preview.manifest_sha256,
                 "receipt": outcome.receipt.receipt_id,

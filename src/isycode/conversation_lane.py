@@ -30,6 +30,8 @@ class ConversationLane:
 
     def __init__(self, key: str):
         self.key = key
+        # Human-only, in-memory delegation. Never copy this into saved state.
+        self.full_access_scope = None
         self.session_id = None if str(key).startswith("memory") else key
         self.history: list = []
         self.tool_history: list = []
@@ -153,6 +155,8 @@ def rekey_lane(app, lane: ConversationLane, new_id) -> None:
     if new_id == lane.session_id and (new_id is None or lane.key == new_id):
         lane.session_id = new_id
         return
+    if lane.session_id or not new_id:
+        lane.full_access_scope = None
     if not new_id:
         lane.session_id = None
         if str(lane.key).startswith("memory"):

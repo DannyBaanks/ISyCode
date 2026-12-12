@@ -1057,6 +1057,8 @@ class SessionMixin:
     def _clear_open_conversation(self) -> None:
         """Drop the open chat. Does not create or delete a saved session."""
         lane = self._foreground_lane()
+        lane.full_access_scope = None
+        self._paint_workspace_chrome()
         self.query_one("#prompt-input", PromptArea).load_text("")
         self._draft_text = ""
         self._retry_prompt = None
@@ -1182,6 +1184,7 @@ class SessionMixin:
 
     async def _load_session_into_lane(self, lane, session) -> None:
         """Replace a lane's transcript, notes and draft with exactly this saved session."""
+        lane.full_access_scope = None
         lane.divergence_prompted = False
         lane.history = [{"role": message["role"], "content": message["content"]}
                         for message in session.messages]
@@ -1661,6 +1664,7 @@ class SessionMixin:
         else:
             restored_ui = False
         self._show_chat_again()
+        self._paint_workspace_chrome()
         self._repaint_conversation()
         try:
             prompt = self.query_one("#prompt-input", PromptArea)

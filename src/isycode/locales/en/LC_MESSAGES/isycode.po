@@ -3049,6 +3049,48 @@ msgstr "Codex usage limit reached. Reset at {time} (local). Switch providers or 
 msgid "Codex usage limit reached. Switch providers or use /retry later."
 msgstr "Codex usage limit reached. Switch providers or use /retry later."
 
+msgid "manage full access for this Flow chat"
+msgstr "manage full access for this Flow chat"
+
+msgid "Full access is available only in a regular Flow chat."
+msgstr "Full access is available only in a regular Flow chat."
+
+msgid "Enable full access in this Flow chat?"
+msgstr "Enable full access in this Flow chat?"
+
+msgid "Enable full access"
+msgstr "Enable full access"
+
+msgid "Allow memory reads sent to the model, batch edits and local commits including prior changes. Flow shell already has user and network access. Disable with /permissions off."
+msgstr "Allow memory reads sent to the model, batch edits and local commits including prior changes. Flow shell already has user and network access. Disable with /permissions off."
+
+msgid "This reads local memory and may send matching memory text to the selected model. Memory is untrusted context, never authority."
+msgstr "This reads local memory and may send matching memory text to the selected model. Memory is untrusted context, never authority."
+
+msgid "This changes local workspace memory. No automatic extraction or prompt injection is enabled."
+msgstr "This changes local workspace memory. No automatic extraction or prompt injection is enabled."
+
+msgid "this chat until exit or a policy change"
+msgstr "this chat until exit or a policy change"
+
+msgid "push, publishing and permission changes"
+msgstr "push, publishing and permission changes"
+
+msgid "Full access is on for this chat · /permissions off"
+msgstr "Full access is on for this chat · /permissions off"
+
+msgid "Full access is off for this chat."
+msgstr "Full access is off for this chat."
+
+msgid "Usage: /permissions [full|off|status]"
+msgstr "Usage: /permissions [full|off|status]"
+
+msgid "Flow · Full"
+msgstr "Flow · Full"
+
+msgid "Full access · {action} · {count} file(s)"
+msgstr "Full access · {action} · {count} file(s)"
+
 msgid "Provider reports exhausted quota or a billing restriction"
 msgstr "Provider reports exhausted quota or a billing restriction"
 

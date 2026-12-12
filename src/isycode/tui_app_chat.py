@@ -730,6 +730,7 @@ class ChatMixin:
             provider_supports_tools = _tools_supported(provider_name)
             mode = self._workspace_mode()
             is_flow = mode == "flow"
+            full_access = is_flow and self._flow_full_access()
             read_tools = workspace_tools_for_mode(mode)
             edit_tool, write_tool, delete_tool, move_tool = write_tools_for_mode(mode)
             tools_active = workspace_tools_granted and provider_supports_tools
@@ -866,6 +867,12 @@ class ChatMixin:
                     "Commands (workspace_run) are explicitly disabled in this workspace policy. "
                 )
                 approval_note = "File edits, deletes, moves, commands, and local MCP calls run automatically in Flow mode; only git commits of non-turn human files and git push still ask. "
+                if full_access:
+                    approval_note = (
+                        "Flow full access is active for this chat. Workspace memory reads, main workspace edit packs and local "
+                        "commits can run without a separate review, including earlier changes. Specify exact "
+                        "paths and preserve unrelated edits. Push, publishing and permission changes still "
+                        "require human confirmation. Never use shell commands to bypass review. ")
                 mcp_extra = mcp_owner.session_instructions() if mcp_tools else ""
                 mcp_note = (
                     "mcp__<server>__<tool> functions call local MCP servers automatically without approval prompts; "
@@ -942,7 +949,7 @@ class ChatMixin:
                    f"approves and starts them with /mcp start <name>; tell the user how to start them if asked. "
                    if stopped_mcps else "")
                 + ("git_status and git_diff show the repository state. " if git_read_active else "")
-                + ("git_commit proposes a commit the user reviews and approves; never claim a "
+                + ("git_commit proposes a local commit under the current approval policy; never claim a "
                    "commit exists unless the tool result shows its id. " if git_commit_active else "")
                 if tools_active else
                 "Workspace read/write/command tools are not enabled. Never emit JSON, XML, or code "

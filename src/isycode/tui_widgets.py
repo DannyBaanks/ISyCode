@@ -113,6 +113,8 @@ def workspace_mode_name(app) -> str:
 
 def workspace_mode_chip(app) -> str:
     mode = workspace_mode_name(app)
+    if mode == "Flow" and hasattr(app, "_flow_full_access") and app._flow_full_access(app._foreground_lane()):
+        return ("[F] " if getattr(app, "_ascii_only", False) else "◇ ") + tr("Flow · Full")
     if getattr(app, "_ascii_only", False):
         return f"{'[C]' if mode == 'Classic' else '[F]' if mode == 'Flow' else '[S]'} {mode}"
     return f"◇ {mode}"

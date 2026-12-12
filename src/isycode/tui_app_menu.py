@@ -109,6 +109,9 @@ async def _plan_cmd(app: "TUIApp", arg: str) -> None:
 async def _undo_cmd(app: "TUIApp", arg: str) -> None:
     await app._undo_last_change()
 
+async def _permissions_cmd(app: "TUIApp", arg: str) -> None:
+    await app._flow_permissions(arg.strip().lower())
+
 async def _git_cmd(app: "TUIApp", arg: str) -> None:
     app._append(await app._git_tool("git_status", {}), MUTED)
 
@@ -1028,6 +1031,7 @@ class MenuMixin:
                 PluginCommand("providers", "open the provider selector", _providers_cmd),
                 PluginCommand("keys", "show credential status grouped by setup state", _keys_cmd),
                 PluginCommand("undo", "undo this chat's last Flow turn or review the last file change", _undo_cmd),
+                PluginCommand("permissions", "manage full access for this Flow chat", _permissions_cmd),
                 PluginCommand("rtk", "native RTK settings; recall <sha256> shows captured original output", _rtk_cmd),
                 PluginCommand("run", "run one command in the workspace sandbox (asks first)", _run_cmd),
                 PluginCommand("idea", "expand the current idea note", _idea_cmd),

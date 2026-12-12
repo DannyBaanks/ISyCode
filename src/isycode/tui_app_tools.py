@@ -66,7 +66,7 @@ from isycode.tui_screens_approval import (
     ConfirmScreen, LocalMCPConfirmScreen, WorkspacePackConfirmScreen,
     MemoryConfirmScreen, BrowserReadPreviewScreen,
 )
-from isycode.workspace_memory import MEMORY_TOOL_OPERATIONS, WorkspaceMemoryOwner
+from isycode.workspace_memory import MEMORY_TOOL_OPERATIONS, READ_OPERATIONS, WorkspaceMemoryOwner
 from isycode.gateway_client import GatewayClient
 from isycode.decision_view import verified_receipt_line
 from isycode.security import ActionRequest
@@ -1229,10 +1229,10 @@ class ToolMixin:
             self._append("  " + tr("Memory action denied · explicitly revoked in workspace authority"), SECURITY)
             return json.dumps({"error": "workspace memory action was explicitly revoked",
                                "decision": "DENY"})
-        sends_to_model = operation in {
-            "recall", "list_topics", "list_memoirs", "show_memoir", "search_memoir",
-        }
-        if not await self._await_screen(MemoryConfirmScreen(
+        sends_to_model = operation in READ_OPERATIONS
+        if sends_to_model and getattr(self, "_flow_full_access", lambda: False)():
+            self._append("  " + tr("Flow · Full") + f" · {tool_name}", CYAN)
+        elif not await self._await_screen(MemoryConfirmScreen(
                 operation, json.dumps(preview.arguments, ensure_ascii=False, indent=2),
                 sends_to_model=sends_to_model)):
             self._append("  " + tr("Memory {operation} rejected · nothing was read or changed", operation=operation), MUTED)

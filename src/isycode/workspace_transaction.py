@@ -44,7 +44,7 @@ EDIT_PACK_TOOL = {"type": "function", "function": {
         "Each edit needs path and either content (full replacement) or old_text+new_text "
         "(exact-fragment edit, optional replace_all). expected_sha256 optionally binds the "
         "file you read; use 'absent' when creating a file. Parent folders must already exist. "
-        "The user reviews every diff together and gives one approval. If any file cannot be "
+        "ISyCode checks one approval for the entire pack under the current policy. If any file cannot be "
         "applied, applied files are rolled back; an uncertain result is reported explicitly."
     ),
     "parameters": {"type": "object", "properties": {

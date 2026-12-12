@@ -70,8 +70,8 @@ GIT_TOOLS = [
 ]
 GIT_COMMIT_TOOL = {"type": "function", "function": {
     "name": "git_commit",
-    "description": ("Propose a git commit in the selected repository. The user reviews the exact diff and message and must "
-                    "approve it. Hooks do not run and nothing is pushed."),
+    "description": ("Propose a local git commit in the selected repository. Include explicit paths. "
+                    "ISyCode checks the approval policy. Hooks do not run and nothing is pushed."),
     "parameters": {"type": "object", "properties": {
         "message": {"type": "string", "description": "Commit message."},
         "paths": {"type": "array", "items": {"type": "string"},
