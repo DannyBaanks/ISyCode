@@ -86,4 +86,5 @@ def test_native_git_diff_returns_the_next_page_and_receipt(tools):
     assert first["next_cursor"] and first["receipt"] and first["diff"].startswith("diff ")
     _, text = asyncio.run(runner.dispatch(call("git_diff", {"cursor": first["next_cursor"]})))
     second = json.loads(text)
-    assert second["diff"].startswith("+more changes") and second["receipt"] != first["receipt"]
+    assert second["diff"].startswith("diff --git ") and second["receipt"] != first["receipt"]
+    assert second["diff"][second["prefix_chars"]:].startswith("+more changes")

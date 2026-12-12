@@ -334,8 +334,9 @@ def test_diff_pages_fit_json_and_reassemble_without_losing_long_lines(repo):
         result = owner.diff("app.py", cursor=page["next_cursor"])
         assert len(result.text.encode()) <= 8192
         page = json.loads(result.text)
-        assert page["diff"]
-        parts.append(page["diff"])
+        assert page["diff"].startswith("diff --git a/app.py b/app.py\n@@ continuation ")
+        parts.append(page["diff"][page["prefix_chars"]:])
+        assert parts[-1]
     assert not page["truncated"]
     assert "".join(parts) == json.loads(owner.diff("app.py", paginate=False).text)["diff"]
     assert owner.diff(".", cursor=cursor).decision == "ERROR"
@@ -390,3 +391,38 @@ def test_slow_status_respects_config_and_reports_partial_staged_data(repo, monke
     assert result["status"] == "partial" and result["ok"] and result["error"] is None
     assert result["data"]["clean"] is None and result["data"]["scope"] == "staged_only"
     assert result["data"]["changes"] == [{"path": "app.py", "status": "M "}]
+
+
+def test_diff_pages_preserve_small_hunks_and_file_boundaries(repo):
+    owner, authority, _, root = repo
+    _grant(authority, "git.diff")
+    lines = [f"{i:04} " + "z" * 110 + "\n" for i in range(200)]
+    for name in ("app.py", "other.py"):
+        (root / name).write_text("".join(lines))
+    _git(root, "add", "app.py", "other.py")
+    for name in ("app.py", "other.py"):
+        (root / name).write_text("".join("changed\n" if i % 12 == 0 else s
+                                         for i, s in enumerate(lines)))
+    cursor, parts = None, []
+    while True:
+        result = owner.diff(cursor=cursor)
+        assert len(result.text.encode()) <= 8192
+        page = json.loads(result.text)
+        assert page["diff"].startswith("diff --git ")
+        assert "@@ continuation" not in page["diff"]
+        raw = page["diff"][page["prefix_chars"]:]
+        assert raw.startswith(("diff --git ", "@@ -"))
+        parts.append(raw)
+        cursor = page["next_cursor"]
+        if not cursor:
+            break
+    assert len(parts) > 2
+    assert "".join(parts) == json.loads(owner.diff(paginate=False).text)["diff"]
+
+
+def test_diff_continuation_tracks_both_sides_and_long_line_columns():
+    from isycode.git_owner import _diff_prefix
+
+    text = "diff --git a/app b/app\n@@ -8,3 +9,2 @@\n one\n-two\n-three\n+replacement\n"
+    assert "old=10 new=10 column=1" in _diff_prefix(text, text.index("-three"))
+    assert "old=11 new=10 column=4" in _diff_prefix(text, text.index("+replacement") + 3)

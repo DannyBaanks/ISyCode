@@ -66,7 +66,7 @@ GIT_TOOLS = [
     }},
     {"type": "function", "function": {
         "name": "git_diff",
-        "description": "Show one local diff page. Reuse next_cursor with the same arguments for more. If source_truncated, narrow the path.",
+        "description": "Show one local diff page. Reuse next_cursor with the same arguments for more. Strip prefix_chars from each page before concatenation. If source_truncated, narrow the path.",
         "parameters": {"type": "object", "properties": {
             "path": {"type": "string", "description": "Repository-relative file or folder; defaults to everything."},
             "staged": {"type": "boolean", "description": "Show staged changes instead of unstaged ones."},
@@ -252,6 +252,53 @@ class CommitPreview:
     tree: str = ""
     parent: str = ""
     ref: str = ""
+
+
+_DIFF_BOUNDARY = re.compile(r"^(?:diff --git |@@ -\d+(?:,\d+)? \+\d+(?:,\d+)? @@)", re.M)
+_HUNK = re.compile(r"^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@[^\n]*\n", re.M)
+
+
+def _diff_prefix(text: str, start: int) -> str:
+    """Label continuations without counting synthetic characters in the cursor."""
+    if not start or (text[start - 1] == "\n" and text.startswith("diff --git ", start)):
+        return ""
+    file_start = text.rfind("\ndiff --git ", 0, start) + 1
+    header = text[file_start:file_start + 512].partition("\n")[0]
+    if len(header) == 512:
+        header = header[:240] + "…"
+    if text[start - 1] == "\n" and text.startswith("@@ ", start):
+        return header + "\n"
+    # Count complete lines only. A single line can span several pages.
+    line_start = text.rfind("\n", 0, start) + 1
+    column = start - line_start + 1
+    hunk_start = text.rfind("\n@@ ", file_start, line_start) + 1
+    hunk = _HUNK.match(text, hunk_start, line_start) if hunk_start else None
+    if hunk:
+        old, new = map(int, hunk.groups())
+        for row in text[hunk.end():line_start].split("\n"):
+            old += row.startswith((" ", "-"))
+            new += row.startswith((" ", "+"))
+        position = f"old={old} new={new}"
+    else:
+        position = f"diff_line={text.count(chr(10), file_start, line_start) + 1}"
+    return f"{header}\n@@ continuation {position} column={column} @@\n"
+
+
+def _diff_page_end(text: str, start: int, end: int) -> int:
+    """Prefer a complete file or hunk. Keep a giant first hunk with its header."""
+    if end == len(text):
+        return end
+    boundary = None
+    seen_hunk = False
+    for match in _DIFF_BOUNDARY.finditer(text, start, end):
+        is_file = match[0].startswith("diff ")
+        if match.start() > start and (is_file or seen_hunk or not text.startswith("diff --git ", start)):
+            boundary = match.start()
+        seen_hunk |= not is_file
+    if boundary is not None:
+        return boundary
+    newline = text.rfind("\n", start, end)
+    return newline + 1 if newline >= start else end
 
 
 def _status_timeout() -> int:
@@ -708,7 +755,8 @@ class GitOwner:
                 return ActionOutcome("Git diff failed.", "ERROR", None,
                                      "Invalid or stale git_diff cursor. Restart without cursor.")
             start = int(match[2])
-        result.update(diff="", next_cursor=None, source_truncated=truncated)
+        prefix = _diff_prefix(text, start)
+        result.update(diff=prefix, prefix_chars=len(prefix), next_cursor=None, source_truncated=truncated)
         # Measure the serialized JSON, including escaped quotes and control bytes.
         available = DIFF_PAGE_BYTES - len(json.dumps(result, ensure_ascii=False).encode()) - 32
         end, high = start, min(len(text), start + available)
@@ -721,12 +769,9 @@ class GitOwner:
         if available < 0 or (end == start and text):
             return ActionOutcome("Git diff failed.", "ERROR", None, "Git path exceeds page size")
         if end < len(text):
-            # Prefer whole lines unless one line alone fills a page.
-            newline = text.rfind("\n", start, end)
-            if newline >= start:
-                end = newline + 1
+            end = _diff_page_end(text, start, end)
             result.update(next_cursor=f"{snapshot}:{end}", truncated=True)
-        result["diff"] = text[start:end]
+        result["diff"] = prefix + text[start:end]
         return self._finish(request, result)
 
     # ── commit ───────────────────────────────────────────────────
