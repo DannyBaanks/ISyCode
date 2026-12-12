@@ -53,6 +53,44 @@ def test_target_rejects_a_name_outside_the_namespace():
         gateway_tool_target("bridge_send")
 
 
+@pytest.mark.parametrize("requested", ["isycode_catalog", "openisy_catalog"])
+def test_chat_offers_one_isycode_catalog_and_relabels_legacy_cards(tmp_path, monkeypatch, requested):
+    import asyncio
+    from isycode.tui import TUIApp
+    from isycode.tui_app_sessions import _tool_note_line
+    from test_daily_tui import configure
+
+    configure(tmp_path, monkeypatch)
+    calls = []
+
+    async def complete(provider, messages, **kwargs):
+        names = [tool["function"]["name"] for tool in kwargs["tools"]]
+        assert names.count("isycode_catalog") == 1 and "openisy_catalog" not in names
+        calls.append(True)
+        if len(calls) == 1:
+            return {"text": "", "tool_calls": [{"id": "catalog", "type": "function",
+                    "function": {"name": requested, "arguments": "{}"}}]}
+        result = next(m for m in messages if m.get("tool_call_id") == "catalog")
+        assert {"mcp", "skills", "openisy", "gateway_tools"} == set(json.loads(result["content"]))
+        return {"text": "Done", "tool_calls": []}
+
+    monkeypatch.setattr("isycode.tui.provider_complete", complete)
+
+    async def scenario():
+        app = TUIApp()
+        async with app.run_test(size=(120, 40)):
+            await app.wait_for_ready()
+            await app._run_chat("List integrations")
+            assert len(calls) == 2 and app._history[-1]["content"] == "Done"
+            label = next(row[1] for row in app._active_lane().lines if row[0] == "tool")
+            assert "isycode_catalog" in label and "openisy_catalog" not in label
+            saved = app._tool_history[-1]
+            assert "isycode_catalog" in _tool_note_line(1, saved)
+            assert saved["name"] == requested
+
+    asyncio.run(scenario())
+
+
 def test_l1_state_reports_registered_and_granted_separately(tmp_path, monkeypatch):
     root = tmp_path / "l1"
     root.mkdir()

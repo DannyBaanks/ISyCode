@@ -19,8 +19,13 @@ from typing import Any
 GATEWAY_TOOL_PREFIX = "gateway__"
 
 # Integration tools that need no execution owner: they report local state.
-OPENISY_CATALOG_TOOL_NAME = "openisy_catalog"
+ISYCODE_CATALOG_TOOL_NAME = "isycode_catalog"
 L1_STATE_TOOL_NAME = "l1_state"
+
+
+def canonical_integration_name(name: str) -> str:
+    """Read past calls without rewriting saved transcripts or registering two tools."""
+    return ISYCODE_CATALOG_TOOL_NAME if name == "openisy_catalog" else name
 
 
 def gateway_chat_tool_name(tool_name: str) -> str:
@@ -67,10 +72,10 @@ def gateway_chat_tools(discovered_tools: list[dict[str, Any]]) -> list[dict[str,
     return schemas
 
 
-OPENISY_CATALOG_TOOL = {
+ISYCODE_CATALOG_TOOL = {
     "type": "function",
     "function": {
-        "name": OPENISY_CATALOG_TOOL_NAME,
+        "name": ISYCODE_CATALOG_TOOL_NAME,
         "description": (
             "Report which ISyCode integrations are available right now: the OpenISy "
             "catalog state, MCP servers, skills and the provider catalog. Read-only; "
@@ -91,7 +96,7 @@ L1_STATE_TOOL = {
     },
 }
 
-INTEGRATION_TOOL_NAMES = frozenset({OPENISY_CATALOG_TOOL_NAME, L1_STATE_TOOL_NAME,
+INTEGRATION_TOOL_NAMES = frozenset({ISYCODE_CATALOG_TOOL_NAME, L1_STATE_TOOL_NAME,
                                      GATEWAY_TOOL_PREFIX})
 
 

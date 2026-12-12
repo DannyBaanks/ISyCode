@@ -167,7 +167,8 @@ def _restored_sello_notes(tool_history: list) -> dict:
 
 def _tool_note_line(index: int, event: dict) -> str:
     """One semantic line per earlier tool; raw JSON never renders."""
-    name = str(event.get("name", "tool"))
+    from isycode.integration_tools import canonical_integration_name
+    name = canonical_integration_name(str(event.get("name", "tool")))
     target = ""
     try:
         arguments = json.loads(str(event.get("arguments", "") or "{}"))

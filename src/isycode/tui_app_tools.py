@@ -55,7 +55,8 @@ from isycode.streaming import StreamError
 import time as _time
 from isycode.bridge_tools import BRIDGE_TOOL_NAMES, BridgeSendScreen
 from isycode.integration_tools import (
-    GATEWAY_TOOL_PREFIX, INTEGRATION_TOOL_NAMES, gateway_tool_target,
+    GATEWAY_TOOL_PREFIX, INTEGRATION_TOOL_NAMES, ISYCODE_CATALOG_TOOL_NAME,
+    canonical_integration_name, gateway_tool_target,
 )
 from isycode.tui_screens_sessions import BridgePresenceScreen
 from isycode.tui_theme import TEXT, MUTED, GREEN, YELLOW, RED, CYAN, SECURITY, _elapsed_label
@@ -92,6 +93,8 @@ class ToolMixin:
         """Dispatch one tool and report its full duration, including approval time."""
         function = call.get("function") if isinstance(call, dict) else None
         name = function.get("name") if isinstance(function, dict) else None
+        if isinstance(name, str):
+            name = canonical_integration_name(name)
         if name == IDEA_BOX_TOOL_NAME:
             return await self._dispatch_chat_tool_impl(call)
         label = name if isinstance(name, str) and name else "unknown tool"
@@ -388,7 +391,7 @@ class ToolMixin:
 
     async def _call_integration_read_tool(self, name: str) -> str:
         """Read-only integration state: what exists, never what it can do."""
-        if name == "openisy_catalog":
+        if name == ISYCODE_CATALOG_TOOL_NAME:
             payload = {
                 "openisy": self._catalog_state(getattr(self, "_openisy_provider_snapshot", None)),
                 "mcp": self._catalog_state(getattr(self, "_mcp_snapshot", None)),
@@ -457,6 +460,8 @@ class ToolMixin:
         """Route one provider function call through the canonical local read owner."""
         function = call.get("function") if isinstance(call, dict) else None
         name = function.get("name") if isinstance(function, dict) else None
+        if isinstance(name, str):
+            name = canonical_integration_name(name)
         raw_arguments = function.get("arguments", "{}") if isinstance(function, dict) else "{}"
         tool_call_id = call.get("id") if isinstance(call, dict) else ""
         if not isinstance(tool_call_id, str) or not tool_call_id:

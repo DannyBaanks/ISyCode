@@ -28,7 +28,7 @@ async def main():
         from isycode.web_fetch import WEB_FETCH_TOOL
         from isycode.subagents import DELEGATE_TOOL
         from isycode.bridge_tools import BRIDGE_PEERS_TOOL, BRIDGE_SEND_TOOL, BRIDGE_WAKE_TOOL
-        from isycode.integration_tools import OPENISY_CATALOG_TOOL, L1_STATE_TOOL
+        from isycode.integration_tools import ISYCODE_CATALOG_TOOL, L1_STATE_TOOL
         root=discover_workspace_identity(Path.cwd()).workspace_root
         mcp=LocalMCPOwner(root,WorkspaceAuthority(root),ActionApprovalStore())
         try:
@@ -41,7 +41,7 @@ async def main():
                    chat.HUMAN_SHELL_TOOL,chat.IDEA_BOX_TOOL,delete,move,command_tool('flow'),
                    *chat.GIT_TOOLS,chat.GIT_COMMIT_TOOL,chat.TASK_TOOL,DELEGATE_TOOL,
                    *mcp.chat_tools(),BRIDGE_PEERS_TOOL,BRIDGE_SEND_TOOL,BRIDGE_WAKE_TOOL,
-                   OPENISY_CATALOG_TOOL,L1_STATE_TOOL]
+                   ISYCODE_CATALOG_TOOL,L1_STATE_TOOL]
         finally:
             await mcp.stop_all()
         tools.append({'type':'function','function':{'name':'update_session_title',
