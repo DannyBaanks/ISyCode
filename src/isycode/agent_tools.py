@@ -109,7 +109,9 @@ class LocalAgentTools:
             result = json.loads(outcome.text)
         except (ValueError, TypeError):
             result = outcome.text
-        return json.dumps({'result': result, 'receipt': outcome.receipt.receipt_id}, ensure_ascii=False)
+        if not isinstance(result, dict):
+            result = {'result': result}
+        return json.dumps({**result, 'receipt': outcome.receipt.receipt_id}, ensure_ascii=False)
 
     async def dispatch(self, call: dict) -> tuple[str, str]:
         call_id = call.get('id', '') if isinstance(call, dict) else ''
@@ -136,8 +138,13 @@ class LocalAgentTools:
                 return call_id, self._result(result)
             if name in {'git_status', 'git_diff'}:
                 owner = GitOwner(self.root, self.authority, self.approvals, repository=arguments.get('repository'))
-                result = await asyncio.to_thread(owner.status if name == 'git_status' else owner.diff,
-                    *((arguments.get('cursor'),) if name == 'git_status' else (arguments.get('path', '.'), arguments.get('staged', False))))
+                if name == 'git_status':
+                    result = await asyncio.to_thread(owner.status, arguments.get('cursor'))
+                else:
+                    path, staged = arguments.get('path', '.'), arguments.get('staged', False)
+                    if not isinstance(path, str) or not isinstance(staged, bool):
+                        raise ValueError('path must be a string and staged a boolean')
+                    result = await asyncio.to_thread(owner.diff, path, staged, arguments.get('cursor'))
                 return call_id, self._result(result)
             if name == 'git_commit':
                 owner = GitOwner(self.root, self.authority, self.approvals)

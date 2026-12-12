@@ -83,3 +83,29 @@ def test_unusual_input_remains_valid_bounded_utf8():
     result = json.loads(text)
     assert result["receipt"] == "rcpt_a" and result["next_cursor"] == "after"
     assert result["data"]["exit_code"] == 2 and result["truncated"]
+
+
+def test_long_command_preview_is_readable_text_and_keeps_exit_code():
+    output = 'line "quoted"\n' * 5000
+    result = json.loads(model_result("workspace_run", json.dumps({"output": output, "exit_code": 0})))
+    assert result["ok"] and result["truncated"]
+    assert output.startswith(result["data"]["preview"]) and result["data"]["exit_code"] == 0
+
+
+def test_packaged_schema_matches_model_results():
+    from importlib.resources import files
+
+    from jsonschema import Draft202012Validator
+
+    path = files("isycode").joinpath("assets", "tool-result-v1.schema.json")
+    schema = json.loads(path.read_text(encoding="utf-8"))
+    Draft202012Validator.check_schema(schema)
+    validator = Draft202012Validator(schema)
+    for raw in (
+        "plain text", '{"error":"failed"}', '{"exit_code":2}', '{"next_cursor":"more"}',
+        '{"partial":true}', '{"status":"written","receipt":"rcpt_1"}', "🦊" * 10000,
+    ):
+        result = json.loads(model_result("demo", raw))
+        validator.validate(result)
+        assert not validator.is_valid({**result, "ok": not result["ok"]})
+        assert not validator.is_valid({**result, "untrusted": False})

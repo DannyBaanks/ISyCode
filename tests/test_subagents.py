@@ -34,7 +34,7 @@ def test_child_loop_executes_tools_and_denies_recursive_delegation():
     async def dispatch(call):tools.append(call);return call['id'],'verified read'
     result=asyncio.run(run_child(Provider(), 'inspect parser', [{'role':'system','content':'boundary'}], ['workspace_read'], complete, dispatch))
     assert result['status']=='completed' and result['provider']=='nvidia' and result['model']=='child-model'
-    assert len(tools)==1 and calls[1][-1]['content']=='verified read'
+    assert len(tools)==1 and json.loads(calls[1][-1]['content'])['data']=={'text': 'verified read'}
     recursive_calls=[]
     async def recursive(messages):
         recursive_calls.append(True)

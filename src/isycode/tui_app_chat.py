@@ -1721,7 +1721,7 @@ class ChatMixin:
                     pending_tool_images: list[tuple[str, str]] = []
                     for call in calls:
                         call_function = call.get("function") if isinstance(call, dict) else None
-                        result_name = call_name(call)
+                        result_name = canonical_integration_name(call_name(call))
                         if self._pending_steering:
                             messages.append(tool_message(call.get("id") or "skipped", json.dumps({
                                 "status": "skipped", "reason": "User steered before execution. No effect."

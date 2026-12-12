@@ -254,6 +254,14 @@ class CommitPreview:
     ref: str = ""
 
 
+def _status_timeout() -> int:
+    """Local preference for interactive status only. Commit checks have their own limits."""
+    value = os.environ.get("ISYCODE_GIT_STATUS_TIMEOUT_S", "")
+    if re.fullmatch(r"[0-9]{1,3}", value) and 1 <= int(value) <= 120:
+        return int(value)
+    return STATUS_TIMEOUT_S
+
+
 class GitOwner:
     """The only execution owner for git.status, git.diff, git.commit and git.branch.create."""
 
@@ -424,7 +432,7 @@ class GitOwner:
             done = subprocess.run(argv, cwd=self.repo_root, env=environment,
                                   stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
                                   stderr=subprocess.STDOUT,
-                                  timeout=STATUS_TIMEOUT_S if interactive_status else GIT_TIMEOUT_S, check=False)
+                                  timeout=_status_timeout() if interactive_status else GIT_TIMEOUT_S, check=False)
         except subprocess.TimeoutExpired:
             if interactive_status:
                 raise
@@ -445,7 +453,7 @@ class GitOwner:
             raise ValueError("git did not finish in time")
         code, data, truncated = result
         text = data.decode("utf-8", "replace")
-        if code not in ok_codes and not truncated:
+        if code not in ok_codes:
             raise ValueError(f"git {args[0]} failed: {text.strip()[:300]}")
         return text, truncated
 

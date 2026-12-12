@@ -37,7 +37,7 @@ MAX_PATH_CHARS = 4096
 
 
 def _deny(reason: str) -> str:
-    return json.dumps({"error": "ISyCode denied the call", "reason": reason[:300]},
+    return json.dumps({"error": "ISyCode denied the call", "decision": "DENY", "reason": reason[:300]},
                       ensure_ascii=False)
 
 
@@ -222,6 +222,8 @@ class GusToolDispatcher:
         owner = GitOwner(self.target, self.authority, self.approvals, repository=repository)
         if name == "git_status":
             outcome = await asyncio.to_thread(owner.status, arguments.get("cursor"))
+            if outcome.decision == "ERROR":
+                return json.dumps({"error": "git action failed", "reason": outcome.reason[:300]})
             if outcome.decision != "ALLOW" or outcome.receipt is None:
                 return _deny(outcome.reason or outcome.decision)
             return outcome.text
@@ -229,7 +231,9 @@ class GusToolDispatcher:
             path, staged = arguments.get("path", "."), arguments.get("staged", False)
             if not isinstance(path, str) or not isinstance(staged, bool):
                 return json.dumps({"error": "path must be a string and staged a boolean"})
-            outcome = await asyncio.to_thread(owner.diff, path, staged)
+            outcome = await asyncio.to_thread(owner.diff, path, staged, arguments.get("cursor"))
+            if outcome.decision == "ERROR":
+                return json.dumps({"error": "git action failed", "reason": outcome.reason[:300]})
             if outcome.decision != "ALLOW" or outcome.receipt is None:
                 return _deny(outcome.reason or outcome.decision)
             return outcome.text

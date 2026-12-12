@@ -55,6 +55,8 @@ def _failure(payload, status):
         "rejected_by_user",
         "rejected",
         "blocked",
+        "blocked_needs_user",
+        "blocked_needs_orchestrator",
     }:
         code = "denied"
     elif payload.get("cancelled") is True or status in {"cancelled", "canceled", "skipped"}:
@@ -86,7 +88,7 @@ def model_result(name: str, text: str) -> str:
     """Same tool and owner output yield identical bytes, independent of JSON key order."""
     value = _parse(text)
     obj = value if isinstance(value, dict) else {}
-    status = _label(obj.get("status")).lower()
+    status = _label(obj.get("status")).lower()[:96]
     error = _failure(obj, status)
     cursor = obj.get("next_cursor")
     receipt = obj.get("receipt")
@@ -99,7 +101,7 @@ def model_result(name: str, text: str) -> str:
             # Keep remote keys nested, even if they look like receipt/status fields.
             data = data["structuredContent"]
     partial = obj.get("partial") is True
-    if error and status in {"ok", "success", "completed"}:
+    if error and status in {"ok", "success", "completed", "partial"}:
         status = "error"
     result = {
         "v": RESULT_VERSION,
@@ -110,7 +112,7 @@ def model_result(name: str, text: str) -> str:
         "error": error,
         "data": data,
         "truncated": partial or obj.get("truncated") is True or bool(cursor),
-        "next_cursor": cursor if isinstance(cursor, str) and len(cursor) <= 256 else None,
+        "next_cursor": cursor if isinstance(cursor, str) and 0 < len(cursor) <= 256 else None,
         "receipt": receipt if isinstance(receipt, str) and len(receipt) <= 160 else None,
     }
     try:
@@ -122,9 +124,16 @@ def model_result(name: str, text: str) -> str:
     if len(encoded.encode()) <= MAX_RESULT_BYTES:
         return encoded
     # Do not split a JSON document on a byte boundary. Retain outcome and pagination.
-    preview = _json(data)
+    original = _json(data)
+    preview = original
+    # Keep common text fields readable, without a second layer of JSON escaping.
+    if isinstance(data, dict):
+        for key in ("text", "output", "content", "diff"):
+            if isinstance(data.get(key), str) and len(data[key]) >= len(original) // 3:
+                preview = data[key]
+                break
     result["truncated"] = True
-    result["data"] = summary = {"original_bytes": len(preview.encode()), "preview": ""}
+    result["data"] = summary = {"original_bytes": len(original.encode()), "preview": ""}
     for key in ("exit_code", "undoable", "process_id", "total_changes", "path"):
         field = obj.get(key)
         if (

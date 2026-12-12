@@ -343,3 +343,22 @@ def test_diff_pages_fit_json_and_reassemble_without_losing_long_lines(repo):
     assert owner.diff("app.py", cursor=1).decision == "ERROR"
     target.write_text("changed\n")
     assert "stale" in owner.diff("app.py", cursor=cursor).reason
+
+
+@pytest.mark.parametrize("setting,expected", [("1", 1), ("60", 60), ("120", 120),
+                                              ("121", 10), ("0", 10), ("bad", 10)])
+def test_status_timeout_is_bounded_and_local(monkeypatch, setting, expected):
+    from isycode.git_owner import _status_timeout
+    monkeypatch.setenv("ISYCODE_GIT_STATUS_TIMEOUT_S", setting)
+    assert _status_timeout() == expected
+
+
+def test_source_truncation_is_distinct_from_paging(repo, monkeypatch):
+    owner, authority, _, root = repo
+    _grant(authority, "git.diff")
+    monkeypatch.setattr("isycode.git_owner.MAX_GIT_OUTPUT", 12000)
+    (root / "app.py").write_text("abc\n" * 12000)
+    page = json.loads(owner.diff().text)
+    assert page["source_truncated"] and page["next_cursor"]
+    last = json.loads(owner.diff(cursor=page["next_cursor"]).text)
+    assert last["source_truncated"] and last["truncated"] and last["next_cursor"] is None

@@ -234,7 +234,7 @@ async def _dispatch_async(
             outcome = await runner.run(preview, None)
             if outcome.decision != "ALLOW" or outcome.receipt is None:
                 _terminal(log, f"isycode: {name} {outcome.decision} · {outcome.reason[:200]}")
-                return call_id, json.dumps({"error": "ISyCode denied the action", "reason": outcome.reason[:300]})
+                return call_id, json.dumps({"error": "action failed", "decision": outcome.decision, "reason": outcome.reason[:300]})
             _terminal(log, f"isycode: {name} ALLOW · receipt {outcome.receipt.receipt_id}")
             return call_id, outcome.text
         if name in {WRITE_TOOL_NAME, EDIT_TOOL_NAME, DELETE_TOOL_NAME, MOVE_TOOL_NAME}:
@@ -264,7 +264,7 @@ async def _dispatch_async(
             outcome = await asyncio.to_thread(writer.apply, preview, None)
             if outcome.decision != "ALLOW" or outcome.receipt is None:
                 _terminal(log, f"isycode: {name} {outcome.decision} · {outcome.reason[:200]}")
-                return call_id, json.dumps({"error": "ISyCode denied the action", "reason": outcome.reason[:300]})
+                return call_id, json.dumps({"error": "action failed", "decision": outcome.decision, "reason": outcome.reason[:300]})
             _terminal(log, f"isycode: {name} ALLOW · receipt {outcome.receipt.receipt_id}")
             return call_id, outcome.text
     return await asyncio.to_thread(_dispatch, root, authority, call, log)

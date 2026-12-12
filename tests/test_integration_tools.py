@@ -71,7 +71,9 @@ def test_chat_offers_one_isycode_catalog_and_relabels_legacy_cards(tmp_path, mon
             return {"text": "", "tool_calls": [{"id": "catalog", "type": "function",
                     "function": {"name": requested, "arguments": "{}"}}]}
         result = next(m for m in messages if m.get("tool_call_id") == "catalog")
-        assert {"mcp", "skills", "openisy", "gateway_tools"} == set(json.loads(result["content"]))
+        reply = json.loads(result["content"])
+        assert reply["ok"] and reply["tool"] == "isycode_catalog"
+        assert {"mcp", "skills", "openisy", "gateway_tools"} == set(reply["data"])
         return {"text": "Done", "tool_calls": []}
 
     monkeypatch.setattr("isycode.tui.provider_complete", complete)

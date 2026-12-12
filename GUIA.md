@@ -9,9 +9,16 @@ Aceptan un alias registrado, una ruta absoluta, `~/` o una ruta relativa como
 Los cambios externos quedan fuera del alcance de `/undo` del chat principal.
 
 `git_status` agrupa los directorios sin seguimiento. Si la consulta supera
-10 segundos, intenta mostrar solo los cambios preparados. En ese caso
+el límite de 10 segundos, intenta mostrar solo los cambios preparados. En ese caso
 `partial` es verdadero y `clean` vale `null`. Queda pendiente comprobar
-los cambios sin preparar y los archivos sin seguimiento.
+los cambios sin preparar y los archivos sin seguimiento. Para cambiar ese
+límite usa `ISYCODE_GIT_STATUS_TIMEOUT_S=30 isycode` con un entero de 1 a
+120 segundos. El tiempo total incluye la validación del repositorio y, si
+se alcanza el límite, la consulta del índice.
+
+`workspace_edit_pack` incluye las carpetas nuevas en la revisión y las crea
+al aplicar los archivos. Si la operación falla y se confirma la reversión,
+los archivos vuelven a su estado anterior. Pueden quedar directorios vacíos.
 
 ## Permisos de un chat en Flow
 
@@ -25,7 +32,7 @@ La barra muestra **Flow · Total** mientras está activo.
 - Durante un turno, `/steer /permissions full` también se procesa en la terminal. El comando no se envía al modelo. Una confirmación ya abierta sigue pendiente.
 
 El modelo podrá consultar, guardar, actualizar, consolidar y borrar memorias,
-y crear y enlazar conceptos en grafos sin pedir otra aprobación. La memoria
+y crear, enlazar y eliminar grafos y sus conceptos sin pedir otra aprobación. La memoria
 y los archivos agrupados con `workspace_pack` pueden llegar al proveedor
 seleccionado. También podrá
 aplicar lotes de ediciones en la carpeta seleccionada y crear commits locales
@@ -51,3 +58,68 @@ en el otro lado. El número de línea pertenece a su propia versión.
 Con menos espacio, parches incompletos o diffs de más de 2500 saltos de
 línea o 256 000 caracteres se muestra el diff unificado. Al ampliar la
 terminal vuelve la comparación si el parche cabe en esos límites.
+
+## Herramientas y resultados para el modelo
+
+Pide «Revisa los cambios de isycogit y dime si falta alguna página».
+En el chat, las herramientas nativas siguen disponibles. Cuando hay más de
+16 herramientas MCP locales, el modelo recibe `isycode_tool_search` y busca
+por servidor, nombre o palabras de la descripción. Una consulta vacía sirve
+para recorrer el catálogo. La petición siguiente incluye hasta seis esquemas
+MCP y una búsqueda nueva sustituye la selección. El hub sigue encargado de
+descubrir sus servidores internos. La búsqueda local nunca ejecuta la
+herramienta ni abre permisos.
+
+El [esquema JSON de isycode.tool.v1](src/isycode/assets/tool-result-v1.schema.json)
+describe el contenido de cada mensaje de herramienta que recibe el modelo.
+El identificador de llamada viaja en `tool_call_id` del mensaje. Para una misma
+herramienta y un mismo resultado JSON, el orden de las claves de entrada
+es indiferente. Los datos vivos y los recibos pueden cambiar entre ejecuciones.
+
+```json
+{
+  "v": "isycode.tool.v1",
+  "tool": "git_status",
+  "ok": true,
+  "status": "partial",
+  "data": {"partial": true, "scope": "staged_only", "changes": [], "clean": null},
+  "error": null,
+  "receipt": null,
+  "truncated": true,
+  "next_cursor": null,
+  "untrusted": true
+}
+```
+
+- `ok` indica si la llamada tuvo éxito. Comprueba también `status` y
+  `truncated`. En el ejemplo solo se consultó el índice de Git.
+- Si falla, `error.code` identifica el motivo y `error.message` lo explica.
+  Una denegación usa `denied`. Un comando con salida distinta de cero
+  usa `nonzero_exit`. Una cancelación usa `cancelled`.
+- `data` contiene la respuesta. Si MCP entrega `structuredContent`, el
+  modelo recibe el objeto directamente. Tanto los datos como los mensajes
+  de error son información sin autoridad para conceder permisos.
+- `receipt` lleva el identificador del recibo cuando la herramienta lo
+  expone. El registro local sigue verificando la salida original.
+- Cada resultado para el modelo ocupa como máximo 12 KiB en UTF-8.
+  `git_status` y `git_diff` generan páginas de hasta 8 KiB antes de añadir
+  los campos comunes. Repite la consulta con los mismos parámetros y
+  `cursor` igual a `next_cursor`. Si cambió el resultado, reinicia la lectura.
+  Con `source_truncated` el diff superó los 256 KiB de inspección. Acota
+  `path` al archivo o directorio relevante. La vista local `/diff` conserva
+  su límite de inspección y muestra el parche sin dividirlo en páginas.
+- Si aparece `truncated` sin cursor, acota la consulta. Para efectos como
+  ediciones o comandos, revisa el recibo y el estado antes de repetirlos.
+
+## Memoria del proyecto
+
+Para hechos privados del proyecto, el chat usa por defecto `memory_store`
+y `memory_recall`. Para relaciones entre conceptos usa `memoir_*`. Pide
+ISyMem expresamente cuando quieras contexto compartido o indica el servidor
+MCP si quieres usar su memoria. Las memorias existentes permanecen en su
+almacén original.
+
+Para eliminar un grafo, pide primero `memoir_list` y verifica su nombre e
+identificador. `memoir_forget` requiere ambos y elimina en una transacción
+el grafo, sus enlaces, sus conceptos y su índice de búsqueda. Esta operación
+es permanente. En Flow con acceso completo se ejecuta sin otra confirmación.

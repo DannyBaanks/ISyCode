@@ -729,7 +729,7 @@ class ToolMixin:
                 reason = result.reason or result.decision
                 self._append(f"  ✗ {summary} · {result.decision} · {reason[:180]}", SECURITY)
                 err = "read failed" if result.decision == "ERROR" else "ISyCode denied the action"
-                return tool_call_id, json.dumps({"error": err, "reason": reason[:300]})
+                return tool_call_id, json.dumps({"error": err, "decision": result.decision, "reason": reason[:300]})
             try:
                 label = self._image_attachments.capture(mime, data)
             except ValueError as exc:
@@ -753,7 +753,7 @@ class ToolMixin:
             reason = result.reason or result.decision
             self._append(f"  ✗ {summary} · {result.decision} · {reason[:180]}", SECURITY)
             err = "read failed" if result.decision == "ERROR" else "ISyCode denied the action"
-            return tool_call_id, json.dumps({"error": err, "reason": reason[:300]})
+            return tool_call_id, json.dumps({"error": err, "decision": result.decision, "reason": reason[:300]})
         # The outcome and its receipt live inside the tool's own card; no
         # separate box per call.
         if action_id == "workspace.files.read" and isinstance(arguments.get("path"), str):
@@ -1198,7 +1198,7 @@ class ToolMixin:
         outcome = await mcp_owner.call(preview, approval)
         if outcome.decision != "ALLOW" or outcome.receipt is None:
             self._append("  " + tr("MCP {decision} · {value}", decision=outcome.decision, value=outcome.reason[:180]), SECURITY)
-            return json.dumps({"error": "MCP call did not run", "reason": outcome.reason[:300]})
+            return json.dumps({"error": "MCP call did not run", "decision": outcome.decision, "reason": outcome.reason[:300]})
         try:
             payload = json.loads(outcome.text)
         except (TypeError, json.JSONDecodeError):

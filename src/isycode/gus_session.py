@@ -24,6 +24,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any, Awaitable, Callable
 
+from isycode.tool_results import model_result
 from isycode.gus_context_pack import (
     PACK_HEADER, ContextPack, ContextPackError, ContextPackReader, plan_gus_request,
     roots_block, window_chars,
@@ -389,7 +390,8 @@ async def gus_reply(roots, text: str, *,
                     used.append(name)
                 else:
                     output = json.dumps({"error": f"{name} is not one of GUS's tools"})
-                messages.append({"role": "tool", "tool_call_id": call_id, "content": output})
+                messages.append({"role": "tool", "tool_call_id": call_id,
+                                 "content": model_result(name, output)})
     if not answer:
         answer = {"steps": "GUS stopped after its step limit before answering.",
                   "window": "GUS stopped: this turn filled its model window."}.get(
@@ -464,7 +466,8 @@ async def gus_work(roots, text: str, dispatch: Dispatch, *,
                     if returned_id != call_id or not isinstance(output, str):
                         raise GusUnavailable("A tool result did not match its request.")
                     used.append(name)
-                messages.append({"role": "tool", "tool_call_id": call_id, "content": output})
+                messages.append({"role": "tool", "tool_call_id": call_id,
+                                 "content": model_result(name, output)})
     if not answer:
         answer = {"steps": "GUS stopped after its step limit before answering.",
                   "window": "GUS stopped: this turn filled its model window."}.get(
