@@ -617,16 +617,48 @@ def test_fetch_failure_preserves_head_and_reports_safe_recovery(tmp_path):
     assert any("fetch" in line.casefold() or "red" in line.casefold() for line in report.lines)
 
 
-def test_missing_upstream_is_blocked_with_setup_guidance(tmp_path):
+def test_unpublished_branch_without_upstream_is_blocked_with_push_guidance(tmp_path):
     _, repo, _ = repositories(tmp_path)
-    git("branch", "--unset-upstream", cwd=repo)
+    git("switch", "-c", "feat/local-only", cwd=repo)
     before = git("rev-parse", "HEAD", cwd=repo)
 
     report = updater(repo).run()
 
     assert report.status == "blocked"
     assert git("rev-parse", "HEAD", cwd=repo) == before
-    assert any("set-upstream-to" in line for line in report.lines)
+    assert any("git push -u origin feat/local-only" in line for line in report.lines)
+
+
+def test_published_branch_without_upstream_is_adopted_and_updated(tmp_path):
+    _, repo, peer = repositories(tmp_path)
+    git("switch", "-c", "feat/pushed-without-u", cwd=repo)
+    git("push", "origin", "feat/pushed-without-u", cwd=repo)  # no -u, as agents did
+    git("fetch", "origin", cwd=peer)
+    git("switch", "feat/pushed-without-u", cwd=peer)
+    push_peer_commit(peer, "incoming on feature")
+
+    report = updater(repo).run()
+
+    assert report.status != "blocked", report.lines
+    assert git("rev-parse", "--abbrev-ref", "@{upstream}", cwd=repo) == "origin/feat/pushed-without-u"
+    assert (repo / "README.md").read_text(encoding="utf-8") == "Incoming version\n"
+
+
+def test_single_branch_install_adopts_published_feature_branch(tmp_path):
+    remote, _, peer = repositories(tmp_path)
+    git("switch", "-c", "feat/other", cwd=peer)
+    git("push", "-u", "origin", "feat/other", cwd=peer)
+    install = tmp_path / "install"
+    git("clone", "--single-branch", "-b", "main", f"file://{remote}", str(install), cwd=tmp_path)
+    git("remote", "set-url", "origin", str(remote), cwd=install)
+    git("switch", "-c", "feat/other", cwd=install)
+    push_peer_commit(peer, "incoming on other")
+
+    report = updater(install).run()
+
+    assert report.status != "blocked", report.lines
+    assert git("rev-parse", "--abbrev-ref", "@{upstream}", cwd=install) == "origin/feat/other"
+    assert (install / "README.md").read_text(encoding="utf-8") == "Incoming version\n"
 
 
 def test_local_git_filter_is_blocked_before_fetch(tmp_path):
