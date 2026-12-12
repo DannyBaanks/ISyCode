@@ -38,7 +38,7 @@ def model_overrides(model: str) -> dict[str, str]:
     m = model.casefold()
     if "kimi" in m and "k3" in m:
         return {"medium": "high", "xhigh": "max"}
-    if any(k in m for k in ("glm", "deepseek", "qwen")) and "qwen3.8" not in m:
+    if any(k in m for k in ("glm", "deepseek", "qwen")):
         return {"xhigh": "max"}
     return {}
 

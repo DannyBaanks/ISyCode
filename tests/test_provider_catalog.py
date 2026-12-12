@@ -65,6 +65,14 @@ def test_adaption_qwen38_reasoning_levels_and_max_input_tokens(monkeypatch, tmp_
     assert model_context_limit("adaption", "qwen3.8-27b") == (262_144, "live-catalog")
 
 
+def test_qwen38_effort_preserves_other_providers(monkeypatch):
+    from isycode.reasoning_options import effective_reasoning
+
+    monkeypatch.setenv("ISYCODE_REASONING_EFFORT", "xhigh")
+    assert effective_reasoning("adaption", "qwen3.8-27b") == "xhigh"
+    assert effective_reasoning("nvidia", "qwen3.8-27b") == "max"
+
+
 def test_provider_screen_lists_wired_presets_and_unwired_names():
     from isycode.providers import PRESETS, PROVIDER_SCREEN
 
