@@ -21,6 +21,7 @@ SOURCE_URL = "https://models.dev/api.json"
 
 # ISyCode preset key -> models.dev provider id (None: local/user-managed, no catalog)
 PROVIDER_MAP = {
+    "adaption": "adaption",
     "alibaba": "alibaba",
     "anthropic": "anthropic",
     "cerebras": "cerebras",

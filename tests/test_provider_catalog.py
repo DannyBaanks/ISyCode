@@ -10,6 +10,7 @@ from isycode.providers import (
 @pytest.mark.parametrize(("name", "base_url", "key_env"), [
     ("groq", "https://api.groq.com/openai/v1", "GROQ_API_KEY"),
     ("openrouter", "https://openrouter.ai/api/v1", "OPENROUTER_API_KEY"),
+    ("adaption", "https://api.prod.adaptionlabs.ai/api/v1", "ADAPTION_API_KEY"),
 ])
 def test_added_cloud_provider_preset_and_env_key(monkeypatch, tmp_path,
                                                 name, base_url, key_env):
