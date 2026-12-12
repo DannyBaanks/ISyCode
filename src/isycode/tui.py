@@ -2400,7 +2400,7 @@ class TUIApp(SessionMixin, RailMixin, ProviderMixin, GusMixin, AuthorityMixin, R
             self._paint_idle()
             return
         chat.mount(IdleBoard(id="idle-board"))
-        self._paint_idle()
+        # Wait for layout instead of rasterizing an estimated size first.
         # The splash starts at the top, then scrolls away with chat history.
         chat.pause_tail()
         self.call_after_refresh(self._paint_idle)
@@ -2430,14 +2430,10 @@ class TUIApp(SessionMixin, RailMixin, ProviderMixin, GusMixin, AuthorityMixin, R
             return
         if board.has_class("startup-archived") != archived:
             return
-        # The paint scheduled by _mount_idle_board can run before the board's
-        # Mount event has set _is_mounted on a slow host. An unmounted board
-        # still takes the text (its refresh is deferred), and IdleBoard's
-        # Resize handler repaints it with the real cells once the layout is
-        # known, so skipping the paint here only left the splash blank until
-        # the first resize.
-        measured_width = board.content_size.width
-        width = measured_width if measured_width > 0 else self._idle_content_width()
+        width = board.content_size.width
+        if width <= 0:
+            # IdleBoard.on_resize requests the real first frame after layout.
+            return
         rows = board._painted_rows if archived else self._landscape_row_budget()
         if self._idle_shows_landscape(width, rows):
             board.styles.height = "auto"

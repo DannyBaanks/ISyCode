@@ -407,7 +407,9 @@ class RailMixin:
         self._lsp_status_title = title
         self.query_one("#lsp-status", Static).update(body)
         self._set_rail_title("rail-lsp", title, chip=True)
-        self._paint_idle()
+        # Startup also mounts notices below the illustration. Paint once their
+        # height is known so the new LSP summary uses the final row budget.
+        self.call_after_refresh(self._paint_idle)
 
     # ── IsySentinel ────────────────────────────────────────────────────
     def _on_journal_decision(self, record: dict) -> None:
