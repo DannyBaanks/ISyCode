@@ -406,7 +406,7 @@ class WorkspaceMixin:
         actions = ("git.commit",) if commit else ("git.status", "git.diff")
         return all(displayed_on(action, grants.get(action, {})) for action in actions)
 
-    async def _git_tool(self, name: str, arguments: dict) -> str:
+    async def _git_tool(self, name: str, arguments: dict, *, paginate: bool = True) -> str:
         """git_status / git_diff read through GitOwner; git_commit shows the diff first."""
         repository = arguments.get("repository")
         if repository is not None and not isinstance(repository, str):
@@ -431,7 +431,7 @@ class WorkspaceMixin:
             path, staged = arguments.get("path", "."), arguments.get("staged", False)
             if not isinstance(path, str) or not isinstance(staged, bool):
                 return json.dumps({"error": "path must be a string and staged a boolean"})
-            outcome = await asyncio.to_thread(owner.diff, path, staged)
+            outcome = await asyncio.to_thread(owner.diff, path, staged, arguments.get("cursor"), paginate=paginate)
         else:
             message, paths = arguments.get("message"), arguments.get("paths")
             try:

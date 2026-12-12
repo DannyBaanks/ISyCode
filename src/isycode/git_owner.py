@@ -34,6 +34,7 @@ OWNER_ID = "workspace_git"
 MAX_GIT_OUTPUT = 256 * 1024
 MAX_STATUS_BYTES = 16 * 1024 * 1024
 STATUS_PAGE_BYTES = 8192
+DIFF_PAGE_BYTES = 8192
 STATUS_PAGE_SIZE = 80
 GIT_TIMEOUT_S = 30
 STATUS_TIMEOUT_S = 10
@@ -65,10 +66,11 @@ GIT_TOOLS = [
     }},
     {"type": "function", "function": {
         "name": "git_diff",
-        "description": "Show a local diff from the selected repository (unstaged by default, or staged).",
+        "description": "Show one local diff page. Reuse next_cursor with the same arguments for more. If source_truncated, narrow the path.",
         "parameters": {"type": "object", "properties": {
             "path": {"type": "string", "description": "Repository-relative file or folder; defaults to everything."},
             "staged": {"type": "boolean", "description": "Show staged changes instead of unstaged ones."},
+            "cursor": {"type": "string", "description": "Exact next_cursor from the previous git_diff page."},
             "repository": {"type": "string", "description": "Optional direct child repository folder name."},
         }, "additionalProperties": False},
     }},
@@ -667,7 +669,8 @@ class GitOwner:
         except (OSError, ValueError):
             return False
 
-    def diff(self, path: str = ".", staged: bool = False) -> ActionOutcome:
+    def diff(self, path: str = ".", staged: bool = False, cursor: str | None = None,
+             *, paginate: bool = True) -> ActionOutcome:
         path = (path or ".").removeprefix("./").rstrip("/") or "."
         try:
             request = self._request("git.diff", staged=bool(staged), path=path)
@@ -682,8 +685,41 @@ class GitOwner:
                 *(["--cached"] if staged else []), "--", path, *_sensitive_excludes())
         except ValueError as exc:
             return ActionOutcome("Git diff failed.", "ERROR", None, str(exc)[:300])
-        return self._finish(request, {"path": path, "staged": bool(staged), "diff": text,
-                                      "truncated": truncated})
+        result = {"path": path, "staged": bool(staged), "diff": text, "truncated": truncated}
+        if not paginate:
+            return self._finish(request, result)
+        # Bind the cursor to the inspected bytes, repository and exact query. Each
+        # page runs through the same authorization checks as the initial read.
+        snapshot = hashlib.sha256(json.dumps(
+            [str(self.repo_root), path, bool(staged), truncated, text],
+            ensure_ascii=False).encode()).hexdigest()[:20]
+        start = 0
+        if cursor is not None:
+            match = re.fullmatch(r"([0-9a-f]{20}):([1-9][0-9]{0,7})", cursor) if isinstance(cursor, str) else None
+            if not match or match[1] != snapshot or int(match[2]) >= len(text):
+                return ActionOutcome("Git diff failed.", "ERROR", None,
+                                     "Invalid or stale git_diff cursor. Restart without cursor.")
+            start = int(match[2])
+        result.update(diff="", next_cursor=None, source_truncated=truncated)
+        # Measure the serialized JSON, including escaped quotes and control bytes.
+        available = DIFF_PAGE_BYTES - len(json.dumps(result, ensure_ascii=False).encode()) - 32
+        end, high = start, min(len(text), start + available)
+        while end < high:
+            mid = (end + high + 1) // 2
+            if len(json.dumps(text[start:mid], ensure_ascii=False).encode()) - 2 <= available:
+                end = mid
+            else:
+                high = mid - 1
+        if available < 0 or (end == start and text):
+            return ActionOutcome("Git diff failed.", "ERROR", None, "Git path exceeds page size")
+        if end < len(text):
+            # Prefer whole lines unless one line alone fills a page.
+            newline = text.rfind("\n", start, end)
+            if newline >= start:
+                end = newline + 1
+            result.update(next_cursor=f"{snapshot}:{end}", truncated=True)
+        result["diff"] = text[start:end]
+        return self._finish(request, result)
 
     # ── commit ───────────────────────────────────────────────────
 

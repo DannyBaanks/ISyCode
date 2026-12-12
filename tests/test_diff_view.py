@@ -130,7 +130,8 @@ async def test_applied_diff_and_slash_resize_and_select(tmp_path, monkeypatch):
     new = "\tvalue = 200" + "x" * 100 + "_END"
     patch = f"--- a/demo.py\n+++ b/demo.py\n@@ -1 +1 @@\n-{old}\n+{new}\n"
 
-    async def fake_git(name, arguments):
+    async def fake_git(name, arguments, *, paginate):
+        assert not paginate
         assert name == "git_diff" and arguments["staged"]
         return json.dumps({"diff": SAMPLE})
 

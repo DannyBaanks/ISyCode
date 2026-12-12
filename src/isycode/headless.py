@@ -168,7 +168,8 @@ def _dispatch(root: Path, authority: WorkspaceAuthority, call: dict, log: TextIO
         path, staged = arguments.get("path", "."), arguments.get("staged", False)
         if not isinstance(path, str) or not isinstance(staged, bool):
             return call_id, json.dumps({"error": "path must be a string and staged a boolean"})
-        outcome = GitOwner(root, authority, repository=arguments.get("repository")).diff(path, staged)
+        outcome = GitOwner(root, authority, repository=arguments.get("repository")).diff(
+            path, staged, arguments.get("cursor"))
     else:
         _terminal(log, f"isycode: tool {name!r} is not available without a person to approve it")
         return call_id, json.dumps({"error": "this tool is not available in non-interactive mode"})

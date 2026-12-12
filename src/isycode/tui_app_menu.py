@@ -120,7 +120,7 @@ async def _diff_cmd(app: "TUIApp", arg: str) -> None:
     staged = "--staged" in parts
     paths = [part for part in parts if part != "--staged"]
     result = json.loads(await app._git_tool(
-        "git_diff", {"path": paths[0] if paths else ".", "staged": staged}))
+        "git_diff", {"path": paths[0] if paths else ".", "staged": staged}, paginate=False))
     if "diff" in result:
         chat = app.query_one(ChatArea)
         chat.mount(DiffView(result["diff"] or "(no changes)"))

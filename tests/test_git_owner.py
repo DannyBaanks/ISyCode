@@ -317,3 +317,29 @@ def test_multi_repository_parent_workspace_lists_sorted_children_over_128(tmp_pa
     outcome = GitOwner(workspace, authority).status()
     assert outcome.decision == "DENY"
     assert "multiple repositories found: repo_000, repo_001" in outcome.reason
+
+
+def test_diff_pages_fit_json_and_reassemble_without_losing_long_lines(repo):
+    owner, authority, _, root = repo
+    _grant(authority, "git.diff")
+    target = root / "app.py"
+    target.write_text(('a = "😀"\t\n' * 900) + "長" * 6000 + "\n")
+    first = owner.diff("app.py")
+    assert len(first.text.encode()) <= 8192
+    page = json.loads(first.text)
+    cursor = page["next_cursor"]
+    assert cursor and page["truncated"] and not page["source_truncated"]
+    parts = [page["diff"]]
+    while page["next_cursor"]:
+        result = owner.diff("app.py", cursor=page["next_cursor"])
+        assert len(result.text.encode()) <= 8192
+        page = json.loads(result.text)
+        assert page["diff"]
+        parts.append(page["diff"])
+    assert not page["truncated"]
+    assert "".join(parts) == json.loads(owner.diff("app.py", paginate=False).text)["diff"]
+    assert owner.diff(".", cursor=cursor).decision == "ERROR"
+    assert owner.diff("app.py", staged=True, cursor=cursor).decision == "ERROR"
+    assert owner.diff("app.py", cursor=1).decision == "ERROR"
+    target.write_text("changed\n")
+    assert "stale" in owner.diff("app.py", cursor=cursor).reason

@@ -2299,7 +2299,7 @@
     },
     {
       "file": "isycode/git_owner.py",
-      "line": 451,
+      "line": 453,
       "callable": "isycode.git_owner.GitOwner._request",
       "action": null,
       "owner": "workspace_git"
@@ -2686,7 +2686,7 @@
     },
     {
       "file": "isycode/git_owner.py",
-      "line": 451,
+      "line": 453,
       "callable": "isycode.git_owner.GitOwner._request",
       "action": null,
       "owner": "workspace_git"
