@@ -1171,9 +1171,23 @@ class ChatMixin:
             self._active_chat_provider = (provider.name, provider.model)
             from isycode.flowsight_bridge import build_blind_image_guidance, flowsight_mcp_running
             from isycode.image_attachments import accepts_images, labels_in_messages
+            model_accepts_images = accepts_images(provider.name, provider.model)
+            active_turn_idx = max(
+                (i for i, m in enumerate(messages)
+                 if isinstance(m, dict) and m.get("role") == "user" and m.get("content") == text),
+                default=max(
+                    (i for i, m in enumerate(messages) if isinstance(m, dict) and m.get("role") == "user"),
+                    default=len(messages),
+                ),
+            )
+            messages = self._image_attachments.strip_unavailable_history(
+                messages,
+                keep_from=active_turn_idx,
+                model_accepts_images=model_accepts_images,
+            )
             base_messages = [dict(message) for message in messages]
             image_turn = "[IMAGE#" in text
-            known_blind = image_turn and accepts_images(provider.name, provider.model) is False
+            known_blind = image_turn and model_accepts_images is False
             image_sent = image_turn and not known_blind
             image_fallback_used = False
 

@@ -1452,6 +1452,9 @@ class SessionMixin:
         lane.stream_block = None
         lane.session_context_key = session.session_id
         lane.session_context_initialized = True
+        attachments = getattr(self, "_image_attachments", None)
+        if attachments is not None:
+            attachments.reserve_labels(session.messages)
         inferred = self._legacy_context_anchors(lane, session)
         base_lines = []
         for message in session.messages:
@@ -2233,6 +2236,9 @@ class SessionMixin:
         lane.stream_widget = None
         lane.stream_block = None
         lane.session_context_key = session.session_id
+        attachments = getattr(self, "_image_attachments", None)
+        if attachments is not None:
+            attachments.reserve_labels(session.messages)
         inferred = self._legacy_context_anchors(lane, session)
         base_lines = []
         for message in session.messages:

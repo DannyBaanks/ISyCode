@@ -171,3 +171,92 @@ def test_workspace_read_image_tool_is_exposed_and_reads_valid_images(tmp_path, m
 
     bad, bad_mime, bad_data = owner.execute_image_read("note.txt")
     assert bad.decision == "ERROR" and bad_mime is None and bad_data is None
+
+
+def test_reopened_history_image_labels_do_not_block_new_turns_or_collide():
+    images = ImageAttachments()
+    reopened = [
+        {"role": "user", "content": "[IMAGE#1]puedes ver la imagen?"},
+        {"role": "assistant", "content": "Sí, puedo ver la captura."},
+    ]
+    images.reserve_labels(reopened)
+    assert images.sequence == 1
+
+    # Plain-text follow-up in reopened session must succeed even though [IMAGE#1] is gone.
+    follow_up = reopened + [{"role": "user", "content": "ya arreglamos todo, prueba de nuevo"}]
+    cleaned = images.strip_unavailable_history(follow_up)
+    prepared = images.prepare(cleaned, "claude", "claude-opus-5-5")
+    assert "[IMAGE#1]" not in prepared[0]["content"]
+    assert "earlier image #1 unavailable" in prepared[0]["content"]
+    assert "puedes ver la imagen?" in prepared[0]["content"]
+    assert prepared[-1] == {"role": "user", "content": "ya arreglamos todo, prueba de nuevo"}
+
+    # Pasting a new image must allocate [IMAGE#2] and never collide with historical [IMAGE#1].
+    new_label = images.capture("image/png", PNG)
+    assert new_label == "[IMAGE#2]"
+    with_new = reopened + [{"role": "user", "content": f"ahora mira {new_label}"}]
+    prepared_new = images.prepare(images.strip_unavailable_history(with_new), "claude", "claude-opus-5-5")
+    assert isinstance(prepared_new[0]["content"], str)
+    assert isinstance(prepared_new[-1]["content"], list)
+    assert any(part.get("type") == "image_url" for part in prepared_new[-1]["content"])
+
+    # Missing image label in the CURRENT prompt must still fail closed.
+    broken_active = reopened + [{"role": "user", "content": "[IMAGE#9] revisa esto"}]
+    with pytest.raises(ValueError, match="unavailable"):
+        images.prepare(images.strip_unavailable_history(broken_active), "claude", "claude-opus-5-5")
+
+    # Switching to a text-only model after an earlier live image turn still allows plain text.
+    record_image_capability("test-reopen", "text-only", {"inputModalities": ["text"]})
+    live_history = [
+        {"role": "user", "content": f"mira {new_label}"},
+        {"role": "assistant", "content": "ok"},
+        {"role": "user", "content": "ahora solo texto"},
+    ]
+    cleaned_blind = images.strip_unavailable_history(live_history, model_accepts_images=False)
+    prepared_blind = images.prepare(cleaned_blind, "test-reopen", "text-only")
+    assert "[IMAGE#2]" not in prepared_blind[0]["content"]
+    assert prepared_blind[-1]["content"] == "ahora solo texto"
+
+
+def test_reopened_tui_session_with_historical_image_sends_plain_followup(tmp_path, monkeypatch):
+    import asyncio
+    from isycode.chat_sessions import ChatSession
+    from isycode.tui import TUIApp
+    from test_daily_tui import configure
+
+    configure(tmp_path, monkeypatch)
+    seen_messages = []
+
+    async def complete(provider, messages, **kwargs):
+        seen_messages.append(messages)
+        return {"text": "listo, probando de nuevo", "tool_calls": []}
+
+    monkeypatch.setattr("isycode.tui.provider_complete", complete)
+
+    async def scenario():
+        app = TUIApp()
+        async with app.run_test(size=(100, 36)) as pilot:
+            await pilot.pause()
+            saved = ChatSession(
+                session_id="imgreopen1",
+                title="Con imagen vieja",
+                messages=[
+                    {"role": "user", "content": "[IMAGE#1]puedes ver la imagen?"},
+                    {"role": "assistant", "content": "Sí, veo la captura."},
+                ],
+                created_at=1.0,
+                updated_at=2.0,
+                state={},
+            )
+            await app._load_session_into_lane(app._foreground_lane(), saved)
+            await pilot.pause()
+            assert app._image_attachments.sequence == 1
+            await app._run_chat("ya arreglamos todo, prueba de nuevo")
+            assert len(seen_messages) == 1
+            assert app._history[-1] == {"role": "assistant", "content": "listo, probando de nuevo"}
+            # Saved historical entry keeps original text in memory while outbound payload sanitized it.
+            user_msgs = [m for m in seen_messages[0] if m.get("role") == "user"]
+            assert any("earlier image #1 unavailable" in str(m.get("content")) for m in user_msgs)
+            assert user_msgs[-1]["content"] == "ya arreglamos todo, prueba de nuevo"
+
+    asyncio.run(scenario())

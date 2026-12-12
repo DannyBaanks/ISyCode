@@ -268,6 +268,50 @@ class ImageAttachments:
             )
         return result
 
+    def reserve_labels(self, messages) -> None:
+        """Advance sequence past [IMAGE#n] labels already present in a reopened transcript."""
+        for label in labels_in_messages(messages):
+            digits = label[7:-1]
+            if digits.isdigit():
+                num = int(digits)
+                if num > self.sequence:
+                    self.sequence = num
+
+    def strip_unavailable_history(
+        self,
+        messages,
+        *,
+        keep_from: int | None = None,
+        model_accepts_images: bool | None = None,
+    ) -> list[dict]:
+        """Replace unattached [IMAGE#n] labels in earlier turns so reopened chats never fail.
+
+        Messages at or after ``keep_from`` (default: the last user turn) are left
+        untouched so missing attachments in the active prompt still fail closed.
+        """
+        if keep_from is None:
+            keep_from = max(
+                (i for i, m in enumerate(messages) if isinstance(m, dict) and m.get("role") == "user"),
+                default=len(messages),
+            )
+        result = []
+        for idx, message in enumerate(messages):
+            copied = dict(message) if isinstance(message, dict) else message
+            if (idx < keep_from
+                    and isinstance(copied, dict)
+                    and copied.get("role") == "user"
+                    and isinstance(copied.get("content"), str)
+                    and _IMAGE_LABEL_RE.search(copied["content"])):
+                def _replace(match: re.Match[str]) -> str:
+                    label = match.group(0)
+                    if model_accepts_images is not False and label in self.items:
+                        return label
+                    num = label[7:-1]
+                    return f"(earlier image #{num} unavailable) "
+                copied["content"] = _IMAGE_LABEL_RE.sub(_replace, copied["content"])
+            result.append(copied)
+        return result
+
     def prepare(self, messages, provider, model):
         self.validate_request(messages)
         result = []
