@@ -175,7 +175,7 @@ def test_terminal_failure_is_not_retried_and_keeps_the_prompt(chat, monkeypatch,
         run_app(scenario)
 
 
-@pytest.mark.parametrize("dns", [False, True])
+@pytest.mark.parametrize("dns", [False, True, "private"])
 def test_provider_failure_clears_previous_speed_without_replaying(chat, monkeypatch, dns):
     from isycode import egress
     from isycode.codex_connector import CodexTurnError
@@ -189,6 +189,8 @@ def test_provider_failure_clears_previous_speed_without_replaying(chat, monkeypa
         raise CodexTurnError({"codexErrorInfo": "usageLimitExceeded"})
 
     def denied(*args):
+        if dns == "private":
+            raise egress.EgressDenied("provider host resolved to an unexpected private address")
         raise egress.EgressDenied("provider host did not resolve")
 
     async def scenario(app, pilot):
@@ -204,6 +206,10 @@ def test_provider_failure_clears_previous_speed_without_replaying(chat, monkeypa
             assert "5.5 t/s" not in app._usage_status_text()
             assert ("El DNS" if dns else "Agotaste la cuota de Codex") in transcript_text(app)
             assert app.query_one(PromptArea).text == "Hola"
+            if dns == "private":
+                assert "dirección no pública" in transcript_text(app)
+                await pilot.press("H", "o", "l", "a")
+                assert app.query_one(PromptArea).text == "Hola"
         finally:
             configure_locale("en")
 

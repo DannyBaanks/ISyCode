@@ -253,7 +253,21 @@ class MCPSession:
         try:
             line = await self.process.stdout.readline()
         except (asyncio.LimitOverrunError, ValueError) as exc:
-            await self.stop()
+            # readline may leave a paused pipe. Drain concurrently with stop
+            # so asyncio can reap the child even when its output filled the pipe.
+            async def discard() -> None:
+                while await self.process.stdout.read(65536):
+                    pass
+
+            drain = asyncio.create_task(discard())
+            try:
+                await self.stop()
+                await asyncio.wait_for(drain, timeout=1)
+            except (TimeoutError, OSError):
+                pass
+            finally:
+                drain.cancel()
+                await asyncio.gather(drain, return_exceptions=True)
             raise RuntimeError("MCP server response exceeded maximum message size") from exc
         if not line:
             raise RuntimeError("MCP server closed its output")

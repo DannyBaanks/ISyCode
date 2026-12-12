@@ -1641,6 +1641,9 @@ class ChatMixin:
                         reason = provider_result.reason[:240] or tr("request was not completed")
                         if reason == "provider host did not resolve":
                             reason = tr("DNS could not resolve the provider host. Check your connection and use /retry")
+                        elif reason == "provider host resolved to an unexpected private address":
+                            reason = tr("DNS returned an unexpected non-public address for {provider}. Check DNS and VPN before retrying",
+                                        provider=provider.name)
                         self._append("  " + tr(
                             "Provider request {decision} · {reason}; no further request was sent.",
                             decision=provider_result.decision,
@@ -2064,6 +2067,7 @@ class ChatMixin:
                             prompt = self.query_one("#prompt-input", PromptArea)
                             if not prompt.text:
                                 prompt.load_text(original_prompt)
+                                prompt.select_all()
                         except (NoMatches, NoScreen, ScreenStackError):
                             pass
                     else:

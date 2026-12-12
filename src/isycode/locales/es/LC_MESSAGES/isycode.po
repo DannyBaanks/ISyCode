@@ -7760,3 +7760,6 @@ msgstr "Después"
 
 msgid "Git timed out · only staged changes are shown"
 msgstr "Git agotó el tiempo · solo se muestran los cambios en staging"
+
+msgid "DNS returned an unexpected non-public address for {provider}. Check DNS and VPN before retrying"
+msgstr "El DNS devolvió una dirección no pública inesperada para {provider}. Revisa el DNS y la VPN antes de reintentar"

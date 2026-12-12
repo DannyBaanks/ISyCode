@@ -2376,14 +2376,14 @@
     },
     {
       "file": "isycode/mcp_local.py",
-      "line": 464,
+      "line": 478,
       "callable": "isycode.mcp_local.LocalMCPOwner.prepare_start",
       "action": "mcp.local.start",
       "owner": "mcp_local"
     },
     {
       "file": "isycode/mcp_local.py",
-      "line": 577,
+      "line": 591,
       "callable": "isycode.mcp_local.LocalMCPOwner.prepare_call",
       "action": "mcp.local.invoke",
       "owner": "mcp_local"

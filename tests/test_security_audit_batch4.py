@@ -176,5 +176,6 @@ def test_m15_mcp_transports_enforce_bounded_memory_caps():
         with pytest.raises(RuntimeError, match="maximum message size"):
             await session._receive(1)
         assert proc2.returncode is not None
+        assert proc2.stdout.at_eof()
 
     asyncio.run(_run())

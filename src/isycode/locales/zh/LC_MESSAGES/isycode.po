@@ -7760,3 +7760,6 @@ msgstr "修改后"
 
 msgid "Git timed out · only staged changes are shown"
 msgstr "Git 超时 · 仅显示已暂存的更改"
+
+msgid "DNS returned an unexpected non-public address for {provider}. Check DNS and VPN before retrying"
+msgstr "DNS 为 {provider} 返回了意外的非公网地址。请检查 DNS 和 VPN 后再重试"
