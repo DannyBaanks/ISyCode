@@ -2918,6 +2918,8 @@ class ProviderNetworkOwner:
     action identity; neither prompt nor response contents enter the journal.
     """
 
+    DESTINATION_TIMEOUT_S = 5.0
+
     def __init__(self, root: Path, authority: WorkspaceAuthority):
         self.root = root.resolve(strict=True)
         self.authority = authority
@@ -2959,7 +2961,13 @@ class ProviderNetworkOwner:
                                        reason or authority.reason)
         from isycode import egress
         try:
-            egress.review_destination(url)
+            # DNS can block for tens of seconds. Keep the UI responsive and
+            # never invoke send() if the destination could not be reviewed.
+            await asyncio.wait_for(asyncio.to_thread(egress.review_destination, url),
+                                   self.DESTINATION_TIMEOUT_S)
+        except asyncio.TimeoutError:
+            return None, ActionOutcome("Provider request denied.", "DENY", None,
+                                       "provider host did not resolve")
         except egress.EgressDenied as exc:
             return None, ActionOutcome("Provider request denied.", "DENY", None, str(exc))
         response = await send()

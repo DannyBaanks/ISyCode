@@ -1066,6 +1066,13 @@ class TUIApp(SessionMixin, RailMixin, ProviderMixin, GusMixin, AuthorityMixin, R
         """Translate provider failures without rendering URLs or response bodies."""
         from isycode.provider_errors import classify_provider_error
         detail = classify_provider_error(error)
+        if detail["error_kind"] == "QUOTA" and getattr(error, "usage_limit", False):
+            from isycode.provider_quotas import codex_usage_reset
+            reset = codex_usage_reset()
+            if reset:
+                return tr("Codex usage limit reached. Reset at {time} (local). Switch providers or use /retry later.",
+                          time=reset)
+            return tr("Codex usage limit reached. Switch providers or use /retry later.")
         suffix = f" · HTTP {detail['http_status']}" if detail["http_status"] else ""
         if detail["provider_code"]:
             suffix += " · " + detail["provider_code"]
@@ -1896,6 +1903,7 @@ class TUIApp(SessionMixin, RailMixin, ProviderMixin, GusMixin, AuthorityMixin, R
         self._active_context_messages = list(messages)
         if getattr(self, "_last_request_chars", None) != sent_chars:
             self._last_context_input_tokens = None
+        self._throughput.clear_sample()
         self._throughput.measuring = True
         self._refresh_usage()
         started = _time.monotonic()

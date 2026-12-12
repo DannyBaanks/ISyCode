@@ -76,7 +76,15 @@ class CodexConnectorError(ProviderError):
     """Errors intentionally contain no peer-provided diagnostics or credentials."""
 
     def __init__(self, message: str):
-        super().__init__(message, transport=True)
+        super().__init__(message, transport=False)
+
+
+class _Disconnected(CodexConnectorError):
+    connection_failure = True
+
+    def __init__(self):
+        super().__init__("Codex app-server disconnected")
+        self.transport = True
 
 
 _TURN_CODES = {
@@ -101,7 +109,6 @@ class CodexTurnError(CodexConnectorError):
     def __init__(self, error: Any):
         super().__init__("Codex turn failed or was interrupted")
         info = error.get("codexErrorInfo") if isinstance(error, dict) else None
-        self.transport = False
         self.provider_code = _TURN_CODES.get(info) if isinstance(info, str) else None
         self.usage_limit = info == "usageLimitExceeded"
         if isinstance(info, dict) and len(info) == 1:
@@ -112,17 +119,13 @@ class CodexTurnError(CodexConnectorError):
                 if type(status) is int and 400 <= status <= 599:
                     self.status = status
                 elif status is None:
-                    self.transport = True
+                    self.transport = self.connection_failure = True
 
 
 class _InvalidRequest(CodexConnectorError):
     """A rejected request cannot be repaired by replaying the same payload."""
 
     provider_code = "invalid_request_error"
-
-    def __init__(self, message: str):
-        super().__init__(message)
-        self.transport = False
 
 
 def _wire_name(name: str) -> str:
@@ -394,7 +397,7 @@ class CodexConnector:
                 except ValueError:  # the line outgrew MAX_PENDING_FRAME before its newline
                     raise CodexConnectorError("Codex frame exceeds the transport limit") from None
                 if not raw:
-                    raise CodexConnectorError("Codex app-server disconnected")
+                    raise _Disconnected()
                 if len(raw) > MAX_FRAME or not raw.endswith(b"\n"):
                     raise CodexConnectorError("Codex frame exceeds the transport limit")
                 try:
@@ -481,6 +484,9 @@ class CodexConnector:
                         future.set_result(msg["result"])
         except asyncio.CancelledError:
             raise
+        except _Disconnected as exc:
+            self._failure = exc
+            await self.close()
         except Exception:
             self._failure = CodexConnectorError("Codex protocol failed or requested an unauthorized action")
             await self.close()
@@ -656,7 +662,7 @@ class CodexConnector:
             try:
                 return await asyncio.wait_for(self._complete(model, messages, tools, on_chunk, effort),
                                               self.timeout_s)
-            except (asyncio.CancelledError, _InvalidRequest, CodexTurnError):
+            except (asyncio.CancelledError, CodexConnectorError):
                 await self.close()
                 raise
             except asyncio.TimeoutError:
@@ -730,7 +736,7 @@ class CodexConnector:
             self._tools[wire_name] = name
         _encode(dynamic)
         if not (await self.account())["authenticated"]:
-            raise CodexConnectorError("Codex requires ChatGPT subscription authentication")
+            raise CodexTurnError({"codexErrorInfo": "unauthorized"})
         if model == 'auto':
             catalog = await self.models()
             if not catalog:
@@ -792,9 +798,10 @@ class CodexConnector:
             if method == "error":
                 # An in-flight Codex retry belongs to this same turn. Starting a
                 # second request here would discard the first turn's progress.
-                if params.get("willRetry") is True:
+                error = CodexTurnError(params.get("error"))
+                if params.get("willRetry") is True and error.transport:
                     continue
-                raise CodexTurnError(params.get("error"))
+                raise error
             if method == "item/tool/call":
                 call = {"id": params["callId"], "type": "function", "function": {
                     "name": self._tools[params["tool"]], "arguments": _encode(params["arguments"],

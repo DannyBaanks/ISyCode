@@ -3040,6 +3040,15 @@ msgstr "提供商表示不支持 steer"
 msgid "Provider credentials are missing, invalid or rejected"
 msgstr "提供商凭据缺失、无效或被拒绝"
 
+msgid "DNS could not resolve the provider host. Check your connection and use /retry"
+msgstr "DNS 无法解析服务商的主机名。请检查连接并使用 /retry"
+
+msgid "Codex usage limit reached. Reset at {time} (local). Switch providers or use /retry later."
+msgstr "已达到 Codex 使用上限。重置时间为 {time}（本地时间）。请切换服务商或稍后使用 /retry。"
+
+msgid "Codex usage limit reached. Switch providers or use /retry later."
+msgstr "已达到 Codex 使用上限。请切换服务商或稍后使用 /retry。"
+
 msgid "Provider reports exhausted quota or a billing restriction"
 msgstr "提供商表示配额已用尽或存在计费限制"
 

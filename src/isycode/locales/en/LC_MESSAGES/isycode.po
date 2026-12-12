@@ -3040,6 +3040,15 @@ msgstr "Provider reports that steering is not supported"
 msgid "Provider credentials are missing, invalid or rejected"
 msgstr "Provider credentials are missing, invalid or rejected"
 
+msgid "DNS could not resolve the provider host. Check your connection and use /retry"
+msgstr "DNS could not resolve the provider host. Check your connection and use /retry"
+
+msgid "Codex usage limit reached. Reset at {time} (local). Switch providers or use /retry later."
+msgstr "Codex usage limit reached. Reset at {time} (local). Switch providers or use /retry later."
+
+msgid "Codex usage limit reached. Switch providers or use /retry later."
+msgstr "Codex usage limit reached. Switch providers or use /retry later."
+
 msgid "Provider reports exhausted quota or a billing restriction"
 msgstr "Provider reports exhausted quota or a billing restriction"
 

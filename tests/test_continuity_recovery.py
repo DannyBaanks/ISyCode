@@ -16,8 +16,6 @@ from test_daily_tui import configure
 @pytest.mark.parametrize("error, kind", [
     (StreamError("provider closed a truncated chunked stream"), "STREAM"),
     (StreamError("provider connection failed"), "NETWORK"),
-    (ProviderError("x", status=503), "PROVIDER"),
-    (ProviderError("x", status=429), "RATE_LIMIT"),
 ])
 def test_delay_is_fixed_for_every_attempt_and_the_budget_is_bounded(error, kind):
     policy = POLICIES[kind]
@@ -28,19 +26,17 @@ def test_delay_is_fixed_for_every_attempt_and_the_budget_is_bounded(error, kind)
     assert not exhausted.retry and exhausted.reason == "recovery budget exhausted"
 
 
-def test_retry_after_is_honoured_within_the_cap_and_surfaced_beyond_it():
+def test_retry_after_is_advisory_only():
     error = ProviderError("x", status=429)
     error.retry_after = 11
-    assert plan_recovery(error, 1).delay_s == 11
-    error.retry_after = 2                                             # never below the class delay
-    assert plan_recovery(error, 1).delay_s == POLICIES["RATE_LIMIT"].delay_s
-    error.retry_after = 120
-    long = plan_recovery(error, 1)
-    assert not long.retry and "120" in long.reason
+    assert not plan_recovery(error, 1).retry
+    assert "11s" in TUIApp._provider_failure(error, "Chat")
 
 
 @pytest.mark.parametrize("error", [
-    ProviderError("x", status=401), ProviderError("x", status=402), ProviderError("x", status=403),
+    ProviderError("x", status=503), ProviderError("x", status=429),
+    ProviderError("unknown", transport=True), StreamError("provider returned invalid tool call deltas"),
+    StreamError("provider request timed out"), ProviderError("x", status=401), ProviderError("x", status=402), ProviderError("x", status=403),
     ProviderError("x", status=400), ProviderError("x", status=404),
     StreamError("provider URL must be an HTTP(S) URL with a host"),
     StreamError("provider tool arguments exceed 64 KiB"),
@@ -48,6 +44,12 @@ def test_retry_after_is_honoured_within_the_cap_and_surfaced_beyond_it():
     PermissionError("authority"),
 ])
 def test_terminal_failures_are_never_retried(error):
+    assert not plan_recovery(error, 1).retry
+
+
+def test_local_denial_is_not_a_connection_failure():
+    error = StreamError("provider connection failed")
+    error.__cause__ = PermissionError("denied")
     assert not plan_recovery(error, 1).retry
 
 
@@ -128,7 +130,7 @@ def test_completed_tool_effects_are_not_dispatched_again(chat, monkeypatch, caps
                 "name": "workspace_read", "arguments": '{"path":"notes.txt"}'}}],
                 "usage": {"prompt_tokens": 5, "completion_tokens": 2}}
         if len(calls) == 2:
-            raise ProviderError("overloaded", status=503)
+            raise StreamError("provider connection failed")
         assert any(m.get("role") == "tool" and "tool-result-marker" in str(m.get("content"))
                    for m in messages)             # the earlier result is reused, not re-run
         return {"text": "Done.", "tool_calls": [], "usage": {"prompt_tokens": 5, "completion_tokens": 2}}
@@ -146,7 +148,7 @@ def test_completed_tool_effects_are_not_dispatched_again(chat, monkeypatch, caps
         app._dispatch_chat_tool = counting
         await app._run_chat("Read notes.txt")
         assert dispatched == ["r1"] and len(calls) == 3
-        assert waits == [POLICIES["PROVIDER"].delay_s]
+        assert waits == [POLICIES["NETWORK"].delay_s]
         assert app._history[-1]["content"] == "Done."
 
     with capsys.disabled():
@@ -171,6 +173,42 @@ def test_terminal_failure_is_not_retried_and_keeps_the_prompt(chat, monkeypatch,
 
     with capsys.disabled():
         run_app(scenario)
+
+
+@pytest.mark.parametrize("dns", [False, True])
+def test_provider_failure_clears_previous_speed_without_replaying(chat, monkeypatch, dns):
+    from isycode import egress
+    from isycode.codex_connector import CodexTurnError
+    from isycode.tui_composer import PromptArea
+    from isycode.localization import configure_locale
+    _, waits = chat
+    calls = []
+
+    async def complete(*args, **kwargs):
+        calls.append(True)
+        raise CodexTurnError({"codexErrorInfo": "usageLimitExceeded"})
+
+    def denied(*args):
+        raise egress.EgressDenied("provider host did not resolve")
+
+    async def scenario(app, pilot):
+        configure_locale("es")
+        try:
+            app._throughput.note({"completion_tokens": 11}, 2)
+            if dns:
+                monkeypatch.setattr(egress, "review_destination", denied)
+            await app._run_chat("Hola")
+            await pilot.pause()
+            assert len(calls) == (0 if dns else 1) and not waits
+            assert app._throughput.last_rate is None and not app._throughput.measuring
+            assert "5.5 t/s" not in app._usage_status_text()
+            assert ("El DNS" if dns else "Agotaste la cuota de Codex") in transcript_text(app)
+            assert app.query_one(PromptArea).text == "Hola"
+        finally:
+            configure_locale("en")
+
+    monkeypatch.setattr("isycode.tui.provider_complete", complete)
+    run_app(scenario)
 
 
 def test_directory_reload_survives_a_screen_without_the_rail(chat, capsys):
@@ -223,7 +261,7 @@ def test_escape_while_waiting_cancels_recovery(chat, monkeypatch, capsys):
 
     async def complete(provider, messages, **kwargs):
         calls.append(True)
-        raise ProviderError("overloaded", status=503)
+        raise StreamError("provider connection failed")
 
     async def long_wait(delay):
         waiting.set()
@@ -252,7 +290,7 @@ def test_steering_queued_during_recovery_is_applied_at_the_retried_step(chat, mo
     async def complete(provider, messages, **kwargs):
         calls.append([m.get("content") for m in messages if m.get("role") == "user"])
         if len(calls) == 1:
-            raise ProviderError("overloaded", status=503)
+            raise StreamError("provider connection failed")
         return {"text": "ok", "tool_calls": [], "usage": {"prompt_tokens": 1, "completion_tokens": 1}}
 
     monkeypatch.setattr("isycode.tui.provider_complete", complete)
@@ -274,12 +312,12 @@ def test_steering_queued_during_recovery_is_applied_at_the_retried_step(chat, mo
 def test_each_turn_starts_with_a_fresh_budget(chat, monkeypatch, capsys):
     root, waits = chat
     calls = []
-    budget = POLICIES["PROVIDER"].max_attempts
+    budget = POLICIES["NETWORK"].max_attempts
 
     async def complete(provider, messages, **kwargs):
         calls.append(True)
         if len(calls) <= 1 + budget + 1:          # turn 1 exhausts; turn 2 fails once
-            raise ProviderError("overloaded", status=503)
+            raise StreamError("provider connection failed")
         return {"text": "ok", "tool_calls": [], "usage": {"prompt_tokens": 1, "completion_tokens": 1}}
 
     monkeypatch.setattr("isycode.tui.provider_complete", complete)

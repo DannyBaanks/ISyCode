@@ -1368,6 +1368,10 @@ class ChatMixin:
                     step_index += 1
                     self._image_attachments.validate_request(messages)
                     request_material["messages"] = messages
+                    # Clear the previous speed before authorization and DNS,
+                    # including when a request is denied before send().
+                    self._throughput.clear_sample()
+                    self._refresh_usage()
                     self._begin_lane_operation(tr("Waiting for provider response"), kind="provider_wait")
                     self._chat_request_task = asyncio.create_task(provider_step(
                         owner, provider, request_material, send_provider_request))
@@ -1529,10 +1533,13 @@ class ChatMixin:
                             self._history[:] = steer_trial["history"]
                             self._return_steering_to_queue(steer_trial["instructions"])
                             steer_trial = None
+                        reason = provider_result.reason[:240] or tr("request was not completed")
+                        if reason == "provider host did not resolve":
+                            reason = tr("DNS could not resolve the provider host. Check your connection and use /retry")
                         self._append("  " + tr(
                             "Provider request {decision} · {reason}; no further request was sent.",
                             decision=provider_result.decision,
-                            reason=provider_result.reason[:240] or tr("request was not completed")),
+                            reason=reason),
                             YELLOW)
                         if provider_result.decision == "DENY" and "grant" in provider_result.reason:
                             self._append("  " + tr("To chat here: Settings → Authority → “Connect to the selected "

@@ -101,6 +101,42 @@ def _sse(body: bytes):
     return captured, handler
 
 
+def test_slow_dns_never_blocks_ui_or_sends_after_timeout(tmp_path, monkeypatch):
+    import threading
+
+    _isolate(monkeypatch, tmp_path)
+    root = _workspace(tmp_path)
+    authority = WorkspaceAuthority(root, state_directory=tmp_path / "authority")
+    authority.set_grant("provider.request", enabled=True, network_hosts=["127.0.0.1:9999"])
+    owner = ProviderNetworkOwner(root, authority)
+    owner.DESTINATION_TIMEOUT_S = 0.2
+    release = threading.Event()
+    started = threading.Event()
+    sent = []
+
+    def slow_review(url):
+        started.set()
+        release.wait(3)
+
+    async def send():
+        sent.append(True)
+        return {"text": "unexpected"}
+
+    async def scenario():
+        try:
+            response, result = await asyncio.wait_for(
+                owner.execute(_Provider("http://127.0.0.1:9999/v1"), {}, send), 2)
+            assert started.is_set()
+            assert response is None and result.decision == "DENY"
+            assert result.reason == "provider host did not resolve"
+        finally:
+            release.set()
+
+    monkeypatch.setattr("isycode.egress.review_destination", slow_review)
+    asyncio.run(scenario())
+    assert not sent
+
+
 def test_g5_01_canary_reaches_only_the_allowed_provider(tmp_path, monkeypatch):
     state = _isolate(monkeypatch, tmp_path)
     root = _workspace(tmp_path)

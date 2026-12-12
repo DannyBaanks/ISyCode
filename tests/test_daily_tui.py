@@ -60,12 +60,11 @@ def test_failed_turn_recovers_original_prompt_without_replaying(tmp_path, monkey
         calls.append(kwargs['messages'] if 'messages' in kwargs else args[1])
         if partial:
             kwargs['on_chunk']('content', 'partial answer')
-            raise StreamError('interrupted')
+            raise StreamError('provider connection failed')
         raise ProviderError('private raw response', status=status)
 
     monkeypatch.setattr('isycode.tui.provider_complete', fail)
-    # ADR 0008: the failed step is re-sent automatically with a fixed delay per
-    # failure class and a small budget; after that the prompt is kept as before.
+    # Only the disconnect qualifies. Both HTTP responses stop immediately.
     from isycode import continuity_recovery
     waits = []
 
@@ -73,8 +72,8 @@ def test_failed_turn_recovers_original_prompt_without_replaying(tmp_path, monkey
         waits.append(delay)
 
     monkeypatch.setattr(continuity_recovery, 'wait_fixed', no_wait)
-    expected = continuity_recovery.POLICIES[
-        'NETWORK' if partial else 'RATE_LIMIT' if status == 429 else 'PROVIDER']
+    expected = continuity_recovery.POLICIES['NETWORK']
+    retries = expected.max_attempts if partial else 0
 
     async def scenario():
         app = TUIApp()
@@ -86,8 +85,8 @@ def test_failed_turn_recovers_original_prompt_without_replaying(tmp_path, monkey
             app.query_one(PromptArea).load_text('my newer draft')
             app._prepare_retry()
             assert app.query_one(PromptArea).text == 'my newer draft'
-            assert len(calls) == 1 + expected.max_attempts
-            assert waits == [expected.delay_s] * expected.max_attempts  # fixed, never growing
+            assert len(calls) == 1 + retries
+            assert waits == [expected.delay_s] * retries  # fixed, never growing
     with capsys.disabled():
         asyncio.run(scenario())
 
@@ -309,7 +308,8 @@ def test_draft_resume_context_and_delete_confirmation(tmp_path, monkeypatch, cap
         nonlocal session_id
         app = TUIApp()
         async with app.run_test() as pilot:
-            await pilot.pause()
+            await app.wait_for_ready()
+            assert app._sessions_enabled()
             assert await app._load_project_context()
             app.query_one(PromptArea).load_text('draft after restart')
             await pilot.pause()
@@ -318,7 +318,7 @@ def test_draft_resume_context_and_delete_confirmation(tmp_path, monkeypatch, cap
             assert session_id
         resumed = TUIApp()
         async with resumed.run_test() as pilot:
-            await pilot.pause()
+            await resumed.wait_for_ready()
             await resumed._resume_chat_session(session_id)
             assert resumed.query_one(PromptArea).text == 'draft after restart'
             assert resumed._agent_context['text'] == 'Run unittest.'

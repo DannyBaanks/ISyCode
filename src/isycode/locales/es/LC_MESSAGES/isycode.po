@@ -3040,6 +3040,15 @@ msgstr "El proveedor indica que no admite steer"
 msgid "Provider credentials are missing, invalid or rejected"
 msgstr "Las credenciales del proveedor faltan, no son válidas o fueron rechazadas"
 
+msgid "DNS could not resolve the provider host. Check your connection and use /retry"
+msgstr "El DNS no pudo resolver el nombre del servidor. Revisa tu conexión y usa /retry"
+
+msgid "Codex usage limit reached. Reset at {time} (local). Switch providers or use /retry later."
+msgstr "Agotaste la cuota de Codex. Se renueva el {time} (hora local). Cambia de proveedor o usa /retry más tarde."
+
+msgid "Codex usage limit reached. Switch providers or use /retry later."
+msgstr "Agotaste la cuota de Codex. Cambia de proveedor o usa /retry más tarde."
+
 msgid "Provider reports exhausted quota or a billing restriction"
 msgstr "El proveedor indica cuota agotada o una restricción de facturación"
 

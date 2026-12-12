@@ -49,13 +49,17 @@ def format_rate(rate: float | None, *, measuring: bool = False) -> str:
 
 
 class ThroughputMeter:
-    """Last measured turn. A failed turn does not invent or erase that rate."""
+    """Display a rate only for the current request, once it has been measured."""
 
     def __init__(self) -> None:
         self.last_rate: float | None = None
         self.last_tokens: int | None = None
         self.last_elapsed_s: float | None = None
         self.measured_turns = 0
+        self.measuring = False
+
+    def clear_sample(self) -> None:
+        self.last_rate = self.last_tokens = self.last_elapsed_s = None
         self.measuring = False
 
     def note(self, usage: object, elapsed_s: object) -> float | None:

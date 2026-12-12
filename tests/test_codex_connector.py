@@ -114,7 +114,7 @@ for line in sys.stdin:
                     "id": "turn-1", "status": "failed", "items": [], "error": error}})
             continue
         if SCENARIO == "recovering":
-            note("error", dict(base, error={"codexErrorInfo": "serverOverloaded",
+            note("error", dict(base, error={"codexErrorInfo": {"responseStreamDisconnected": {}},
                                             "message": "SECRET"}, willRetry=True))
         if SCENARIO in ("tool", "unknown_tool", "approval", "wrong_tool_turn", "large_arguments", "mcp_call"):
             params = dict(base, callId="call-1", namespace=None, tool="workspace_read", arguments={"path": "file.txt"})
@@ -381,8 +381,8 @@ def test_invalid_codex_request_is_never_retried_as_network(tmp_path, scenario):
     ("error:badRequest", "REQUEST", False),
     ("error:modelNotFound", "MODEL", False),
     ("error:contextWindowExceeded", "CONTEXT", False),
-    ("error:rateLimitExceeded", "RATE_LIMIT", True),
-    ("error:serverOverloaded", "PROVIDER", True),
+    ("error:rateLimitExceeded", "RATE_LIMIT", False),
+    ("error:serverOverloaded", "PROVIDER", False),
     ("error:SECRET", "UNKNOWN", False),
 ])
 def test_codex_turn_error_recovery(tmp_path, scenario, kind, retry):
