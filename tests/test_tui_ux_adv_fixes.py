@@ -567,6 +567,8 @@ def test_startup_never_takes_focus_from_an_open_menu_or_modal(tmp_path, monkeypa
 
 
 def test_providers_arrow_keys_skip_section_headings(tmp_path, monkeypatch):
+    # The assertions below compare the rendered RGB values of section labels.
+    monkeypatch.delenv("NO_COLOR", raising=False)
     configure(tmp_path, monkeypatch)
 
     async def scenario():
@@ -651,5 +653,31 @@ def test_escape_closes_the_provider_menu_with_feedback(tmp_path, monkeypatch):
             assert app._menu_mode == ""
             assert app.focused is app.query_one("#prompt-input", PromptArea)
             assert "Menu closed" in app._activity_message, app._activity_message
+
+    asyncio.run(scenario())
+
+
+def test_idle_board_skips_identical_repaints_but_updates_model(tmp_path, monkeypatch):
+    from unittest.mock import patch
+    from isycode.tui_widgets import IdleBoard
+
+    configure(tmp_path, monkeypatch)
+
+    async def scenario():
+        app = TUIApp()
+        async with app.run_test(size=(120, 40)) as pilot:
+            await app.wait_for_ready()
+            await pilot.pause()
+            board = app.query_one("#idle-board", IdleBoard)
+            app._paint_idle()
+            with patch.object(board, "update", wraps=board.update) as update:
+                app._paint_idle()
+                update.assert_not_called()
+                app._model_line = "changed model"
+                app._paint_idle()
+                update.assert_called_once()
+                assert "changed model" in plain_text(board)
+                app._paint_idle()
+                update.assert_called_once()
 
     asyncio.run(scenario())

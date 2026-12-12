@@ -2447,7 +2447,12 @@ class TUIApp(SessionMixin, RailMixin, ProviderMixin, GusMixin, AuthorityMixin, R
             board.styles.padding = (0, 1)
         board._painted_width = width
         board._painted_rows = rows
-        board.update(self._idle_board_text(width, rows))
+        # Resize, startup notices and tool status can all schedule the same
+        # board. Converting thousands of identical spans blocks the next key.
+        text = self._idle_board_text(width, rows)
+        if getattr(board, "_last_idle_text", None) != text:
+            board.update(text)
+            board._last_idle_text = text
 
     def _idle_content_width(self) -> int:
         chat_width = self.query_one(ChatArea).content_size.width
