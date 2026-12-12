@@ -158,7 +158,7 @@ def _dispatch(root: Path, authority: WorkspaceAuthority, call: dict, log: TextIO
     if name in TOOL_ACTIONS:
         outcome = LocalWorkspaceReadOwner(root, authority).execute(TOOL_ACTIONS[name], arguments)
     elif name == "git_status":
-        outcome = GitOwner(root, authority).status()
+        outcome = GitOwner(root, authority, repository=arguments.get("repository")).status(arguments.get("cursor"))
     elif name == "git_diff":
         path, staged = arguments.get("path", "."), arguments.get("staged", False)
         if not isinstance(path, str) or not isinstance(staged, bool):

@@ -412,7 +412,7 @@ class WorkspaceMixin:
         owner = GitOwner(root, WorkspaceAuthority(root, ishyp_role=role),
                          self._action_approvals, repository=repository)
         if name == "git_status":
-            outcome = await asyncio.to_thread(owner.status)
+            outcome = await asyncio.to_thread(owner.status, arguments.get("cursor"))
         elif name == "git_diff":
             path, staged = arguments.get("path", "."), arguments.get("staged", False)
             if not isinstance(path, str) or not isinstance(staged, bool):
@@ -453,7 +453,8 @@ class WorkspaceMixin:
         if action == "git.status":
             result = json.loads(outcome.text)
             changes = result["changes"]
-            self._append("  " + tr("Git · {branch} · {value}", branch=result['branch'], value=(tr("{count} changed files", count=len(changes)) if len(changes) != 1 else tr("1 changed file")) if changes else tr("clean")), GREEN)
+            total = result["total_changes"]
+            self._append("  " + tr("Git · {branch} · {value}", branch=result['branch'], value=(tr("{count} changed files", count=total) if total != 1 else tr("1 changed file")) if total else tr("clean")), GREEN)
             for entry in changes[:40]:
                 self._append(f"    {entry['status']} {entry['path']}", MUTED)
         elif action == "git.commit":

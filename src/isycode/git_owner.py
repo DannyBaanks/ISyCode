@@ -32,6 +32,9 @@ from isycode.workspace_authority import WorkspaceAuthority
 
 OWNER_ID = "workspace_git"
 MAX_GIT_OUTPUT = 256 * 1024
+MAX_STATUS_BYTES = 16 * 1024 * 1024
+STATUS_PAGE_BYTES = 8192
+STATUS_PAGE_SIZE = 80
 GIT_TIMEOUT_S = 30
 MAX_UNTRACKED_PREVIEW = 50
 
@@ -53,8 +56,9 @@ _SAFE_OVERRIDES = (
 GIT_TOOLS = [
     {"type": "function", "function": {
         "name": "git_status",
-        "description": "Show local branch and changes. Set repository to a direct child project (for example IntentLang) when the workspace contains nested repositories.",
+        "description": "Show a page of local changes. Use next_cursor as cursor only when more paths are needed.",
         "parameters": {"type": "object", "properties": {
+            "cursor": {"type": "string", "description": "Exact next_cursor from the last page for this repository."},
             "repository": {"type": "string", "description": "Optional direct child repository folder name; defaults to the workspace root."},
         }, "additionalProperties": False},
     }},
@@ -271,7 +275,8 @@ class GitOwner:
         if git is None:
             return "git is not installed in a system bin folder"
         if self.repository is not None and self.repository != ".":
-            if (Path(self.repository).is_absolute() or len(Path(self.repository).parts) != 1
+            if (not isinstance(self.repository, str) or Path(self.repository).is_absolute()
+                    or len(Path(self.repository).parts) != 1
                     or self.repository.startswith(".")
                     or not command_relative_path_valid(self.repository)):
                 return "repository must be the workspace root or one visible direct child folder"
@@ -340,7 +345,7 @@ class GitOwner:
         return "this workspace has no supported Git repository at the selected root or direct child"
 
     def _resolve_repository(self, repository: str | None) -> Path:
-        if repository in {None, "", "."}:
+        if not isinstance(repository, str) or repository in {"", "."}:
             return self.root
         relative = Path(repository)
         if (relative.is_absolute() or len(relative.parts) != 1 or repository.startswith(".")
@@ -403,7 +408,8 @@ class GitOwner:
             env["HOME"] = os.environ["HOME"]
         return env
 
-    def _raw(self, argv: list[str], *, index_file: Path | None = None) -> tuple[int, bytes, bool] | None:
+    def _raw(self, argv: list[str], *, index_file: Path | None = None,
+             limit: int = MAX_GIT_OUTPUT) -> tuple[int, bytes, bool] | None:
         environment = self._environment()
         if index_file is not None:
             environment["GIT_INDEX_FILE"] = str(index_file)
@@ -414,14 +420,15 @@ class GitOwner:
         except (OSError, subprocess.TimeoutExpired):
             return None
         data = done.stdout
-        return done.returncode, data[:MAX_GIT_OUTPUT], len(data) > MAX_GIT_OUTPUT
+        return done.returncode, data[:limit], len(data) > limit
 
     def _git(self, *args: str, ok_codes: tuple[int, ...] = (0,),
              index_file: Path | None = None) -> tuple[str, bool]:
         git = git_executable()
         if git is None:
             raise ValueError("git is not installed in a system bin folder")
-        result = self._raw([git, *_SAFE_OVERRIDES, *args], index_file=index_file)
+        result = self._raw([git, *_SAFE_OVERRIDES, *args], index_file=index_file,
+                           limit=MAX_STATUS_BYTES if args[0] == "status" else MAX_GIT_OUTPUT)
         if result is None:
             raise ValueError("git did not finish in time")
         code, data, truncated = result
@@ -461,8 +468,10 @@ class GitOwner:
     # ── read actions ─────────────────────────────────────────────
 
     def _status_entries(self) -> tuple[str, list[dict[str, str]]]:
-        text, _ = self._git("status", "--porcelain=v1", "-z", "-b", "--untracked-files=all",
-                            "--", ".", *_sensitive_excludes())
+        text, truncated = self._git("status", "--porcelain=v1", "-z", "-b", "--untracked-files=all",
+                                    "--", ".", *_sensitive_excludes())
+        if truncated:
+            raise ValueError("git status exceeded the inspection limit")
         fields = text.split("\0")
         branch = ""
         entries: list[dict[str, str]] = []
@@ -484,11 +493,11 @@ class GitOwner:
             if code[0] in "RC" and index < len(fields):
                 entry["from"] = fields[index]
                 index += 1
-            if not _sensitive(path):
+            if not _sensitive(path) and not ("from" in entry and _sensitive(entry["from"])):
                 entries.append(entry)
         return branch, entries
 
-    def status(self) -> ActionOutcome:
+    def status(self, cursor: str | None = None) -> ActionOutcome:
         try:
             request = self._request("git.status")
         except (TypeError, ValueError):
@@ -500,8 +509,30 @@ class GitOwner:
             branch, entries = self._status_entries()
         except ValueError as exc:
             return ActionOutcome("Git status failed.", "ERROR", None, str(exc)[:300])
-        return self._finish(request, {"repository": str(self.repo_root), "branch": branch, "changes": entries,
-                                      "clean": not entries})
+        # Page the inspected data only. Commit attribution still needs the complete list.
+        snapshot = hashlib.sha256(json.dumps(
+            [str(self.repo_root), branch, entries], ensure_ascii=False).encode()).hexdigest()[:20]
+        start = 0
+        if cursor is not None:
+            match = re.fullmatch(r"([0-9a-f]{20}):([1-9][0-9]{0,7})", cursor) if isinstance(cursor, str) else None
+            if not match or match[1] != snapshot or int(match[2]) >= len(entries):
+                return ActionOutcome("Git status failed.", "ERROR", None,
+                                     "Invalid or stale git_status cursor. Restart without cursor.")
+            start = int(match[2])
+        result = {"repository": str(self.repo_root), "branch": branch, "changes": [],
+                  "total_changes": len(entries), "clean": not entries, "next_cursor": None}
+        size = len(json.dumps(result, ensure_ascii=False).encode()) + 32
+        for entry in entries[start:start + STATUS_PAGE_SIZE]:
+            size += len(json.dumps(entry, ensure_ascii=False).encode()) + 2
+            if size > STATUS_PAGE_BYTES:
+                if not result["changes"]:
+                    return ActionOutcome("Git status failed.", "ERROR", None, "Git path exceeds page size")
+                break
+            result["changes"].append(entry)
+        end = start + len(result["changes"])
+        if end < len(entries):
+            result["next_cursor"] = f"{snapshot}:{end}"
+        return self._finish(request, result)
 
     def worktree_state(self) -> tuple[str, str]:
         """``clean``, ``changed`` or ``unavailable``, plus the reason when not clean."""

@@ -66,6 +66,31 @@ def test_status_and_diff_hide_sensitive_files(repo):
     assert ActionAuditJournal(root).verify().receipts == 2
 
 
+def test_status_pagination_is_bounded_complete_and_rejects_stale_cursors(repo):
+    owner, authority, _, root = repo
+    _grant(authority, "git.status")
+    paths = {f"{i:04}-{'á' * 90}.txt" for i in range(1200)}
+    for path in paths:
+        (root / path).touch()
+    cursor, seen = None, []
+    while True:
+        result = owner.status(cursor)
+        assert result.decision == "ALLOW", result.reason
+        assert len(result.text.encode()) <= 8192
+        page = json.loads(result.text)
+        assert page["total_changes"] == len(paths) and not page["clean"]
+        assert 0 < len(page["changes"]) <= 80
+        seen.extend(entry["path"] for entry in page["changes"])
+        if not page["next_cursor"]:
+            break
+        assert len(seen) < len(paths)
+        cursor = page["next_cursor"]
+    assert len(seen) == len(paths) and set(seen) == paths
+    (root / "another.txt").touch()
+    assert "stale" in owner.status(cursor).reason
+    assert owner.status(1).decision == "ERROR"
+
+
 def test_is_path_tracked_is_bound_to_git_status_and_only_checks_isycode(repo):
     owner, authority, _, root = repo
     assert owner.is_path_tracked(".isycode").decision == "DENY"

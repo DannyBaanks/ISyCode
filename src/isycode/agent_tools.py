@@ -132,9 +132,9 @@ class LocalAgentTools:
                     self.root, self.authority).execute, TOOL_ACTIONS[name], arguments)
                 return call_id, self._result(result)
             if name in {'git_status', 'git_diff'}:
-                owner = GitOwner(self.root, self.authority, self.approvals)
+                owner = GitOwner(self.root, self.authority, self.approvals, repository=arguments.get('repository'))
                 result = await asyncio.to_thread(owner.status if name == 'git_status' else owner.diff,
-                    *(() if name == 'git_status' else (arguments.get('path', '.'), arguments.get('staged', False))))
+                    *((arguments.get('cursor'),) if name == 'git_status' else (arguments.get('path', '.'), arguments.get('staged', False))))
                 return call_id, self._result(result)
             if name == 'git_commit':
                 owner = GitOwner(self.root, self.authority, self.approvals)

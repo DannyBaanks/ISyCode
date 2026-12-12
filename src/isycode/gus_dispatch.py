@@ -220,7 +220,7 @@ class GusToolDispatcher:
             return json.dumps({"error": "repository must be a direct child folder name"})
         owner = GitOwner(self.target, self.authority, self.approvals, repository=repository)
         if name == "git_status":
-            outcome = await asyncio.to_thread(owner.status)
+            outcome = await asyncio.to_thread(owner.status, arguments.get("cursor"))
             if outcome.decision != "ALLOW" or outcome.receipt is None:
                 return _deny(outcome.reason or outcome.decision)
             return outcome.text
