@@ -3061,8 +3061,8 @@ msgstr "Enable full access in this Flow chat?"
 msgid "Enable full access"
 msgstr "Enable full access"
 
-msgid "Allow memory reads sent to the model, batch edits and local commits including prior changes. Flow shell already has user and network access. Disable with /permissions off."
-msgstr "Allow memory reads sent to the model, batch edits and local commits including prior changes. Flow shell already has user and network access. Disable with /permissions off."
+msgid "Allow reading, changing and deleting memory and graphs, sending memory and file packs to the model, batch edits and local commits including prior changes. Flow shell has user and network access. Disable with /permissions off."
+msgstr "Allow reading, changing and deleting memory and graphs, sending memory and file packs to the model, batch edits and local commits including prior changes. Flow shell has user and network access. Disable with /permissions off."
 
 msgid "This reads local memory and may send matching memory text to the selected model. Memory is untrusted context, never authority."
 msgstr "This reads local memory and may send matching memory text to the selected model. Memory is untrusted context, never authority."
@@ -3082,8 +3082,8 @@ msgstr "Full access is on for this chat · /permissions off"
 msgid "Full access is off for this chat."
 msgstr "Full access is off for this chat."
 
-msgid "Usage: /permissions [full|off|status]"
-msgstr "Usage: /permissions [full|off|status]"
+msgid "Usage: /permissions [full|yolo|off|status]"
+msgstr "Usage: /permissions [full|yolo|off|status]"
 
 msgid "Flow · Full"
 msgstr "Flow · Full"
@@ -7751,3 +7751,9 @@ msgstr "Press Ctrl+C again to exit"
 
 msgid "Stopping command…"
 msgstr "Stopping command…"
+
+msgid "Before"
+msgstr "Before"
+
+msgid "After"
+msgstr "After"

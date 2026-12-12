@@ -111,9 +111,11 @@ async def test_delegated_pack_commit_and_memory_do_not_change_grants(tmp_path, m
             return False
 
         app._await_screen = reject
-        await app._call_workspace_memory("memory_store", {"topic": "demo", "content": "test"})
-        assert seen == [MemoryConfirmScreen]
+        stored = await app._call_workspace_memory("memory_store", {"topic": "demo", "content": "test"})
+        assert json.loads(stored)["stored"] and not seen
         await command(app, "/permissions off")
+        await app._call_workspace_memory("memory_store", {"topic": "demo", "content": "reviewed"})
+        assert seen == [MemoryConfirmScreen]
         assert not app._flow_full_access()
         await app._call_workspace_memory("memory_list_topics", {})
         await app._dispatch_edit_pack({"edits": [{"path": "a.txt", "content": "third\n"},

@@ -3506,6 +3506,13 @@ class TUIApp(SessionMixin, RailMixin, ProviderMixin, GusMixin, AuthorityMixin, R
             prompt.load_text("") if isinstance(prompt, PromptArea) else setattr(prompt, "value", "")
             self.run_worker(self._deliver_session_message(text), group="session-message", exit_on_error=False)
             return
+        # A standalone permission command is local, even when typed as a
+        # steer. Never forward it to the model or interrupt the active request.
+        # Other steer text must not be interpreted as slash commands.
+        if text.startswith("/steer "):
+            instruction = text.removeprefix("/steer ").strip()
+            if instruction.partition(" ")[0] == "/permissions":
+                text = instruction
         # /model is the alias of /models; resolve it before anything routes it.
         first, _, rest = text.partition(" ")
         alias = self.SLASH_ALIASES.get(first.lower())

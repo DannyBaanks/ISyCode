@@ -928,7 +928,7 @@ class ChatMixin:
                 approval_note = "File edits, deletes, moves, commands, and local MCP calls run automatically in Flow mode; only git commits of non-turn human files and git push still ask. "
                 if full_access:
                     approval_note = (
-                        "Flow full access is active for this chat. Workspace memory reads, main workspace edit packs and local "
+                        "Flow full access is active for this chat. Workspace memory and graph operations, file packs, main workspace edit packs and local "
                         "commits can run without a separate review, including earlier changes. Specify exact "
                         "paths and preserve unrelated edits. Push, publishing and permission changes still "
                         "require human confirmation. Never use shell commands to bypass review. ")

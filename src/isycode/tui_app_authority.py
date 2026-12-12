@@ -78,8 +78,10 @@ class AuthorityMixin:
 
     async def _flow_permissions(self, arg: str) -> None:
         lane = self._active_lane()
+        if arg == "yolo":
+            arg = "full"
         if arg not in {"", "status", "full", "off"}:
-            self._append("  " + tr("Usage: /permissions [full|off|status]"), YELLOW)
+            self._append("  " + tr("Usage: /permissions [full|yolo|off|status]"), YELLOW)
             return
         if lane is not self._foreground_lane():
             return
@@ -95,7 +97,7 @@ class AuthorityMixin:
         elif arg != "status" and not enabled:
             accepted = await self._await_screen(ConfirmScreen(
                 tr("Enable full access in this Flow chat?"),
-                tr("Allow memory reads sent to the model, batch edits and local commits including prior changes. Flow shell already has user and network access. Disable with /permissions off."),
+                tr("Allow reading, changing and deleting memory and graphs, sending memory and file packs to the model, batch edits and local commits including prior changes. Flow shell has user and network access. Disable with /permissions off."),
                 tr("Enable full access"), owner="ISyCode · Flow", scope=str(self._workspace_root),
                 duration=tr("this chat until exit or a policy change"),
                 not_granted=tr("push, publishing and permission changes")))

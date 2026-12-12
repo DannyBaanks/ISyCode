@@ -30,8 +30,9 @@ from isycode.workspace_transaction import WorkspaceTransactionOwner
 from isycode.authority_view import displayed_on
 from isycode.localization import tr
 from isycode.security import ActionRequest
-from rich.syntax import Syntax
-from textual.widgets import Button, Static
+from isycode.diff_view import change_counts
+from isycode.tui_diff import DiffView
+from textual.widgets import Button
 from isycode.tui_widgets import Collapsible
 from isycode.tui_theme import MUTED, GREEN, YELLOW, RED, CYAN, SECURITY
 from isycode.tui_widgets import ChatArea, CommandOutputCard
@@ -889,8 +890,7 @@ class WorkspaceMixin:
         if not diff.strip():
             return
         lines = diff.splitlines()
-        added = sum(1 for line in lines if line.startswith("+") and not line.startswith("+++"))
-        removed = sum(1 for line in lines if line.startswith("-") and not line.startswith("---"))
+        added, removed = change_counts(diff)
         if hasattr(self, "_lane_on_screen") and not self._lane_on_screen():
             lane = self._active_lane() if hasattr(self, "_active_lane") else None
             if lane is not None:
@@ -899,7 +899,7 @@ class WorkspaceMixin:
             return
         chat = self.query_one(ChatArea)
         chat.mount(Collapsible(
-            Static(Syntax(diff, "diff", theme="monokai", word_wrap=True)),
+            DiffView(diff, show_paths=False),
             title=tr("Diff · {path} · +{added} −{removed} · applied without a review screen", path=preview.path, added=added, removed=removed),
             collapsed=len(lines) > 40, classes="applied-diff"))
         chat.follow_tail()

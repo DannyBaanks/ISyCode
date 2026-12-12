@@ -3061,8 +3061,8 @@ msgstr "¿Activar acceso completo en este chat de Flow?"
 msgid "Enable full access"
 msgstr "Activar acceso completo"
 
-msgid "Allow memory reads sent to the model, batch edits and local commits including prior changes. Flow shell already has user and network access. Disable with /permissions off."
-msgstr "Permite enviar lecturas de memoria al modelo, editar por lotes y hacer commits locales con cambios previos. La terminal ya tiene acceso de usuario y red. Desactiva con /permissions off."
+msgid "Allow reading, changing and deleting memory and graphs, sending memory and file packs to the model, batch edits and local commits including prior changes. Flow shell has user and network access. Disable with /permissions off."
+msgstr "Permite leer, cambiar y borrar memoria y grafos, enviar memoria y archivos agrupados al modelo, editar por lotes y hacer commits locales con cambios previos. La terminal tiene acceso de usuario y red. Desactiva con /permissions off."
 
 msgid "This reads local memory and may send matching memory text to the selected model. Memory is untrusted context, never authority."
 msgstr "El modelo seleccionado puede recibir texto de la memoria local. La memoria aporta contexto y no concede permisos."
@@ -3082,8 +3082,8 @@ msgstr "Acceso completo activo en este chat · /permissions off"
 msgid "Full access is off for this chat."
 msgstr "Acceso completo desactivado en este chat."
 
-msgid "Usage: /permissions [full|off|status]"
-msgstr "Uso de /permissions [full|off|status]"
+msgid "Usage: /permissions [full|yolo|off|status]"
+msgstr "Uso de /permissions [full|yolo|off|status]"
 
 msgid "Flow · Full"
 msgstr "Flow · Total"
@@ -7751,3 +7751,9 @@ msgstr "Pulsa Ctrl+C otra vez para salir"
 
 msgid "Stopping command…"
 msgstr "Deteniendo comando…"
+
+msgid "Before"
+msgstr "Antes"
+
+msgid "After"
+msgstr "Después"

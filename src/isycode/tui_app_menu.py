@@ -28,7 +28,7 @@ from isycode.action_runtime import ProviderNetworkOwner
 from isycode.tui_screens_approval import ReviewConsentScreen
 from isycode.terminal_links import rich_markdown
 from isycode.streaming import StreamError, async_stream_complete
-from rich.syntax import Syntax
+from isycode.tui_diff import DiffView
 from rich.text import Text
 from isycode.user_defaults import UserDefaultsStore
 from isycode.prompt_expansion import WORKSPACE_COMMANDS_DIR, load_user_commands
@@ -123,8 +123,7 @@ async def _diff_cmd(app: "TUIApp", arg: str) -> None:
         "git_diff", {"path": paths[0] if paths else ".", "staged": staged}))
     if "diff" in result:
         chat = app.query_one(ChatArea)
-        chat.mount(Static(Syntax(result["diff"] or "(no changes)", "diff",
-                                 theme="monokai", word_wrap=True)))
+        chat.mount(DiffView(result["diff"] or "(no changes)"))
         chat.follow_tail()
 
 async def _commit_cmd(app: "TUIApp", arg: str) -> None:

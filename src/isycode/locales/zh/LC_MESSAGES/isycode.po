@@ -3061,8 +3061,8 @@ msgstr "在此 Flow 对话中启用完全访问？"
 msgid "Enable full access"
 msgstr "启用完全访问"
 
-msgid "Allow memory reads sent to the model, batch edits and local commits including prior changes. Flow shell already has user and network access. Disable with /permissions off."
-msgstr "允许把读取的记忆发送给模型、批量编辑并在本地提交已有更改。终端已有用户权限和网络访问。用 /permissions off 关闭。"
+msgid "Allow reading, changing and deleting memory and graphs, sending memory and file packs to the model, batch edits and local commits including prior changes. Flow shell has user and network access. Disable with /permissions off."
+msgstr "允许读写和删除记忆与知识图谱、向模型发送记忆和文件包、批量编辑及本地提交（包括先前的更改）。Flow 终端拥有用户和网络访问权限。使用 /permissions off 关闭。"
 
 msgid "This reads local memory and may send matching memory text to the selected model. Memory is untrusted context, never authority."
 msgstr "此操作可能向所选模型发送本地记忆。记忆只提供上下文，不授予权限。"
@@ -3082,8 +3082,8 @@ msgstr "此对话已启用完全访问 · /permissions off"
 msgid "Full access is off for this chat."
 msgstr "此对话已关闭完全访问。"
 
-msgid "Usage: /permissions [full|off|status]"
-msgstr "用法 /permissions [full|off|status]"
+msgid "Usage: /permissions [full|yolo|off|status]"
+msgstr "用法 /permissions [full|yolo|off|status]"
 
 msgid "Flow · Full"
 msgstr "Flow · 完全"
@@ -7751,3 +7751,9 @@ msgstr "再按一次 Ctrl+C 退出"
 
 msgid "Stopping command…"
 msgstr "正在停止命令…"
+
+msgid "Before"
+msgstr "修改前"
+
+msgid "After"
+msgstr "修改后"

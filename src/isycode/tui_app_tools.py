@@ -1234,7 +1234,9 @@ class ToolMixin:
             f"Approved budget: {preview.arguments['token_budget']:,}\n\n"
             + "\n".join(rows)
         )
-        if not await self._await_screen(WorkspacePackConfirmScreen(details)):
+        if getattr(self, "_flow_full_access", lambda: False)():
+            self._append("  " + tr("Flow · Full") + " · workspace_pack", CYAN)
+        elif not await self._await_screen(WorkspacePackConfirmScreen(details)):
             self._append("  " + tr("Workspace pack cancelled · no file contents were read"), MUTED)
             return json.dumps({"status": "cancelled", "files_read": 0})
         try:
@@ -1248,7 +1250,7 @@ class ToolMixin:
         )
         return result["content"]
     async def _call_workspace_memory(self, tool_name: str, arguments) -> str:
-        """Run an explicit memory operation after reviewing it with the user."""
+        """Keep per-action checks and receipts even with live Flow delegation."""
         operation = MEMORY_TOOL_OPERATIONS.get(tool_name)
         if operation is None:
             return json.dumps({"error": "memory tool is not registered"})
@@ -1269,7 +1271,7 @@ class ToolMixin:
             return json.dumps({"error": "workspace memory action was explicitly revoked",
                                "decision": "DENY"})
         sends_to_model = operation in READ_OPERATIONS
-        if sends_to_model and getattr(self, "_flow_full_access", lambda: False)():
+        if getattr(self, "_flow_full_access", lambda: False)():
             self._append("  " + tr("Flow · Full") + f" · {tool_name}", CYAN)
         elif not await self._await_screen(MemoryConfirmScreen(
                 operation, json.dumps(preview.arguments, ensure_ascii=False, indent=2),

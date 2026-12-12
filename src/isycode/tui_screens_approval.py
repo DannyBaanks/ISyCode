@@ -15,6 +15,8 @@ from pathlib import Path
 from rich.text import Text
 from isycode.workspace_write import WritePreview
 from isycode.localization import tr
+from isycode.diff_view import change_counts
+from isycode.tui_diff import DiffView
 from isycode.tui_dialog import Dialog, DialogAction
 import shlex
 
@@ -52,24 +54,6 @@ DECISION_CSS = """
 def decision_hint() -> Static:
     return Static(tr("↑↓ scroll · Tab actions · Enter choose · Esc cancel"),
                   classes="isy-dialog-hint", markup=False)
-
-
-def review_diff(diff: str) -> Text:
-    """Keep every diff character reviewable, including long changed lines.
-
-    The compact side-by-side summary truncates source lines before rendering.
-    Consent needs the full retained diff, so use one wrapping column here.
-    """
-    text = Text(overflow="fold")
-    for line in diff.splitlines(keepends=True):
-        if line.startswith("-") and not line.startswith("---"):
-            style = "#ffffff on #3a1d24"
-        elif line.startswith("+") and not line.startswith("+++"):
-            style = "#ffffff on #1d3324"
-        else:
-            style = "#a8b7c5" if line.startswith(("@@", "---", "+++")) else "#ffffff"
-        text.append(line, style=style)
-    return text
 
 
 class ReviewConsentScreen(Dialog):
@@ -285,9 +269,7 @@ class WriteApprovalScreen(ApprovalScreen):
         self.allow_session_trust = allow_session_trust
 
     def compose(self) -> ComposeResult:
-        lines = self.preview.diff.splitlines()
-        added = sum(1 for line in lines if line.startswith("+") and not line.startswith("+++"))
-        removed = sum(1 for line in lines if line.startswith("-") and not line.startswith("---"))
+        added, removed = change_counts(self.preview.diff)
         if self.preview.kind == "move":
             kind = tr("Undo · move back") if self.preview.is_undo else tr("Move file")
         elif self.preview.kind == "delete":
@@ -319,7 +301,7 @@ class WriteApprovalScreen(ApprovalScreen):
                     id="write-approval-summary", markup=False)
                 yield Static(tr(""), id="write-approval-peer", markup=False)
                 with Vertical(id="write-approval-diff", classes="isy-dialog-detail"):
-                    yield Static(review_diff(self.preview.diff), markup=False)
+                    yield DiffView(self.preview.diff)
             with Vertical(id="write-approval-actions", classes="isy-dialog-actions"):
                 with Horizontal():
                     yield Button(tr("Reject"), id="write-approval-reject", classes="-refuse")
@@ -392,9 +374,9 @@ class BatchApprovalScreen(ModalScreen[str]):
     def compose(self) -> ComposeResult:
         added = removed = 0
         for preview in self.previews:
-            lines = preview.diff.splitlines()
-            added += sum(1 for line in lines if line.startswith("+") and not line.startswith("+++"))
-            removed += sum(1 for line in lines if line.startswith("-") and not line.startswith("---"))
+            plus, minus = change_counts(preview.diff)
+            added += plus
+            removed += minus
         with Vertical(id="batch-approval-card", classes="isy-dialog"):
             yield Static(tr("Review edit pack · {len} files · all or rollback", len=len(self.previews))
                          if self.transaction else
@@ -413,7 +395,7 @@ class BatchApprovalScreen(ModalScreen[str]):
                 with Vertical(id="batch-approval-diffs", classes="isy-dialog-detail"):
                     for preview in self.previews:
                         yield Static(preview.path, markup=False)
-                        yield Static(review_diff(preview.diff), markup=False)
+                        yield DiffView(preview.diff)
             with Horizontal(id="batch-approval-actions", classes="isy-dialog-actions"):
                 yield Button(tr("Reject all"), id="batch-approval-reject")
                 if not self.transaction:
@@ -532,7 +514,7 @@ class CommitApprovalScreen(ApprovalScreen):
                 yield Static(tr("Folder: {root}\n", root=preview.request.workspace_root), markup=False)
                 yield Static(Text(tr("{message_}\n\nFiles: {files}\nHooks do not run and nothing is pushed. If a file changes before you approve, the commit is refused.", message_=preview.message, files=files)), id="commit-approval-summary")
                 with Vertical(id="commit-approval-diff", classes="isy-dialog-detail"):
-                    yield Static(review_diff(preview.diff or "(no content changes)"), markup=False)
+                    yield DiffView(preview.diff or "(no content changes)")
             with Horizontal(id="commit-approval-actions", classes="isy-dialog-actions"):
                 yield Button(tr("Reject"), id="commit-approval-reject", classes="-refuse")
                 yield Button(tr("Commit"), id="commit-approval-apply", variant="warning")

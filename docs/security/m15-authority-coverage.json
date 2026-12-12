@@ -2523,7 +2523,7 @@
     },
     {
       "file": "isycode/tui_app_authority.py",
-      "line": 1038,
+      "line": 1040,
       "callable": "isycode.tui_app_authority.AuthorityMixin._authorize_remote_read",
       "action": null,
       "owner": "remote_catalog"
@@ -2565,21 +2565,21 @@
     },
     {
       "file": "isycode/tui_app_tools.py",
-      "line": 385,
+      "line": 387,
       "callable": "isycode.tui_app_tools.ToolMixin._call_gateway_chat_tool",
       "action": "mcp.invoke",
       "owner": "gateway_mcp"
     },
     {
       "file": "isycode/tui_app_workspace.py",
-      "line": 216,
+      "line": 217,
       "callable": "isycode.tui_app_workspace.WorkspaceMixin._confirm_and_load_external_context",
       "action": "workspace.context.inject",
       "owner": "workspace_read"
     },
     {
       "file": "isycode/tui_app_workspace.py",
-      "line": 310,
+      "line": 311,
       "callable": "isycode.tui_app_workspace.WorkspaceMixin._workspace_request",
       "action": null,
       "owner": "workspace_read"
@@ -2721,14 +2721,14 @@
     },
     {
       "file": "isycode/tui_app_authority.py",
-      "line": 1038,
+      "line": 1040,
       "callable": "isycode.tui_app_authority.AuthorityMixin._authorize_remote_read",
       "action": null,
       "owner": "remote_catalog"
     },
     {
       "file": "isycode/tui_app_workspace.py",
-      "line": 310,
+      "line": 311,
       "callable": "isycode.tui_app_workspace.WorkspaceMixin._workspace_request",
       "action": null,
       "owner": "workspace_read"
