@@ -2103,7 +2103,7 @@
     },
     {
       "file": "isycode/action_runtime.py",
-      "line": 3240,
+      "line": 3253,
       "callable": "isycode.action_runtime.LocalWorkspaceReadOwner.execute_image_read",
       "action": "workspace.files.read",
       "owner": "workspace_read"
@@ -2572,14 +2572,14 @@
     },
     {
       "file": "isycode/tui_app_workspace.py",
-      "line": 217,
+      "line": 218,
       "callable": "isycode.tui_app_workspace.WorkspaceMixin._confirm_and_load_external_context",
       "action": "workspace.context.inject",
       "owner": "workspace_read"
     },
     {
       "file": "isycode/tui_app_workspace.py",
-      "line": 311,
+      "line": 312,
       "callable": "isycode.tui_app_workspace.WorkspaceMixin._workspace_request",
       "action": null,
       "owner": "workspace_read"
@@ -2728,7 +2728,7 @@
     },
     {
       "file": "isycode/tui_app_workspace.py",
-      "line": 311,
+      "line": 312,
       "callable": "isycode.tui_app_workspace.WorkspaceMixin._workspace_request",
       "action": null,
       "owner": "workspace_read"

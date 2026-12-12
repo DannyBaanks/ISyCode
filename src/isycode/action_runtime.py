@@ -3008,10 +3008,10 @@ class LocalWorkspaceReadOwner:
             return ActionOutcome("Pack read unavailable.", "DENY", None,
                                  "pack reads require a bounded workspace-relative path")
         return self._execute("workspace.files.read", {"path": path},
-                             output_limit=MAX_PACK_READ_OUTPUT_CHARS)
+                             output_limit=MAX_PACK_READ_OUTPUT_CHARS, pack=True)
 
     def _execute(self, action_id: str, arguments: dict[str, Any], *,
-                 output_limit: int) -> ActionOutcome:
+                 output_limit: int, pack: bool = False) -> ActionOutcome:
         allowed = READ_ACTIONS if self.owner_id == "workspace_read" else (
             CONFIG_READ_ACTIONS if self.owner_id == CONFIG_OWNER_ID else frozenset())
         if action_id not in allowed:
@@ -3066,6 +3066,8 @@ class LocalWorkspaceReadOwner:
                              else CONFIG_COMMAND_MAX_BYTES if relative.startswith(".isycode/commands/")
                              else CONFIG_MAX_BYTES)
                     result = self._read(target, max_bytes=limit, flow_mode=False)
+                elif pack:
+                    result = self._read(target, flow_mode=flow_mode, pack=True)
                 else:
                     result = self._read(target, flow_mode=flow_mode)
             else:
@@ -3284,7 +3286,8 @@ class LocalWorkspaceReadOwner:
                                  "durable action journal is unavailable"), None, None
         return ActionOutcome(payload, "ALLOW", receipt, ""), mime, data
 
-    def _read(self, target: str, *, max_bytes: int = MAX_FILE_BYTES, flow_mode: bool = False) -> str:
+    def _read(self, target: str, *, max_bytes: int = MAX_FILE_BYTES,
+              flow_mode: bool = False, pack: bool = False) -> str:
         path = Path(target)
         descriptor = self._open_file(path, flow_mode=flow_mode)
         with os.fdopen(descriptor, "rb") as stream:
@@ -3301,7 +3304,13 @@ class LocalWorkspaceReadOwner:
         try:
             text = data.decode("utf-8")
         except UnicodeDecodeError as exc:
-            raise ValueError("binary or non-UTF-8 files are not returned to chat") from exc
+            if not pack:
+                raise ValueError("binary or non-UTF-8 files are not returned to chat") from exc
+            text = None
+        if pack and (text is None or "\0" in text):
+            # Return metadata through the normal verified receipt path.
+            return json.dumps({"path": self._display_path(path), "bytes": len(data),
+                               "skipped": "binary or non-UTF-8"}, ensure_ascii=False)
         return json.dumps({"path": self._display_path(path), "text": text},
                           ensure_ascii=False)
 

@@ -1269,7 +1269,7 @@ class ToolMixin:
             self._append("  " + tr("Workspace pack failed · {value}", value=str(exc)[:180]), YELLOW)
             return json.dumps({"error": f"workspace pack failed: {str(exc)[:240]}"})
         self._append(
-            "  " + tr("Workspace pack · {len} files · ~{estimated_tokens} tokens", len=len(preview.files), estimated_tokens=format(result['estimated_tokens'], ',')),
+            "  " + tr("Workspace pack · {len} files · ~{estimated_tokens} tokens", len=len(result["files"]), estimated_tokens=format(result['estimated_tokens'], ',')),
             GREEN,
         )
         return result["content"]
