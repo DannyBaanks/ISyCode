@@ -129,3 +129,15 @@ def test_turn_budget_stops_more_provider_round_trips(native_root):
             ports=TurnPorts(lambda *args: None, dispatch), transport=transport,
             limits=AgentLimits(max_steps=1, max_tool_calls=4)))
     assert requests == [True]
+
+
+def test_model_tool_result_has_a_utf8_budget_with_explicit_truncation():
+    from isycode.agent_runtime import tool_message
+    for fragment in ("你好🤖", '"\\\n', "word "):
+        text = json.dumps({"status": "failed", "is_error": True, "text": fragment * 20000}, ensure_ascii=False)
+        message = tool_message("one", text)
+        assert len(message["content"].encode()) <= 12288
+        data = json.loads(message["content"])
+        assert data["truncated"] and data["is_error"] and data["status"] == "failed"
+        assert data["original_chars"] == len(text)
+        assert text.startswith(data["preview"]) and data["preview"]

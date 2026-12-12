@@ -480,3 +480,23 @@ def test_local_mcp_session_instructions_exposed(tmp_path):
     rendered = owner.session_instructions()
     assert "[isymcp-hub]" in rendered
     assert "craft-anything" in rendered
+
+
+@pytest.mark.parametrize("error,body,expected", [
+    (False, '{"tools":[1,2],"server":"spoof"}', False),
+    (False, '{"error":{"code":"unknown_server"}}', True),
+    (True, '{"error":{"code":"server_unavailable"}}', True),
+    (True, '1 validation error for Demo\nname: Field required', True),
+])
+def test_structured_mcp_result_and_receipt(mcp, error, body, expected):
+    result = {"content": [{"type": "text", "text": body}], "isError": error}
+    owner, approvals, preview, *_ = _stub_result(mcp, result)
+    outcome = asyncio.run(owner.call(preview, approvals.issue(preview.request)))
+    data = json.loads(outcome.text)
+    assert data["is_error"] is expected
+    assert data["server"] == "fake" and "text" not in data
+    assert outcome.receipt.outcome == ("FAILURE" if expected else "SUCCESS")
+    if body.startswith("{"):
+        assert data["structuredContent"] == json.loads(body)
+    else:
+        assert data["structuredContent"]["error"]["code"] == "invalid_arguments"

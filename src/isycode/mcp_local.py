@@ -401,8 +401,39 @@ def _bounded_result_data(result: Any, preview: CallPreview,
             parts.append(bounded_text(item))
             continue
         parts.append(omitted_content(item))
-    return {"server": preview.server, "tool": preview.tool, "text": "\n".join(parts),
-            "truncated": False, "is_error": is_error}
+    payload = {"server": preview.server, "tool": preview.tool,
+               "truncated": False, "is_error": is_error}
+    # Keep the server's data below the transport envelope. Never promote its
+    # fields to trusted flags such as browser_read, tool, or server.
+    text = "\n".join(parts)
+    structured = None
+    if len(parts) == 1 and text.lstrip().startswith(("{", "[")):
+        try:
+            structured = json.loads(text)
+        except (ValueError, RecursionError):
+            pass
+    elif not parts and isinstance(result, dict):
+        structured = result.get("structuredContent")
+    if isinstance(structured, (dict, list)):
+        try:
+            encoded = json.dumps(structured, ensure_ascii=False, allow_nan=False, separators=(",", ":"))
+            if len(encoded.encode()) > MAX_RESULT_CONTENT_BYTES:
+                raise MCPResultLimitError("MCP structured result exceeded the content limit")
+        except (ValueError, RecursionError) as exc:
+            raise MCPResultLimitError("MCP structured result is invalid") from exc
+        payload["structuredContent"] = structured if isinstance(structured, dict) else {"items": structured}
+        if isinstance(structured, dict) and (structured.get("error") or structured.get("isError") is True):
+            payload["is_error"] = True
+    elif is_error:
+        validation = re.search(r"\bvalidation errors? for\b|\bpydantic\b", text, re.I)
+        payload["structuredContent"] = {"error": {
+            "code": "invalid_arguments" if validation else "mcp_error",
+            "message": text[:1000],
+        }}
+        payload["truncated"] = len(text) > 1000
+    else:
+        payload["text"] = text
+    return payload
 
 
 class LocalMCPOwner:
@@ -576,6 +607,7 @@ class LocalMCPOwner:
         except MCPResultLimitError as exc:
             await self.stop(preview.server)
             return ActionOutcome("MCP call failed.", "ERROR", None, str(exc))
+        is_error = data["is_error"]
         return self._finish(
             preview.request, data,
             f"{preview.server}.{preview.tool} returned error" if is_error

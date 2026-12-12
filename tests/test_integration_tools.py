@@ -143,3 +143,35 @@ def test_gateway_call_for_an_undiscovered_tool_is_refused_without_invoking(tmp_p
 
     import asyncio
     asyncio.run(scenario())
+
+
+@pytest.mark.asyncio
+async def test_live_catalog_and_mcp_error_card(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+    from isycode.tui import TUIApp
+    from test_daily_tui import configure
+
+    configure(tmp_path, monkeypatch)
+    app = TUIApp()
+    async with app.run_test(size=(120, 40)):
+        await app.wait_for_ready()
+        owner = app._local_mcp_owner()
+        owner.sessions["hub"] = SimpleNamespace(
+            process=SimpleNamespace(returncode=None),
+            tools=[{"name": "hub_discover", "description": "", "inputSchema": {}}])
+        try:
+            catalog = json.loads(await app._call_integration_read_tool("isycode_catalog"))
+        finally:
+            owner.sessions.pop("hub")
+        assert catalog["mcp"]["items"] == 1
+        assert catalog["mcp"]["hub_discovery_tools"] == ["mcp__hub__hub_discover"]
+
+        async def dispatch(call):
+            return call["id"], json.dumps({"server": "hub", "tool": "hub_discover", "is_error": True,
+                "structuredContent": {"error": {"code": "server_unavailable"}}})
+
+        monkeypatch.setattr(app, "_dispatch_chat_tool_impl", dispatch)
+        await app._dispatch_chat_tool({"id": "a", "function": {"name": "mcp__hub__hub_discover", "arguments": "{}"}})
+        event = next(row[2] for row in app._active_lane().lines if row[0] == "tool")
+        assert event["state"] == "Error"
+        assert event["presentation"].outcome == "error"

@@ -185,10 +185,15 @@ class ToolMixin:
                     # is released below.
                     if self._is_tool_denial(material):
                         blocked_reason = self._tool_denial_reason(name, material)
+                elif material.get("is_error") is True or material.get("isError") is True:
+                    state = "Error"
                 elif material.get("timed_out"):
                     state = "Timed out"
                 elif material.get("exit_code") is not None:
                     state = f"Exit {material['exit_code']}"
+            if state == "Completed" and sello is not None:
+                outcome = getattr(event.get("presentation"), "outcome", None)
+                state = {"error": "Error", "timed_out": "Timed out", "denied": "DENY"}.get(outcome, state)
             return result
         except asyncio.CancelledError:
             state = "Cancelled"
@@ -234,7 +239,8 @@ class ToolMixin:
         """Whether an error payload means the call was refused before it ran."""
         return (str(material.get("decision") or "").upper() == "DENY"
                 or material.get("status") == "denied"
-                or material.get("error") in cls._PRE_EXECUTION_ERRORS)
+                or (isinstance(material.get("error"), str)
+                    and material["error"] in cls._PRE_EXECUTION_ERRORS))
 
     def _tool_denial_reason(self, name, material: dict) -> str:
         """One short reason for a denied or unknown tool, from its error payload."""
@@ -392,9 +398,19 @@ class ToolMixin:
     async def _call_integration_read_tool(self, name: str) -> str:
         """Read-only integration state: what exists, never what it can do."""
         if name == ISYCODE_CATALOG_TOOL_NAME:
+            local = getattr(self, "_mcp_local", None)
+            sessions = getattr(local, "sessions", {})
+            active = {key: len(session.tools) for key, session in sessions.items()
+                      if session.process.returncode is None}
+            discover = [item["function"]["name"] for item in local.chat_tools()
+                        if item["function"]["name"].endswith("__hub_discover")] if active else []
             payload = {
                 "openisy": self._catalog_state(getattr(self, "_openisy_provider_snapshot", None)),
-                "mcp": self._catalog_state(getattr(self, "_mcp_snapshot", None)),
+                "mcp": {"state": "running" if active else "none_running", "items": len(active),
+                        "local_servers_by_tool_count": active,
+                        "hub_discovery_tools": discover,
+                        "hub_servers": "Call hub_discover without arguments for downstream servers." if discover else None,
+                        "openisy_snapshot": self._catalog_state(getattr(self, "_mcp_snapshot", None))},
                 "skills": self._catalog_state(getattr(self, "_skill_snapshot", None)),
                 "gateway_tools": [item.get("name") for item in
                                   (getattr(self, "_gateway_mcp_snapshot", None).items
@@ -1168,7 +1184,10 @@ class ToolMixin:
                     bool(payload.get("truncated")), processing_ms)):
                 self._append("  " + tr("Browser text discarded · it was not shared with the model."), MUTED)
                 return json.dumps({"status": "rejected_by_user", "content_shared": False})
-        self._append("  " + tr("MCP ALLOW · {server}.{tool} · receipt {receipt_id}", server=server, tool=tool, receipt_id=outcome.receipt.receipt_id), GREEN)
+        if payload.get("is_error") is True:
+            self._append(f"  {tr('Server returned an error')} · {server}.{tool} · {outcome.receipt.receipt_id}", RED)
+        else:
+            self._append("  " + tr("MCP ALLOW · {server}.{tool} · receipt {receipt_id}", server=server, tool=tool, receipt_id=outcome.receipt.receipt_id), GREEN)
         return outcome.text
 
     async def _call_workspace_pack(self, arguments) -> str:

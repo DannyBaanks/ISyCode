@@ -32,6 +32,7 @@ from isycode.action_runtime import (
     workspace_tools_for_mode,
 )
 from isycode.chat_transport import assistant_turn
+from isycode.integration_tools import ISYCODE_CATALOG_TOOL_NAME, canonical_integration_name
 
 
 def _transport_reason(exc: BaseException) -> str:
@@ -1333,6 +1334,7 @@ class ChatMixin:
 
             steer_trial = None
             recovery_failures = 0
+            last_catalog_id = None
             # Where this turn starts: its user prompt. Everything before it may be
             # replaced by the capsule if the provider says the request is too long.
             turn_start = max((index for index, message in enumerate(messages)
@@ -1619,6 +1621,10 @@ class ChatMixin:
                         call_id = call.get("id") or ""
                         is_idea_box = (isinstance(call_function, dict)
                                        and call_function.get("name") == IDEA_BOX_TOOL_NAME)
+                        is_catalog = (isinstance(call_function, dict)
+                                      and canonical_integration_name(call_function.get("name", "")) == ISYCODE_CATALOG_TOOL_NAME)
+                        if not is_catalog:
+                            last_catalog_id = None
                         if resume is not None and call_id and call_id in resume.executed_tools:
                             tool_result = resume.executed_tools[call_id]
                             name_str = call_function.get("name", "tool") if isinstance(call_function, dict) else "tool"
@@ -1626,6 +1632,9 @@ class ChatMixin:
                         elif resume is not None and call_id and call_id in resume.denied_tools:
                             tool_result = json.dumps({"error": "tool was previously denied by security authority"})
                             self._append("  " + tr("Tool denied · decision preserved from interrupted turn"), YELLOW)
+                        elif is_catalog and last_catalog_id and call_id:
+                            tool_result = json.dumps({"status": "already_listed", "previous_call": last_catalog_id,
+                                                      "hint": "Use the previous catalog. For downstream MCPs use hub_discover."})
                         else:
                             noted = False
                             if not is_idea_box:
@@ -1662,6 +1671,8 @@ class ChatMixin:
                                     blocked = {}
                                 if isinstance(blocked, dict) and blocked.get("error") and self._is_tool_denial(blocked):
                                     blocked_calls.append((_tool_name, self._tool_denial_reason(_tool_name, blocked)))
+                                if is_catalog and isinstance(blocked, dict) and "mcp" in blocked:
+                                    last_catalog_id = call_id
                             if not is_idea_box:
                                 try:
                                     previous = self._tool_history[:-1] if noted else self._tool_history

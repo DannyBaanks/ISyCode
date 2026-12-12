@@ -78,7 +78,8 @@ ISYCODE_CATALOG_TOOL = {
         "name": ISYCODE_CATALOG_TOOL_NAME,
         "description": (
             "Report which ISyCode integrations are available right now: the OpenISy "
-            "catalog state, MCP servers, skills and the provider catalog. Read-only; "
+            "catalog state, running local MCPs, skills and the provider catalog. "
+            "Use the listed hub_discover tool for downstream servers. Read-only; "
             "it starts nothing and grants nothing."),
         "parameters": {"type": "object", "properties": {}, "additionalProperties": False},
     },
