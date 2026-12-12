@@ -744,6 +744,7 @@ class TUIApp(SessionMixin, RailMixin, ProviderMixin, GusMixin, AuthorityMixin, R
         if self._mobile_host_owner is not None:
             await self._mobile_host_owner.shutdown()
         self._image_attachments.cleanup()
+        _release_textual_references(self)
 
     @property
     def ready(self) -> bool:
@@ -3558,6 +3559,37 @@ import isycode.tui_composer as _split_tui_composer
 import isycode.tui_screens_sessions as _split_tui_screens_sessions
 _split_tui_composer.TUIApp = TUIApp
 _split_tui_screens_sessions.TUIApp = TUIApp
+
+class _ClosedStderr:
+    """Threads created under Textual's stderr redirect may outlive the app."""
+
+    def _print(self, text: str, stderr: bool = True) -> None:
+        if sys.__stderr__ is not None:
+            sys.__stderr__.write(text)
+
+    def _flush(self, stderr: bool = True) -> None:
+        if sys.__stderr__ is not None:
+            sys.__stderr__.flush()
+
+
+def _release_textual_references(app: TUIApp) -> None:
+    # Textual 8 caches a bound method across all apps. Its keys keep each
+    # widget's line cache and rendered strips alive after the widget is gone.
+    # Only invalidate derived styles, never mutate another app's widgets.
+    try:
+        from textual._styles_cache import StylesCache
+    except ImportError:
+        pass
+    else:
+        clear = getattr(getattr(StylesCache, "get_inner_outer", None), "cache_clear", None)
+        if callable(clear):
+            clear()
+    # Python Thread stores the redirected stream at construction. Detach only
+    # this retiring capture, leaving sys.stderr and the threads themselves alone.
+    capture = getattr(app, "_capture_stderr", None)
+    if getattr(capture, "app", None) is app:
+        capture.app = _ClosedStderr()
+
 
 def main():
     app = TUIApp()

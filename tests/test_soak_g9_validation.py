@@ -84,3 +84,30 @@ def test_legacy_and_corrupt_state_cannot_silently_restart(monkeypatch, tmp_path)
     mod.STATE_PATH.write_text('not json')
     with pytest.raises(ValueError):
         mod.load_state()
+
+
+def test_unmount_releases_render_cache_and_retained_stderr(tmp_path, monkeypatch):
+    import sys
+    from io import StringIO
+    from test_daily_tui import configure
+    from isycode.tui import TUIApp
+    from textual._styles_cache import StylesCache
+
+    async def scenario():
+        configure(tmp_path, monkeypatch)
+        app = TUIApp()
+        async with app.run_test() as pilot:
+            await app.wait_for_ready()
+            await pilot.pause()
+            capture = app._capture_stderr
+            assert capture.app is app
+            assert StylesCache.get_inner_outer.cache_info().currsize
+        assert StylesCache.get_inner_outer.cache_info().currsize == 0
+        assert capture.app is not app
+        output = StringIO()
+        monkeypatch.setattr(sys, "__stderr__", output)
+        capture.write("worker diagnostic")
+        capture.flush()
+        assert output.getvalue() == "worker diagnostic"
+
+    asyncio.run(scenario())
