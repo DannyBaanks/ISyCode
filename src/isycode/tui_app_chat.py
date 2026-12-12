@@ -829,10 +829,11 @@ class ChatMixin:
                 chat_tools = chat_tools + [move_tool]
             if command_active:
                 chat_tools = chat_tools + [command_tool(mode)]
+            host_flow = is_flow and not ishyp_role and not getattr(lane, "workspace_root_override", None)
             git_read_active = (tools_active and (bool(ishyp_role) or self._git_enabled())
-                               and (workspace_root / ".git").exists())
+                               and (host_flow or (workspace_root / ".git").exists()))
             git_commit_active = (tools_active and self._git_enabled(commit=True)
-                                 and (workspace_root / ".git").is_dir())
+                                 and (host_flow or (workspace_root / ".git").is_dir()))
             if git_read_active:
                 chat_tools = chat_tools + GIT_TOOLS
             if git_commit_active:
@@ -885,7 +886,10 @@ class ChatMixin:
                     from isycode.ishyp_native import ACCESS_TOOL
                     chat_tools = chat_tools + [ACCESS_TOOL]
                 chat_tools = json.loads(json.dumps(chat_tools))
-                if not is_flow:
+                if host_flow:
+                    from isycode.flow_folders import describe_folders
+                    describe_folders(chat_tools)
+                elif not is_flow:
                     aliases = [item['alias'] for item in folder_data]
                     for tool in chat_tools:
                         if tool['function']['name'] in TOOL_ACTIONS or tool['function']['name'] in {WRITE_TOOL_NAME, EDIT_TOOL_NAME, EDIT_PACK_TOOL_NAME}:
@@ -925,10 +929,13 @@ class ChatMixin:
                     if command_active else
                     "Commands (workspace_run) are explicitly disabled in this workspace policy. "
                 )
-                approval_note = "File edits, deletes, moves, commands, and local MCP calls run automatically in Flow mode; only git commits of non-turn human files and git push still ask. "
+                approval_note = (
+                    "Use enabled tools directly in Flow, including file packs, edits, moves, deletes, "
+                    "commands and local MCP calls. ISyCode handles any required review for memory, "
+                    "edit packs, local commits, publishing and permission changes. ")
                 if full_access:
                     approval_note = (
-                        "Flow full access is active for this chat. Workspace memory and graph operations, file packs, main workspace edit packs and local "
+                        "Flow full access is active for this chat. Workspace memory and graph operations, file packs, edit packs in selected folders and local "
                         "commits can run without a separate review, including earlier changes. Specify exact "
                         "paths and preserve unrelated edits. Push, publishing and permission changes still "
                         "require human confirmation. Never use shell commands to bypass review. ")
@@ -1044,6 +1051,9 @@ class ChatMixin:
                         "anywhere on their PC (such as 'isyco git/', '~/...', '/tmp/...'): go straight to exploring it "
                         f"with workspace_list, workspace_search, workspace_read, or workspace_run ({shell_example()}). "
                         f"{bookmark_note}"
+                        "In host Flow select a Git root with repository, or a directory with folder for file, "
+                        "command and pack tools. Use its alias or exact path, including siblings. Supply "
+                        "paths relative to that directory. Never silently use main if another repo was requested. "
                         f"Session context file: {ctx_file.path} (you can re-read it anytime with workspace_read). "
                         + tools_instruction
                         + "Never claim to inspect or change files or invoke integrations without doing so. "

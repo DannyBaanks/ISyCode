@@ -78,10 +78,10 @@ class AuthorityMixin:
 
     async def _flow_permissions(self, arg: str) -> None:
         lane = self._active_lane()
-        if arg == "yolo":
+        if arg in {"on", "yolo"}:
             arg = "full"
         if arg not in {"", "status", "full", "off"}:
-            self._append("  " + tr("Usage: /permissions [full|yolo|off|status]"), YELLOW)
+            self._append("  " + tr("Usage: /permissions [on|full|yolo|off|status]"), YELLOW)
             return
         if lane is not self._foreground_lane():
             return

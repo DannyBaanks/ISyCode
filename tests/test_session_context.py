@@ -129,7 +129,11 @@ def test_flow_chat_omits_context_access_and_folder_enum(monkeypatch, tmp_path):
     assert "request_context_access" not in tool_names
     for tool in seen["tools"]:
         props = tool.get("function", {}).get("parameters", {}).get("properties", {})
-        assert "folder" not in props
+        name = tool["function"]["name"]
+        if name in {"workspace_list", "workspace_read", "workspace_run", "workspace_pack", "workspace_edit_pack"}:
+            assert props["folder"]["type"] == "string" and "enum" not in props["folder"]
+        if name in {"git_status", "git_diff", "git_commit"}:
+            assert "alias" in props["repository"]["description"]
     sys_prompt = seen["messages"][0]["content"]
     assert "User-selected folder metadata" not in sys_prompt
     assert "Session context file:" in sys_prompt

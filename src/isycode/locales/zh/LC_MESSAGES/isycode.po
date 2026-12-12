@@ -3082,8 +3082,8 @@ msgstr "此对话已启用完全访问 · /permissions off"
 msgid "Full access is off for this chat."
 msgstr "此对话已关闭完全访问。"
 
-msgid "Usage: /permissions [full|yolo|off|status]"
-msgstr "用法 /permissions [full|yolo|off|status]"
+msgid "Usage: /permissions [on|full|yolo|off|status]"
+msgstr "用法 /permissions [on|full|yolo|off|status]"
 
 msgid "Flow · Full"
 msgstr "Flow · 完全"
@@ -7757,3 +7757,6 @@ msgstr "修改前"
 
 msgid "After"
 msgstr "修改后"
+
+msgid "Git timed out · only staged changes are shown"
+msgstr "Git 超时 · 仅显示已暂存的更改"

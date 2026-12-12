@@ -36,6 +36,7 @@ MAX_STATUS_BYTES = 16 * 1024 * 1024
 STATUS_PAGE_BYTES = 8192
 STATUS_PAGE_SIZE = 80
 GIT_TIMEOUT_S = 30
+STATUS_TIMEOUT_S = 10
 MAX_UNTRACKED_PREVIEW = 50
 
 # Local config keys that make git run a program or reach elsewhere. Not listed:
@@ -56,7 +57,7 @@ _SAFE_OVERRIDES = (
 GIT_TOOLS = [
     {"type": "function", "function": {
         "name": "git_status",
-        "description": "Show a page of local changes. Use next_cursor as cursor only when more paths are needed.",
+        "description": "Show a page of local changes, grouping untracked directories. Use next_cursor as cursor only when more paths are needed.",
         "parameters": {"type": "object", "properties": {
             "cursor": {"type": "string", "description": "Exact next_cursor from the last page for this repository."},
             "repository": {"type": "string", "description": "Optional direct child repository folder name; defaults to the workspace root."},
@@ -286,6 +287,8 @@ class GitOwner:
             candidates = [candidate]
         else:
             root_problem = self._check_repository_candidate(self.root, git)
+            if root_problem is not None and self.repository == ".":
+                return root_problem
             if root_problem is None:
                 self.repo_root = self.root
                 return None
@@ -413,11 +416,18 @@ class GitOwner:
         environment = self._environment()
         if index_file is not None:
             environment["GIT_INDEX_FILE"] = str(index_file)
+        command = argv[1 + len(_SAFE_OVERRIDES):]
+        interactive_status = command[:1] == ["status"] and "--untracked-files=normal" in command
         try:
             done = subprocess.run(argv, cwd=self.repo_root, env=environment,
                                   stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
-                                  stderr=subprocess.STDOUT, timeout=GIT_TIMEOUT_S, check=False)
-        except (OSError, subprocess.TimeoutExpired):
+                                  stderr=subprocess.STDOUT,
+                                  timeout=STATUS_TIMEOUT_S if interactive_status else GIT_TIMEOUT_S, check=False)
+        except subprocess.TimeoutExpired:
+            if interactive_status:
+                raise
+            return None
+        except OSError:
             return None
         data = done.stdout
         return done.returncode, data[:limit], len(data) > limit
@@ -467,8 +477,9 @@ class GitOwner:
 
     # ── read actions ─────────────────────────────────────────────
 
-    def _status_entries(self) -> tuple[str, list[dict[str, str]]]:
-        text, truncated = self._git("status", "--porcelain=v1", "-z", "-b", "--untracked-files=all",
+    def _status_entries(self, *, grouped: bool = False) -> tuple[str, list[dict[str, str]]]:
+        untracked = "--untracked-files=normal" if grouped else "--untracked-files=all"
+        text, truncated = self._git("status", "--porcelain=v1", "-z", "-b", untracked,
                                     "--", ".", *_sensitive_excludes())
         if truncated:
             raise ValueError("git status exceeded the inspection limit")
@@ -497,6 +508,19 @@ class GitOwner:
                 entries.append(entry)
         return branch, entries
 
+    def _staged_status(self) -> tuple[str, list[dict[str, str]]]:
+        branch, _ = self._git("symbolic-ref", "--quiet", "--short", "HEAD", ok_codes=(0, 1))
+        text, truncated = self._git(
+            "diff", "--cached", "--no-ext-diff", "--no-textconv", "--no-renames",
+            "--name-status", "-z", "--", ".", *_sensitive_excludes())
+        fields = text.removesuffix("\0").split("\0") if text else []
+        if truncated or len(fields) % 2 or any(code not in {"A", "M", "D", "T", "U"}
+                                               for code in fields[::2]):
+            raise ValueError("git status timed out and staged changes could not be verified")
+        entries = [{"status": code + " ", "path": path}
+                   for code, path in zip(fields[::2], fields[1::2]) if not _sensitive(path)]
+        return branch.strip() or "HEAD", entries
+
     def status(self, cursor: str | None = None) -> ActionOutcome:
         try:
             request = self._request("git.status")
@@ -505,13 +529,19 @@ class GitOwner:
         reason = self._authorize(request)
         if reason:
             return ActionOutcome("Git status denied.", "DENY", None, reason)
+        partial = False
         try:
-            branch, entries = self._status_entries()
+            try:
+                branch, entries = self._status_entries(grouped=True)
+            except subprocess.TimeoutExpired:
+                # Inspect only the index. Never feed partial status to commit/undo.
+                partial = True
+                branch, entries = self._staged_status()
         except ValueError as exc:
             return ActionOutcome("Git status failed.", "ERROR", None, str(exc)[:300])
         # Page the inspected data only. Commit attribution still needs the complete list.
         snapshot = hashlib.sha256(json.dumps(
-            [str(self.repo_root), branch, entries], ensure_ascii=False).encode()).hexdigest()[:20]
+            [str(self.repo_root), branch, partial, entries], ensure_ascii=False).encode()).hexdigest()[:20]
         start = 0
         if cursor is not None:
             match = re.fullmatch(r"([0-9a-f]{20}):([1-9][0-9]{0,7})", cursor) if isinstance(cursor, str) else None
@@ -521,6 +551,9 @@ class GitOwner:
             start = int(match[2])
         result = {"repository": str(self.repo_root), "branch": branch, "changes": [],
                   "total_changes": len(entries), "clean": not entries, "next_cursor": None}
+        if partial:
+            result.update(clean=None, partial=True, scope="staged_only",
+                          warning="git status timed out. Staged changes only. Unstaged and untracked files are unknown.")
         size = len(json.dumps(result, ensure_ascii=False).encode()) + 32
         for entry in entries[start:start + STATUS_PAGE_SIZE]:
             size += len(json.dumps(entry, ensure_ascii=False).encode()) + 2

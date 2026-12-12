@@ -72,10 +72,15 @@ def available_tools(root: Path, authority: WorkspaceAuthority, *, flow: bool = F
             *workspace_tools_for_mode("flow"),
             *write_tools_for_mode("flow"),
             command_tool("flow"),
-            *(GIT_TOOLS if git_executable() and git_repository_available(root) else ()),
+            *(GIT_TOOLS if git_executable() and (authority.host_flow_enabled() or git_repository_available(root)) else ()),
         ]
         if resolve_isymem_dir(root) is not None:
             tools.append(ISYMEM_TOOL)
+        if authority.host_flow_enabled():
+            from copy import deepcopy
+            from isycode.flow_folders import describe_folders
+            tools = deepcopy(tools)
+            describe_folders(tools)
         return tools
     grants = _grants(authority)
     reads = all(displayed_on(action, grants.get(action, {}),
@@ -163,7 +168,7 @@ def _dispatch(root: Path, authority: WorkspaceAuthority, call: dict, log: TextIO
         path, staged = arguments.get("path", "."), arguments.get("staged", False)
         if not isinstance(path, str) or not isinstance(staged, bool):
             return call_id, json.dumps({"error": "path must be a string and staged a boolean"})
-        outcome = GitOwner(root, authority).diff(path, staged)
+        outcome = GitOwner(root, authority, repository=arguments.get("repository")).diff(path, staged)
     else:
         _terminal(log, f"isycode: tool {name!r} is not available without a person to approve it")
         return call_id, json.dumps({"error": "this tool is not available in non-interactive mode"})
@@ -200,6 +205,18 @@ async def _dispatch_async(
             DELETE_TOOL_NAME, EDIT_TOOL_NAME, MOVE_TOOL_NAME, WRITE_TOOL_NAME,
             WorkspaceWriteOwner,
         )
+        if authority.host_flow_enabled() and isinstance(name, str):
+            from isycode.flow_folders import FILES, GIT, FlowFolderAuthority, resolve_file_arguments
+            try:
+                if name in FILES and "folder" in arguments:
+                    resolve_file_arguments(root, name, arguments)
+                elif name in {"git_diff", "git_status"} and "repository" in arguments:
+                    authority = FlowFolderAuthority(authority, arguments["repository"], GIT)
+                    root = authority.root
+                    arguments["repository"] = "."
+                call = {**call, "function": {**function, "arguments": json.dumps(arguments)}}
+            except (OSError, ValueError, RuntimeError) as exc:
+                return call_id, json.dumps({"error": str(exc)[:180]})
         if name == ISYMEM_TOOL_NAME:
             return call_id, await asyncio.to_thread(execute_isymem_tool, arguments, workspace_root=root)
         if name == COMMAND_TOOL_NAME:

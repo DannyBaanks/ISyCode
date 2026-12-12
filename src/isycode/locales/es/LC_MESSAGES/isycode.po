@@ -3082,8 +3082,8 @@ msgstr "Acceso completo activo en este chat · /permissions off"
 msgid "Full access is off for this chat."
 msgstr "Acceso completo desactivado en este chat."
 
-msgid "Usage: /permissions [full|yolo|off|status]"
-msgstr "Uso de /permissions [full|yolo|off|status]"
+msgid "Usage: /permissions [on|full|yolo|off|status]"
+msgstr "Uso de /permissions [on|full|yolo|off|status]"
 
 msgid "Flow · Full"
 msgstr "Flow · Total"
@@ -7757,3 +7757,6 @@ msgstr "Antes"
 
 msgid "After"
 msgstr "Después"
+
+msgid "Git timed out · only staged changes are shown"
+msgstr "Git agotó el tiempo · solo se muestran los cambios en staging"

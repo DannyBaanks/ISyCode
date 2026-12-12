@@ -410,13 +410,21 @@ class WorkspaceMixin:
         """git_status / git_diff read through GitOwner; git_commit shows the diff first."""
         repository = arguments.get("repository")
         if repository is not None and not isinstance(repository, str):
-            return json.dumps({"error": "repository must be a direct child folder name"})
+            return json.dumps({"error": "repository must be a folder name or path"})
         active_lane = getattr(self, "_active_lane", None)
         lane = active_lane() if callable(active_lane) else None
         root = getattr(lane, "workspace_root_override", None) or self._workspace_root
         role = getattr(lane, "ishyp_role", None)
-        owner = GitOwner(root, WorkspaceAuthority(root, ishyp_role=role),
-                         self._action_approvals, repository=repository)
+        authority = WorkspaceAuthority(root, ishyp_role=role)
+        if (repository not in (None, ".") and not role
+                and not getattr(lane, "workspace_root_override", None) and authority.host_flow_enabled()):
+            from isycode.flow_folders import GIT, FlowFolderAuthority
+            try:
+                authority = FlowFolderAuthority(authority, repository, GIT, write=name == "git_commit")
+            except (ValueError, OSError, WorkspaceAuthorityError) as exc:
+                return json.dumps({"error": str(exc)[:180], "decision": "DENY"})
+            root, repository = authority.root, "."
+        owner = GitOwner(root, authority, self._action_approvals, repository=repository)
         if name == "git_status":
             outcome = await asyncio.to_thread(owner.status, arguments.get("cursor"))
         elif name == "git_diff":
@@ -433,12 +441,11 @@ class WorkspaceMixin:
                 self._append("  " + tr("Commit not proposed · {reason}", reason=reason), YELLOW)
                 return json.dumps({"error": "commit cannot be proposed", "reason": reason})
             attributable = False
-            if self._workspace_mode() == "flow":
+            if self._workspace_mode() == "flow" and owner.repo_root == self._workspace_root:
                 from isycode.turn_journal import TurnJournal
                 attributable = owner.turn_attributable(
                     TurnJournal.active(self._workspace_root), preview.paths)
-            delegated = (not attributable and root == self._workspace_root
-                         and self._flow_full_access())
+            delegated = not attributable and self._flow_full_access()
             if delegated:
                 self._append("  " + tr("Full access · {action} · {count} file(s)",
                                        action="git.commit", count=len(preview.paths)), CYAN)
@@ -453,6 +460,9 @@ class WorkspaceMixin:
                                                     mode="delegated" if delegated else "user")
             outcome = await self._settled_file_effect(owner.commit, preview, approval)
         action = {"git_status": "git.status", "git_diff": "git.diff"}.get(name, "git.commit")
+        if outcome.decision == "ERROR":
+            self._append("  " + tr("Git {decision} · {action} · {value}", decision=outcome.decision, action=action, value=outcome.reason[:180]), YELLOW)
+            return json.dumps({"error": "git action failed", "reason": outcome.reason[:300]})
         if outcome.decision != "ALLOW" or outcome.receipt is None:
             self._append("  " + tr("Git {decision} · {action} · {value}", decision=outcome.decision, action=action, value=outcome.reason[:180]), SECURITY)
             return json.dumps({"error": "ISyCode denied the git action", "reason": outcome.reason[:300]})
@@ -460,7 +470,10 @@ class WorkspaceMixin:
             result = json.loads(outcome.text)
             changes = result["changes"]
             total = result["total_changes"]
-            self._append("  " + tr("Git · {branch} · {value}", branch=result['branch'], value=(tr("{count} changed files", count=total) if total != 1 else tr("1 changed file")) if total else tr("clean")), GREEN)
+            if result.get("partial"):
+                self._append("  " + tr("Git timed out · only staged changes are shown"), YELLOW)
+            else:
+                self._append("  " + tr("Git · {branch} · {value}", branch=result['branch'], value=(tr("{count} changed files", count=total) if total != 1 else tr("1 changed file")) if total else tr("clean")), GREEN)
             for entry in changes[:40]:
                 self._append(f"    {entry['status']} {entry['path']}", MUTED)
         elif action == "git.commit":
@@ -918,18 +931,26 @@ class WorkspaceMixin:
                                   folder_alias: str = "main") -> str:
         """Apply one bound manifest after review or explicit per-chat Flow delegation."""
         root = root or self._workspace_root
+        authority = WorkspaceAuthority(root)
+        host_folder = folder_alias != "main" and self._flow_folder_enabled()
         try:
-            binding = self._folder_store().binding(folder_alias)
-        except (OSError, ValueError) as exc:
+            if host_folder:
+                from isycode.flow_folders import EDITS, FlowFolderAuthority
+                authority = FlowFolderAuthority(WorkspaceAuthority(self._workspace_root),
+                                                folder_alias, EDITS, write=True)
+                root = authority.root
+            else:
+                binding = self._folder_store().binding(folder_alias)
+        except (OSError, ValueError, WorkspaceAuthorityError) as exc:
             return json.dumps({"error": str(exc)[:180]})
-        if not self._workspace_write_tool_enabled(root):
+        if not self._workspace_write_tool_enabled(self._workspace_root if host_folder else root):
             self._append("  " + tr("Tool denied · {action} · not enabled for this workspace",
                                    action="workspace.files.transaction"), SECURITY)
             return json.dumps({"error": "file editing is not enabled for this workspace"})
         edits = arguments.get("edits")
         if not isinstance(edits, list):
             return json.dumps({"error": "workspace_edit_pack requires an edits array"})
-        owner = WorkspaceTransactionOwner(root, WorkspaceAuthority(root), self._action_approvals)
+        owner = WorkspaceTransactionOwner(root, authority, self._action_approvals)
         try:
             preview = await asyncio.to_thread(owner.preview, edits)
         except (OSError, ValueError) as exc:
@@ -938,7 +959,7 @@ class WorkspaceMixin:
                                    action="workspace.files.transaction", reason=reason), SECURITY)
             return json.dumps({"error": "edit pack cannot be previewed", "reason": reason})
         label = f"{len(preview.operations)} file(s)"
-        delegated = folder_alias == "main" and root == self._workspace_root and self._flow_full_access()
+        delegated = (host_folder or root == self._workspace_root) and self._flow_full_access()
         if not delegated:
             self._append("  " + tr("Tool requested · {action} · {path} · review it",
                                    action="workspace.files.transaction", path=label), CYAN)
@@ -949,11 +970,14 @@ class WorkspaceMixin:
                 return json.dumps({"status": "rejected_by_user", "approved_by_user": False,
                                    "paths": list(preview.paths)})
         try:
-            current = self._folder_store().resolve(folder_alias, write=True)
-            if (current != root or self._folder_store().binding(folder_alias) != binding
-                    or not self._workspace_write_tool_enabled(root)):
-                raise ValueError("Folder or write access changed during review")
-        except (OSError, ValueError) as exc:
+            if host_folder:
+                authority.effective_policy()
+            else:
+                current = self._folder_store().resolve(folder_alias, write=True)
+                if (current != root or self._folder_store().binding(folder_alias) != binding
+                        or not self._workspace_write_tool_enabled(root)):
+                    raise ValueError("Folder or write access changed during review")
+        except (OSError, ValueError, WorkspaceAuthorityError) as exc:
             return json.dumps({"error": str(exc)[:180]})
         if delegated:
             self._append("  " + tr("Full access · {action} · {count} file(s)",
@@ -974,6 +998,7 @@ class WorkspaceMixin:
                 "status": "written", "approved_by_user": not delegated,
                 "approval_mode": "delegated" if delegated else "reviewed",
                 "folder": folder_alias, "paths": list(preview.paths),
+                **({"undoable": False} if host_folder and root != self._workspace_root else {}),
                 "scope_id": preview.scope_id, "manifest_sha256": preview.manifest_sha256,
                 "receipt": outcome.receipt.receipt_id,
             })

@@ -486,6 +486,12 @@ class ToolMixin:
                 "peers": [{"name": str(row.get("name")), "state": str(row.get("status"))}
                           for row in rows]}
 
+    def _flow_folder_enabled(self) -> bool:
+        lane = getattr(self, "_active_lane", lambda: None)()
+        return (lane is not None and not getattr(lane, "ishyp_role", None)
+                and not getattr(lane, "workspace_root_override", None)
+                and self._workspace_mode() == "flow")
+
     async def _dispatch_chat_tool_impl(self, call: dict) -> tuple[str, str]:
         """Route one provider function call through the canonical local read owner."""
         function = call.get("function") if isinstance(call, dict) else None
@@ -653,6 +659,20 @@ class ToolMixin:
             self._save_draft()
             return tool_call_id, json.dumps({"status": "shown"})
         write_tools = {WRITE_TOOL_NAME, EDIT_TOOL_NAME, EDIT_PACK_TOOL_NAME}
+        if "folder" in arguments and self._flow_folder_enabled():
+            from isycode.flow_folders import FILES, resolve_file_arguments
+            if name in GIT_TOOL_NAMES:
+                if "repository" in arguments:
+                    return tool_call_id, json.dumps({"error": "Select just one repository"})
+                arguments["repository"] = arguments.pop("folder")
+            elif name == EDIT_PACK_TOOL_NAME:
+                return tool_call_id, await self._dispatch_edit_pack(
+                    arguments, folder_alias=arguments.pop("folder"))
+            elif name in FILES:
+                try:
+                    resolve_file_arguments(self._workspace_root, name, arguments)
+                except (OSError, RuntimeError, ValueError) as exc:
+                    return tool_call_id, json.dumps({"error": str(exc)[:180]})
         if 'folder' in arguments and name not in TOOL_ACTIONS and name not in write_tools:
             return tool_call_id, json.dumps({'error': 'This tool does not support folder selection'})
         alias = arguments.pop('folder', 'main')
@@ -1215,8 +1235,12 @@ class ToolMixin:
         from isycode.workspace_pack import WorkspacePackOwner
 
         try:
-            owner = WorkspacePackOwner(
-                self._workspace_root, WorkspaceAuthority(self._workspace_root))
+            authority = WorkspaceAuthority(self._workspace_root)
+            if isinstance(arguments, dict) and "folder" in arguments and self._flow_folder_enabled():
+                from isycode.flow_folders import PACK, FlowFolderAuthority
+                arguments = dict(arguments)
+                authority = FlowFolderAuthority(authority, arguments.pop("folder"), PACK)
+            owner = WorkspacePackOwner(authority.root, authority)
             preview = await asyncio.to_thread(owner.prepare, arguments)
         except (OSError, RuntimeError, TypeError, ValueError) as exc:
             return json.dumps({
@@ -1234,8 +1258,8 @@ class ToolMixin:
             f"Approved budget: {preview.arguments['token_budget']:,}\n\n"
             + "\n".join(rows)
         )
-        if getattr(self, "_flow_full_access", lambda: False)():
-            self._append("  " + tr("Flow · Full") + " · workspace_pack", CYAN)
+        if getattr(self, "_flow_folder_enabled", lambda: False)():
+            self._append("  Flow · workspace_pack", CYAN)
         elif not await self._await_screen(WorkspacePackConfirmScreen(details)):
             self._append("  " + tr("Workspace pack cancelled · no file contents were read"), MUTED)
             return json.dumps({"status": "cancelled", "files_read": 0})
