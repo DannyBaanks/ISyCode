@@ -1220,6 +1220,14 @@ class WorkspaceWriteOwner:
 
     # ── descriptor-safe filesystem helpers ─────────────────────
 
+    def ensure_reviewed_parents(self, relative: str, new_folders: tuple[str, ...]) -> None:
+        """Materialize only ancestors bound into the authorized transaction manifest."""
+        directory = (self.root / relative).parent
+        if use_verified_fs():
+            VerifiedFS(self.root).ensure_folders(directory, new_folders)
+        else:
+            os.close(self._open_directory(directory, create=new_folders))
+
     def _open_directory(self, directory: Path, create: tuple[str, ...] = ()) -> int:
         """Walk from the root with O_NOFOLLOW; create only the approved missing folders."""
         if use_verified_fs():

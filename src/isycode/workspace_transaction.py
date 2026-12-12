@@ -43,7 +43,7 @@ EDIT_PACK_TOOL = {"type": "function", "function": {
         "Propose one all-or-rollback pack of 1-8 text edits in one workspace folder. "
         "Each edit needs path and either content (full replacement) or old_text+new_text "
         "(exact-fragment edit, optional replace_all). expected_sha256 optionally binds the "
-        "file you read; use 'absent' when creating a file. Parent folders must already exist. "
+        "file you read; use 'absent' when creating a file. Missing parent folders are created. Empty folders can remain after rollback. "
         "ISyCode checks one approval for the entire pack under the current policy. If any file cannot be "
         "applied, applied files are rolled back; an uncertain result is reported explicitly."
     ),
@@ -168,13 +168,13 @@ class WorkspaceTransactionOwner:
                     raise ValueError("old_text and new_text must both be text")
                 operation = self.writer.preview_edit(path, old_text, new_text, replace_all)
             params = operation.request.parameters
-            if params["new_folders"]:
-                raise ValueError("edit packs do not create parent folders; create them first")
             if expected is not None and expected != params["before_sha256"]:
                 raise ValueError(f"{operation.path} changed since you read it; review it again")
             folded = operation.path.casefold()
             if folded in seen:
                 raise ValueError("an edit pack cannot contain the same path twice")
+            if any(folded.startswith(old + "/") or old.startswith(folded + "/") for old in seen):
+                raise ValueError("an edit pack cannot use one path as both file and folder")
             seen.add(folded)
             total_bytes += params["size"]
             if total_bytes > MAX_PACK_TOTAL_BYTES:
@@ -248,7 +248,7 @@ class WorkspaceTransactionOwner:
         reason = "every applied file was restored to its verified preimage"
         if detail:
             reason += f"; {detail[:180]}"
-        return ActionOutcome("Edit pack rolled back; no partial pack was kept.",
+        return ActionOutcome("Edit pack files rolled back. New empty folders may remain.",
                              "ERROR", None, reason)
 
     @staticmethod
@@ -369,6 +369,9 @@ class WorkspaceTransactionOwner:
                 if fresh.request.digest != preview.request.digest:
                     return ActionOutcome("Edit pack denied.", "DENY", None,
                                          "the manifest changed since it was reviewed; review it again")
+                # Apply the freshly reconstructed operations, including their reviewed
+                # parent lists, rather than any mutable data retained by the caller.
+                preview = fresh
                 paths = preview.paths
                 current_states = []
                 churn = 0
@@ -424,6 +427,9 @@ class WorkspaceTransactionOwner:
                         payload = operation.content.encode("utf-8")
                         if _sha(payload) != params["after_sha256"]:
                             raise ValueError("reviewed payload does not match the manifest")
+                        if params["new_folders"]:
+                            self.writer.ensure_reviewed_parents(operation.path, tuple(params["new_folders"]))
+                            self._checkpoint(crash_at, f"after-parents:{index}")
                         apply_file(self.root, operation.path, payload,
                                    expected=_before(params),
                                    expected_mode=None if current is None else current[1],
