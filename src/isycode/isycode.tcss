@@ -136,9 +136,9 @@
     #activity-status { width: 20%; height: 3; padding: 0 1; color: #9aa3ad; background: transparent; overflow-x: hidden; overflow-y: hidden; text-overflow: clip; }
     #idea-box-row.lofi #idea-box, #idea-box-row.lofi #shell-box { height: 5; }
     #activity-status.lofi { height: 5; content-align: center middle; }
-    #idea-box-row.lofi #usage-status { height: 5; content-align: right middle; }
+    #idea-box-row.lofi #usage-status, #usage-status.tall { height: 5; }
     #usage-status {
-        width: 20%; height: 3; padding: 0 1; content-align: right top;
+        width: 20%; height: 3; padding: 0 1; content-align: right middle;
         color: #9aa3ad; text-wrap: nowrap;
         overflow-x: hidden; overflow-y: hidden; text-overflow: ellipsis;
     }

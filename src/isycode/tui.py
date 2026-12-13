@@ -491,6 +491,12 @@ class TUIApp(SessionMixin, RailMixin, ProviderMixin, GusMixin, AuthorityMixin, R
 
     # ── layout ───────────────────────────────────────────────────
 
+    @staticmethod
+    def _composer_hint() -> Text:
+        hint = Text(tr("Enter send · Ctrl+J newline · Esc back · Ctrl+P commands · F1 help"), style=MUTED)
+        hint.highlight_words(["Enter", "Ctrl+J", "Esc", "Ctrl+P", "F1"], style="bold " + CYAN)
+        return hint
+
     def compose(self) -> ComposeResult:
         with Horizontal(id="workspace-layout"):
             with Vertical(id="main"):
@@ -514,7 +520,7 @@ class TUIApp(SessionMixin, RailMixin, ProviderMixin, GusMixin, AuthorityMixin, R
                         yield UsageStatus("", id="usage-status")
                     yield OptionList(id="slash-suggestions")
                     yield PromptArea(id="prompt-input")
-                    yield Static(tr("Enter send · Ctrl+J newline · Esc back · Ctrl+P commands · F1 help"), id="composer-hint")
+                    yield Static(self._composer_hint(), id="composer-hint")
                     with Horizontal(id="command-bar"):
                         yield Button(tr("Sidebar"), id="sidebar-button")
                         yield Button(tr("Sessions"), id="sessions-button")
@@ -592,7 +598,7 @@ class TUIApp(SessionMixin, RailMixin, ProviderMixin, GusMixin, AuthorityMixin, R
             pass
         self._paint_shell_box()
         statics = {
-            "#composer-hint": "Enter send · Ctrl+J newline · Esc back · Ctrl+P commands · F1 help",
+            "#composer-hint": self._composer_hint(),
             "#action-hint": "↑↓ move · Enter open · Click preview · Double-click open · Esc back · Shift+Tab search",
             "#key-entry-label": "API key is stored outside this project.",
             "#file-preview": "Select a file to preview it.",
@@ -603,7 +609,7 @@ class TUIApp(SessionMixin, RailMixin, ProviderMixin, GusMixin, AuthorityMixin, R
             try:
                 if widget_id == "#file-preview" and self._selected_file_path is not None:
                     continue
-                self.query_one(widget_id, Static).update(tr(msgid))
+                self.query_one(widget_id, Static).update(msgid if isinstance(msgid, Text) else tr(msgid))
             except (NoMatches, NoScreen, ScreenStackError):
                 continue
         if hasattr(self, "_refresh_conversation_files"):
@@ -1163,7 +1169,8 @@ class TUIApp(SessionMixin, RailMixin, ProviderMixin, GusMixin, AuthorityMixin, R
 
     def _assistant_clock(self, clock: str, role_name: str | None) -> Static:
         """The time above an answer, followed by its role so it reads without color."""
-        line = Text(clock, style=MUTED)
+        line = Text(("* " if self._ascii_only else "✦ ") + "ISyCode", style="bold " + CYAN)
+        line.append("  " + clock, style=MUTED)
         color = role_color(role_name)
         if color is not None:
             line.append("  " + self._role_mark(role_name), style=color)

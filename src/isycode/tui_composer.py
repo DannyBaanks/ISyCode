@@ -23,6 +23,11 @@ class IdeaBox(Static, inherit_bindings=False):
     def on_mount(self):
         self.border_title = tr("Space expand / collapse · double-click copy")
 
+    def on_resize(self) -> None:
+        if self.id == "idea-box" and self.display:
+            self.app._paint_idea_box()
+            self.parent.query_one("#usage-status").set_class(self.region.height == 5, "tall")
+
     def on_mouse_down(self, event):
         remember_copy_selection(self)
 
@@ -300,6 +305,10 @@ class TasksPanel(Static):
 
     can_focus = True
     BINDINGS = [Binding("enter,space", "toggle_tasks", "Expand tasks", show=False)]
+
+    def on_resize(self) -> None:
+        if self.display and self.app._agent_tasks and self.app._tasks_collapsed:
+            self.app._show_agent_tasks(self.app._agent_tasks)
 
     def action_toggle_tasks(self) -> None:
         self.app.action_toggle_tasks()

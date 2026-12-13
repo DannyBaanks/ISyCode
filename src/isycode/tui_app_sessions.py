@@ -96,6 +96,7 @@ from isycode.tui_theme import (
     YELLOW,
     CYAN,
     _fit_cells,
+    _elapsed_label,
 )
 from isycode.conversation_lane import (
     ConversationLane,
@@ -434,6 +435,7 @@ class SessionMixin:
     def _user_card(text, pending=None):
         card = SelectableText(Text(text, style=TEXT), selection_text=text, classes="user-turn")
         if pending is not None:
+            card.add_class("pending")
             pending["card"] = card
             card.border_subtitle = tr("Pending")
         return card
@@ -453,6 +455,7 @@ class SessionMixin:
                 lines[index] = ("user", text, None)
                 if card is not None:
                     card.border_subtitle = ""
+                    card.remove_class("pending")
             else:
                 removed.append(index)
                 if card is not None and card.is_attached:
@@ -685,21 +688,35 @@ class SessionMixin:
                 self._set_activity(tr("Idea · {idea}", idea=self._idea_box), MUTED)
             return
         is_narrow = getattr(self, "size", None) and self.size.width < 100
-        box.border_title = tr("Idea · Space") if is_narrow else tr("Idea · Space expand")
+        title = tr("Idea · Space") if is_narrow else tr("Idea · Space expand")
+        box.border_title = " " + title + " "
         lane = self._active_lane()
         busy = self._turn_busy()
-        activity = ""
+        width = box.content_size.width
+        heading = Text()
         if busy:
             now = _time.monotonic()
             started_at = lane.operation_started_at
             elapsed_s = max(0, int(now - started_at)) if started_at is not None else 0
             action = lane.operation_label or tr("Thinking…")
-            activity = action + f" {elapsed_s}s"
+            elapsed = _elapsed_label(elapsed_s)
+            total = ""
             if lane.turn_started_at is not None:
-                total_s = max(0, int(now - lane.turn_started_at))
-                activity += f" · total {total_s}s"
-        label = tr("Idea box") + (" · " + activity if activity else "")
-        heading = Text(label, style=f"bold {TEXT}")
+                total = " · total " + _elapsed_label(now - lane.turn_started_at)
+            if width and width < cell_len(total + elapsed) + 14:
+                total = ""
+            mark = "> " if self._ascii_only else "◆ "
+            if width:
+                action = _fit_cells(action, width - cell_len(mark + elapsed + total) - 1)
+            heading.append(mark, style=CYAN)
+            heading.append(action, style="bold " + TEXT)
+            heading.append(" " + elapsed, style=YELLOW)
+            heading.append(total, style=MUTED)
+            heading.append("\n")
+        # Keep model metadata off the operation clock, even during long tool runs.
+        label = tr("Idea box") if not busy else ""
+        heading.append(label, style="bold " + TEXT)
+        joiner = " · " if label else ""
         try:
             name = selected_provider_name()
             model = resolved_chat_model(name)
@@ -707,26 +724,30 @@ class SessionMixin:
             preset = PRESETS.get(name, {})
             preset_label = preset.get("label") or name
             model_name = model_display_name(model)
-            available = box.content_size.width - cell_len(label) - 3
+            available = width - cell_len(label + joiner)
             if is_narrow:
                 if box.content_size.width and available >= 7:
                     provider_budget = min(cell_len(preset_label), max(3, min(8, available // 3)))
                     compact_provider = _fit_cells(preset_label, provider_budget)
                     model_budget = max(1, available - cell_len(compact_provider) - 1)
                     compact_model = _fit_cells(model_name, model_budget)
-                    heading.append(" · " + compact_provider + "/" + compact_model, style=CYAN)
+                    heading.append(joiner + compact_provider + "/" + compact_model, style=CYAN)
             else:
                 from isycode.reasoning_options import reasoning_label
                 suffix = f" / {tr(reasoning_label(name, model, preset.get('reasoning_effort')).capitalize())} · {preset_label}"
-                if box.content_size.width and available > cell_len(suffix):
+                if width and available < cell_len(suffix) + 6:
+                    suffix = " · " + preset_label
+                if width and available < cell_len(suffix) + 6:
+                    suffix = ""
+                if width:
                     model_name = _fit_cells(model_name, available - cell_len(suffix))
-                heading.append(" · " + model_name + suffix, style=CYAN)
+                heading.append(joiner + model_name, style=CYAN)
+                heading.append(suffix, style=MUTED)
         except (ConfigurationError, ProviderError):
             pass
-        if box.content_size.width:
-            heading.truncate(box.content_size.width, overflow="ellipsis")
-        heading.append("\n")
-        heading.append(body, style=TEXT)
+        if not heading.plain.endswith("\n"):
+            heading.append("\n")
+        heading.append(body, style=TEXT if self._idea_box else MUTED)
         box.update(heading)
 
     def _mark_idea_nudge_due(self) -> None:

@@ -1016,7 +1016,9 @@ class ToolMixin:
             return
         panel = self.query_one("#agent-tasks", Static)
         panel.display = bool(tasks)
-        panel.update(render_tasks(tasks, collapsed=self._tasks_collapsed) if tasks else "")
+        panel.update(render_tasks(tasks, collapsed=self._tasks_collapsed,
+                                  width=panel.content_size.width,
+                                  ascii_only=getattr(self, "_ascii_only", False)) if tasks else "")
 
     def action_toggle_tasks(self) -> None:
         """Fold the Tasks panel to one line, or open it back to full size."""

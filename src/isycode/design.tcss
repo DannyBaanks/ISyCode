@@ -114,12 +114,35 @@ Tree > .tree--cursor, Tree:focus > .tree--cursor { background: $isy-selected-sur
     background: $isy-surface !important; color: $isy-text;
 }
 /* Keep component-specific frame shapes and separators from isycode.tcss. */
-#prompt-input, #shell-box, .user-turn, .external-review, CommandOutputCard { border: round $isy-border; }
-#queued-box { border: solid $isy-border; }
-#prompt-input:focus, #shell-box:focus { border: round $isy-focus; }
-#idea-box { border: round $isy-border; border-bottom: none; }
-#idea-box:focus { border: round $isy-focus; border-bottom: none; }
-ThoughtBlock:focus-within, CommandOutputCard:focus-within { border: round $isy-focus; }
+#shell-box, #queued-box, .external-review, CommandOutputCard { border: round $isy-border; }
+#shell-box:focus { border: round $isy-focus; }
+#prompt-input { border: round $isy-border !important; padding: 0 1; }
+#prompt-input:focus { border: round $isy-focus !important; }
+#prompt-input > .text-area--placeholder { color: $isy-muted; }
+#idea-box { border: none; border-top: solid $isy-separator; border-title-color: $isy-muted; }
+#idea-box:focus { border-top: round $isy-focus; border-title-color: $isy-focus; }
+#agent-tasks { border-top: solid $isy-separator; }
+#agent-tasks:focus { border-top: solid $isy-focus; }
+#composer-hint { color: $isy-muted; }
+#command-bar Button { text-style: none; }
+#command-bar #model-button { color: $isy-focus; }
+
+/* A single edge identifies a user message. Reserve a receipt line only while pending. */
+.user-turn {
+    border: none; border-left: thick $isy-focus;
+    background: $isy-selected-surface !important;
+}
+.user-turn.pending { border-bottom: round $isy-border; border-subtitle-color: $isy-warning; }
+ExpandableBox { border-bottom: solid $isy-separator; }
+ThoughtBlock, .tool-activity {
+    border: none; border-left: solid $isy-separator; margin: 0 2; padding: 0 1;
+}
+ThoughtBlock > CollapsibleTitle { color: $isy-muted !important; }
+ThoughtBlock:focus-within, .tool-activity:focus-within {
+    border-left: thick $isy-focus; border-bottom: round $isy-focus;
+}
+CommandOutputCard { border: round $isy-separator; margin: 1 2; width: 1fr; }
+CommandOutputCard:focus-within { border: round $isy-focus; }
 CollapsibleTitle { text-style: none; color: $isy-text; }
 #action-card {
     background: $isy-surface !important; border: solid $isy-border !important;
@@ -159,7 +182,6 @@ OptionList, Collapsible, Collapsible > Contents, Collapsible > CollapsibleTitle 
 #queue-scroll { height: 1fr; }
 .queue-message { height: auto; }
 #write-approval-title, #command-approval-title, #tailscale-confirm-title, #models-title, #harness-title, #idea-note-heading { color: $isy-text !important; }
-ExpandableBox { border-bottom: solid $isy-separator; }
 
 ModalScreen { align: center middle; background: #000000 65%; }
 /* Selector rows stay one row each: they are choices, not action buttons. */

@@ -160,3 +160,38 @@ def test_overview_rail_shows_the_chat_scrollbar_only_when_it_grows(tmp_path, mon
             assert isinstance(app.query_one('#chat').vertical_scrollbar, QuietScrollBar)
 
     asyncio.run(scenario())
+
+
+def test_active_composer_refits_without_displacing_the_transcript(tmp_path, monkeypatch):
+    configure(tmp_path, monkeypatch)
+
+    async def scenario():
+        app = TUIApp()
+        async with app.run_test(size=(144, 38)) as pilot:
+            await app.wait_for_ready()
+            app._mount_user_turn("Check the first batch")
+            app._idea_box = "Long note " * 18
+            app._begin_lane_operation("Comparing labels", kind="tool")
+            app._tasks_collapsed = True
+            app._show_agent_tasks([{"title": "Read", "status": "completed"},
+                                   {"title": "Compare " * 20, "status": "in_progress"}])
+            app._throughput.begin(app._effective_lane_model(), 100)
+            app._throughput.observe("content", "text" * 30, 0.5)
+            app._refresh_usage()
+            for width, height in [(144, 38), (100, 30), (80, 24), (144, 38)]:
+                await pilot.resize_terminal(width, height)
+                await pilot.pause()
+                usage = app.query_one("#usage-status")
+                tasks = app.query_one("#agent-tasks")
+                assert app.query_one("#chat").region.height >= 10
+                assert usage.region.bottom <= app.query_one("#prompt-input").region.y
+                assert tasks.content_size.height == 1 and "Ctrl+T" in plain_text(tasks)
+                assert app.query_one(".user-turn").content_size.height == 1
+                if height >= 30:
+                    idea = app.query_one("#idea-box")
+                    assert usage.region.bottom == idea.region.bottom
+                    assert "Comparing labels" in plain_text(idea)
+                    assert "gpt" in plain_text(idea).lower()
+                else:
+                    assert usage.region.height == 1
+    asyncio.run(scenario())
