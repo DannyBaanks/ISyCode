@@ -1324,8 +1324,9 @@ class RailMixin:
         chat_h = chat.content_size.height
         if chat_h <= 0:
             return 16
-        notices = sum(child.outer_size.height for child in chat.children
-                      if child.display and getattr(child, "id", None) != "idle-board")
+        # The flexible tail consumes leftover space, not the landscape budget.
+        notices = sum(1 if child is chat._tail else child.outer_size.height
+                      for child in chat.children if child.display and child.id != "idle-board")
         return max(0, min(MAX_SCENE_ROWS, chat_h - self._idle_status_rows() - notices))
 
     def _idle_shows_landscape(self, width: int, max_rows: int | None) -> bool:

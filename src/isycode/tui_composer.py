@@ -26,7 +26,12 @@ class IdeaBox(Static, inherit_bindings=False):
     def on_resize(self) -> None:
         if self.id == "idea-box" and self.display:
             self.app._paint_idea_box()
-            self.parent.query_one("#usage-status").set_class(self.region.height == 5, "tall")
+            # The refreshed header may wrap differently at the new width.
+            # region.height still belongs to the old text until the next layout.
+            width = self.content_size.width
+            if width:
+                rows = self.get_content_height(self.parent.size, self.app.size, width)
+                self.parent.query_one("#usage-status").set_class(rows + self.styles.gutter.height >= 5, "tall")
 
     def on_mouse_down(self, event):
         remember_copy_selection(self)

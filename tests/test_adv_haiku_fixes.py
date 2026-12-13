@@ -444,15 +444,22 @@ def test_permissions_usage_and_ui_slash_commands_run_mid_turn_without_interrupti
             assert running_loop is not None and not running_loop.done()
 
             # 1) /usage runs immediately while the turn keeps running.
+            app._usage.record({"prompt_tokens": 120, "completion_tokens": 31})
+            start = len(_notes(app))
+
+            def usage_reported():
+                return any("151 tok" in note and "t/s" in note and "ctx " in note
+                           for note in _notes(app)[start:])
+
             prompt.load_text("/usage")
             app._accept_prompt(prompt, prompt.text)
             for _ in range(25):
                 await pilot.pause(0.02)
-                if any("Provider-reported usage" in line for line in _notes(app)):
+                if usage_reported():
                     break
             assert prompt.text == ""
             assert app._loop_task is running_loop and not running_loop.done()
-            assert any("Provider-reported usage" in line for line in _notes(app))
+            assert usage_reported()
             assert not any("Still working" in line for line in _notes(app))
 
             # 2) /permissions opens ConfirmScreen and updates live Flow full access without cancelling the turn.

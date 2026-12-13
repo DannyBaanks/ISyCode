@@ -959,7 +959,10 @@ class ChatArea(QuietVerticalScroll):
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
         self._tail = Static(tr(""), classes="chat-tail")
-        self._tail.styles.height = 1
+        # Textual anchors at content height minus viewport height, even for
+        # short chats. Fill only the unused rows so the offset stays nonnegative.
+        self._tail.styles.height = "1fr"
+        self._tail.styles.min_height = 1
 
     def compose(self):
         yield self._tail
