@@ -217,6 +217,8 @@ def test_background_process_output_can_be_inspected_by_process_id(tmp_path, monk
             assert res["argv"] == ["echo", "bg-start"]
             await asyncio.wait_for(done.wait(), 3)
             await asyncio.wait_for(app._shell_jobs[pid]["task"], 3)
+            assert not app.query_one("#shells-button").display
+            assert not app._background_shell_jobs()
             inspected = json.loads(await app._run_workspace_command({"process_id": pid}))
             assert inspected["process_id"] == pid
             assert inspected["argv"] == ["echo", "bg-start"]
@@ -270,4 +272,108 @@ def test_background_process_status_stays_machine_readable_under_spanish_locale(t
             assert "código de salida" not in inspected["status"]
             assert app._shell_jobs[pid]["display_status"] == "código de salida 0"
 
+    asyncio.run(scenario())
+
+
+def test_background_list_tracks_active_ids_and_keeps_history(tmp_path, monkeypatch):
+    from textual.widgets import OptionList
+
+    configure(tmp_path, monkeypatch)
+
+    async def scenario():
+        app = TUIApp()
+        async with app.run_test(size=(80, 24)) as pilot:
+            await app.wait_for_ready()
+            jobs = app._shell_jobs
+            for i, argv in enumerate((
+                ["bash", "-c", "cd '/some path' && gh repo create project " + "word " * 200],
+                ["/bin/bash", "/tmp/upload_batch.sh", "--quiet"],
+                ["python3", "-u", "/tmp/[bold] datos.py", "--private"],
+                ["bash", "/tmp/" + "測" * 100 + ".sh"],
+            ), start=1):
+                jobs[f"process-{i}"] = dict(argv=argv, command=" ".join(argv), background=True,
+                                           task=asyncio.get_running_loop().create_future(),
+                                           status="running", output=f"result {i}")
+            jobs["process-1"]["status"] = "completed"
+            app._paint_shell_box()
+            button = app.query_one("#shells-button")
+            assert "3 shells" in str(button.label)
+            app._open_background_shells()
+            await pilot.pause()
+            screen = app.screen
+            options = screen.query_one("#shell-processes", OptionList)
+            assert options.option_count == 3
+            assert str(options.get_option_at_index(0).prompt) == "upload_batch.sh"
+            assert str(options.get_option_at_index(1).prompt) == "[bold] datos.py"
+            assert options.virtual_size.height <= 3
+            await pilot.press("down")
+            assert screen._selected_job == "process-3"
+            jobs["process-2"]["status"] = "failed"
+            app._paint_shell_box()
+            await pilot.pause()
+            assert "2 shells" in str(button.label)
+            assert options.highlighted == 0 and screen._selected_job == "process-3"
+            assert "result 3" in str(screen.query_one("#shell-text").render())
+            await pilot.press("enter")
+            assert app.screen.job_id == "process-3"
+            jobs["process-3"]["status"] = "timed_out"
+            app._paint_shell_box()
+            await pilot.press("escape")
+            assert screen._selected_job == "process-4"
+            assert "1 shell" in str(button.label)
+            jobs["process-4"]["status"] = "cancelled"
+            app._paint_shell_box()
+            await pilot.pause()
+            assert not button.display and options.option_count == 0
+            assert screen._selected_job is None and screen.query_one("#shell-stop").disabled
+            assert screen.query_one("#shell-open").disabled
+            assert "No background shells" in str(screen.query_one("#shell-text").render())
+            await pilot.press("escape", "ctrl+s")
+            app.query_one("#shell-box").focus()
+            await pilot.press("space")
+            await pilot.pause()
+            history = app.screen.query_one("#shell-processes", OptionList)
+            assert history.option_count == 4
+            assert "gh repo create" not in str(history.get_option_at_index(0).prompt)
+            assert "result 1" in str(app.screen.query_one("#shell-text").render())
+            await pilot.press("escape")
+    asyncio.run(scenario())
+
+
+def test_shell_labels_use_scripts_and_do_not_echo_code_or_arguments():
+    from isycode.tui_screens_sessions import _script_label
+
+    assert _script_label(["bash", "-lc", "cd '/some path' && bash /tmp/run.sh --key foo"]) == "run.sh"
+    assert _script_label(["bash", "-c", "cd /project && gh repo create project; git push"]) == "gh"
+    assert _script_label(["bash", "-c", "echo 'unfinished"]) == "bash"
+    assert _script_label(["python3", "-IBuc", "print('private')"]) == "python3"
+    assert _script_label(["python3.12", "-m", "pytest", "-x"]) == "pytest"
+    assert _script_label(["/bin/bash", "--", "/var/tmp/upload batch.sh", "--verbose"]) == "upload batch.sh"
+    assert _script_label(["/usr/bin/git", "status", "--short"]) == "git"
+    assert _script_label(["./build.sh", "--verbose"]) == "build.sh"
+
+
+def test_many_shells_and_large_output_keep_buttons_visible(tmp_path, monkeypatch):
+    configure(tmp_path, monkeypatch)
+
+    async def scenario():
+        app = TUIApp()
+        async with app.run_test(size=(80, 24)) as pilot:
+            await app.wait_for_ready()
+            for index in range(10):
+                app._shell_jobs[f"process-{index}"] = dict(
+                    argv=["bash", f"script-{index}.sh"], task=asyncio.get_running_loop().create_future(),
+                    status="running" if not index else "queued", output="sample\n" * 50, background=True)
+            app._open_background_shells()
+            for size in [(80, 24), (100, 30), (140, 40), (80, 24)]:
+                await pilot.resize_terminal(*size)
+                await pilot.pause()
+                card = app.screen.query_one("#shell-card")
+                for button in ("#shell-close", "#shell-stop", "#shell-open"):
+                    assert card.region.contains_region(card.query_one(button).region)
+            await pilot.press("end")
+            assert app.screen._selected_job == "process-9"
+            assert "Queued" in str(app.screen.query_one("#shell-output").border_title)
+            await pilot.click("#shell-close")
+            assert not isinstance(app.screen, ShellProcessesScreen)
     asyncio.run(scenario())

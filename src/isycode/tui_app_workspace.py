@@ -42,7 +42,7 @@ from isycode.tui_screens_approval import (
     BatchApprovalScreen, ContextAccessScreen, WriteApprovalScreen,
     CommandApprovalScreen, CommitApprovalScreen,
 )
-from isycode.tui_screens_sessions import ShellProcessesScreen
+from isycode.tui_screens_sessions import ShellProcessesScreen, shell_job_active
 from isycode.catalog import ISYCODE_AGENTS, ISYCODE_SUBAGENTS, ISYCO_MOTORS
 from isycode.file_picker import SiblingFolderPickerOwner
 from isycode.folder_screens import AddWorkspaceFolderScreen, AutomaticEditsWarningScreen
@@ -515,7 +515,7 @@ class WorkspaceMixin:
     def _paint_shell_box(self):
         if not self.is_mounted or not self.screen_stack or getattr(self, "_shutting_down", False):
             return
-        active = sum(job["status"] in {"queued", "running", "stopping"} for job in self._shell_jobs.values())
+        active = sum(shell_job_active(job) for job in self._shell_jobs.values())
         try:
             self.query_one("#shell-box", ShellBox).update(tr("ShellBox · {active} active · {len} total\nEnter / Space: processes · Ctrl+S: IdeaBox", active=active, len=len(self._shell_jobs)))
         except (NoMatches, NoScreen, ScreenStackError):
@@ -527,11 +527,10 @@ class WorkspaceMixin:
             button = None
         if button is not None and background:
             from isycode.tui_theme import ascii_only
-            running = sum(job["status"] in {"queued", "running", "stopping"} for job in background.values())
             count = len(background)
             label = tr("1 shell") if count == 1 else tr("{count} shells", count=count)
-            prefix = ("* " if ascii_only() else "● ") if running else ""
-            button.label = Text(prefix + label, style=CYAN if running else MUTED)
+            prefix = "* " if ascii_only() else "● "
+            button.label = Text(prefix + label, style=CYAN)
             button.tooltip = tr("Background shells · click to inspect live output")
         self._update_model_button_visibility()
         self._notify_shell_list()
@@ -561,7 +560,8 @@ class WorkspaceMixin:
             self._set_activity(tr("No active foreground process to send to background."), MUTED)
 
     def _background_shell_jobs(self) -> dict:
-        return {job_id: job for job_id, job in self._shell_jobs.items() if job.get("background")}
+        return {job_id: job for job_id, job in self._shell_jobs.items()
+                if job.get("background") and shell_job_active(job)}
 
     def _open_background_shells(self) -> None:
         if not self._background_shell_jobs():

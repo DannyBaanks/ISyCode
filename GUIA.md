@@ -20,6 +20,21 @@ se alcanza el límite, la consulta del índice.
 al aplicar los archivos. Si la operación falla y se confirma la reversión,
 los archivos vuelven a su estado anterior. Pueden quedar directorios vacíos.
 
+## Shells en segundo plano
+
+**Ctrl+B** envía el comando en primer plano al segundo plano. El botón de
+shells cuenta los procesos en cola, en ejecución o que se están deteniendo.
+Al terminar el último se oculta el botón.
+
+Abre el botón para ver un nombre por fila. Por ejemplo, para
+`bash /tmp/upload_batch.sh --verbose` verás `upload_batch.sh`. Si no hay
+un archivo identificable se muestra el programa. Usa ↑ y ↓ para ver el
+identificador, el estado y la salida de cada proceso. **Enter** abre su
+salida en vivo y **Esc** vuelve a la lista.
+
+Para consultar un proceso que ya terminó, pulsa **Ctrl+S**, selecciona
+**ShellBox** y pulsa **Espacio**. El historial se conserva durante la sesión.
+
 ## Cómo leer el medidor de tokens
 
 Abre `/usage` para consultar las cantidades sin abreviar, la procedencia

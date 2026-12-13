@@ -4,6 +4,8 @@ Moved verbatim from tui.py. isycode.tui re-exports these names.
 """
 from __future__ import annotations
 
+import shlex
+
 from textual.binding import Binding
 from textual.widgets import Button, Input, OptionList, Static
 from textual.app import ComposeResult
@@ -55,6 +57,50 @@ class IdeaNoteScreen(ModalScreen):
 _ACTIVE_JOB = {"queued", "running", "stopping"}
 
 
+def shell_job_active(job: dict) -> bool:
+    return job["status"] in _ACTIVE_JOB and not job["task"].done()
+
+
+def _script_label(argv: list[str], *, inline: bool = True) -> str:
+    """Display a basename only. Never run, expand or reconstruct a shell command."""
+    def name(arg: str) -> str:
+        base = arg.replace("\\", "/").rsplit("/", 1)[-1]
+        return "".join(c if c.isprintable() else " " for c in base).strip()
+
+    if not argv:
+        return ""
+    program = name(argv[0])
+    interpreter = program.lower().removesuffix(".exe")
+    shell = interpreter in {"bash", "sh", "dash", "zsh", "ksh", "fish"}
+    python = interpreter.startswith("python") and not interpreter[6:].strip("0123456789.")
+    if not (shell or python or interpreter in {"node", "ruby", "perl", "pwsh", "powershell"}):
+        return program
+    for i, arg in enumerate(argv[1:], 1):
+        if not arg.startswith("-"):
+            return name(arg) or program
+        if arg == "--" or (python and arg == "-m") or arg.lower() == "-file":
+            return (name(argv[i + 1]) or program) if i + 1 < len(argv) else program
+        if shell and "c" in arg[1:] and not arg.startswith("--"):
+            if not inline or i + 1 >= len(argv) or len(argv[i + 1]) > 4096:
+                return program
+            try:
+                words = shlex.split(argv[i + 1])
+            except ValueError:
+                return program
+            if len(words) >= 3 and words[0] == "cd" and words[2] == "&&":
+                words = words[3:]
+            if not words or any(c in words[0] for c in "=$();|&<> "):
+                return program
+            return _script_label(words, inline=False) or program
+        # Skip only switches known to have no operand. In particular, never
+        # show source code passed to python -c, node -e or PowerShell -Command.
+        if not ((shell and arg in {"-e", "-u", "-x", "-l"}) or
+                (python and arg[1:] and not arg[1:].strip("IBuOEsSqv")) or
+                arg.lower() in {"-noprofile", "-noninteractive"}):
+            return program
+    return program
+
+
 def _can_stop(job: dict) -> bool:
     # The final status notification runs inside the task, before task.done().
     return job["status"] in {"queued", "running"} and not job["task"].done()
@@ -75,8 +121,10 @@ class ShellProcessesScreen(ModalScreen):
     CSS = """
     ShellProcessesScreen { align: center middle; background: #000000 60%; }
     #shell-card { width: 88; max-width: 95%; height: auto; min-height: 12; max-height: 88%; border: solid #718291; padding: 1 2; background: #000000; }
-    #shell-processes { height: auto; min-height: 3; max-height: 8; border: none; }
-    #shell-output { height: auto; min-height: 4; max-height: 16; scrollbar-size-vertical: 1; border-top: solid #3f4d59; }
+    #shell-processes { height: auto; min-height: 3; max-height: 8; border: none; text-wrap: nowrap; text-overflow: ellipsis; }
+    #shell-processes:focus > .option-list--option-highlighted { color: #38e1ee; background: #03252d; }
+    #shell-output { height: auto; min-height: 4; max-height: 16; scrollbar-size-vertical: 1;
+        border-top: solid #3f4d59; border-title-color: #a9b5c2; }
     #shell-text { height: auto; }
     #shell-actions { height: 3; }
     #shell-actions Button { width: auto; height: 3; margin-right: 1; }
@@ -94,7 +142,7 @@ class ShellProcessesScreen(ModalScreen):
         title = tr("Background shells") if self.background_only else tr("ShellBox · sandbox processes · session lifetime")
         with Vertical(id="shell-card", classes="isy-dialog"):
             yield Static(title, classes="isy-dialog-title")
-            yield OptionList(id="shell-processes", classes="isy-dialog-body")
+            yield OptionList(id="shell-processes", classes="isy-dialog-body", markup=False)
             with ChatArea(id="shell-output", classes="isy-dialog-body"):
                 yield Static(tr("Select a process to inspect its output."), id="shell-text", markup=False)
             with Horizontal(id="shell-actions", classes="isy-dialog-actions"):
@@ -106,21 +154,30 @@ class ShellProcessesScreen(ModalScreen):
     def on_mount(self):
         self._selected_job = None
         self._known_jobs = ()
+        self._labels = {}
         listeners = getattr(self.app, "_shell_list_listeners", None)
         if listeners is None:
             listeners = self.app._shell_list_listeners = []
         listeners.append(self.refresh_jobs)
         self.set_interval(0.5, self.refresh_jobs)
         self.refresh_jobs()
-        options = self.query_one("#shell-processes", OptionList)
-        if options.option_count:
-            options.highlighted = 0
-        options.focus()
+        self.query_one("#shell-processes", OptionList).focus()
 
     def on_unmount(self):
         listeners = getattr(self.app, "_shell_list_listeners", [])
         if self.refresh_jobs in listeners:
             listeners.remove(self.refresh_jobs)
+
+    def on_resize(self, event):
+        self._fit_job_views(event.size.height)
+
+    def _fit_job_views(self, height: int) -> None:
+        # Reserve the frame, title, actions and keyboard hint even with a
+        # long output buffer. Both the list and preview can scroll.
+        room = max(7, int(height * 0.88) - 10)
+        rows = min(8, max(3, len(self._known_jobs)), room // 2)
+        self.query_one("#shell-processes").styles.max_height = rows
+        self.query_one("#shell-output").styles.max_height = min(16, room - rows)
 
     def refresh_jobs(self):
         jobs = self._jobs()
@@ -130,28 +187,47 @@ class ShellProcessesScreen(ModalScreen):
         except Exception:  # screen is closing
             return
         if ids != self._known_jobs:
-            options.clear_options()
-            for job_id in ids:
-                options.add_option(Option(job_id, id=job_id))
+            # A finished sibling must not shift Stop or Enter to another job.
+            previous = options.highlighted or 0
+            if self._selected_job not in jobs:
+                if self._selected_job and self.query_one("#shell-stop").has_focus:
+                    options.focus()
+                self._selected_job = ids[min(previous, len(ids) - 1)] if ids else None
+            self._labels = {key: _script_label(job.get("argv") or []) or key
+                            for key, job in jobs.items()}
+            with options.prevent(OptionList.OptionHighlighted):
+                options.clear_options()
+                for job_id, label in self._labels.items():
+                    options.add_option(Option(label, id=job_id))
+                if self._selected_job:
+                    options.highlighted = ids.index(self._selected_job)
             self._known_jobs = ids
-        for index, job_id in enumerate(ids):
-            job = jobs[job_id]
-            status_label = job.get("display_status") or job["status"]
-            options.replace_option_prompt_at_index(
-                index, f"{_job_mark(job)} {job_id} · {status_label} · {job['command']}")
+            self._fit_job_views(self.size.height)
+        if not self.background_only:
+            for index, (job_id, job) in enumerate(jobs.items()):
+                status = job.get("display_status") or job["status"]
+                prompt = f"{_job_mark(job)} {job_id} · {status} · {self._labels[job_id]}"
+                if options.get_option_at_index(index).prompt != prompt:
+                    options.replace_option_prompt_at_index(index, prompt)
+        output = self.query_one("#shell-output", ChatArea)
         if self._selected_job in jobs:
             job = jobs[self._selected_job]
-            self.query_one("#shell-text", Static).update(job["output"] or "No output yet.")
+            if self.background_only:
+                state = {"running": tr("Running"), "queued": tr("Queued"), "stopping": tr("Stopping command…")}
+                output.border_title = f"{self._selected_job} · {state[job['status']]}"
+            self.query_one("#shell-text", Static).update(job["output"] or tr("Waiting for output…"))
             self.query_one("#shell-stop", Button).disabled = not _can_stop(job)
             self.query_one("#shell-open", Button).disabled = False
         else:
+            output.border_title = ""
             self.query_one("#shell-stop", Button).disabled = True
             self.query_one("#shell-open", Button).disabled = True
             self.query_one("#shell-text", Static).update(
-                tr("No session processes.") if not jobs else tr("Select a process to inspect its output."))
+                tr("No background shells.") if self.background_only else tr("No session processes."))
 
     def on_option_list_option_highlighted(self, event):
-        if event.option_list.id == "shell-processes":
+        if (event.option_list.id == "shell-processes" and event.option.id in self._jobs()
+                and event.option_list.highlighted == event.option_index):
             self._selected_job = event.option.id
             self.refresh_jobs()
 
