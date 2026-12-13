@@ -1383,7 +1383,7 @@ class RailMixin:
                 if query.strip().casefold() in card.output.casefold() and not card.expanded:
                     card.action_toggle_output()
             for widget in chat.query(Static):
-                if not widget.display:
+                if not widget.display and not widget.has_class("work-folded"):
                     continue
                 text = self._render_searchable_text(widget)
                 self._console_search_hits.extend(
@@ -1421,6 +1421,7 @@ class RailMixin:
             widget.add_class("console-search-current")
             chat = self.query_one(ChatArea)
             chat.pause_tail()
+            chat.reveal_work(widget)
             for parent in widget.ancestors:
                 if isinstance(parent, TextualCollapsible):
                     parent.collapsed = False

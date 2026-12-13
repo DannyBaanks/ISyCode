@@ -382,10 +382,7 @@ def test_live_interrupted_and_resumed_turns_keep_exact_reopen_anchors(tmp_path, 
         monkeypatch.setattr("isycode.tui.provider_complete", complete)
         app = TUIApp()
         async with app.run_test(size=(100, 40)) as pilot:
-            for _ in range(40):
-                await pilot.pause(0.05)
-                if app._sessions_enabled():
-                    break
+            await app.wait_for_ready()
             assert app._sessions_enabled()
             monkeypatch.setattr(app, "_dispatch_chat_tool_impl", dispatch)
             # Turn 1: succeeds with tool c1 -> msg 1 (user), c1 (after=1), msg 2 (assistant)

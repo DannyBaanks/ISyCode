@@ -1,0 +1,203 @@
+"""Per-turn disclosure keeps individual tool owners and chronological output."""
+import asyncio
+import json
+from types import SimpleNamespace
+from unittest.mock import Mock
+
+import pytest
+
+from isycode.tui import TUIApp
+from isycode.tui_widgets import (
+    ChatArea,
+    CommandOutputCard,
+    SelectableText,
+    ThoughtBlock,
+    ToolActivityGroup,
+    TurnActivity,
+)
+from test_command_runner_tui import _preview
+from test_daily_tui import configure
+
+
+def call(index, name="workspace_read"):
+    args = {"argv": ["echo", "hi there"]} if name == "workspace_run" else {"path": f"{index}.py"}
+    return {"id": str(index), "function": {"name": name, "arguments": json.dumps(args)}}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("size", [(80, 24), (140, 40)])
+async def test_call_opens_in_place_and_search_reveals_it(tmp_path, monkeypatch, size):
+    configure(tmp_path, monkeypatch)
+    runs = []
+    started, resume = asyncio.Event(), asyncio.Event()
+
+    class Owner:
+        def __init__(self, *args):
+            pass
+
+        def prepare(self, *args, **kwargs):
+            return _preview(tmp_path)
+
+        async def run(self, preview, approval, on_output):
+            runs.append(preview.argv)
+            output = "primer marcador\nsegunda línea\ntercera línea"
+            on_output("primer marcador")
+            started.set()
+            await resume.wait()
+            on_output(output[len("primer marcador"):])
+            result = {"output": output, "exit_code": 0, "timed_out": False}
+            return SimpleNamespace(decision="ALLOW", text=json.dumps(result),
+                                   receipt=SimpleNamespace(receipt_id="example"), reason="")
+
+    async def dispatch(self, item):
+        if item["function"]["name"] == "workspace_run":
+            return item["id"], await self._run_workspace_command({"argv": ["echo", "hi there"]})
+        self._append("Lectura de " + item["id"])
+        return item["id"], '{"status":"ok"}'
+
+    monkeypatch.setattr("isycode.tui_app_workspace.CommandRunOwner", Owner)
+    monkeypatch.setattr(TUIApp, "_command_tool_enabled", lambda self: True)
+    monkeypatch.setattr(TUIApp, "_request_is_quiet", lambda *args: True)
+    monkeypatch.setattr(TUIApp, "_dispatch_chat_tool_impl", dispatch)
+    app = TUIApp()
+    async with app.run_test(size=size) as pilot:
+        await app.wait_for_ready()
+        app._mount_user_turn("Inspect")
+        chat = app.query_one(ChatArea)
+        thought, _ = app._mount_thought()
+        thought.set_text("Choose files")
+        thought.collapse_to(2)
+        await app._dispatch_chat_tool(call(1))
+        task = asyncio.create_task(app._dispatch_chat_tool(call(2, "workspace_run")))
+        try:
+            await asyncio.wait_for(started.wait(), timeout=5)
+            if size[0] == 140:
+                from isycode.conversation_lane import ConversationLane
+                original = app._foreground_lane()
+                original.lines.insert(1, ("reasoning", "Choose files", 2))
+                other = ConversationLane("other")
+                app._lanes[other.key] = other
+                app._show_lane(other)
+                await pilot.pause()
+                assert not chat.query(TurnActivity)
+                app._show_lane(original)
+                await pilot.pause()
+                thought = chat.query_one(ThoughtBlock)
+                assert chat.query_one(CommandOutputCard).output == "primer marcador"
+        finally:
+            resume.set()
+            await task
+        await app._dispatch_chat_tool(call(3))
+        await app._dispatch_chat_tool(call(4))
+        answer = SelectableText("Final answer", classes="assistant-turn")
+        await chat.mount(answer)
+        await pilot.pause()
+        work = chat.query_one(TurnActivity)
+        assert work.collapsed and work.region.height == 1
+        assert len(work.events) == 4
+        assert not thought.display and answer.display
+        first, command, last, fourth = chat.query(ToolActivityGroup)
+        card = chat.query_one(CommandOutputCard)
+        assert command in card.ancestors
+        assert not any(row.display for row in (first, command, last, fourth))
+        await pilot.click(work, offset=(2, 0))
+        await pilot.pause()
+        assert not work.collapsed and thought.display
+        assert command.region.height == 1
+        assert await pilot.click(command._title, offset=(2, 0))
+        await pilot.pause()
+        assert not command.collapsed and first.collapsed and last.collapsed
+        assert command._title.region.y < card.region.y < last.region.y
+        assert "tercera línea" in card._body.selection_text
+        await pilot.press("space")
+        await pilot.pause()
+        assert command.collapsed
+        work.focus()
+        await pilot.press("space")
+        assert work.collapsed
+        app._search_console("primer marcador", Mock())
+        await pilot.pause()
+        assert not work.collapsed and not command.collapsed and card.expanded
+        assert len(runs) == 1
+        app._repaint_conversation()
+        await pilot.pause()
+        assert chat.query_one(TurnActivity).collapsed
+        assert len(chat.query(ToolActivityGroup)) == 4
+        assert "primer marcador" in chat.query_one(CommandOutputCard).output
+        assert len(runs) == 1
+
+
+@pytest.mark.asyncio
+async def test_saved_calls_open_independently_without_replay(tmp_path, monkeypatch):
+    from test_sello_phase_f import _ziggrep_note
+
+    configure(tmp_path, monkeypatch)
+    app = TUIApp()
+    async with app.run_test(size=(100, 30)) as pilot:
+        await app.wait_for_ready()
+        lane = app._foreground_lane()
+        lane.lines = [("user", "Review", None), ("assistant", "Done", None)]
+        generic = {"name": "workspace_read", "arguments": '{"path":"data.txt"}',
+                   "result": '{"text":"saved output"}'}
+        lane.tool_history = [dict(item, after_message=1) for item in (generic, _ziggrep_note(), generic)]
+        app._repaint_conversation()
+        await pilot.pause()
+        chat = app.query_one(ChatArea)
+        work = chat.query_one(TurnActivity)
+        assert work.earlier == 3 and work.collapsed
+        assert all(not row.display for row in work.rows)
+        work.focus()
+        await pilot.press("space")
+        await pilot.pause()
+        first, last = chat.query(".tool-activity")
+        native = chat.query_one(CommandOutputCard)
+        assert first.region.height == native.region.height == last.region.height == 1
+        assert first.region.y < native.region.y < last.region.y
+        await pilot.click(first._title, offset=(1, 0))
+        await pilot.pause()
+        assert not first.collapsed and last.collapsed
+        assert first.query_one(SelectableText).selection_text == "saved output"
+        await pilot.click(native.query_one(".command-line"), offset=(1, 0))
+        await pilot.pause()
+        assert native.expanded and native.status == "Earlier · not run again"
+        assert native._spinner_timer is None
+        assert not first.collapsed and last.collapsed
+        assert not app._shell_jobs
+
+
+@pytest.mark.asyncio
+async def test_consecutive_turns_keep_final_answers_and_alerts_visible(tmp_path, monkeypatch):
+    configure(tmp_path, monkeypatch)
+    rounds = iter([True, False, True, False])
+
+    async def complete(provider, messages, **kwargs):
+        intermediate = next(rounds)
+        kwargs["on_chunk"]("reasoning", "checking")
+        text = "Checking the files" if intermediate else "Final response"
+        kwargs["on_chunk"]("content", text)
+        return {"text": text, "tool_calls": [call(1)] if intermediate else []}
+
+    async def dispatch(self, item):
+        return item["id"], '{"error":"tool is not registered by ISyCode"}'
+
+    monkeypatch.setattr("isycode.tui.provider_complete", complete)
+    monkeypatch.setattr(TUIApp, "_dispatch_chat_tool_impl", dispatch)
+    app = TUIApp()
+    async with app.run_test(size=(100, 30)) as pilot:
+        await app.wait_for_ready()
+        for prompt in ("First", "Second"):
+            app._mount_user_turn(prompt)
+            await app._run_chat(prompt)
+        await pilot.pause()
+        chat = app.query_one(ChatArea)
+        first, second = chat.query(TurnActivity)
+        assert first.collapsed and second.collapsed
+        assert "Issues 1" in app._render_searchable_text(first)
+        assert all(not row.display for row in chat.query(ThoughtBlock))
+        assert [row.selection_text for row in chat.query(".assistant-turn") if row.display] == [
+            "Final response", "Final response"]
+        assert any("Tool blocked" in row.selection_text and row.display for row in chat.query(SelectableText))
+        first.expand()
+        await pilot.pause()
+        assert [row.display for row in chat.query(ToolActivityGroup)] == [True, False]
+        assert [row.display for row in chat.query(".assistant-turn")] == [True, True, False, True]

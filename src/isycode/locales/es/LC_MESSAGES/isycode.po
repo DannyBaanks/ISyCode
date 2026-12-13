@@ -7889,3 +7889,15 @@ msgstr "  2. Ctrl+B envía al fondo un proceso en primer plano; ← / → con el
 
 msgid "Graph · relative text volume per 0.5 s · clock · request duration"
 msgstr "Gráfica · volumen relativo de texto cada 0,5 s · reloj · duración de la solicitud"
+
+msgid "Activity"
+msgstr "Actividad"
+
+msgid "Worked for {elapsed}"
+msgstr "Trabajó durante {elapsed}"
+
+msgid "1 call"
+msgstr "1 llamada"
+
+msgid "Issues {count}"
+msgstr "Incidencias {count}"

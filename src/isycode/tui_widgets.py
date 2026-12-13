@@ -953,8 +953,83 @@ class QuietVerticalScroll(VerticalScroll):
         return self._vertical_scrollbar
 
 
+class TurnActivity(Static, can_focus=True):
+    """One disclosure for a turn. Keep the actual stream widgets in ChatArea.
+
+    A stream can outlive a lane switch. Reparenting its widgets breaks the
+    ownership checks in the renderer, so only change their visibility here.
+    """
+
+    BINDINGS = [Binding("space,enter", "toggle_work", "Expand / collapse", show=False)]
+    DEFAULT_CSS = """
+    TurnActivity {
+        height: 1; margin: 0 2; padding: 0 1; text-wrap: nowrap; text-overflow: ellipsis;
+    }
+    TurnActivity:hover, TurnActivity:focus { background: #03252d; }
+    """
+
+    def __init__(self):
+        super().__init__(markup=False)
+        self.collapsed = True
+        self.rows: list[Widget] = []
+        self.events: list[dict] = []
+        self.earlier = 0
+        self.elapsed = ""
+        self.tooltip = tr("Click or Space expand / collapse")
+
+    def include(self, row: Widget) -> None:
+        self.rows.append(row)
+        if isinstance(row, CommandOutputCard):
+            row.add_class("work-command")
+        row.set_class(self.collapsed, "work-folded")
+
+    def paint_summary(self) -> None:
+        from isycode.tui_theme import ascii_only, RED
+        arrow = (">" if self.collapsed else "v") if ascii_only() else ("▶" if self.collapsed else "▼")
+        if self.earlier:
+            label = tr("Earlier tools · {len} · not run again", len=self.earlier)
+            self.update(Text(f"{arrow} {label}", style="bold " + CYAN))
+            return
+        label = tr("Worked for {elapsed}", elapsed=self.elapsed) if self.elapsed else tr("Activity")
+        line = Text(f"{arrow} {label}", style="bold " + CYAN)
+        count = len(self.events)
+        calls = tr("1 call") if count == 1 else tr("{count} calls", count=count)
+        line.append("  ·  " + calls, style=TEXT)
+        issues = sum(e.get("state") not in {"Completed", "Running", "Exit 0", "ALLOW"} for e in self.events)
+        if issues:
+            line.append("  ·  " + tr("Issues {count}", count=issues), style=RED)
+        running = next((e for e in reversed(self.events) if e.get("state") == "Running"), None)
+        if running:
+            line.append("  ·  " + str(running["operation"]), style=MUTED)
+        self.update(line)
+
+    def expand(self) -> None:
+        if self.collapsed:
+            self.action_toggle_work()
+
+    def action_toggle_work(self) -> None:
+        chat = self.parent
+        if isinstance(chat, ChatArea):
+            chat.pause_tail()
+        self.collapsed = not self.collapsed
+        for row in self.rows:
+            row.set_class(self.collapsed, "work-folded")
+        self.paint_summary()
+        if not self.collapsed and isinstance(chat, ChatArea):
+            # Leave room below a low disclosure to click its first rows.
+            chat.call_after_refresh(chat.scroll_to_widget, self, top=True, animate=False)
+
+    def on_click(self, event: Click) -> None:
+        event.stop()
+        self.focus(scroll_visible=False)
+        if event.button == 1 and event.chain == 1:
+            self.action_toggle_work()
+
+
 class ChatArea(QuietVerticalScroll):
     """Chat with a layout-aware tail anchor that user scrolling can release."""
+
+    DEFAULT_CSS = "ChatArea > .work-folded { display: none; }"
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
@@ -963,6 +1038,54 @@ class ChatArea(QuietVerticalScroll):
         # short chats. Fill only the unused rows so the offset stays nonnegative.
         self._tail.styles.height = "1fr"
         self._tail.styles.min_height = 1
+        self.begin_turn(active=False)
+
+    def begin_turn(self, *, active=True) -> None:
+        self.in_turn = active
+        self.activity: TurnActivity | None = None
+        self.earlier_activity: TurnActivity | None = None
+        self._pending_work: list[Widget] = []
+
+    def mount_history(self, widget: Widget, count: int):
+        # Only adjacent restored entries share a header. A saved assistant
+        # message can itself be the anchor of a later interrupted tool.
+        if self.earlier_activity is None:
+            self.earlier_activity = TurnActivity()
+            super().mount(self.earlier_activity, before=self._tail)
+        work = self.earlier_activity
+        work.earlier += count
+        work.include(widget)
+        work.paint_summary()
+        return super().mount(widget, before=self._tail)
+
+    def mount_call(self, widget: Widget, event: dict):
+        """Commit preceding explanations to work only once a call follows.
+
+        The final reply (including its clock) therefore always stays outside.
+        Notices, denials, approvals and user messages are never candidates.
+        """
+        if not self.in_turn:
+            return self.mount(widget)
+        if self.activity is None:
+            self.activity = TurnActivity()
+            first = next((w for w in self._pending_work if w.parent is self), self._tail)
+            super().mount(self.activity, before=first)
+        work = self.activity
+        for row in self._pending_work:
+            if row.parent is self:
+                work.include(row)
+        self._pending_work.clear()
+        work.events.append(event)
+        work.elapsed = event.get("turn_elapsed", work.elapsed)
+        work.include(widget)
+        work.paint_summary()
+        return self.mount(widget)
+
+    def reveal_work(self, widget: Widget) -> None:
+        for work in self.query(TurnActivity):
+            if any(row in work.rows for row in (widget, *widget.ancestors)):
+                work.expand()
+                return
 
     def compose(self):
         yield self._tail
@@ -973,10 +1096,19 @@ class ChatArea(QuietVerticalScroll):
     def mount(self, *widgets, before=None, after=None):
         if before is None and after is None and self._tail.parent is self:
             before = self._tail
+            self.earlier_activity = None
+            for row in widgets:
+                if row.has_class("user-turn"):
+                    self.begin_turn()
+                elif isinstance(row, ThoughtBlock) and self.activity is not None:
+                    self.activity.include(row)
+                elif isinstance(row, ThoughtBlock) or row.has_class("assistant-turn") or row.has_class("message-clock"):
+                    self._pending_work.append(row)
         return super().mount(*widgets, before=before, after=after)
 
     def remove_children(self, selector="*"):
         if selector == "*":
+            self.begin_turn(active=False)
             selector = [child for child in self.children if child is not self._tail]
             self.resume_tail()
         return super().remove_children(selector)
@@ -1256,6 +1388,9 @@ class CommandOutputCard(VerticalScroll, inherit_bindings=False):
         self._paint_output()
 
     def compose(self) -> ComposeResult:
+        if self.has_class("work-command"):
+            self._line = Static(classes="command-line", markup=False)
+            yield self._line
         yield self._body
 
     def append_output(self, chunk: str) -> None:
@@ -1309,6 +1444,12 @@ class CommandOutputCard(VerticalScroll, inherit_bindings=False):
             else:
                 subtitle = ""
         self.border_subtitle = Text(subtitle, style=MUTED)
+        if hasattr(self, "_line"):
+            self.set_class(not self.expanded, "-summary")
+            summary = Text("> " if ascii_only() else "▶ ", style=MUTED)
+            summary.append_text(self.title_text)
+            summary.append(" · " + status, style=MUTED)
+            self._line.update(summary)
         if self.presentation is not None and self.view != "raw":
             from isycode.tool_presentation.formats import FormatPresentation
             if isinstance(self.presentation, FormatPresentation):
@@ -1385,6 +1526,12 @@ class CommandOutputCard(VerticalScroll, inherit_bindings=False):
             remember_copy_selection(self)
 
     def on_click(self, event) -> None:
+        if self.has_class("work-command") and event.widget is self._line:
+            event.stop()
+            self.focus(scroll_visible=False)
+            if event.button == 1 and event.chain == 1:
+                self.action_toggle_output()
+            return
         if event.widget is not self:
             return
         self.focus(scroll_visible=False)

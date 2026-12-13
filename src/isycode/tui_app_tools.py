@@ -50,7 +50,7 @@ from isycode.workspace_transaction import EDIT_PACK_TOOL_NAME
 from textual.app import ScreenStackError
 from textual.css.query import NoMatches
 from textual.dom import NoScreen
-from textual.widgets import Static, Collapsible
+from textual.widgets import Static
 from rich.text import Text
 from isycode.terminal_links import rich_markdown
 from isycode.providers import PRESETS, Provider, ProviderError, load_provider_key, selected_provider_name
@@ -63,7 +63,7 @@ from isycode.integration_tools import (
 )
 from isycode.tui_screens_sessions import BridgePresenceScreen
 from isycode.tui_theme import TEXT, MUTED, GREEN, YELLOW, RED, CYAN, SECURITY, _elapsed_label
-from isycode.tui_widgets import ToolActivityGroup, ChatArea, CommandOutputCard, SelectableText
+from isycode.tui_widgets import Collapsible, ToolActivityGroup, ChatArea, CommandOutputCard, SelectableText
 from isycode.tui_composer import PromptArea
 from isycode.tui_screens_approval import (
     ConfirmScreen, LocalMCPConfirmScreen, WorkspacePackConfirmScreen,
@@ -110,6 +110,9 @@ class ToolMixin:
             arguments = {}
         if isinstance(arguments, dict):
             detail = " · ".join(sanitize_historical_text(str(arguments[key]))[:80] for key in ("path", "query", "pattern", "url") if isinstance(arguments.get(key), str))
+            if name == COMMAND_TOOL_NAME and isinstance(arguments.get("argv"), list):
+                argv = [str(arg) for arg in arguments["argv"]]
+                detail = " ".join(sanitize_historical_text(" ".join(argv)).split())[:80]
             if detail:
                 label += " · " + detail
         from isycode.lofi_cat import tool_clip
@@ -149,18 +152,19 @@ class ToolMixin:
         if self._lane_on_screen():
             self._dismiss_idle()
             chat = self.query_one(ChatArea)
-            preceding = [child for child in chat.children if child is not chat._tail
-                         and not child.has_class("tool-receipt")]
-            previous = preceding[-1] if preceding else None
+            previous = None
+            if not chat.in_turn:
+                previous = next((child for child in reversed(chat.children)
+                                 if child is not chat._tail and not child.has_class("tool-receipt")), None)
             if sello is not None:
-                await chat.mount(card)
+                await chat.mount_call(card, event)
                 card.mark_started()
             elif isinstance(previous, ToolActivityGroup) and previous.operation == name:
                 group = previous
                 await group.add_leaf(card, label + " · Running")
             else:
                 group = ToolActivityGroup(name, card, label)
-                await chat.mount(group)
+                await chat.mount_call(group, event)
             event["group"] = group
             chat.follow_tail()
         token = _tool_display_context.set((self, body, notes, event))
@@ -211,7 +215,7 @@ class ToolMixin:
             try:
                 if state != "Cancelled" and not shutting_down:
                     self._begin_lane_operation(tr("Processing tool result"), kind="tool_result")
-                if not shutting_down:
+                if not shutting_down and not event.get("command_card"):
                     self._append(tr("Tool duration · {label} · {elapsed}", label=label, elapsed=elapsed), MUTED)
             finally:
                 _tool_display_context.reset(token)
@@ -223,6 +227,10 @@ class ToolMixin:
                 current_group = event.get("group")
                 current_card = event.get("card")
                 try:
+                    if self._lane_on_screen():
+                        activity = self.query_one(ChatArea).activity
+                        if activity is not None:
+                            activity.paint_summary()
                     if (sello is not None and isinstance(current_card, CommandOutputCard)
                             and current_card.is_mounted and self._lane_on_screen()):
                         current_card.notes = str(event.get("notes") or "")

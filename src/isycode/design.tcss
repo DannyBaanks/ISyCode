@@ -141,6 +141,24 @@ ThoughtBlock > CollapsibleTitle { color: $isy-muted !important; }
 ThoughtBlock:focus-within, .tool-activity:focus-within {
     border-left: thick $isy-focus; border-bottom: round $isy-focus;
 }
+/* A focus change on mouse-down must not move a row before mouse-up. */
+ChatArea .tool-activity:focus-within, ChatArea ThoughtBlock:focus-within {
+    border-bottom: none; background: $isy-selected-surface !important;
+}
+ChatArea .tool-activity-leaf:focus-within { border: none; }
+ChatArea .tool-activity > CollapsibleTitle {
+    height: 1; text-wrap: nowrap; text-overflow: ellipsis;
+}
+ChatArea .tool-activity-body { height: auto; max-height: 18; overflow-y: auto; }
+ChatArea .tool-activity CommandOutputCard { margin: 0; }
+ChatArea .saved-calls, ChatArea .saved-calls > Contents { margin: 0; padding: 0; border: none; }
+ChatArea .work-command.-summary {
+    height: 1; margin: 0 2; border: none; border-left: solid $isy-separator;
+}
+ChatArea .work-command.-summary:focus-within { border-left: thick $isy-focus; }
+ChatArea .work-command.-summary .command-output-body,
+ChatArea .work-command.-expanded .command-line { display: none; }
+ChatArea .command-line { height: 1; text-wrap: nowrap; text-overflow: ellipsis; }
 CommandOutputCard { border: round $isy-separator; margin: 1 2; width: 1fr; }
 CommandOutputCard:focus-within { border: round $isy-focus; }
 CollapsibleTitle { text-style: none; color: $isy-text; }

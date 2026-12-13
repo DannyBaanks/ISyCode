@@ -7889,3 +7889,15 @@ msgstr "  2. Ctrl+B sends a live foreground process to background shells; ← / 
 
 msgid "Graph · relative text volume per 0.5 s · clock · request duration"
 msgstr "Graph · relative text volume per 0.5 s · clock · request duration"
+
+msgid "Activity"
+msgstr "Activity"
+
+msgid "Worked for {elapsed}"
+msgstr "Worked for {elapsed}"
+
+msgid "1 call"
+msgstr "1 call"
+
+msgid "Issues {count}"
+msgstr "Issues {count}"

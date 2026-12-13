@@ -214,6 +214,23 @@ def _tool_note_line(index: int, event: dict) -> str:
     return f"{head} · {target} · {summary}" if target else f"{head} · {summary}"
 
 
+def _saved_call(index: int, event: dict) -> Collapsible:
+    """A bounded, selectable preview of the already redacted session note."""
+    result = str(event.get("result") or "")
+    try:
+        decoded = json.loads(result)
+    except (ValueError, RecursionError):
+        decoded = None
+    if isinstance(decoded, dict):
+        for key in ("output", "text", "error"):
+            if isinstance(decoded.get(key), str) and decoded[key]:
+                result = decoded[key]
+                break
+    detail = _bounded_note(result, 8192) or tr("No output.")
+    return Collapsible(SelectableText(detail, classes="tool-activity-body"),
+                       title=_tool_note_line(index, event), collapsed=True, classes="tool-activity")
+
+
 def _restored_tool_line_entries(bucket: list[tuple[int, dict]], restored: dict) -> list[tuple]:
     """Turn one ordered slice of saved tool notes into timeline entries in sequence."""
     out: list[tuple] = []
@@ -2091,7 +2108,7 @@ class SessionMixin:
                 card = CommandOutputCard(restored_call.title,
                                          identification=restored_call.identification)
                 card.add_class("sello-restored")
-                chat.mount(card)
+                chat.mount_history(card, 1)
                 card.finish("Earlier · not run again", output=restored_call.raw,
                             presentation=restored_call.presentation)
                 index += 1
@@ -2099,16 +2116,12 @@ class SessionMixin:
             if kind == "restored_tools" and isinstance(extra, dict):
                 events = extra.get("events") or []
                 if events:
-                    history_text = (
-                        "Earlier tool notes. They may be stale. No tool was run again.\n\n"
-                        + "\n".join(_tool_note_line(idx, ev) for idx, ev in events)
-                    )
-                    chat.mount(Collapsible(
-                        Static(Text(history_text, style=MUTED)),
+                    box = Collapsible(
+                        *(_saved_call(idx, ev) for idx, ev in events),
                         title=tr("Earlier tools · {len} · not run again", len=len(events)),
-                        collapsed=True,
-                        classes="tool-history",
-                    ))
+                        collapsed=False, classes="tool-history saved-calls")
+                    box._title.display = False
+                    chat.mount_history(box, len(events))
                 index += 1
                 continue
             if kind == "restored_legacy_tools" and isinstance(extra, dict):
@@ -2117,21 +2130,15 @@ class SessionMixin:
                 if legacy_entries:
                     children = []
                     sello_to_finish = []
-                    pending_lines: list[str] = []
                     for idx, ev in legacy_entries:
                         if idx in restored_map:
-                            if pending_lines:
-                                children.append(Static(Text("\n".join(pending_lines), style=MUTED)))
-                                pending_lines = []
                             rc = restored_map[idx]
                             card = CommandOutputCard(rc.title, identification=rc.identification)
-                            card.add_class("sello-restored")
+                            card.add_class("sello-restored", "work-command")
                             children.append(card)
                             sello_to_finish.append((card, rc))
                         else:
-                            pending_lines.append(_tool_note_line(idx, ev))
-                    if pending_lines:
-                        children.append(Static(Text("\n".join(pending_lines), style=MUTED)))
+                            children.append(_saved_call(idx, ev))
                     box = Collapsible(
                         *children,
                         title=tr("Earlier tools · {len} · not run again", len=len(legacy_entries)),
@@ -2150,7 +2157,7 @@ class SessionMixin:
                 card = CommandOutputCard(extra["sello"].subject, identification=extra["sello"])
                 card.notes = str(extra.get("notes") or "")
                 extra["card"] = card
-                chat.mount(card)
+                chat.mount_call(card, extra)
                 if extra.get("state") != "Running":
                     card.finish(str(extra.get("state") or "Completed"), output=str(extra.get("raw") or ""),
                                 presentation=extra.get("presentation"))
@@ -2167,6 +2174,8 @@ class SessionMixin:
                         break
                     run.append((next_text, next_event))
                     index += 1
+                    if chat.in_turn:
+                        break
                 cards = []
                 for base_label, event in run:
                     notes = str(event.get("notes") or "")
@@ -2176,8 +2185,18 @@ class SessionMixin:
                     running = event.get("state") == "Running"
                     base_label = str(event.get("base_label") or base_label)
                     label = base_label + " · Running" if running else str(event.get("label") or base_label)
+                    details = []
+                    old = event.get("command_card")
+                    if old is not None:
+                        output = CommandOutputCard(old.command, identification=old.identification)
+                        output.finish(old.status, output=old.output, receipt=old.receipt,
+                                      truncated=old.output_truncated, presentation=old.presentation)
+                        output._started = old._started
+                        output._duration = old._duration
+                        event["command_card"] = output
+                        details.append(output)
                     card = Collapsible(
-                        body, title=label, collapsed=True,
+                        *details, body, title=label, collapsed=True,
                         collapsed_symbol="", expanded_symbol="", classes="tool-activity-leaf")
                     cards.append((event, card, base_label, body))
                 first_card, first_label = cards[0][1:3]
@@ -2188,7 +2207,7 @@ class SessionMixin:
                     event["body"] = body
                     event["card"] = card
                     event["group"] = group
-                chat.mount(group)
+                chat.mount_call(group, extra)
                 for event, card, _, _ in cards:
                     if event.get("state") != "Running":
                         group.finish_leaf(card, str(event.get("label") or card.title))

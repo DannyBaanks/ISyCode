@@ -7889,3 +7889,15 @@ msgstr "  2. Ctrl+B 将前台进程发送到后台；输入框为空时按 ← /
 
 msgid "Graph · relative text volume per 0.5 s · clock · request duration"
 msgstr "图表 · 每 0.5 秒的相对文本量 · 时钟 · 请求耗时"
+
+msgid "Activity"
+msgstr "活动"
+
+msgid "Worked for {elapsed}"
+msgstr "用时 {elapsed}"
+
+msgid "1 call"
+msgstr "1 次调用"
+
+msgid "Issues {count}"
+msgstr "异常 {count}"

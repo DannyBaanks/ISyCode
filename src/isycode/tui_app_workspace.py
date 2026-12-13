@@ -583,6 +583,23 @@ class WorkspaceMixin:
             except Exception:  # noqa: BLE001
                 pass
 
+    def _current_tool_event(self):
+        from isycode.tui_app_tools import _tool_display_context
+        context = _tool_display_context.get()
+        if context and context[0] is self and len(context) == 4:
+            return context[3]
+        return None
+
+    def _mount_tool_detail(self, chat, widget):
+        """Attach command output and diffs to the exact call, even in parallel batches."""
+        event = self._current_tool_event()
+        if event is not None:
+            leaf = event.get("card")
+            if isinstance(leaf, Collapsible) and leaf.is_mounted and chat in leaf.ancestors:
+                leaf.query_one(leaf.Contents).mount(widget, before=0)
+                return
+        chat.mount(widget)
+
     async def _run_workspace_command(self, arguments: dict) -> str:
         """Show one exact command, run it in the sandbox only if approved, return its result."""
         if not self._command_tool_enabled():
@@ -671,12 +688,16 @@ class WorkspaceMixin:
         on_screen = self._lane_on_screen() if hasattr(self, "_lane_on_screen") else True
         chat = None
         card = None
+        tool_event = self._current_tool_event()
+        if on_screen or tool_event is not None:
+            card = CommandOutputCard(shown, argv=tuple(preview.argv),
+                                     program=getattr(preview, "program", None))
+            if tool_event is not None:
+                tool_event["command_card"] = card
         if on_screen:
             self._dismiss_idle()
             chat = self.query_one(ChatArea)
-            card = CommandOutputCard(shown, argv=tuple(preview.argv),
-                                     program=getattr(preview, "program", None))
-            chat.mount(card)
+            self._mount_tool_detail(chat, card)
             chat.follow_tail()
         job_id = "process-" + str(len(self._shell_jobs) + 1)
         job = {
@@ -698,6 +719,10 @@ class WorkspaceMixin:
             "listeners": [],
         }
 
+        def current_card():
+            # Switching lanes rebuilds the visible card while this job continues.
+            return tool_event["command_card"] if tool_event is not None else card
+
         async def execute_job():
             try:
                 async with self._command_run_lock:
@@ -708,7 +733,7 @@ class WorkspaceMixin:
                     if lane is not None:
                         lane.live_command = {"command": shown, "output": "", "status": "running"}
                     if card is not None:
-                        card.mark_started()
+                        current_card().mark_started()
                     self._paint_shell_box()
 
                     def show_output(chunk):
@@ -717,7 +742,7 @@ class WorkspaceMixin:
                         if lane is not None and getattr(lane, "live_command", None) is not None:
                             lane.live_command["output"] = (lane.live_command["output"] + chunk)[-8192:]
                         if card is not None and not getattr(self, "_shutting_down", False):
-                            card.append_output(chunk)
+                            current_card().append_output(chunk)
                         if (chat is not None and self._lane_on_screen()
                                 and not getattr(self, "_shutting_down", False)):
                             chat.follow_tail()
@@ -743,15 +768,15 @@ class WorkspaceMixin:
                     if card is not None and not result["timed_out"]:
                         try:
                             presentation = await asyncio.to_thread(
-                                card.present, result["output"], result.get("exit_code"),
+                                current_card().present, result["output"], result.get("exit_code"),
                                 truncated=truncated)
                         except Exception:  # a display bug never changes the command's outcome
                             presentation = None
                     if card is not None and not getattr(self, "_shutting_down", False):
-                        card.finish(job["display_status"], output=result["output"],
-                                    receipt=outcome.receipt.receipt_id if outcome.receipt else "",
-                                    truncated=truncated, presentation=presentation)
-                    if lane is not None and not on_screen:
+                        current_card().finish(job["display_status"], output=result["output"],
+                                              receipt=outcome.receipt.receipt_id if outcome.receipt else "",
+                                              truncated=truncated, presentation=presentation)
+                    if lane is not None and not on_screen and tool_event is None:
                         tail_lines = [ln for ln in (result["output"] or "").splitlines() if ln.strip()][-6:]
                         summary = f"$ {shown}\n" + ("\n".join(tail_lines) + "\n" if tail_lines else "") + f"[{job['display_status']}]"
                         lane.lines.append(("note", summary, MUTED))
@@ -760,8 +785,8 @@ class WorkspaceMixin:
                     job["display_status"] = outcome.decision
                     job["output"] = outcome.reason
                     if card is not None and not getattr(self, "_shutting_down", False):
-                        card.finish(outcome.decision, output=outcome.reason[:300])
-                    if lane is not None and not on_screen:
+                        current_card().finish(outcome.decision, output=outcome.reason[:300])
+                    if lane is not None and not on_screen and tool_event is None:
                         lane.lines.append(("note", f"$ {shown}\n[{outcome.decision}] {outcome.reason[:200]}", SECURITY))
                 self._notify_shell_job(job, None)
                 return outcome
@@ -777,9 +802,8 @@ class WorkspaceMixin:
                     if isinstance(cancelled_info.get("output"), str):
                         job["output"] = cancelled_info["output"]
                     job["output_truncated"] = bool(cancelled_info.get("output_truncated", False))
-                if (card is not None and getattr(card, "is_mounted", False)
-                        and not getattr(self, "_shutting_down", False)):
-                    card.finish("Cancelled", output=job["output"])
+                if card is not None and not getattr(self, "_shutting_down", False):
+                    current_card().finish("Cancelled", output=job["output"])
                 self._notify_shell_job(job, None)
                 raise
             except Exception as exc:
@@ -789,9 +813,8 @@ class WorkspaceMixin:
                 if job["started_at"] is not None:
                     job["elapsed_s"] = round(_time.monotonic() - job["started_at"], 3)
                 job["output"] = type(exc).__name__ + (f" ({crash_path})" if crash_path else "")
-                if (card is not None and getattr(card, "is_mounted", False)
-                        and not getattr(self, "_shutting_down", False)):
-                    card.finish("Failed")
+                if card is not None and not getattr(self, "_shutting_down", False):
+                    current_card().finish("Failed")
                 self._notify_shell_job(job, None)
                 raise
             finally:
@@ -963,7 +986,7 @@ class WorkspaceMixin:
                 lane.lines.append(("note", f"Diff · {preview.path} · +{added} -{removed}\n{preview_diff}", CYAN))
             return
         chat = self.query_one(ChatArea)
-        chat.mount(Collapsible(
+        self._mount_tool_detail(chat, Collapsible(
             DiffView(diff, show_paths=False),
             title=tr("Diff · {path} · +{added} −{removed} · applied without a review screen", path=preview.path, added=added, removed=removed),
             collapsed=len(lines) > 40, classes="applied-diff"))

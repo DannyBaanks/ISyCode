@@ -147,6 +147,7 @@ from isycode.tui_theme import MUTED, YELLOW, RED, CYAN, GREEN, SECURITY
 from isycode.tui_widgets import ChatArea, SelectableText
 from isycode.tui_composer import PromptArea
 from isycode.tui_widgets import ThoughtBlock
+from isycode.tui_theme import _elapsed_label
 from textual.app import ScreenStackError
 from textual.css.query import NoMatches
 from textual.dom import NoScreen
@@ -699,6 +700,8 @@ class ChatMixin:
             self.notify_semantic(tr("Resuming interrupted turn…"), kind="info")
         else:
             self._interrupted_turn = None
+        if self._lane_on_screen():
+            self.query_one(ChatArea).begin_turn()
         if resume is None and self._lane_on_screen():
             self._dismiss_idle()
         elif resume is None:
@@ -2236,6 +2239,13 @@ class ChatMixin:
             lane.partial = ""
             lane.partial_reason = ""
             lane.partial_reason_chunks = []
+            if on_screen:
+                chat = self.query_one(ChatArea)
+                if chat.activity is not None and lane.turn_started_at is not None:
+                    chat.activity.elapsed = _elapsed_label(_time.monotonic() - lane.turn_started_at)
+                    chat.activity.events[0]["turn_elapsed"] = chat.activity.elapsed
+                    chat.activity.paint_summary()
+                chat.begin_turn(active=False)
             self._finish_lane_operation()
             if block is not None and getattr(block, "is_mounted", False) and on_screen:
                 try:
