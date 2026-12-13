@@ -6,6 +6,7 @@ from unittest.mock import Mock
 
 import pytest
 
+from isycode.conversation_lane import ConversationLane
 from isycode.tui import TUIApp
 from isycode.tui_widgets import (
     ChatArea,
@@ -25,8 +26,12 @@ def call(index, name="workspace_read"):
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("size", [(80, 24), (140, 40)])
-async def test_call_opens_in_place_and_search_reveals_it(tmp_path, monkeypatch, size):
+@pytest.mark.parametrize(("size", "switch"), [
+    ((80, 24), "never"),
+    ((140, 40), "during"),
+    ((100, 30), "entire_command"),
+])
+async def test_call_opens_in_place_and_search_reveals_it(tmp_path, monkeypatch, size, switch):
     configure(tmp_path, monkeypatch)
     runs = []
     started, resume = asyncio.Event(), asyncio.Event()
@@ -64,29 +69,38 @@ async def test_call_opens_in_place_and_search_reveals_it(tmp_path, monkeypatch, 
         await app.wait_for_ready()
         app._mount_user_turn("Inspect")
         chat = app.query_one(ChatArea)
+        original = app._foreground_lane()
+        original.lines.append(("reasoning", "Choose files", 2))
         thought, _ = app._mount_thought()
         thought.set_text("Choose files")
         thought.collapse_to(2)
         await app._dispatch_chat_tool(call(1))
-        task = asyncio.create_task(app._dispatch_chat_tool(call(2, "workspace_run")))
+        other = ConversationLane("other")
+        app._lanes[other.key] = other
+        if switch == "entire_command":
+            app._show_lane(other)
+            await pilot.pause()
+        task = app._pin_task(app._dispatch_chat_tool(call(2, "workspace_run")), original)
         try:
             await asyncio.wait_for(started.wait(), timeout=5)
-            if size[0] == 140:
-                from isycode.conversation_lane import ConversationLane
-                original = app._foreground_lane()
-                original.lines.insert(1, ("reasoning", "Choose files", 2))
-                other = ConversationLane("other")
-                app._lanes[other.key] = other
+            if switch == "during":
                 app._show_lane(other)
                 await pilot.pause()
                 assert not chat.query(TurnActivity)
                 app._show_lane(original)
                 await pilot.pause()
-                thought = chat.query_one(ThoughtBlock)
                 assert chat.query_one(CommandOutputCard).output == "primer marcador"
         finally:
             resume.set()
             await task
+        if switch == "entire_command":
+            assert not chat.query(CommandOutputCard)
+            assert not chat.query(TurnActivity)
+            assert not any(kind == "note" and "primer marcador" in text
+                           for kind, text, *_ in original.lines)
+            app._show_lane(original)
+            await pilot.pause()
+        thought = chat.query_one(ThoughtBlock)
         await app._dispatch_chat_tool(call(3))
         await app._dispatch_chat_tool(call(4))
         answer = SelectableText("Final answer", classes="assistant-turn")
@@ -99,6 +113,8 @@ async def test_call_opens_in_place_and_search_reveals_it(tmp_path, monkeypatch, 
         first, command, last, fourth = chat.query(ToolActivityGroup)
         card = chat.query_one(CommandOutputCard)
         assert command in card.ancestors
+        assert not any(isinstance(row, SelectableText) and "primer marcador" in row.selection_text
+                       for row in chat.children)
         assert not any(row.display for row in (first, command, last, fourth))
         await pilot.click(work, offset=(2, 0))
         await pilot.pause()
@@ -201,3 +217,65 @@ async def test_consecutive_turns_keep_final_answers_and_alerts_visible(tmp_path,
         await pilot.pause()
         assert [row.display for row in chat.query(ToolActivityGroup)] == [True, False]
         assert [row.display for row in chat.query(".assistant-turn")] == [True, True, False, True]
+
+
+@pytest.mark.asyncio
+async def test_git_log_and_branches_stay_inside_their_calls_while_away(tmp_path, monkeypatch):
+    from isycode.git_owner import git_executable
+    from isycode.tui import CommandApprovalScreen
+    from isycode.workspace_authority import WorkspaceAuthority
+    from test_flow_commit import _git
+
+    if git_executable() is None:
+        pytest.skip("git is not installed")
+    project = configure(tmp_path, monkeypatch)
+    _git(project, "init", "-q")
+    (project / "sample.txt").write_text("sample", encoding="utf-8")
+    _git(project, "add", "sample.txt")
+    _git(project, "commit", "-qm", "sample-history", "--", "sample.txt")
+    _git(project, "branch", "sample-branch")
+    WorkspaceAuthority(project).set_mode("flow")
+    app = TUIApp()
+
+    async def review(screen):
+        assert isinstance(screen, CommandApprovalScreen)
+        return True
+
+    monkeypatch.setattr(app, "_await_screen", review)
+    async with app.run_test(size=(120, 36)) as pilot:
+        await app.wait_for_ready()
+        app._mount_user_turn("Show history and branches")
+        original = app._foreground_lane()
+        other = ConversationLane("other")
+        app._lanes[other.key] = other
+        app._show_lane(other)
+        await pilot.pause()
+        chat = app.query_one(ChatArea)
+        commands = [(["git", "log", "--oneline", "-30", "--no-decorate"], "sample-history"),
+                    (["git", "branch", "-a"], "sample-branch")]
+        for argv, marker in commands:
+            item = {"id": marker, "function": {"name": "workspace_run",
+                                               "arguments": json.dumps({"argv": argv})}}
+            _, result = await app._pin_task(app._dispatch_chat_tool(item), original)
+            assert marker in json.loads(result).get("output", ""), result
+            assert not chat.query(CommandOutputCard)
+        app._show_lane(original)
+        await pilot.pause()
+        work = chat.query_one(TurnActivity)
+        assert work.collapsed and len(work.events) == len(commands)
+        assert not any(kind == "note" and "sample-" in text for kind, text, *_ in original.lines)
+        await pilot.click(work, offset=(2, 0))
+        await pilot.pause()
+        groups = list(chat.query(ToolActivityGroup))
+        assert len(groups) == len(commands)
+        for group, (argv, marker) in zip(groups, commands, strict=True):
+            assert group.collapsed and group.region.height == 1
+            assert " ".join(argv) in group.title
+            await pilot.click(group._title, offset=(2, 0))
+            await pilot.pause()
+            assert not group.collapsed
+            assert marker in group.query_one(CommandOutputCard).output
+            await pilot.press("space")
+            await pilot.pause()
+            assert group.collapsed
+        assert len(app._shell_jobs) == len(commands)
