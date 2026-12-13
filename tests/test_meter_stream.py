@@ -70,10 +70,9 @@ def test_explicit_stream_option_rejection_only(monkeypatch, status, reason, unsu
 
 
 def test_rejected_usage_option_reenters_owner_once_and_stays_off(tmp_path, monkeypatch):
-    from test_daily_tui import configure
-
     from isycode.action_runtime import ProviderNetworkOwner
     from isycode.tui import TUIApp
+    from test_daily_tui import configure
 
     configure(tmp_path, monkeypatch)
     owner_calls, sends = [], []

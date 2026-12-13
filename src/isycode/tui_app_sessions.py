@@ -1159,6 +1159,8 @@ class SessionMixin:
         if not self.screen_stack:
             return  # the 1 s timer can still tick while the app shuts down
         self._sync_terminal_title()
+        if self._throughput.tick(_time.monotonic()):
+            self._refresh_usage()
         if self._loop_task is not None and not self._loop_task.done():
             self._paint_idea_box()
         try:
@@ -1313,6 +1315,9 @@ class SessionMixin:
         self._idea_nudge_due = False
         self._paint_idea_box()
         self._usage = UsageLedger()
+        self._last_context_input_tokens = self._last_request_chars = None
+        self._last_usage_model = self._active_context_messages = None
+        self._last_output_tokens = 0
         self._throughput = ThroughputMeter()
         self._refresh_usage()
         self._conversation_summary = ""

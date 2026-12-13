@@ -283,6 +283,13 @@ def format_terminal_title(session_title: str | None, workspace_name: str = "") -
     return f"ISyCode | {label}"
 
 
+class UsageStatus(Static):
+    """The rail and Idea box can resize this column after a terminal resize."""
+
+    def on_resize(self) -> None:
+        self.app._refresh_usage()
+
+
 class TUIApp(SessionMixin, RailMixin, ProviderMixin, GusMixin, AuthorityMixin, RemoteMixin, WorkspaceMixin, ToolMixin, ChatMixin, MenuMixin, App):
     """ISyCode TUI — Crush-inspired, chat-first, IsyMotron as a plugin."""
 
@@ -504,7 +511,7 @@ class TUIApp(SessionMixin, RailMixin, ProviderMixin, GusMixin, AuthorityMixin, R
                         yield ActivityStatus(tr("Chat ready"), id="activity-status")
                         yield IdeaBox(tr("Idea box\nCapture an idea · Ctrl+Shift+Enter"), id="idea-box", markup=False)
                         yield ShellBox(tr("ShellBox · no processes"), id="shell-box", markup=False)
-                        yield Static(tr(""), id="usage-status")
+                        yield UsageStatus("", id="usage-status")
                     yield OptionList(id="slash-suggestions")
                     yield PromptArea(id="prompt-input")
                     yield Static(tr("Enter send · Ctrl+J newline · Esc back · Ctrl+P commands · F1 help"), id="composer-hint")
@@ -830,8 +837,6 @@ class TUIApp(SessionMixin, RailMixin, ProviderMixin, GusMixin, AuthorityMixin, R
     def on_resize(self, event) -> None:
         if not self.is_mounted:
             return
-        # The context bar is drawn to the column's width; redraw it once the new layout lands.
-        self.call_after_refresh(self._refresh_usage)
         self._apply_idea_box_visibility(event.size)
         rail = self.query_one(SidePanel)
         self._paint_workspace_chrome()
@@ -1849,19 +1854,37 @@ class TUIApp(SessionMixin, RailMixin, ProviderMixin, GusMixin, AuthorityMixin, R
             self._active_context_messages = None  # never show a finished turn's request
         return self._history
 
+    def _meter_values(self):
+        """A count belongs only to its own lane, model and request."""
+        key = self._effective_lane_model()
+        meter = self._throughput
+        if meter.model is not None and meter.model != key:
+            meter = ThroughputMeter()
+        reported = meter.reported_input
+        # Avoid reserializing a long transcript on every stream repaint.
+        messages = [] if reported is not None or meter.estimated_input is not None else self._context_meter_messages()
+        return meter, messages, reported
+
     def _usage_status_text(self) -> str:
         from isycode.context_meter import compact_context_label
-        limit, _source = self._context_window()
-        reported = getattr(self, "_last_context_input_tokens", None)
+        limit, source = self._context_window()
+        meter, messages, reported = self._meter_values()
         total = self._usage.input_tokens + self._usage.output_tokens
-        context = compact_context_label(self._context_meter_messages(), provider_limit_tokens=limit,
-                                        reported_tokens=reported)
-        # #usage-status is 20% of the composer row and three cells tall: one row
-        # for the rate, one for the tokens, one for the context window. Flattening
-        # the three into a single line needs a wider column, and that width has to
-        # come from the idea box, which then stops matching the prompt and the
-        # queued box. The percentage already rides inside the context label.
-        text = self._throughput.widget_text(total, bool(self._usage.unknown_requests), context)
+        context = compact_context_label(messages, provider_limit_tokens=limit,
+                                        reported_tokens=reported, estimate=meter.estimated_input)
+        text = meter.widget_text(total, bool(self._usage.unknown_requests), context)
+        if reported is not None or meter.estimated_input is not None:
+            amount = f"{reported:,}" if reported is not None else f"~{meter.estimated_input:,}"
+            window = f"{limit:,}" if limit else "?"
+            output = f"{meter.last_tokens:,}" if meter.last_tokens is not None else "?"
+            text += f"\n{tr('Input')} {amount} / {window} ({source}) · {tr('Output')} {output}"
+            if meter.last_elapsed_s is not None:
+                text += f" · {meter.last_elapsed_s:.2f} s"
+            if meter.first_delta_s is not None:
+                text += f" · TTFT {meter.first_delta_s:.2f} s"
+            text += f"\n{tr('Session')} · {tr('Input')} {self._usage.input_tokens:,} · {tr('Output')} {self._usage.output_tokens:,}"
+            if self._usage.unknown_requests:
+                text += f" · +? × {self._usage.unknown_requests}"
         from isycode.rtk_integration import savings_label
         rtk_label = savings_label(self._workspace_root)
         if "~0 tok" not in rtk_label:
@@ -1901,13 +1924,15 @@ class TUIApp(SessionMixin, RailMixin, ProviderMixin, GusMixin, AuthorityMixin, R
             from isycode.claude_connector import format_claude_quota_line
             from isycode.provider_quotas import get_provider_quota
             quota_line = format_claude_quota_line(get_provider_quota("claude"))
-        if (total == 0 and not self._history and self._throughput.last_rate is None
+        meter, messages, reported = self._meter_values()
+        if (total == 0 and not self._history and meter.last_rate is None and not meter.measuring
                 and not self._usage.requests and not self._usage.unknown_requests
                 and not quota_line):
             # Nothing has run yet. Three rows of zeros are noise, not telemetry.
             # A recorded request keeps its panel even when the provider did not
             # report its counters, because an unknown count is real information.
             widget.update("")
+            widget.tooltip = None
             return
         try:
             collapsed = self.query_one("#idea-box-row").has_class("idea-collapsed")
@@ -1917,11 +1942,13 @@ class TUIApp(SessionMixin, RailMixin, ProviderMixin, GusMixin, AuthorityMixin, R
             # One-row status (small terminal): three rows would overflow the composer line.
             from isycode.context_meter import usage_row as usage_panel
         widget.update(usage_panel(
-            self._context_meter_messages(), widget.content_size.width or 18,
-            self._throughput.rate_line(total, bool(self._usage.unknown_requests)),
+            messages, widget.content_size.width or 18,
+            meter.rate_line(total, bool(self._usage.unknown_requests)),
             provider_limit_tokens=limit, limit_source=source,
-            reported_tokens=getattr(self, "_last_context_input_tokens", None),
-            quota_line=quota_line))
+            reported_tokens=reported, estimate=meter.estimated_input,
+            quota_line=quota_line, samples=() if self._reduced_motion else meter.samples,
+            ascii_only=self._ascii_only))
+        widget.tooltip = Text("/usage · " + tr("ctx last input · Σ reported session tokens · ~ estimate · +? incomplete · t/s includes waiting"))
 
     def _current_session_title(self) -> str | None:
         sid = self._active_chat_session_id
@@ -1990,34 +2017,62 @@ class TUIApp(SessionMixin, RailMixin, ProviderMixin, GusMixin, AuthorityMixin, R
         # The rate is output tokens divided by this call's own clock.
         from isycode.continuity_capsule import request_chars, update_tokens_per_char
         from isycode.providers import heal_observed_context_limit
+        from isycode.throughput import completion_tokens, prompt_tokens
 
+        key = (provider.name, provider.model)
         sent_chars = request_chars(messages, tools)
         self._active_context_messages = list(messages)
-        if getattr(self, "_last_request_chars", None) != sent_chars:
-            self._last_context_input_tokens = None
-        self._throughput.clear_sample()
-        self._throughput.measuring = True
+        self._last_context_input_tokens = self._last_request_chars = None
+        self._last_output_tokens = 0
+        self._last_usage_model = None
+        meter = self._throughput
+        # Estimate the actual request, including tool definitions. Images
+        # contribute no base64 text; only a provider knows their token cost.
+        meter.begin(key, (sent_chars + 3) // 4)
         self._refresh_usage()
-        started = _time.monotonic()
+        started = meter.started_at = _time.monotonic()
+
+        def observe(kind, chunk):
+            repaint = meter.observe(kind, chunk, _time.monotonic() - started)
+            if on_chunk:
+                on_chunk(kind, chunk)
+            if repaint:
+                self._refresh_usage()
+
         try:
             response = await provider_complete(provider, messages, max_tokens=max_tokens,
-                                               on_chunk=on_chunk, tools=tools)
+                                               on_chunk=observe if on_chunk else None, tools=tools)
         except BaseException:
             self._usage.record(None)
-            self._throughput.measuring = False
+            meter.clear_sample()
+            self._active_context_messages = None
             self._refresh_usage()
             self._save_draft()
             raise
         elapsed = _time.monotonic() - started
         usage = response.get("usage") if isinstance(response, dict) else None
+        if not meter.output_bytes and isinstance(response, dict):
+            # Buffered responses have no observable first delta.
+            meter.output_bytes = sum(len(value.encode("utf-8", errors="replace"))
+                                     for value in (response.get("text"), response.get("reasoning"))
+                                     if isinstance(value, str))
+        if isinstance(response, dict) and completion_tokens(usage) is None:
+            # Tool-only steps may have no text deltas. Count only function
+            # names and arguments, never tool results or generated call IDs.
+            for call in response.get("tool_calls") or ():
+                function = call.get("function") if isinstance(call, dict) else None
+                if isinstance(function, dict):
+                    for field in ("name", "arguments"):
+                        value = function.get(field)
+                        if isinstance(value, str):
+                            meter.output_bytes += len(value.encode("utf-8", errors="replace"))
         if isinstance(usage, dict):
-            input_tokens = usage.get("prompt_tokens", usage.get("input_tokens"))
-            output_tokens = usage.get("completion_tokens", usage.get("output_tokens"))
+            input_tokens = prompt_tokens(usage)
+            output_tokens = completion_tokens(usage)
             if type(input_tokens) is int and 0 <= input_tokens <= 10**12:
                 self._last_context_input_tokens = input_tokens
                 self._last_request_chars = sent_chars
-                self._last_output_tokens = output_tokens if type(output_tokens) is int and output_tokens >= 0 else 0
-                key = (provider.name, provider.model)
+                self._last_output_tokens = output_tokens or 0
                 self._last_usage_model = key
                 updated = update_tokens_per_char(self._tokens_per_char_by_model.get(key), input_tokens, sent_chars)
                 if updated is not None:
@@ -2028,8 +2083,8 @@ class TUIApp(SessionMixin, RailMixin, ProviderMixin, GusMixin, AuthorityMixin, R
                         self._session_soft_context_limits.pop(key, None)
                     heal_observed_context_limit(provider.name, provider.model, input_tokens)
         self._usage.record(usage)
-        self._throughput.note(usage, elapsed)
-        self._throughput.measuring = False
+        meter.finish(usage, elapsed)
+        self._active_context_messages = None
         self._refresh_usage()
         self._save_draft()
         if (provider.name == "antigravity"

@@ -648,11 +648,13 @@ class ClaudeConnector:
             elif kind == "result":
                 raw = event.get("usage")
                 if isinstance(raw, dict):
-                    counters = [raw.get(key, 0) for key in (
-                        "input_tokens", "cache_creation_input_tokens", "cache_read_input_tokens")]
-                    output = raw.get("output_tokens", 0)
-                    if all(type(value) is int and 0 <= value <= 10**12 for value in (*counters, output)):
-                        usage = {"prompt_tokens": sum(counters), "completion_tokens": output}
+                    from isycode.throughput import completion_tokens, prompt_tokens
+                    # A missing counter is unknown, even for a successful turn.
+                    usage = {}
+                    if (inputs := prompt_tokens(raw)) is not None:
+                        usage["prompt_tokens"] = inputs
+                    if (outputs := completion_tokens(raw)) is not None:
+                        usage["completion_tokens"] = outputs
                 if event.get("is_error") or event.get("subtype") != "success":
                     raise ClaudeConnectorError("Claude Code turn returned an error")
                 if not content and isinstance(event.get("result"), str):

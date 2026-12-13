@@ -4050,8 +4050,8 @@ msgstr "Keys · credential status"
 msgid "Use /providers to choose a provider. Secret values are never displayed."
 msgstr "Use /providers to choose a provider. Secret values are never displayed."
 
-msgid "Provider-reported usage only; ISyCode does not cap tokens or estimate billing."
-msgstr "Provider-reported usage only; ISyCode does not cap tokens or estimate billing."
+msgid "ctx last input · Σ reported session tokens · ~ estimate · +? incomplete · t/s includes waiting"
+msgstr "ctx last input · Σ reported session tokens · ~ estimate · +? incomplete · t/s includes waiting"
 
 msgid "Project context removed."
 msgstr "Project context removed."

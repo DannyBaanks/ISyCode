@@ -4050,8 +4050,8 @@ msgstr "密钥 · 凭据状态"
 msgid "Use /providers to choose a provider. Secret values are never displayed."
 msgstr "使用 /providers 选择提供商。密钥值永远不会显示。"
 
-msgid "Provider-reported usage only; ISyCode does not cap tokens or estimate billing."
-msgstr "仅显示提供商报告的用量；ISyCode 不限制 token 也不估算费用。"
+msgid "ctx last input · Σ reported session tokens · ~ estimate · +? incomplete · t/s includes waiting"
+msgstr "ctx 最近一次输入 · Σ 会话已报告令牌 · ~ 估算 · +? 不完整 · t/s 包含等待时间"
 
 msgid "Project context removed."
 msgstr "已移除项目上下文。"

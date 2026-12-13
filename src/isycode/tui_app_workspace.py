@@ -1481,7 +1481,8 @@ class WorkspaceMixin:
         vendored models.dev snapshot, capped by any active session soft limit."""
         from isycode.model_card import catalog_entry
         from isycode.providers import model_context_limit
-        provider, model = selected_provider_name(), resolved_chat_model()
+        override = getattr(self._active_lane(), "model_override", None)
+        provider, model = override or (selected_provider_name(), resolved_chat_model())
         limit, source = model_context_limit(provider, model)
         if not limit:
             entry = catalog_entry(provider, model)

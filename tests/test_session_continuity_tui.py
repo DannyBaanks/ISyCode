@@ -79,8 +79,10 @@ def test_interrupted_turn_preserves_completed_tool_context(tmp_path, monkeypatch
     monkeypatch.setattr('isycode.tui.provider_complete', complete)
     from isycode import continuity_recovery
 
+    waits = []
+
     async def no_wait(delay):
-        return None
+        waits.append(delay)
 
     monkeypatch.setattr(continuity_recovery, 'wait_fixed', no_wait)
 
@@ -92,9 +94,12 @@ def test_interrupted_turn_preserves_completed_tool_context(tmp_path, monkeypatch
             session = app._chat_session_owner.resume(app._active_chat_session_id)[1]
             assert session.messages == []
             assert 'completed_tool_marker' in session.state['tool_history'][0]['result']
-            # One read followed by a single 503 response.
-            assert len(calls) == 2
-            assert session.state['usage']['unknown_requests'] == 1
+            # Only the failed provider step repeats. Each 503 has unknown usage.
+            assert waits == continuity_recovery.POLICIES['PROVIDER'].schedule()
+            assert len(calls) == 2 + len(waits)
+            assert len(session.state['tool_history']) == 1
+            assert session.state['usage'] == dict(requests=len(calls), input_tokens=10,
+                                                  output_tokens=5, unknown_requests=1 + len(waits))
     with capsys.disabled():
         asyncio.run(scenario())
 

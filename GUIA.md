@@ -20,6 +20,34 @@ se alcanza el límite, la consulta del índice.
 al aplicar los archivos. Si la operación falla y se confirma la reversión,
 los archivos vuelven a su estado anterior. Pueden quedar directorios vacíos.
 
+## Cómo leer el medidor de tokens
+
+Abre `/usage` para consultar las cantidades sin abreviar, la procedencia
+del límite de contexto y la duración de la última petición.
+
+- **ctx** muestra la entrada de la última petición del modelo activo y su
+  ventana de contexto. El punto indica la proporción utilizada. Cambia a
+  ámbar al 60 % y a rojo al 85 %. Si el límite es desconocido aparece `?`.
+  La marca `≈` indica una referencia del catálogo local o un límite provisional.
+- **Σ** suma las entradas y salidas informadas durante la sesión. Si el modelo
+  recibe el historial varias veces, cada envío cuenta de nuevo. Por eso el
+  acumulado puede superar la ventana. Con `+?` faltan datos de alguna petición.
+- **t/s** en verde divide los tokens de salida informados por el tiempo
+  transcurrido desde el inicio de esa petición hasta recibir su respuesta
+  completa. Incluye la espera inicial y la red. Cada reintento tiene su propio
+  reloj. En `/usage`, **TTFT** mide la espera hasta recibir el primer fragmento
+  de texto o razonamiento, si se pudo observar.
+- **~** indica una estimación. Mientras llega la respuesta o si faltan
+  contadores, se aproximan cuatro caracteres por token de entrada y cuatro
+  bytes UTF-8 por token de salida. La entrada incluye los esquemas de
+  herramientas y omite los datos de imagen. La precisión varía con el
+  idioma y el modelo. Las estimaciones quedan fuera de Σ.
+- La **curva** compara el volumen de texto y razonamiento recibido en
+  intervalos de medio segundo, hasta ocho segundos. Con movimiento reducido
+  se oculta y los números se siguen actualizando. En una terminal baja el
+  medidor se resume en una línea. Algunas conexiones muestran la cuota en
+  el espacio del acumulado, que sigue disponible en `/usage`.
+
 ## Permisos de un chat en Flow
 
 En el chat donde quieres trabajar, selecciona Flow y escribe `/permissions`.

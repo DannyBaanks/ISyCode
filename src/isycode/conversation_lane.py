@@ -41,6 +41,10 @@ class ConversationLane:
         self.conversation_recent_context = ""
         self.usage = UsageLedger()
         self.last_context_input_tokens = None
+        self.last_request_chars = None
+        self.last_output_tokens = 0
+        self.last_usage_model = None
+        self.active_context_messages = None
         self.throughput = ThroughputMeter()
         self.queued_messages: list = []
         self.pending_steering: list = []
@@ -106,6 +110,10 @@ LANE_FIELDS = (
     ("_conversation_recent_context", "conversation_recent_context"),
     ("_usage", "usage"),
     ("_last_context_input_tokens", "last_context_input_tokens"),
+    ("_last_request_chars", "last_request_chars"),
+    ("_last_output_tokens", "last_output_tokens"),
+    ("_last_usage_model", "last_usage_model"),
+    ("_active_context_messages", "active_context_messages"),
     ("_throughput", "throughput"),
     ("_queued_messages", "queued_messages"),
     ("_pending_steering", "pending_steering"),
