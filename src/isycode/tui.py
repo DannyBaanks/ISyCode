@@ -331,6 +331,7 @@ class TUIApp(SessionMixin, RailMixin, ProviderMixin, GusMixin, AuthorityMixin, R
         self._idea_nudge_due = False
         self._idea_nudge_timer = None
         self._usage = UsageLedger()
+        self._unsupported_stream_usage: set[tuple[str, str, str]] = set()
         self._antigravity_quota: dict[str, Any] | None = None
         self._antigravity_quota_at: float = 0.0
         self._throughput = ThroughputMeter()

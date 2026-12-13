@@ -72,6 +72,22 @@ class _RejectRedirectHandler(urllib.request.HTTPRedirectHandler):
         return None
 
 
+def _collect_usage(usage: dict, event: dict) -> None:
+    """SSE counters are snapshots, including on frames carrying a choice."""
+    counters = event.get("usage")
+    if not counters and isinstance(event.get("x_groq"), dict):
+        counters = event["x_groq"].get("usage")
+    if isinstance(counters, dict) and counters:
+        # Preserve split counters without accumulating unbounded metadata
+        # across frames. Other fields belong to the newest snapshot.
+        previous = {k: usage[k] for k in (
+            "prompt_tokens", "completion_tokens", "input_tokens", "output_tokens",
+            "cache_read_input_tokens", "cache_creation_input_tokens") if k in usage}
+        usage.clear()
+        usage.update(previous)
+        usage.update(counters)
+
+
 class StreamError(Exception):
     def __init__(self, message: str, status: int | None = None, *, provider_code: str | None = None,
                  retry_after: float | None = None, context_limit: int | None = None,
@@ -338,9 +354,8 @@ def stream_complete(
                     choices = []
                 if not isinstance(choices, list):
                     raise StreamError("provider returned invalid completion choices")
+                _collect_usage(usage, evt)
                 if not choices:
-                    if "usage" in evt:
-                        usage = evt["usage"]
                     continue
                 choice = choices[0]
                 if not isinstance(choice, dict):
@@ -477,7 +492,7 @@ async def async_stream_complete(
     stream_done = False
 
     def consume_sse_line(raw_line: bytes) -> bool:
-        nonlocal finish_reason, usage, stream_done
+        nonlocal finish_reason, stream_done
         line = raw_line.decode("utf-8", errors="replace").strip()
         if not line.startswith("data:"):
             return False
@@ -509,9 +524,8 @@ async def async_stream_complete(
             choices = []
         if not isinstance(choices, list):
             raise StreamError("provider returned invalid completion choices")
+        _collect_usage(usage, event)
         if not choices:
-            if isinstance(event.get("usage"), dict):
-                usage = event["usage"]
             return False
         choice = choices[0]
         if not isinstance(choice, dict):
@@ -657,8 +671,14 @@ async def async_stream_complete(
                 parse_context_overflow_limit(error_body)
                 if (code == "context_length_exceeded" or status in {400, 413}) else (None, None)
             )
-            raise StreamError(f"provider returned HTTP {status}", status=status, provider_code=code,
-                              retry_after=retry, context_limit=ctx_limit, prompt_tokens=prompt_toks)
+            failure = StreamError(f"provider returned HTTP {status}", status=status, provider_code=code,
+                                  retry_after=retry, context_limit=ctx_limit, prompt_tokens=prompt_toks)
+            if (include_usage and status in {400, 422} and code in {None, "invalid_request_error"}
+                    and re.search(rb"\b(stream_options|include_usage)\b", error_body, re.I)
+                    and re.search(rb"unknown|unsupported|not supported|unrecognized|not permitted|extra_forbidden",
+                                  error_body, re.I)):
+                failure.usage_unsupported = True
+            raise failure
 
         async def read_chunked() -> None:
             while True:

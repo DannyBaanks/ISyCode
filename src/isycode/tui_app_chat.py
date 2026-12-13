@@ -1419,6 +1419,7 @@ class ChatMixin:
                 leading = next((index for index, message in enumerate(messages)
                                 if message.get("role") != "system"), len(messages))
                 messages.insert(leading, {"role": "system", "content": notes})
+            from isycode.chat_transport import STREAM_USAGE_PROVIDERS
             request_material = {
                 "operation": "chat.completions", "messages": messages,
                 "max_tokens": None, "token_limit_field": provider.token_limit_field,
@@ -1426,6 +1427,10 @@ class ChatMixin:
                 "temperature_supported": provider.temperature_supported,
                 "tools": chat_tools,
             }
+            usage_key = (provider.name, provider.base_url, provider.model)
+            if provider.name in STREAM_USAGE_PROVIDERS:
+                provider.disable_stream_usage = usage_key in self._unsupported_stream_usage
+                request_material["include_usage"] = not provider.disable_stream_usage
             image_requests_sent = 0
             image_payload_bytes_sent = 0
 
@@ -1509,6 +1514,15 @@ class ChatMixin:
                                 continue
                         response, provider_result = await self._chat_request_task
                     except (ProviderError, StreamError) as exc:
+                        # A gateway may reject the optional usage field. Re-enter
+                        # the owner once with the revised, separately hashed request.
+                        if (getattr(exc, "usage_unsupported", False)
+                                and request_material.get("include_usage")
+                                and not step_content and not step_reason):
+                            self._unsupported_stream_usage.add(usage_key)
+                            provider.disable_stream_usage = True
+                            request_material["include_usage"] = False
+                            continue
                         steered = steer_trial is not None
                         if steer_trial is not None:
                             from isycode.provider_errors import classify_provider_error

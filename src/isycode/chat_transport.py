@@ -11,6 +11,9 @@ from isycode.providers import PRESETS
 from isycode.streaming import DEFAULT_STREAM_TIMEOUT_S, async_stream_complete
 
 
+STREAM_USAGE_PROVIDERS = frozenset({"openai", "nvidia", "deepseek", "alibaba", "adaption"})
+
+
 def uses_anthropic(provider: Any) -> bool:
     return PRESETS.get(getattr(provider, "name", ""), {}).get("api") == "anthropic"
 
@@ -90,7 +93,8 @@ async def provider_complete(provider: Any, messages: list[dict], *, max_tokens: 
         reasoning_effort=None if thinking is not None else provider.reasoning_effort,
         temperature_supported=provider.temperature_supported,
         on_chunk=on_chunk, tools=tools,
-        include_usage=provider.name in {"openai", "nvidia"},
+        include_usage=(provider.name in STREAM_USAGE_PROVIDERS
+                       and not getattr(provider, "disable_stream_usage", False)),
         provider_name=provider.name, **extra)
 
 
