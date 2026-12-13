@@ -2262,8 +2262,8 @@ msgstr "已加载"
 msgid "Manage"
 msgstr "管理"
 
-msgid "Message queue · Select queued + empty Send steers · Esc restores draft"
-msgstr "消息队列 · 选择排队消息并空白发送以 steer · Esc 恢复草稿"
+msgid "Pending messages"
+msgstr "待发送的消息"
 
 msgid "Multi Harness · inspection"
 msgstr "Multi Harness · 查看"
@@ -3034,8 +3034,8 @@ msgstr "退出码 {code}"
 msgid "Provider reports that image input is not supported"
 msgstr "提供商表示不支持图像输入"
 
-msgid "Provider reports that steering is not supported"
-msgstr "提供商表示不支持 steer"
+msgid "This model cannot receive new messages during a turn"
+msgstr "此模型在本轮结束前无法接收新消息"
 
 msgid "Provider credentials are missing, invalid or rejected"
 msgstr "提供商凭据缺失、无效或被拒绝"
@@ -3579,20 +3579,20 @@ msgstr "草稿未保存 · 私有状态不可用"
 msgid "Pending messages cleared"
 msgstr "已清除待发送消息"
 
-msgid "Steer attempt pending; draft kept"
-msgstr "steer 尝试待处理；草稿已保留"
+msgid "Pending"
+msgstr "待发送"
 
-msgid "Steering queue is full; this draft is kept."
-msgstr "steer 队列已满；此草稿已保留。"
+msgid "Too many pending messages. Your draft is safe."
+msgstr "待发送的消息过多。草稿已保留。"
 
-msgid "Steering queued · current tool effects remain; pending calls will be skipped."
-msgstr "steer 已排队 · 当前工具的效果保留；待处理的调用将被跳过。"
+msgid "Models that accept messages during a turn"
+msgstr "回复期间可接收消息的模型"
 
 msgid "Message queue is full; draft kept"
 msgstr "消息队列已满；草稿已保留"
 
-msgid "Queued · {len} pending · {fit_cells} · /queue reviews"
-msgstr "已排队 · {len} 条待发送 · {fit_cells} · /queue 查看"
+msgid "No compatible models confirmed yet."
+msgstr "尚未确认有兼容的模型。"
 
 msgid "Still working. Your message remains in the composer; send it again when ready."
 msgstr "仍在处理中。你的消息仍在输入框中；准备好后再发送。"
@@ -3813,8 +3813,8 @@ msgstr "正在压缩 · 汇总 {len} 条较早的消息以释放上下文"
 msgid "(the provider ended the response during reasoning; its endpoint may have reached its own output or context limit)"
 msgstr "（提供商在推理过程中结束了回复；其端点可能已达到自身的输出或上下文限制）"
 
-msgid "Unapplied steering kept in the composer for review."
-msgstr "未应用的 steer 已保留在输入框中供你查看。"
+msgid "Your unsent message is back in the input box."
+msgstr "未发送的消息已放回输入框。"
 
 msgid "The model provider rejected turn continuation ({text}). Use /retry to submit the prompt again."
 msgstr "模型提供商拒绝继续该回合（{text}）。使用 /retry 重新提交 prompt。"
@@ -3885,8 +3885,8 @@ msgstr "正在恢复中断的回合…"
 msgid "Picture not sent · this model does not take images. The question goes as text."
 msgstr "图片未发送 · 此模型不支持图片。问题将以文本发送。"
 
-msgid "Trying steering · original turn retained until response."
-msgstr "正在尝试 steer · 在收到回复前保留原回合。"
+msgid "Sending your message…"
+msgstr "正在发送你的消息…"
 
 msgid "Picture not accepted · sending the question as text."
 msgstr "图片未被接受 · 正在以文本发送问题。"
@@ -3915,8 +3915,8 @@ msgstr "⚠ 自动尝试 {count} 次后停止恢复 · {reason} · 未重复任�
 msgid "⚠ Recovery stopped after 1 automatic attempt · {reason} · no tool effects were repeated."
 msgstr "⚠ 自动尝试 1 次后停止恢复 · {reason} · 未重复任何工具效果。"
 
-msgid "Provider stream interrupted for steering; partial output is retained on screen."
-msgstr "为 steer 而中断了提供商的 stream；部分输出保留在屏幕上。"
+msgid "Paused the reply for your new message."
+msgstr "已暂停回复以加入新消息。"
 
 msgid "✓ Response recovered after {count} automatic retries · no tool effects repeated"
 msgstr "✓ 经过 {count} 次自动重试后已恢复回复 · 未重复任何工具效果"
@@ -3927,8 +3927,8 @@ msgstr "✓ 经过 1 次自动重试后已恢复回复 · 未重复任何工具�
 msgid "Response recovered"
 msgstr "回复已恢复"
 
-msgid "Steering accepted · continuing the turn."
-msgstr "已接受 steer · 继续该回合。"
+msgid "Message received."
+msgstr "已收到消息。"
 
 msgid "Tool result reused · {name_str} · already executed"
 msgstr "已复用工具结果 · {name_str} · 已执行"
@@ -4785,14 +4785,14 @@ msgstr "[Hive] 已为代理 @{agent_id} 排队，排在其当前回合之后。"
 msgid "[Hive] Agent @{agent_id} lane queue is full; message remains pending in inbox."
 msgstr "[Hive] 代理 @{agent_id} 的 lane 队列已满；消息仍在收件箱中等待。"
 
-msgid "Keep the draft; Send must be empty to steer a selected queued message"
-msgstr "保留草稿；要用所选的排队消息进行 steer，发送框必须为空"
+msgid "Clear the input box to send the selected message now."
+msgstr "清空输入框后即可立即发送所选消息。"
 
-msgid "A steer attempt is still pending; this message stays queued"
-msgstr "仍有 steer 尝试待处理；此消息保持排队"
+msgid "{model} can only receive messages after this turn."
+msgstr "{model} 只能在本轮结束后接收消息。"
 
-msgid "Steer got no confirmed response · message returned to the queue"
-msgstr "steer 未获得确认的回复 · 消息已退回队列"
+msgid "No confirmation. Your message is back in the queue."
+msgstr "尚未收到确认，消息已放回队列。"
 
 msgid "Draft kept; queued message stays pending"
 msgstr "草稿已保留；排队消息仍待发送"
@@ -5391,8 +5391,8 @@ msgstr "已捕获想法 · {len} 条待处理 · /ideas 查看"
 msgid "No compacted text in this draft."
 msgstr "此草稿中没有压缩的文本。"
 
-msgid "Enter: steer · Space: expand · Esc: undo"
-msgstr "Enter：steer · 空格：展开 · Esc：撤销"
+msgid "Enter send now · Space toggle · Esc edit"
+msgstr "Enter 立即发送 · 空格展开或收起 · Esc 编辑"
 
 msgid "Owner: agent context load\nScope: {path}\nDuration: one-use approval\nNot granted: no edits, no commands, no secrets, no other files"
 msgstr "所有者：代理上下文加载\n范围：{path}\n期限：一次性批准\n未授予：编辑、命令、密钥或其他文件"
@@ -5547,8 +5547,8 @@ msgstr "{relative} · {size} 字节 · UTF-8\n{verified_receipt_line}"
 msgid "Presence unavailable"
 msgstr "在线状态不可用"
 
-msgid "Queued · {len}{value}     {fit_cells}"
-msgstr "已排队 · {len}{value}     {fit_cells}"
+msgid "Your message is queued for the next turn."
+msgstr "消息已排队，将在下一轮发送。"
 
 msgid "Execution unavailable in Secure"
 msgstr "Secure 中不可执行"

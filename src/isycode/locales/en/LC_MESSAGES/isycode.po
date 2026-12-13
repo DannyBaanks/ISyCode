@@ -2262,8 +2262,8 @@ msgstr "Loaded"
 msgid "Manage"
 msgstr "Manage"
 
-msgid "Message queue · Select queued + empty Send steers · Esc restores draft"
-msgstr "Message queue · Select queued + empty Send steers · Esc restores draft"
+msgid "Pending messages"
+msgstr "Pending messages"
 
 msgid "Multi Harness · inspection"
 msgstr "Multi Harness · inspection"
@@ -3034,8 +3034,8 @@ msgstr "Exit {code}"
 msgid "Provider reports that image input is not supported"
 msgstr "Provider reports that image input is not supported"
 
-msgid "Provider reports that steering is not supported"
-msgstr "Provider reports that steering is not supported"
+msgid "This model cannot receive new messages during a turn"
+msgstr "This model cannot receive new messages during a turn"
 
 msgid "Provider credentials are missing, invalid or rejected"
 msgstr "Provider credentials are missing, invalid or rejected"
@@ -3579,20 +3579,20 @@ msgstr "Draft not saved · private state unavailable"
 msgid "Pending messages cleared"
 msgstr "Pending messages cleared"
 
-msgid "Steer attempt pending; draft kept"
-msgstr "Steer attempt pending; draft kept"
+msgid "Pending"
+msgstr "Pending"
 
-msgid "Steering queue is full; this draft is kept."
-msgstr "Steering queue is full; this draft is kept."
+msgid "Too many pending messages. Your draft is safe."
+msgstr "Too many pending messages. Your draft is safe."
 
-msgid "Steering queued · current tool effects remain; pending calls will be skipped."
-msgstr "Steering queued · current tool effects remain; pending calls will be skipped."
+msgid "Models that accept messages during a turn"
+msgstr "Models that accept messages during a turn"
 
 msgid "Message queue is full; draft kept"
 msgstr "Message queue is full; draft kept"
 
-msgid "Queued · {len} pending · {fit_cells} · /queue reviews"
-msgstr "Queued · {len} pending · {fit_cells} · /queue reviews"
+msgid "No compatible models confirmed yet."
+msgstr "No compatible models confirmed yet."
 
 msgid "Still working. Your message remains in the composer; send it again when ready."
 msgstr "Still working. Your message remains in the composer; send it again when ready."
@@ -3813,8 +3813,8 @@ msgstr "Compacting · summarizing {len} earlier messages to free up context"
 msgid "(the provider ended the response during reasoning; its endpoint may have reached its own output or context limit)"
 msgstr "(the provider ended the response during reasoning; its endpoint may have reached its own output or context limit)"
 
-msgid "Unapplied steering kept in the composer for review."
-msgstr "Unapplied steering kept in the composer for review."
+msgid "Your unsent message is back in the input box."
+msgstr "Your unsent message is back in the input box."
 
 msgid "The model provider rejected turn continuation ({text}). Use /retry to submit the prompt again."
 msgstr "The model provider rejected turn continuation ({text}). Use /retry to submit the prompt again."
@@ -3885,8 +3885,8 @@ msgstr "Resuming interrupted turn…"
 msgid "Picture not sent · this model does not take images. The question goes as text."
 msgstr "Picture not sent · this model does not take images. The question goes as text."
 
-msgid "Trying steering · original turn retained until response."
-msgstr "Trying steering · original turn retained until response."
+msgid "Sending your message…"
+msgstr "Sending your message…"
 
 msgid "Picture not accepted · sending the question as text."
 msgstr "Picture not accepted · sending the question as text."
@@ -3915,8 +3915,8 @@ msgstr "⚠ Recovery stopped after {count} automatic attempts · {reason} · no 
 msgid "⚠ Recovery stopped after 1 automatic attempt · {reason} · no tool effects were repeated."
 msgstr "⚠ Recovery stopped after 1 automatic attempt · {reason} · no tool effects were repeated."
 
-msgid "Provider stream interrupted for steering; partial output is retained on screen."
-msgstr "Provider stream interrupted for steering; partial output is retained on screen."
+msgid "Paused the reply for your new message."
+msgstr "Paused the reply for your new message."
 
 msgid "✓ Response recovered after {count} automatic retries · no tool effects repeated"
 msgstr "✓ Response recovered after {count} automatic retries · no tool effects repeated"
@@ -3927,8 +3927,8 @@ msgstr "✓ Response recovered after 1 automatic retry · no tool effects repeat
 msgid "Response recovered"
 msgstr "Response recovered"
 
-msgid "Steering accepted · continuing the turn."
-msgstr "Steering accepted · continuing the turn."
+msgid "Message received."
+msgstr "Message received."
 
 msgid "Tool result reused · {name_str} · already executed"
 msgstr "Tool result reused · {name_str} · already executed"
@@ -4785,14 +4785,14 @@ msgstr "[Hive] Queued message for agent @{agent_id} behind its current turn."
 msgid "[Hive] Agent @{agent_id} lane queue is full; message remains pending in inbox."
 msgstr "[Hive] Agent @{agent_id} lane queue is full; message remains pending in inbox."
 
-msgid "Keep the draft; Send must be empty to steer a selected queued message"
-msgstr "Keep the draft; Send must be empty to steer a selected queued message"
+msgid "Clear the input box to send the selected message now."
+msgstr "Clear the input box to send the selected message now."
 
-msgid "A steer attempt is still pending; this message stays queued"
-msgstr "A steer attempt is still pending; this message stays queued"
+msgid "{model} can only receive messages after this turn."
+msgstr "{model} can only receive messages after this turn."
 
-msgid "Steer got no confirmed response · message returned to the queue"
-msgstr "Steer got no confirmed response · message returned to the queue"
+msgid "No confirmation. Your message is back in the queue."
+msgstr "No confirmation. Your message is back in the queue."
 
 msgid "Draft kept; queued message stays pending"
 msgstr "Draft kept; queued message stays pending"
@@ -5391,8 +5391,8 @@ msgstr "Idea captured · {len} pending · /ideas reviews"
 msgid "No compacted text in this draft."
 msgstr "No compacted text in this draft."
 
-msgid "Enter: steer · Space: expand · Esc: undo"
-msgstr "Enter: steer · Space: expand · Esc: undo"
+msgid "Enter send now · Space toggle · Esc edit"
+msgstr "Enter send now · Space toggle · Esc edit"
 
 msgid "Owner: agent context load\nScope: {path}\nDuration: one-use approval\nNot granted: no edits, no commands, no secrets, no other files"
 msgstr "Owner: agent context load\nScope: {path}\nDuration: one-use approval\nNot granted: no edits, no commands, no secrets, no other files"
@@ -5547,8 +5547,8 @@ msgstr "{relative} · {size} bytes · UTF-8\n{verified_receipt_line}"
 msgid "Presence unavailable"
 msgstr "Presence unavailable"
 
-msgid "Queued · {len}{value}     {fit_cells}"
-msgstr "Queued · {len}{value}     {fit_cells}"
+msgid "Your message is queued for the next turn."
+msgstr "Your message is queued for the next turn."
 
 msgid "Execution unavailable in Secure"
 msgstr "Execution unavailable in Secure"

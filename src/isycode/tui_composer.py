@@ -9,7 +9,7 @@ from textual.message import Message
 from textual.widgets import OptionList, Static, TextArea
 from rich.text import Text
 from isycode.tui_widgets import BoxTitle, ExpandableBox
-from isycode.tui_theme import MUTED
+from isycode.tui_theme import MUTED, _fit_cells
 from isycode.tui_screens_sessions import PastedTextScreen
 from isycode.localization import tr
 from isycode.tui_copy import open_copy_menu, remember_copy_selection
@@ -45,7 +45,7 @@ class ShellBox(IdeaBox):
 
 class QueuedTitle(BoxTitle):
     BINDINGS = [Binding("space", "toggle_collapsible", "Expand", show=False),
-                Binding("enter", "send_queued", "Steer", show=False),
+                Binding("enter", "send_queued", "Send now", show=False),
                 Binding("escape", "undo_queued", "Undo queue", show=False, priority=True)]
 
     async def _on_click(self, event):
@@ -62,11 +62,13 @@ class QueuedTitle(BoxTitle):
 
 class QueuedBox(ExpandableBox):
     BINDINGS = [Binding("space", "toggle_box", "Expand", show=False),
-                Binding("enter", "send_queued", "Steer", show=False),
+                Binding("enter", "send_queued", "Send now", show=False),
                 Binding("escape", "undo_queued", "Undo queue", show=False, priority=True)]
 
     def __init__(self, **kwargs):
-        super().__init__(OptionList(id="queued-options"), title=tr("Queued"), collapsed=True, **kwargs)
+        self._queue_preview = ""
+        self._queue_count = 0
+        super().__init__(OptionList(id="queued-options", markup=False), title=tr("Queued"), collapsed=True, **kwargs)
         self._title = QueuedTitle(label=tr("Queued"), collapsed_symbol="▶", expanded_symbol="▼", collapsed=True)
 
     def on_click(self, event):
@@ -77,8 +79,27 @@ class QueuedBox(ExpandableBox):
     def copy_text(self):
         return "\n".join(self.app._queued_messages)
 
+    def set_queue_preview(self, count: int, preview: str) -> None:
+        self._queue_count = count
+        self._queue_preview = " ".join(preview.split())
+        self._paint_preview()
+
+    def _paint_preview(self) -> None:
+        title = f"{tr('Queued')} · {self._queue_count}"
+        if self.collapsed and self._queue_preview:
+            title += "   " + _fit_cells(self._queue_preview, max(8, self.content_size.width - 18))
+        self.title = title
+
+    def on_resize(self) -> None:
+        self._paint_preview()
+
+    def _watch_collapsed(self, collapsed: bool) -> None:
+        super()._watch_collapsed(collapsed)
+        if self.is_mounted:
+            self._paint_preview()
+
     def _paint_expand_hint(self):
-        self.border_subtitle = Text(tr("Enter: steer · Space: expand · Esc: undo"), style=MUTED) if self.has_focus or self.has_focus_within else ""
+        self.border_subtitle = Text(tr("Enter send now · Space toggle · Esc edit"), style=MUTED) if self.has_focus or self.has_focus_within else ""
 
     def action_send_queued(self):
         self.app._promote_queued_message()

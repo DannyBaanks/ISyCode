@@ -21,6 +21,10 @@ conversation_lane_context: ContextVar = ContextVar("isycode_conversation_lane", 
 MAX_OPERATIONAL_EVENTS = 200
 
 
+class TurnFollowup(str):
+    """Typed in the composer. Other queue sources must wait for a new turn."""
+
+
 class ConversationLane:
     """Transcript, queue, and live turn for one conversation."""
 

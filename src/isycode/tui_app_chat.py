@@ -1365,8 +1365,10 @@ class ChatMixin:
                 block = None
 
             def on_chunk(kind: str, chunk: str) -> None:
-                nonlocal block, thought_started
-                if not chunk:
+                nonlocal block, thought_started, switching_request
+                # A single socket read may deliver more deltas before the
+                # cancelled request next yields to the event loop.
+                if not chunk or switching_request:
                     return
                 lane = self._active_lane()
                 if lane.operation_kind != "streaming":
@@ -1396,6 +1398,14 @@ class ChatMixin:
                     if block is not None:
                         block.append_text(chunk)
                 elif kind == "content":
+                    # The first visible delta after reasoning is the first
+                    # observable boundary for a streaming text answer. Stop
+                    # only this request, using the same path as explicit /steer.
+                    if (step_reason and not step_content and self._chat_request_task is not None
+                            and not self._chat_request_task.done() and self._take_turn_followups()):
+                        switching_request = True
+                        self._chat_request_task.cancel()
+                        return
                     if not step_content and content_buf:
                         content_buf.append("\n\n")
                     content_buf.append(chunk)
@@ -1465,6 +1475,7 @@ class ChatMixin:
                         IDEA_NUDGE_SECONDS, self._mark_idea_nudge_due)
                 while True:
                     turn_budget.begin_step()
+                    switching_request = False
                     holder["widget"] = None
                     step_content.clear()
                     step_reason.clear()
@@ -1475,6 +1486,7 @@ class ChatMixin:
                     # tools. Each message gets the clock of its own first chunk, not
                     # the clock of the whole turn's first response.
                     assistant_sent_at = None
+                    self._take_turn_followups()
                     if self._pending_steering:
                         if steer_trial is None:
                             steer_trial = {"messages": list(messages), "history": list(self._history), "instructions": list(self._pending_steering)}
@@ -1484,7 +1496,7 @@ class ChatMixin:
                             messages.append({"role": "user", "content": self._image_attachments.content(instruction)})
                             self._history.append({"role": "user", "content": instruction})
                         self._pending_steering.clear()
-                        message = tr("Trying steering · original turn retained until response.")
+                        message = tr("Sending your message…")
                         self._set_activity(message, CYAN)
                         self._append(message, CYAN, log_only=True)
                     self._apply_idea_nudge(messages, chat_tools)
@@ -1666,7 +1678,7 @@ class ChatMixin:
                             assistant_sent_at = None
                             lane.stream_widget = None
                             lane.partial = ""
-                            message = tr("Provider stream interrupted for steering; partial output is retained on screen.")
+                            message = tr("Paused the reply for your new message.")
                             self._set_activity(message, YELLOW)
                             self._append(message, YELLOW, log_only=True)
                             continue
@@ -1771,6 +1783,7 @@ class ChatMixin:
                                     self._active_lane().persisted_messages + 1,
                                 )
                             self._persist_chat_message("user", text, sent_at=self._pending_user_sent_at)
+                        self._settle_followups(steer_trial["instructions"], accepted=True)
                         for instruction in steer_trial["instructions"]:
                             self._persist_chat_message("user", instruction)
                             positions = self._steering_restore_positions.get(instruction, [])
@@ -1784,7 +1797,7 @@ class ChatMixin:
                             if self._sessions_persisting()
                             else len(self._history)
                         )
-                        message = tr("Steering accepted · continuing the turn.")
+                        message = tr("Message received.")
                         self._set_activity(message, CYAN)
                         self._append(message, CYAN, log_only=True)
                     if not step_content and isinstance(response.get("text"), str) and response["text"].strip():
@@ -1792,10 +1805,9 @@ class ChatMixin:
                     _content_line(force=True)
                     finish_step()
                     calls = turn_budget.accept_tool_batch(response.get("tool_calls"))
-                    if not calls:
-                        if self._pending_steering:
-                            messages.append(assistant_turn(response))
-                            continue
+                    if not calls and step_reason and not step_content:
+                        self._take_turn_followups()
+                    if not calls and not self._pending_steering:
                         break
                     lane = self._active_lane()
                     if step_reason:
@@ -1806,15 +1818,20 @@ class ChatMixin:
                                            turn_role))
                     lane.partial = ""
                     lane.stream_widget = None
-                    messages.append(assistant_turn(response))
-                    self._batch_decisions = await self._review_write_batch(calls)
+                    if calls or step_content:
+                        messages.append(assistant_turn(response))
+                    if not calls:
+                        continue
+                    self._take_turn_followups()
+                    self._batch_decisions = {} if self._pending_steering else await self._review_write_batch(calls)
                     pending_tool_images: list[tuple[str, str]] = []
                     for call in calls:
                         call_function = call.get("function") if isinstance(call, dict) else None
                         result_name = canonical_integration_name(call_name(call))
+                        self._take_turn_followups()
                         if self._pending_steering:
                             messages.append(tool_message(call.get("id") or "skipped", json.dumps({
-                                "status": "skipped", "reason": "User steered before execution. No effect."
+                                "status": "skipped", "reason": "New user message received before execution. No effect."
                             }), result_name))
                             continue
                         call_id = call.get("id") or ""
@@ -2171,6 +2188,7 @@ class ChatMixin:
                     self._append("  " + tr("The turn ended without an answer because a tool call was blocked · {names} · nothing was executed; the prompt is kept in the composer.", names=names), SECURITY)
             self._steering_try_active = False
             if self._pending_steering:
+                self._settle_followups(self._pending_steering, accepted=False)
                 pending = "\n".join(self._pending_steering)
                 for instruction in self._pending_steering:
                     positions = self._steering_restore_positions.get(instruction)
@@ -2188,7 +2206,7 @@ class ChatMixin:
                     extra = parked.draft_text
                     parked.draft_text = pending + ("\n" + extra if extra else "")
                 if not shutting_down:
-                    self._append(tr("Unapplied steering kept in the composer for review."), YELLOW)
+                    self._append(tr("Your unsent message is back in the input box."), YELLOW)
             self._chat_request_task = None
             self._chat_turn_task = None
             if on_screen and self._idea_nudge_timer is not None:

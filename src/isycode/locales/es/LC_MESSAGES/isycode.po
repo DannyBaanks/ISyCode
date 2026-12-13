@@ -2262,8 +2262,8 @@ msgstr "Cargado"
 msgid "Manage"
 msgstr "Administrar"
 
-msgid "Message queue · Select queued + empty Send steers · Esc restores draft"
-msgstr "Cola de mensajes · selecciona y envía sin texto para orientar · Esc restaura el borrador"
+msgid "Pending messages"
+msgstr "Mensajes pendientes"
 
 msgid "Multi Harness · inspection"
 msgstr "Multi Harness · inspección"
@@ -3034,8 +3034,8 @@ msgstr "Salida {code}"
 msgid "Provider reports that image input is not supported"
 msgstr "El proveedor indica que no admite imágenes"
 
-msgid "Provider reports that steering is not supported"
-msgstr "El proveedor indica que no admite steer"
+msgid "This model cannot receive new messages during a turn"
+msgstr "Este modelo no admite mensajes durante el turno"
 
 msgid "Provider credentials are missing, invalid or rejected"
 msgstr "Las credenciales del proveedor faltan, no son válidas o fueron rechazadas"
@@ -3579,20 +3579,20 @@ msgstr "Borrador no guardado · estado privado no disponible"
 msgid "Pending messages cleared"
 msgstr "Mensajes pendientes borrados"
 
-msgid "Steer attempt pending; draft kept"
-msgstr "Steer pendiente; borrador conservado"
+msgid "Pending"
+msgstr "Pendiente"
 
-msgid "Steering queue is full; this draft is kept."
-msgstr "La cola de steer está llena; se conserva este borrador."
+msgid "Too many pending messages. Your draft is safe."
+msgstr "Hay demasiados mensajes pendientes. Conservamos tu borrador."
 
-msgid "Steering queued · current tool effects remain; pending calls will be skipped."
-msgstr "Steer en cola · los efectos de la herramienta actual se mantienen; las llamadas pendientes se omitirán."
+msgid "Models that accept messages during a turn"
+msgstr "Modelos que aceptan mensajes durante la respuesta"
 
 msgid "Message queue is full; draft kept"
 msgstr "La cola de mensajes está llena; borrador conservado"
 
-msgid "Queued · {len} pending · {fit_cells} · /queue reviews"
-msgstr "En cola · {len} pendientes · {fit_cells} · /queue los revisa"
+msgid "No compatible models confirmed yet."
+msgstr "Aún no hay modelos compatibles confirmados."
 
 msgid "Still working. Your message remains in the composer; send it again when ready."
 msgstr "Sigo trabajando. Tu mensaje sigue en el compositor; envíalo de nuevo cuando esté listo."
@@ -3813,8 +3813,8 @@ msgstr "Compactando · resumiendo {len} mensajes anteriores para liberar context
 msgid "(the provider ended the response during reasoning; its endpoint may have reached its own output or context limit)"
 msgstr "(el proveedor terminó la respuesta durante el razonamiento; su endpoint pudo alcanzar su propio límite de salida o de contexto)"
 
-msgid "Unapplied steering kept in the composer for review."
-msgstr "El steer no aplicado se conserva en el compositor para revisarlo."
+msgid "Your unsent message is back in the input box."
+msgstr "Tu mensaje quedó sin enviar. Lo encontrarás en el cuadro de texto."
 
 msgid "The model provider rejected turn continuation ({text}). Use /retry to submit the prompt again."
 msgstr "El proveedor del modelo rechazó continuar el turno ({text}). Usa /retry para enviar el prompt de nuevo."
@@ -3885,8 +3885,8 @@ msgstr "Reanudando el turno interrumpido…"
 msgid "Picture not sent · this model does not take images. The question goes as text."
 msgstr "Imagen no enviada · este modelo no acepta imágenes. La pregunta va como texto."
 
-msgid "Trying steering · original turn retained until response."
-msgstr "Probando el steer · el turno original se conserva hasta la respuesta."
+msgid "Sending your message…"
+msgstr "Enviando tu mensaje…"
 
 msgid "Picture not accepted · sending the question as text."
 msgstr "Imagen no aceptada · enviando la pregunta como texto."
@@ -3915,8 +3915,8 @@ msgstr "⚠ La recuperación se detuvo tras {count} intentos automáticos · {re
 msgid "⚠ Recovery stopped after 1 automatic attempt · {reason} · no tool effects were repeated."
 msgstr "⚠ La recuperación se detuvo tras 1 intento automático · {reason} · no se repitió ningún efecto de herramientas."
 
-msgid "Provider stream interrupted for steering; partial output is retained on screen."
-msgstr "Stream del proveedor interrumpido para hacer steer; la salida parcial se mantiene en pantalla."
+msgid "Paused the reply for your new message."
+msgstr "Respuesta en pausa para incluir tu mensaje."
 
 msgid "✓ Response recovered after {count} automatic retries · no tool effects repeated"
 msgstr "✓ Respuesta recuperada tras {count} reintentos automáticos · no se repitió ningún efecto de herramientas"
@@ -3927,8 +3927,8 @@ msgstr "✓ Respuesta recuperada tras 1 reintento automático · no se repitió 
 msgid "Response recovered"
 msgstr "Respuesta recuperada"
 
-msgid "Steering accepted · continuing the turn."
-msgstr "Steer aceptado · continuando el turno."
+msgid "Message received."
+msgstr "Mensaje recibido."
 
 msgid "Tool result reused · {name_str} · already executed"
 msgstr "Resultado de herramienta reutilizado · {name_str} · ya ejecutada"
@@ -4785,14 +4785,14 @@ msgstr "[Hive] Mensaje en cola para el agente @{agent_id} detrás de su turno ac
 msgid "[Hive] Agent @{agent_id} lane queue is full; message remains pending in inbox."
 msgstr "[Hive] La cola de la lane del agente @{agent_id} está llena; el mensaje sigue pendiente en la bandeja."
 
-msgid "Keep the draft; Send must be empty to steer a selected queued message"
-msgstr "Se conserva el borrador; Enviar debe estar vacío para hacer steer con un mensaje en cola seleccionado"
+msgid "Clear the input box to send the selected message now."
+msgstr "Deja libre el cuadro de texto para enviar ahora el mensaje seleccionado."
 
-msgid "A steer attempt is still pending; this message stays queued"
-msgstr "Aún hay un steer pendiente; este mensaje sigue en cola"
+msgid "{model} can only receive messages after this turn."
+msgstr "{model} puede recibir mensajes cuando termine este turno."
 
-msgid "Steer got no confirmed response · message returned to the queue"
-msgstr "El steer no obtuvo respuesta confirmada · mensaje devuelto a la cola"
+msgid "No confirmation. Your message is back in the queue."
+msgstr "Sin confirmación. Tu mensaje volvió a la cola."
 
 msgid "Draft kept; queued message stays pending"
 msgstr "Borrador conservado; el mensaje en cola sigue pendiente"
@@ -5391,8 +5391,8 @@ msgstr "Idea capturada · {len} pendientes · /ideas las revisa"
 msgid "No compacted text in this draft."
 msgstr "No hay texto compactado en este borrador."
 
-msgid "Enter: steer · Space: expand · Esc: undo"
-msgstr "Enter: steer · Espacio: expandir · Esc: deshacer"
+msgid "Enter send now · Space toggle · Esc edit"
+msgstr "Enter enviar ahora · Espacio ver u ocultar · Esc editar"
 
 msgid "Owner: agent context load\nScope: {path}\nDuration: one-use approval\nNot granted: no edits, no commands, no secrets, no other files"
 msgstr "Owner: carga de contexto del agente\nAlcance: {path}\nDuración: aprobación de un solo uso\nNo concedido: ni ediciones, ni comandos, ni secretos, ni otros archivos"
@@ -5547,8 +5547,8 @@ msgstr "{relative} · {size} bytes · UTF-8\n{verified_receipt_line}"
 msgid "Presence unavailable"
 msgstr "Presencia no disponible"
 
-msgid "Queued · {len}{value}     {fit_cells}"
-msgstr "En cola · {len}{value}     {fit_cells}"
+msgid "Your message is queued for the next turn."
+msgstr "Tu mensaje quedó en cola para el próximo turno."
 
 msgid "Execution unavailable in Secure"
 msgstr "Ejecución no disponible en Secure"

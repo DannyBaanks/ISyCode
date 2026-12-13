@@ -417,7 +417,7 @@ class QueuedMessagesScreen(ModalScreen):
 
     def compose(self):
         with Vertical(id="queue-card", classes="isy-dialog"):
-            yield Static(Text(tr("Message queue · Select queued + empty Send steers · Esc restores draft"), style=f"bold {TEXT}"), classes="isy-dialog-title")
+            yield Static(Text(tr("Pending messages"), style=f"bold {TEXT}"), classes="isy-dialog-title")
             with VerticalScroll(id="queue-scroll", classes="isy-dialog-body"):
                 if not self.messages:
                     yield Static(tr("No pending messages."))

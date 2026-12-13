@@ -99,6 +99,7 @@ from isycode.tui_theme import (
 )
 from isycode.conversation_lane import (
     ConversationLane,
+    TurnFollowup,
     conversation_lane_context,
     lane_property,
     LANE_FIELDS,
@@ -429,6 +430,56 @@ def _weave_restored_tools(
 class SessionMixin:
     """Chat sessions, the queue, the idea box, and harness import."""
 
+    @staticmethod
+    def _user_card(text, pending=None):
+        card = SelectableText(Text(text, style=TEXT), selection_text=text, classes="user-turn")
+        if pending is not None:
+            pending["card"] = card
+            card.border_subtitle = tr("Pending")
+        return card
+
+    def _settle_followups(self, instructions, *, accepted):
+        """Resolve only the submitted cards, including after a lane switch."""
+        lines = self._active_lane().lines
+        remaining = list(instructions)
+        removed = []
+        for index, line in enumerate(lines):
+            if line[0] != "pending_user" or line[1] not in remaining:
+                continue
+            _, text, state = line
+            remaining.remove(text)
+            card = state.get("card")
+            if accepted:
+                lines[index] = ("user", text, None)
+                if card is not None:
+                    card.border_subtitle = ""
+            else:
+                removed.append(index)
+                if card is not None and card.is_attached:
+                    card.remove()
+        for index in reversed(removed):
+            lines.pop(index)
+
+    def _take_turn_followups(self) -> bool:
+        """Move typed messages into the current request in FIFO order at a safe boundary."""
+        queue = self._queued_messages
+        if not queue or not isinstance(queue[0], TurnFollowup):
+            return False
+        from isycode.reasoning_options import steering_support
+        if steering_support(*self._steering_target()) is False:
+            return False
+        taken = 0
+        while queue and isinstance(queue[0], TurnFollowup) and len(self._pending_steering) < 8:
+            text = str(queue.pop(0))
+            self._steering_restore_positions.setdefault(text, []).append(0)
+            self._pending_steering.append(text)
+            self._mount_user_turn(text, pending=True)
+            taken += 1
+        if taken:
+            self._steering_try_active = True
+            self._paint_queued_messages()
+        return bool(taken)
+
     def _paint_queued_messages(self):
         if (not self._lane_on_screen() or not self.is_mounted
                 or not self.screen_stack or getattr(self, "_shutting_down", False)):
@@ -441,7 +492,9 @@ class SessionMixin:
             box = base.query_one("#queued-box", QueuedBox)
             selected = self._selected_queued_message
             preview = selected or (self._queued_messages[0] if self._queued_messages else "")
-            box.title = tr("Queued · {len}{value}     {fit_cells}", len=len(self._queued_messages), value=" · selected" if selected else "", fit_cells=_fit_cells(" ".join(preview.split()), max(8, box.content_size.width - 25)))
+            if not self._queued_messages:
+                base.query_one("#queue-notice").display = False
+            box.set_queue_preview(len(self._queued_messages), preview)
             listing = base.query_one("#queued-options", OptionList)
             listing.clear_options()
             listing.add_options([Option(_fit_cells(" ".join(text.split()), 80), id=str(index)) for index, text in enumerate(self._queued_messages)])
@@ -459,17 +512,19 @@ class SessionMixin:
         provider = selected_provider_name()
         return provider, resolved_chat_model(provider)
 
-    def _queue_steer_warning(self):
+    def _queue_steer_warning(self, message=None):
         if not self.is_mounted or not self.screen_stack or getattr(self, "_shutting_down", False):
             return
-        from isycode.reasoning_options import steering_support
-        provider, model = self._steering_target()
-        support = steering_support(provider, model)
-        label = self._model_display_label(provider, model)
-        message = label + (" no permite steer" if support is False else " · soporte steer sin confirmar")
+        if not message:
+            label = self._model_display_label(*self._steering_target())
+            message = tr("{model} can only receive messages after this turn.", model=label)
+        if not self._queued_messages:
+            self.notify(message, severity="warning", markup=False)
+            return
         try:
-            self.screen_stack[0].query_one("#queue-warning", Static).update(Text(message, style=YELLOW))
-            self.screen_stack[0].query_one("#queue-notice").display = True
+            base = self.screen_stack[0]
+            base.query_one("#queue-warning", Static).update(Text(message, style=YELLOW))
+            base.query_one("#queue-notice").display = True
         except (NoMatches, NoScreen, ScreenStackError, IndexError):
             return
 
@@ -482,7 +537,7 @@ class SessionMixin:
             return
         prompt = self.screen_stack[0].query_one("#prompt-input", PromptArea)
         if prompt.text.strip():
-            self.notify(tr("Keep the draft; Send must be empty to steer a selected queued message"), severity="warning")
+            self.notify(tr("Clear the input box to send the selected message now."), severity="warning")
             return
         if self._chat_turn_task is None or self._chat_turn_task.done():
             self._undo_queued_message()
@@ -526,6 +581,7 @@ class SessionMixin:
 
     def _return_steering_to_queue(self, instructions, *, unsupported=False):
         from isycode.reasoning_options import record_steering_result
+        self._settle_followups(instructions, accepted=False)
         for instruction in reversed(list(instructions)):
             positions = self._steering_restore_positions.get(instruction, [])
             position = positions.pop() if positions else len(self._queued_messages)
@@ -534,15 +590,10 @@ class SessionMixin:
         if unsupported:
             record_steering_result(*self._steering_target(), False)
         self._paint_queued_messages()
-        if self._lane_on_screen() and self.screen_stack and not getattr(self, "_shutting_down", False):
-            self._queue_steer_warning()
-            if not unsupported:
-                try:
-                    self.screen_stack[0].query_one("#queue-warning", Static).update(Text(tr("Steer got no confirmed response · message returned to the queue"), style=YELLOW))
-                except (NoMatches, NoScreen, ScreenStackError, IndexError):
-                    pass
-        message = ("Steer no soportado por provider · mensaje devuelto a queued; continuando el turno original."
-                   if unsupported else "Steer no confirmado · devuelto a queued.")
+        message = (tr("Your message is queued for the next turn.") if unsupported else
+                   tr("No confirmation. Your message is back in the queue."))
+        if self._lane_on_screen():
+            self._queue_steer_warning(message)
         self._set_activity(message, YELLOW)
         self._append(message, YELLOW, log_only=True)
 
@@ -705,7 +756,7 @@ class SessionMixin:
         if len(self.screen_stack) > 1:
             self.set_timer(0.25, self._send_next_queued_message)
             return
-        text = self._queued_messages[0]
+        text = str(self._queued_messages[0])
         try:
             self._image_attachments.prepare([{"role": "user", "content": text}], selected_provider_name(), resolved_chat_model(selected_provider_name()))
         except ValueError as exc:
@@ -2122,10 +2173,10 @@ class SessionMixin:
                         group.finish_leaf(card, str(event.get("label") or card.title))
                 continue
             index += 1
-            if kind == "user":
-                if clock_label(extra):
+            if kind in {"user", "pending_user"}:
+                if kind == "user" and clock_label(extra):
                     chat.mount(Static(Text(clock_label(extra), style=MUTED), classes="message-clock"))
-                chat.mount(SelectableText(Text(text, style=TEXT), selection_text=text, classes="user-turn"))
+                chat.mount(self._user_card(text, extra if kind == "pending_user" else None))
             elif kind == "assistant":
                 role_name = role[0] if role else None
                 if clock_label(extra):

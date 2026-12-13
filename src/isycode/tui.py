@@ -954,7 +954,9 @@ class TUIApp(SessionMixin, RailMixin, ProviderMixin, GusMixin, AuthorityMixin, R
         elif button_id == "queue-steer-help":
             from isycode.reasoning_options import steering_models
             choices = steering_models()
-            body = "Providers/models with catalog-confirmed steer:\n\n" + ("\n".join(self._model_display_label(provider, model) for provider, model in choices) or "No loaded catalog confirms steer yet. Unknown metadata is not treated as support.")
+            names = (self._model_display_label(provider, model) for provider, model in choices)
+            body = tr("Models that accept messages during a turn") + "\n\n" + (
+                "\n".join(names) or tr("No compatible models confirmed yet."))
             self.push_screen(SessionMessageScreen(body))
         elif button_id == "work-bridge":
             self.run_worker(self._show_bridge_presence(), exclusive=True, group="bridge-presence")
@@ -2728,7 +2730,7 @@ class TUIApp(SessionMixin, RailMixin, ProviderMixin, GusMixin, AuthorityMixin, R
             if foreground:
                 self.call_after_refresh(self._send_next_queued_message)
             else:
-                nxt = lane.queued_messages.pop(0)
+                nxt = str(lane.queued_messages.pop(0))
                 self._start_background_turn(lane, nxt)
                 followed = True
         if foreground:
@@ -3621,13 +3623,12 @@ class TUIApp(SessionMixin, RailMixin, ProviderMixin, GusMixin, AuthorityMixin, R
                         self._queue_steer_warning()
                         return
                     if len(self._pending_steering) >= 8:
-                        self._append(tr("Steering queue is full; this draft is kept."), YELLOW)
+                        self._append(tr("Too many pending messages. Your draft is safe."), YELLOW)
                         return
                     self._pending_steering.append(instruction)
                     self._steering_try_active = True
                     prompt.load_text("") if isinstance(prompt, PromptArea) else setattr(prompt, "value", "")
-                    self._mount_user_turn("Steer attempt · " + instruction)
-                    self._append(tr("Steering queued · current tool effects remain; pending calls will be skipped."), CYAN)
+                    self._mount_user_turn(instruction, pending=True)
                     request = self._chat_request_task
                     if request is not None and not request.done():
                         request.cancel()
@@ -3639,10 +3640,10 @@ class TUIApp(SessionMixin, RailMixin, ProviderMixin, GusMixin, AuthorityMixin, R
                 if len(self._queued_messages) >= 8:
                     self.notify(tr("Message queue is full; draft kept"), severity="warning")
                     return
-                self._queued_messages.append(text)
+                from isycode.conversation_lane import TurnFollowup
+                self._queued_messages.append(TurnFollowup(text))
                 self._paint_queued_messages()
                 prompt.load_text("") if isinstance(prompt, PromptArea) else setattr(prompt, "value", "")
-                self._append(tr("Queued · {len} pending · {fit_cells} · /queue reviews", len=len(self._queued_messages), fit_cells=_fit_cells(" ".join(text.split()), 70)), CYAN)
                 return
             self._append("  " + tr("Still working. Your message remains in the composer; send it again when ready."), YELLOW)
             return
@@ -3683,9 +3684,10 @@ class TUIApp(SessionMixin, RailMixin, ProviderMixin, GusMixin, AuthorityMixin, R
             # The notice takes rows from the picture above it once it is laid out.
             self.call_after_refresh(self._paint_idle)
 
-    def _mount_user_turn(self, text: str, sent_at: str | None = None) -> None:
-        """Paint one user message as a rounded card and leave the idle board."""
-        self._active_lane().lines.append(("user", text, sent_at))
+    def _mount_user_turn(self, text: str, sent_at: str | None = None, *, pending=False) -> None:
+        """Keep delivery state separate from the user's words and copied text."""
+        state = {} if pending else None
+        self._active_lane().lines.append(("pending_user", text, state) if pending else ("user", text, sent_at))
         record = getattr(self, "_record_conversation_files", None)
         if callable(record):
             record(text)
@@ -3695,7 +3697,7 @@ class TUIApp(SessionMixin, RailMixin, ProviderMixin, GusMixin, AuthorityMixin, R
         chat = self.query_one(ChatArea)
         if clock_label(sent_at):
             chat.mount(Static(Text(clock_label(sent_at), style=MUTED), classes="message-clock"))
-        chat.mount(SelectableText(Text(text, style=TEXT), selection_text=text, classes="user-turn"))
+        chat.mount(self._user_card(text, state))
         chat.follow_tail()
 
     def _open_user_defaults_menu(self) -> None:

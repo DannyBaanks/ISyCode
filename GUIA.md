@@ -20,6 +20,27 @@ se alcanza el límite, la consulta del índice.
 al aplicar los archivos. Si la operación falla y se confirma la reversión,
 los archivos vuelven a su estado anterior. Pueden quedar directorios vacíos.
 
+## Enviar otro mensaje mientras ISyCode trabaja
+
+Escribe tu indicación y pulsa **Enter** una vez. Puedes seguir escribiendo
+otro borrador. La cola muestra lo que espera y respeta el orden de envío.
+
+- Si el modelo está pensando, ISyCode espera la primera señal de que acabó.
+  Si empieza a responder con texto, interrumpe esa petición y hace otra
+  con tu mensaje. El proveedor puede contar ambas peticiones.
+- Si hay una herramienta en ejecución, espera a que termine y conserva su
+  resultado. Las acciones pendientes de ese grupo se omiten para que el
+  modelo pueda decidir qué hacer con tu nueva indicación.
+- Si el modelo ya está escribiendo su respuesta, el mensaje entra antes
+  de la siguiente herramienta o al terminar la respuesta. Si el modelo
+  no admite mensajes durante el turno, el envío espera al turno siguiente.
+
+La tarjeta muestra **Pendiente** hasta que el modelo responde. Después
+queda solo tu texto. Si falta confirmación, el mensaje vuelve a la cola.
+Puedes abrir `/queue` para revisar o quitar mensajes. Para adelantar un
+mensaje, selecciónalo y pulsa **Enter** con el cuadro de texto vacío.
+También puedes escribir `/steer` seguido de tu indicación.
+
 ## Shells en segundo plano
 
 **Ctrl+B** envía el comando en primer plano al segundo plano. El botón de
