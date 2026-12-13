@@ -8,15 +8,18 @@ from pathlib import Path
 from isycode.lofi_cat import CLIPS, HEIGHT, WIDTH
 from isycode.terminal_art import encode_raster
 
-# Hand-pixelled tabby. Every ear and eye survives the final quadrant grid.
+# Silver tabby. Keep the dark forehead M and the pale muzzle legible
+# after the terminal reduces every 2x2 patch to two colours.
 FUR = {
-    "o": "fa9839",
-    "a": "ffbd58",
-    "r": "b54f31",
-    "w": "fff2cb",
-    "s": "d86a39",
-    "k": "21152a",
-    "p": "f9767d",
+    "o": "a4a6aa",
+    "a": "d7d6cf",
+    "r": "373541",
+    "w": "fff4db",
+    "s": "676675",
+    "k": "100f19",
+    "p": "d99093",
+    "e": "afce67",
+    "n": "814d4f",
     "c": "7bf7eb",
     "b": "244762",
     "t": "3d889d",
@@ -26,21 +29,21 @@ FUR = {
     "g": "ffdb48",
 }
 HEAD = (
-    ".oo......oo.",
-    ".opo.rr.opo.",
-    ".aoaorroaoa.",
-    "ooaaooaoaaoo",
-    "oaakkwwkkaao",
-    "oappwkkwppao",
+    ".a........a.",
+    ".apo.oo.opa.",
+    ".aprorrorpa.",
+    "ooaraooaraoo",
+    "raekkwwkkear",
+    "orawwnnwwaro",
     ".oawwwwwwao.",
-    "..sswwwwss..",
+    "..sraaaars..",
 )
 ASLEEP = (
-    ".oo......oo.",
-    ".oroaaaaaro.",
-    "oaaoorraoaao",
-    "oakkawwakkao",
-    "oapwwkkwwpao",
+    ".a........a.",
+    ".apoaooaopa.",
+    "oaororroroao",
+    "rakkawwakkar",
+    "orawwnnwwaro",
     ".oawwwwwwao.",
     "..wwwwwwww..",
 )
@@ -140,11 +143,11 @@ def kitten(p, clip, tick):
             47,
             4,
             (
-                "..oorooroo..",
-                ".oorooorooo.",
-                "ooraaaaraaoo",
-                "aaaaaaaaoooo",
-                "srrrrroorrro",
+                "..aarooroa..",
+                ".aorooorooo.",
+                "ooroaaroaoro",
+                "saaaaaaaosoo",
+                "srrrooroorro",
                 "wwwwwoooooo.",
             ),
         )
@@ -163,15 +166,15 @@ def kitten(p, clip, tick):
 
     step = (tick // 2) % 4
     sway = round(2 * math.sin(phase * (4 if walk else 2)))
-    put(-11 + sway, 2, ("wwa", "oo.", "rr.", "oo."))
-    put(-11, 5, ("..oorroorooo", "ooraaarraaaa", ".osooaaaaaaa", "...sswwwwwss"))
+    put(-11 + sway, 2, ("rrs", "aa.", "rr.", "oo."))
+    put(-11, 5, ("..aroaroaroo", "oorrorrorraa", ".osrooaroaaa", "...sswwwwwss"))
     if sway < 0:
         p.rect(cx - 11 + sway if not flip else cx + 11, 5, -sway, 1, FUR["o"])
     face = HEAD
     if (walk and tick % 24 == 23) or (not walk and tick == 18):
-        face = (*HEAD[:4], "raaaoooaaaao", "oakkkwwkkkao", *HEAD[6:])
-    if clip == "watch" and tick != 18:
-        face = (*face[:4], "oaaakkwwkkaa", *face[5:])
+        face = (*HEAD[:4], "raaaaooaaaar", "oakkkwwkkkao", *HEAD[6:])
+    elif clip == "watch":
+        face = (*HEAD[:4], "raekkwwekkar", *HEAD[5:])
     put(-3, 1 if walk and step % 2 else 0, face)
     for x in (-6, 3):
         stride = (0, 1, 0, -1)[step] * (1 if x < 0 else -1) if walk else 0
