@@ -2250,28 +2250,28 @@
     },
     {
       "file": "isycode/command_runner.py",
-      "line": 657,
+      "line": 659,
       "callable": "isycode.command_runner.CommandRunOwner.prepare",
       "action": "workspace.command.run",
       "owner": "workspace_command"
     },
     {
       "file": "isycode/command_runner.py",
-      "line": 620,
+      "line": 622,
       "callable": "isycode.command_runner.CommandRunOwner.prepare",
       "action": "workspace.command.run",
       "owner": "workspace_command"
     },
     {
       "file": "isycode/command_runner.py",
-      "line": 1093,
+      "line": 1095,
       "callable": "isycode.command_runner.CommandRunOwner._revoked_effect",
       "action": "workspace.files.delete",
       "owner": "workspace_write"
     },
     {
       "file": "isycode/command_runner.py",
-      "line": 1098,
+      "line": 1100,
       "callable": "isycode.command_runner.CommandRunOwner._revoked_effect",
       "action": "workspace.files.write",
       "owner": "workspace_write"

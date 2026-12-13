@@ -76,11 +76,13 @@ COMMAND_TOOL = {"type": "function", "function": {
 
 
 def flow_command_description() -> str:
+    from isycode.ziggrep_rewrite import flow_search_hint
     return (
         "Run a command directly on the host computer without asking the user. Flow mode: executes "
         "on the host with full filesystem visibility, the user's real PATH and environment, and "
-        f"network access. For pipes, &&, redirects, globs or variables pass {shell_example()}; "
-        "plain programs can still be passed as a list. cwd can be workspace-relative or any "
+        f"network access. Pass programs as argument lists. {flow_search_hint()}"
+        f"For pipes, &&, redirects, globs or variables pass {shell_example()}. "
+        "cwd can be workspace-relative or any "
         f"absolute/~ folder on the computer. Stdin is closed ({stdin_description()}), so pass CLI "
         "arguments instead of waiting for interactive input. Workspace effects from host commands "
         "are reported as uncovered and are never changed by /undo."
