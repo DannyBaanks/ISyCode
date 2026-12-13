@@ -7886,3 +7886,6 @@ msgstr "Open / close sidebar when composer is empty"
 
 msgid "  2. Ctrl+B sends a live foreground process to background shells; ← / → on an empty composer toggles the sidebar."
 msgstr "  2. Ctrl+B sends a live foreground process to background shells; ← / → on an empty composer toggles the sidebar."
+
+msgid "Graph · relative text volume per 0.5 s · clock · request duration"
+msgstr "Graph · relative text volume per 0.5 s · clock · request duration"

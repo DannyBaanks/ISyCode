@@ -105,6 +105,10 @@ def test_meter_resizes_and_never_carries_a_rate_to_another_model(tmp_path, monke
                 await pilot.pause()
                 lines = plain_text(widget).splitlines()
                 assert len(lines) <= widget.content_size.height
+                if size[0] >= 112 and not app._ascii_only and not app._reduced_motion:
+                    assert len(lines) == widget.content_size.height == 5
+                    assert widget.region.bottom == app.query_one("#activity-status").region.bottom
+                    assert "10s" in lines[-1]
                 assert all(len(line) <= widget.content_size.width for line in lines), (size, widget.content_size, lines)
                 assert "35.0 t/s" in plain_text(widget) and "17%" in plain_text(widget)
             app._reduced_motion = True
@@ -156,3 +160,23 @@ def test_claude_partial_usage_never_fabricates_a_zero(tmp_path, monkeypatch):
     monkeypatch.setattr(connector, "_spawn", fake_spawn)
     response = asyncio.run(connector.complete("auto", [{"role": "user", "content": "hi"}], tools=[]))
     assert response["usage"] == {"prompt_tokens": 25}
+
+def test_volume_chart_uses_time_buckets_and_keeps_rate_independent():
+    from rich.cells import cell_len
+    from isycode.context_meter import usage_panel
+
+    def render(samples, **kw):
+        return usage_panel([], 28, "~34.2 t/s · 1.33M +? tok", provider_limit_tokens=1000,
+                           reported_tokens=170, samples=samples, height=5, elapsed_s=65, **kw).plain.splitlines()
+
+    burst = [0, 40, 0, 20] * 4
+    lines = render(burst)
+    assert len(lines) == 5 and all(cell_len(row) == 28 for row in lines)
+    assert "17%" in lines[1] and "~34.2 t/s" in lines[-1] and "1m 05s" in lines[-1]
+    assert lines == render([n * 10 for n in burst])
+    assert lines[2:4] != render(list(reversed(burst)))[2:4]
+    assert lines[-1] == render([0] * 16)[-1]
+    assert not any(0x2800 <= ord(c) <= 0x28ff for c in "".join(render([0] * 16)))
+    assert render([80])[2][:-1].strip(" ·") == ""
+    assert len(render([])) == 3
+    assert "".join(render(burst, ascii_only=True)).isascii()

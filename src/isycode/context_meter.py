@@ -113,8 +113,50 @@ def _trace(samples, width, ascii_only):
                    for i, h in enumerate(heights))
 
 
+def _traffic_chart(samples, width):
+    """Eight seconds of relative stream traffic, two Braille rows (8 dots tall).
+
+    A fixed time axis keeps new requests right-aligned. Interpolate the
+    outline between half-second buckets only, never before the first one.
+    """
+    from rich.text import Text
+    from isycode.tui_theme import CYAN, GREEN
+
+    values = samples[-16:]
+    peak = max(values, default=0)
+    rows = [Text(), Text()]
+    dots = ((64, 4, 2, 1), (128, 32, 16, 8))
+    span = width * 2 - 1
+    previous = None
+    for x in range(width):
+        masks = [0, 0]
+        for side in (0, 1):
+            offset = (2 * x + side - span) * 15
+            index, rem = divmod(offset, span)
+            index += len(values) - 1
+            if index < 0 or not peak:
+                continue
+            value = values[index] * (span - rem) + values[min(index + 1, len(values) - 1)] * rem
+            height = round(7 * value / (span * peak))
+            # Connect steep changes without turning the trace into columns.
+            start = height if previous is None else previous
+            for y in range(min(start, height), max(start, height) + 1):
+                masks[1 - y // 4] |= dots[side][y % 4]
+            previous = height
+        for row, mask in enumerate(masks):
+            if mask:
+                color = GREEN if x == width - 1 else CYAN if row == 0 else "#60bdc8"
+                rows[row].append(chr(0x2800 + mask), style=color)
+            elif row and previous:
+                rows[row].append("⡇", style="#225465")
+            else:
+                rows[row].append("·" if x % 4 == 0 else " ", style="#3f4d59")
+    return rows
+
+
 def usage_panel(messages, width, rate_line, *, provider_limit_tokens=None, reported_tokens=None,
-                limit_source="unknown", quota_line="", estimate=None, samples=(), ascii_only=False):
+                limit_source="unknown", quota_line="", estimate=None, samples=(), ascii_only=False,
+                height=3, elapsed_s=None):
     """Window, occupancy and output speed. Each row fits the allocated terminal cells."""
     from rich.text import Text
 
@@ -161,7 +203,12 @@ def usage_panel(messages, width, rate_line, *, provider_limit_tokens=None, repor
     panel.append(rail)
     panel.append("\n")
     # On narrower screens reclaim the graph first, never a measured rate.
-    side = trace = _trace(samples, width - len(speed) - 2, ascii_only)
+    chart = height >= 5 and width >= 16 and not ascii_only and bool(samples)
+    if chart:
+        for row in _traffic_chart(samples, width):
+            panel.append(row)
+            panel.append("\n")
+    side = trace = "" if chart else _trace(samples, width - len(speed) - 2, ascii_only)
     if not session and quota_line:
         side = quota_line.split(" · ")[0]
         if len(side) + len(speed) + 1 > width:
@@ -172,6 +219,9 @@ def usage_panel(messages, width, rate_line, *, provider_limit_tokens=None, repor
         side, speed = "", total
     elif not session and total and len(total) + len(speed) + 1 <= width:
         side = total
+    if chart and not side and elapsed_s is not None:
+        from isycode.tui_theme import _elapsed_label
+        side = "◷ " + _elapsed_label(elapsed_s)
     if len(side) + len(speed) + 1 > width:
         side = ""
     if side and side == trace and not ascii_only:

@@ -1940,17 +1940,23 @@ class TUIApp(SessionMixin, RailMixin, ProviderMixin, GusMixin, AuthorityMixin, R
             collapsed = self.query_one("#idea-box-row").has_class("idea-collapsed")
         except NoMatches:
             collapsed = False
+        chart_options = {}
         if collapsed:
             # One-row status (small terminal): three rows would overflow the composer line.
             from isycode.context_meter import usage_row as usage_panel
+        else:
+            chart_options = {"height": widget.content_size.height, "elapsed_s": meter.last_elapsed_s}
         widget.update(usage_panel(
             messages, widget.content_size.width or 18,
             meter.rate_line(total, bool(self._usage.unknown_requests)),
             provider_limit_tokens=limit, limit_source=source,
             reported_tokens=reported, estimate=meter.estimated_input,
             quota_line=quota_line, samples=() if self._reduced_motion else meter.samples,
-            ascii_only=self._ascii_only))
-        widget.tooltip = Text("/usage · " + tr("ctx last input · Σ reported session tokens · ~ estimate · +? incomplete · t/s includes waiting"))
+            ascii_only=self._ascii_only, **chart_options))
+        hint = tr("ctx last input · Σ reported session tokens · ~ estimate · +? incomplete · t/s includes waiting")
+        if not collapsed and meter.samples and not self._reduced_motion:
+            hint += "\n" + tr("Graph · relative text volume per 0.5 s · clock · request duration")
+        widget.tooltip = Text("/usage · " + hint)
 
     def _current_session_title(self) -> str | None:
         sid = self._active_chat_session_id

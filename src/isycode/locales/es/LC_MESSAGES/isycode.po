@@ -7886,3 +7886,6 @@ msgstr "Abrir / cerrar la barra lateral con el campo vacío"
 
 msgid "  2. Ctrl+B sends a live foreground process to background shells; ← / → on an empty composer toggles the sidebar."
 msgstr "  2. Ctrl+B envía al fondo un proceso en primer plano; ← / → con el campo vacío abre o cierra la barra lateral."
+
+msgid "Graph · relative text volume per 0.5 s · clock · request duration"
+msgstr "Gráfica · volumen relativo de texto cada 0,5 s · reloj · duración de la solicitud"

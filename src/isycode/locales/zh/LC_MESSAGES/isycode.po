@@ -7886,3 +7886,6 @@ msgstr "输入框为空时打开 / 关闭侧边栏"
 
 msgid "  2. Ctrl+B sends a live foreground process to background shells; ← / → on an empty composer toggles the sidebar."
 msgstr "  2. Ctrl+B 将前台进程发送到后台；输入框为空时按 ← / → 打开或关闭侧边栏。"
+
+msgid "Graph · relative text volume per 0.5 s · clock · request duration"
+msgstr "图表 · 每 0.5 秒的相对文本量 · 时钟 · 请求耗时"
