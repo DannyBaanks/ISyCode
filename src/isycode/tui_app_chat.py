@@ -1946,6 +1946,10 @@ class ChatMixin:
                                     blocked = json.loads(tool_result)
                                 except (ValueError, TypeError):
                                     blocked = {}
+                                if isinstance(blocked, dict) and (blocked.get("error") or
+                                        blocked.get("decision") == "DENY" or blocked.get("exit_code")):
+                                    from isycode.feedback import now, tool_incident
+                                    self._feedback_event = (self._active_lane(), now(), tool_incident(_tool_name, blocked))
                                 if isinstance(blocked, dict) and blocked.get("error") and self._is_tool_denial(blocked):
                                     blocked_calls.append((_tool_name, self._tool_denial_reason(_tool_name, blocked)))
                                 if is_catalog and isinstance(blocked, dict) and "mcp" in blocked:

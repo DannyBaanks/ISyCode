@@ -2531,6 +2531,9 @@ class TUIApp(SessionMixin, RailMixin, ProviderMixin, GusMixin, AuthorityMixin, R
         per-conversation events without turning them into assistant messages.
         """
         lane = self._active_lane()
+        if color == RED and not getattr(self, "_feedback_busy", False):
+            from isycode.feedback import capture
+            capture(self, text, startup)
         if log_only:
             lane.record_operational(text)
             return
@@ -3671,7 +3674,8 @@ class TUIApp(SessionMixin, RailMixin, ProviderMixin, GusMixin, AuthorityMixin, R
             prompt.load_text("")
         else:
             prompt.value = ""
-        if not self._prompt_history or self._prompt_history[-1] != text:
+        if (not (cmd and cmd.name == "feedback")
+                and (not self._prompt_history or self._prompt_history[-1] != text)):
             self._prompt_history.append(text)
             self._prompt_history = self._prompt_history[-200:]
         self._prompt_history_idx = -1

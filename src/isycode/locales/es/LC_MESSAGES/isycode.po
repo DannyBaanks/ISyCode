@@ -4,6 +4,9 @@ msgstr ""
 "Language: es\n"
 "Content-Type: text/plain; charset=UTF-8\n"
 
+msgid "What happened in ISyCode?"
+msgstr "¿Qué pasó en ISyCode?"
+
 msgid "open the ISyMem Hive mailbox"
 msgstr "abrir el buzón Hive de ISyMem"
 
