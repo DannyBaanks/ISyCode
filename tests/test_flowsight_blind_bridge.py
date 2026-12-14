@@ -57,3 +57,20 @@ def test_blind_guidance_includes_flowsight_ask_user_and_private_failure_corpus()
         assert "flowsight_log_failure" in body
     finally:
         images.cleanup()
+
+
+def test_text_guidance_never_spends_another_image_request():
+    images = ImageAttachments()
+    try:
+        labels = [images.capture("image/png", PNG)]
+        guidance = build_blind_image_guidance(images.stage_for_labels(labels))
+        messages = images.without_images(
+            [{"role": "user", "content": images.content(labels[0] + " Check this")}],
+            blind_guidance=guidance,
+        )
+        assert labels_in_messages(messages) == []
+        assert images.account_turn_request(
+            messages, requests_sent=4, payload_bytes_sent=100
+        ) == (4, 100)
+    finally:
+        images.cleanup()

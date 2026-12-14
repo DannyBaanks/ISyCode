@@ -60,7 +60,9 @@ def build_blind_image_guidance(
         "Imagen(es) disponible(s) solo en esta sesión local (fuera del repositorio git):",
     ]
     for item in items:
-        label = str(item.get("label") or "[IMAGE]")
+        # Bracketed [IMAGE#n] tokens request a native attachment. Keep the
+        # number for reference without spending image budget on text retries.
+        label = str(item.get("label") or "IMAGE").strip("[]")
         path = str(item.get("path") or "")
         mime = str(item.get("mime") or "image/png")
         size = int(item.get("size_bytes") or 0)
