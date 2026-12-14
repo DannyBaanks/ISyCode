@@ -247,6 +247,70 @@ async def test_consecutive_turns_keep_all_messages_and_alerts_visible(tmp_path, 
 
 
 @pytest.mark.asyncio
+async def test_fold_during_followup_keeps_both_updates_on_screen(tmp_path, monkeypatch):
+    configure(tmp_path, monkeypatch)
+    monkeypatch.setattr("isycode.reasoning_options.steering_support", lambda *_: None)
+    updates = ("Entendido, dejo ese proyecto para luego.", "El proceso sigue activo.")
+    replies = iter([("", 1), (updates[0], 2), (updates[1], 3), ("Listo.", None)])
+    followup = "Ese proyecto déjalo para luego"
+    started, resume = asyncio.Event(), asyncio.Event()
+    running, finish = asyncio.Event(), asyncio.Event()
+
+    async def complete(provider, messages, **kwargs):
+        text, index = next(replies)
+        if text:
+            kwargs["on_chunk"]("reasoning", "Revisión del estado")
+            kwargs["on_chunk"]("content", text)
+        return {"text": text, "tool_calls": [call(index, "workspace_run")] if index else []}
+
+    async def dispatch(self, item):
+        if item["id"] == "1":
+            started.set()
+            await resume.wait()
+        elif item["id"] == "3":
+            running.set()
+            await finish.wait()
+        return item["id"], '{"status":"ok"}'
+
+    monkeypatch.setattr("isycode.tui.provider_complete", complete)
+    monkeypatch.setattr(TUIApp, "_dispatch_chat_tool_impl", dispatch)
+    app = TUIApp()
+    async with app.run_test(size=(120, 40)) as pilot:
+        await app.wait_for_ready()
+        prompt = app.query_one("#prompt-input")
+        app._accept_prompt(prompt, "Revisa los proyectos")
+        task = app._loop_task
+        try:
+            await asyncio.wait_for(started.wait(), 5)
+            prompt.load_text(followup)
+            await pilot.press("enter")
+            resume.set()
+            await asyncio.wait_for(running.wait(), 5)
+            await pilot.pause()
+            _, work = app.query_one(ChatArea).query(TurnActivity)
+            assert len(work.events) == 2
+
+            def check_screen(collapsed):
+                assert work.collapsed == collapsed
+                screen = "\n".join(strip.text for strip in app.screen._compositor.render_strips())
+                assert all(screen.count(text) == 1 for text in (followup, *updates))
+                assert screen.index(followup) < screen.index(updates[0]) < screen.index(updates[1])
+                assert all(row.display != collapsed for row in work.rows)
+
+            check_screen(True)
+            await pilot.click(work, offset=(2, 0))
+            await pilot.pause()
+            check_screen(False)
+            await pilot.press("space")
+            await pilot.pause()
+            check_screen(True)
+        finally:
+            resume.set()
+            finish.set()
+            await asyncio.wait_for(task, 5)
+
+
+@pytest.mark.asyncio
 async def test_git_log_and_branches_stay_inside_their_calls_while_away(tmp_path, monkeypatch):
     from isycode.git_owner import git_executable
     from isycode.tui import CommandApprovalScreen
