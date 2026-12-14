@@ -3230,9 +3230,13 @@ class TUIApp(SessionMixin, RailMixin, ProviderMixin, GusMixin, AuthorityMixin, R
                     self._workspace_identity = discover_workspace_identity(self._launch_dir)
                     self._workspace_root = self._workspace_identity.workspace_root
                     self._update_workspace_identity_ui()
+            from isycode.workspace_setup import private_state_warning, state_root
             warning = self._shared_root_warning()
             if warning:
                 self._append_startup(f"  {warning}", YELLOW)
+            overlap = private_state_warning(self._workspace_root, state_root().resolve())
+            if overlap:
+                self._append_startup(f"  {overlap}", YELLOW)
             self._restore_startup_focus()
 
             # Transcripts are saved only through the chat_sessions owner, only for

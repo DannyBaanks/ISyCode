@@ -55,6 +55,15 @@ def broad_workspace_reason(directory: Path) -> str | None:
     return None
 
 
+def private_state_warning(root: Path, private: Path) -> str | None:
+    """Use the same resolved paths for startup advice and the file tools' refusal."""
+    from isycode.localization import tr
+
+    if root == private or private in root.parents or root in private.parents:
+        return tr("Workspace file tools are blocked because this root overlaps private ISyCode data. Open a separate project folder outside private storage, create an empty .isyroot there and restart ISyCode in that folder.")
+    return None
+
+
 def shared_root_warning(workspace_root: Path, root_source: str,
                         launch_dir: Path) -> str | None:
     """Warn when an existing marker makes a broad directory the active root.

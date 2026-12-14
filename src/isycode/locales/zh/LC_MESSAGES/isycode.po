@@ -7901,3 +7901,6 @@ msgstr "1 次调用"
 
 msgid "Issues {count}"
 msgstr "异常 {count}"
+
+msgid "Workspace file tools are blocked because this root overlaps private ISyCode data. Open a separate project folder outside private storage, create an empty .isyroot there and restart ISyCode in that folder."
+msgstr "工作区根目录与 ISyCode 的私有数据重叠，文件工具已被阻止。请在私有存储之外打开独立的项目文件夹，在其中创建空的 .isyroot 文件，然后在该文件夹中重启 ISyCode。"
