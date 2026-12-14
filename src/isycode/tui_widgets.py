@@ -1044,7 +1044,6 @@ class ChatArea(QuietVerticalScroll):
         self.in_turn = active
         self.activity: TurnActivity | None = None
         self.earlier_activity: TurnActivity | None = None
-        self._pending_work: list[Widget] = []
 
     def mount_history(self, widget: Widget, count: int):
         # Only adjacent restored entries share a header. A saved assistant
@@ -1059,22 +1058,13 @@ class ChatArea(QuietVerticalScroll):
         return super().mount(widget, before=self._tail)
 
     def mount_call(self, widget: Widget, event: dict):
-        """Commit preceding explanations to work only once a call follows.
-
-        The final reply (including its clock) therefore always stays outside.
-        Notices, denials, approvals and user messages are never candidates.
-        """
+        """Fold only tool rows. Keep messages, clocks and thoughts in place."""
         if not self.in_turn:
             return self.mount(widget)
         if self.activity is None:
             self.activity = TurnActivity()
-            first = next((w for w in self._pending_work if w.parent is self), self._tail)
-            super().mount(self.activity, before=first)
+            super().mount(self.activity, before=self._tail)
         work = self.activity
-        for row in self._pending_work:
-            if row.parent is self:
-                work.include(row)
-        self._pending_work.clear()
         work.events.append(event)
         work.elapsed = event.get("turn_elapsed", work.elapsed)
         work.include(widget)
@@ -1100,10 +1090,6 @@ class ChatArea(QuietVerticalScroll):
             for row in widgets:
                 if row.has_class("user-turn"):
                     self.begin_turn()
-                elif isinstance(row, ThoughtBlock) and self.activity is not None:
-                    self.activity.include(row)
-                elif isinstance(row, ThoughtBlock) or row.has_class("assistant-turn") or row.has_class("message-clock"):
-                    self._pending_work.append(row)
         return super().mount(*widgets, before=before, after=after)
 
     def remove_children(self, selector="*"):

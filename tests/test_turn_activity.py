@@ -109,7 +109,13 @@ async def test_call_opens_in_place_and_search_reveals_it(tmp_path, monkeypatch, 
         work = chat.query_one(TurnActivity)
         assert work.collapsed and work.region.height == 1
         assert len(work.events) == 4
-        assert not thought.display and answer.display
+        assert thought.display and thought.collapsed and answer.display
+        assert thought.region.y < work.region.y < answer.region.y
+        thought.focus()
+        await pilot.press("space")
+        assert not thought.collapsed and work.collapsed
+        await pilot.press("space")
+        assert thought.collapsed and work.collapsed
         first, command, last, fourth = chat.query(ToolActivityGroup)
         card = chat.query_one(CommandOutputCard)
         assert command in card.ancestors
@@ -138,6 +144,7 @@ async def test_call_opens_in_place_and_search_reveals_it(tmp_path, monkeypatch, 
         app._repaint_conversation()
         await pilot.pause()
         assert chat.query_one(TurnActivity).collapsed
+        assert chat.query_one(ThoughtBlock).display
         assert len(chat.query(ToolActivityGroup)) == 4
         assert "primer marcador" in chat.query_one(CommandOutputCard).output
         assert len(runs) == 1
@@ -182,16 +189,17 @@ async def test_saved_calls_open_independently_without_replay(tmp_path, monkeypat
 
 
 @pytest.mark.asyncio
-async def test_consecutive_turns_keep_final_answers_and_alerts_visible(tmp_path, monkeypatch):
+async def test_consecutive_turns_keep_all_messages_and_alerts_visible(tmp_path, monkeypatch):
     configure(tmp_path, monkeypatch)
-    rounds = iter([True, False, True, False])
+    replies = ["Entendido. Revisaré los archivos.", "Encontré un cambio.", "Final response",
+               "Checking the files", "Second response"]
+    rounds = iter(zip(replies, (1, 2, None, 3, None), strict=True))
 
     async def complete(provider, messages, **kwargs):
-        intermediate = next(rounds)
+        text, tool = next(rounds)
         kwargs["on_chunk"]("reasoning", "checking")
-        text = "Checking the files" if intermediate else "Final response"
         kwargs["on_chunk"]("content", text)
-        return {"text": text, "tool_calls": [call(1)] if intermediate else []}
+        return {"text": text, "tool_calls": [call(tool)] if tool else []}
 
     async def dispatch(self, item):
         return item["id"], '{"error":"tool is not registered by ISyCode"}'
@@ -208,15 +216,34 @@ async def test_consecutive_turns_keep_final_answers_and_alerts_visible(tmp_path,
         chat = app.query_one(ChatArea)
         first, second = chat.query(TurnActivity)
         assert first.collapsed and second.collapsed
-        assert "Issues 1" in app._render_searchable_text(first)
-        assert all(not row.display for row in chat.query(ThoughtBlock))
-        assert [row.selection_text for row in chat.query(".assistant-turn") if row.display] == [
-            "Final response", "Final response"]
-        assert any("Tool blocked" in row.selection_text and row.display for row in chat.query(SelectableText))
+        assert "Issues 2" in app._render_searchable_text(first)
+
+        def check_transcript():
+            assert [row.selection_text for row in chat.query(".assistant-turn") if row.display] == replies
+            assert len([row for row in chat.query(ThoughtBlock) if row.display and row.collapsed]) == len(replies)
+            clocks = list(chat.query(".message-clock"))
+            assert clocks and all(row.display for row in clocks)
+            assert any("Tool blocked" in row.selection_text and row.display for row in chat.query(SelectableText))
+
+        check_transcript()
         first.expand()
         await pilot.pause()
-        assert [row.display for row in chat.query(ToolActivityGroup)] == [True, False]
-        assert [row.display for row in chat.query(".assistant-turn")] == [True, True, False, True]
+        assert [row.display for row in chat.query(ToolActivityGroup)] == [True, True, False]
+        check_transcript()
+        first.action_toggle_work()
+        await pilot.pause()
+        assert all(not row.display for row in chat.query(ToolActivityGroup))
+        check_transcript()
+        original = app._foreground_lane()
+        other = ConversationLane("other")
+        app._lanes[other.key] = other
+        app._show_lane(other)
+        await pilot.pause()
+        assert not chat.query(".assistant-turn")
+        app._show_lane(original)
+        await pilot.pause()
+        assert [work.collapsed for work in chat.query(TurnActivity)] == [True, True]
+        check_transcript()
 
 
 @pytest.mark.asyncio
