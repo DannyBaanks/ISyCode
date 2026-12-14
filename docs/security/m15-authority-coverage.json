@@ -2348,21 +2348,21 @@
     },
     {
       "file": "isycode/iteration.py",
-      "line": 198,
+      "line": 199,
       "callable": "isycode.iteration.IterationOwner.list_sessions",
       "action": "session.resume",
       "owner": "chat_sessions"
     },
     {
       "file": "isycode/iteration.py",
-      "line": 64,
+      "line": 65,
       "callable": "isycode.iteration.IterationOwner._authorize",
       "action": "session.resume",
       "owner": "chat_sessions"
     },
     {
       "file": "isycode/iteration.py",
-      "line": 68,
+      "line": 69,
       "callable": "isycode.iteration.IterationOwner._authorize",
       "action": "session.create",
       "owner": "chat_sessions"
@@ -2551,21 +2551,21 @@
     },
     {
       "file": "isycode/tui_app_sessions.py",
-      "line": 1635,
+      "line": 1652,
       "callable": "isycode.tui_app_sessions.SessionMixin._delete_chat_session",
       "action": "session.delete",
       "owner": "session_delete"
     },
     {
       "file": "isycode/tui_app_sessions.py",
-      "line": 1680,
+      "line": 1697,
       "callable": "isycode.tui_app_sessions.SessionMixin._delete_iteration_session",
       "action": "session.delete",
       "owner": "session_delete"
     },
     {
       "file": "isycode/tui_app_tools.py",
-      "line": 387,
+      "line": 395,
       "callable": "isycode.tui_app_tools.ToolMixin._call_gateway_chat_tool",
       "action": "mcp.invoke",
       "owner": "gateway_mcp"
