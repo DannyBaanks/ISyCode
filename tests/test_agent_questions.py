@@ -115,7 +115,12 @@ def test_answer_reaches_provider_after_image_falls_back_to_flowsight(tmp_path, m
 
             await asyncio.wait_for(wait_for_question(), 10)
             await pilot.pause()
-            await pilot.press("down", "enter")
+            await pilot.press("down")
+            await pilot.click("#ask-minimize")
+            await pilot.pause()
+            assert not task.done() and len(sent) == 2
+            await pilot.click("#ask-resume")
+            await pilot.press("enter")
             await asyncio.wait_for(task, 10)
             assert len(sent) == 3
             assert app._history[-1]["content"] == "La captura muestra una terminal.\n\nGracias por corregirme."

@@ -120,3 +120,61 @@ async def test_cards_fit_content_and_keep_controls_inside(size, tmp_path):
             await pilot.press("escape")
             await pilot.pause()
             assert pilot.app.screen is not screen
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("size", [(80, 24), (188, 40)])
+async def test_question_minimizes_over_scrollable_chat_and_restores_answer(size, tmp_path, monkeypatch):
+    from textual.events import MouseScrollUp
+    from isycode.tui_widgets import ChatArea, SelectableText
+    from test_daily_tui import configure
+
+    configure(tmp_path, monkeypatch)
+    app = TUIApp()
+    results = []
+    async with app.run_test(size=size) as pilot:
+        await app.wait_for_ready()
+        app._mount_user_turn("Review")
+        chat = app.query_one(ChatArea)
+        await chat.mount(SelectableText("\n".join(f"Row {n}" for n in range(80)), classes="assistant-turn"))
+        chat.resume_tail()
+        await pilot.pause()
+        screen = AgentQuestionScreen("Is the description accurate?", ["Yes", "No"])
+        await app.push_screen(screen, results.append)
+        await pilot.press("down")
+        assert screen.query_one("#ask-choice-1").has_focus
+        await pilot.click("#ask-minimize")
+        await pilot.pause()
+        assert not screen.query_one("#agent-question-card").display
+        assert screen.query_one("#ask-resume").has_focus
+        assert screen.styles.background.a == 0
+        bottom = chat.scroll_y
+        await pilot.press("pageup")
+        assert chat.scroll_y < bottom
+        previous = chat.scroll_y
+        screen.post_message(MouseScrollUp(screen, 5, 5, 0, -1, 0, False, False, False))
+        await pilot.pause()
+        assert chat.scroll_y < previous
+        await pilot.press("pagedown", "down")
+        assert chat.scroll_y == bottom
+        await pilot.click("#ask-resume")
+        await pilot.pause()
+        assert screen.query_one("#ask-choice-1").has_focus
+        assert results == []
+        await pilot.press("enter")
+        assert results == [{"status": "answered", "choice": "No"}]
+
+        screen = AgentQuestionScreen("What should I change?", [])
+        await app.push_screen(screen, results.append)
+        await pilot.pause()
+        field = screen.query_one("#ask-text")
+        field.value = "draft"
+        await pilot.press("f3")
+        await pilot.resize_terminal(80, 24)
+        await pilot.pause()
+        assert screen.query_one("#ask-resume").has_focus
+        await pilot.press("escape")
+        assert field.has_focus and field.value == "draft"
+        assert len(results) == 1
+        await pilot.press("f3", "f3", "enter")
+        assert results[-1] == {"status": "answered", "text": "draft"}

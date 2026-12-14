@@ -2289,6 +2289,12 @@ msgstr "关闭"
 msgid "Open"
 msgstr "打开"
 
+msgid "Minimize"
+msgstr "最小化"
+
+msgid "Back to question"
+msgstr "返回问题"
+
 msgid "Question"
 msgstr "问题"
 

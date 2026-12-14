@@ -536,7 +536,13 @@ class AgentQuestionScreen(ModalScreen[dict]):
     AgentQuestionScreen { align: center middle; background: #000000 68%; }
     #agent-question-card { width: 84; max-width: 94%; height: auto; min-height: 8; max-height: 90vh;
         padding: 0 2; border: solid #718291; background: #000000; }
-    #ask-title { height: 1; color: #38e1ee; text-style: bold; margin: 0 0 1 0; }
+    #ask-heading { height: 1; margin-bottom: 1; }
+    #ask-title { width: 1fr; height: 1; color: #38e1ee; text-style: bold; }
+    #ask-minimize { width: auto; height: 1; padding: 0 1; }
+    #ask-resume { display: none; dock: bottom; width: 100%; height: 1; }
+    AgentQuestionScreen.reading { background: transparent; }
+    AgentQuestionScreen.reading #agent-question-card { display: none; }
+    AgentQuestionScreen.reading #ask-resume { display: block; }
     #ask-body { height: auto; min-height: 1; }
     #ask-question { height: auto; color: #edf1f5; text-style: none; margin-bottom: 1; }
     #ask-body AnswerChoice { width: 100%; height: auto; padding: 0;
@@ -545,30 +551,80 @@ class AgentQuestionScreen(ModalScreen[dict]):
     #ask-keys { width: 1fr; height: 3; content-align: left middle; color: #a9b5c2; }
     #ask-actions Button { width: auto; margin-left: 1; }
     """
-    BINDINGS = [Binding("escape", "cancel_question", "Cancel", show=False),
+    BINDINGS = [Binding("f3", "toggle_reading", "View chat", show=False),
+                Binding("escape", "back", "Back", show=False),
                 Binding("ctrl+c", "cancel_question", "Cancel", show=False)]
 
     def __init__(self, question: str, choices: list[str]) -> None:
         super().__init__(id="agent-question")
         self.question = question
         self.choices = choices
+        self._answer_focus = None
 
     def compose(self) -> ComposeResult:
         with Vertical(id="agent-question-card", classes="isy-dialog"):
             mark = "?" if ascii_only() else "✦"
-            yield Static(f"{mark}  {tr('Question')}", id="ask-title", classes="isy-dialog-title")
+            with Horizontal(id="ask-heading"):
+                yield Static(f"{mark}  {tr('Question')}", id="ask-title", classes="isy-dialog-title")
+                minus = "-" if ascii_only() else "−"
+                yield Button(f"{minus}  {tr('Minimize')}  F3", id="ask-minimize")
             with VerticalScroll(id="ask-body", classes="isy-dialog-body"):
                 yield Static(self.question, id="ask-question", markup=False)
                 for index, choice in enumerate(self.choices):
                     yield AnswerChoice(index, choice)
             if not self.choices:
-                yield Input(placeholder=tr("Your answer"), id="ask-text", max_length=500)
+                yield Input(placeholder=tr("Your answer"), id="ask-text", max_length=500,
+                            select_on_focus=False)
             with Horizontal(id="ask-actions", classes="isy-dialog-actions"):
                 if self.choices:
                     yield Static("Tab  /  Enter" if ascii_only() else "↑ ↓   ·   Tab   ·   Enter", id="ask-keys")
                 yield Button(("Esc / " if ascii_only() else "Esc · ") + tr("Cancel"), id="ask-cancel")
                 if not self.choices:
                     yield Button(tr("Send"), id="ask-submit", variant="primary")
+        keys = "PgUp / PgDn" if ascii_only() else "↑ ↓  ·  PgUp PgDn"
+        yield Button(f"{mark}  {tr('Back to question')}  F3     {keys}", id="ask-resume")
+
+    def on_descendant_focus(self, event) -> None:
+        if isinstance(event.widget, (AnswerChoice, Input)):
+            self._answer_focus = event.widget
+
+    def action_toggle_reading(self) -> None:
+        # Keep the same pending modal and its controls. Only scrolling passes
+        # through to the transcript, never clicks or keystrokes in the composer.
+        self.toggle_class("reading")
+        if self.has_class("reading"):
+            self.query_one("#ask-resume").focus()
+        elif self._answer_focus is not None:
+            self._answer_focus.focus()
+
+    def action_back(self) -> None:
+        if self.has_class("reading"):
+            self.action_toggle_reading()
+        else:
+            self.action_cancel_question()
+
+    def _scroll_chat(self, event, direction: int, *, page: bool = False) -> None:
+        if not self.has_class("reading"):
+            return
+        event.stop()
+        event.prevent_default()
+        chat = next(iter(self.app.screen_stack[-2].query(ChatArea)), None)
+        if chat is not None and chat.max_scroll_y:
+            if direction < 0:
+                chat.pause_tail()
+            distance = max(1, chat.scrollable_content_region.height - 1) if page else 3
+            chat.scroll_relative(y=direction * distance, animate=False, immediate=True)
+
+    def on_key(self, event) -> None:
+        if event.key in ("up", "down", "pageup", "pagedown"):
+            self._scroll_chat(event, -1 if event.key.endswith("up") else 1,
+                              page=event.key.startswith("page"))
+
+    def on_mouse_scroll_up(self, event) -> None:
+        self._scroll_chat(event, -1)
+
+    def on_mouse_scroll_down(self, event) -> None:
+        self._scroll_chat(event, 1)
 
     def on_resize(self, event) -> None:
         # Reserve frame, heading and footer, plus the optional text field.
@@ -578,7 +634,9 @@ class AgentQuestionScreen(ModalScreen[dict]):
     def on_button_pressed(self, event: Button.Pressed) -> None:
         event.stop()
         button_id = event.button.id or ""
-        if button_id == "ask-cancel":
+        if button_id in {"ask-minimize", "ask-resume"}:
+            self.action_toggle_reading()
+        elif button_id == "ask-cancel":
             self.action_cancel_question()
         elif button_id == "ask-submit":
             self._submit_text()

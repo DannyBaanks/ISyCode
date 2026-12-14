@@ -2289,6 +2289,12 @@ msgstr "OFF"
 msgid "Open"
 msgstr "Abrir"
 
+msgid "Minimize"
+msgstr "Minimizar"
+
+msgid "Back to question"
+msgstr "Volver a la pregunta"
+
 msgid "Question"
 msgstr "Pregunta"
 
