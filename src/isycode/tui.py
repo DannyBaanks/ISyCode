@@ -30,7 +30,7 @@ import asyncio
 from isycode.asyncio_compat import note_cancel_requested
 import json
 from pathlib import Path
-from typing import Any
+from typing import Any, ClassVar
 
 from isycode.config import (
     ConfigurationError, discover_workspace_identity, gateway_workspace_id,
@@ -293,6 +293,11 @@ class UsageStatus(Static):
 class TUIApp(SessionMixin, RailMixin, ProviderMixin, GusMixin, AuthorityMixin, RemoteMixin, WorkspaceMixin, ToolMixin, ChatMixin, MenuMixin, App):
     """ISyCode TUI — Crush-inspired, chat-first, IsyMotron as a plugin."""
 
+    # Textual measures auto-height parents before resolving vh constraints
+    # on their children. Give modal scroll regions cell budgets at each size.
+    VERTICAL_BREAKPOINTS: ClassVar[list[tuple[int, str]]] = [
+        (0, "-short-dialog"), (24, "-rows24"), (30, "-rows30"), (40, "-rows40"), (54, "-rows54"),
+    ]
     ENABLE_COMMAND_PALETTE = False
     ALLOW_SELECT = True
     CTRL_C_QUIT_WINDOW_S = 3.0

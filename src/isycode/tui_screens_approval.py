@@ -24,9 +24,9 @@ import shlex
 
 # Shared local structure for exact decisions; authority stays in the owners.
 DECISION_CSS = """
-.isy-dialog { width: 100; max-width: 96%; height: 90%; max-height: 38; padding: 0 1; border: solid #718291; background: #000000; color: #ffffff; }
+.isy-dialog { width: 100; max-width: 96%; height: auto; min-height: 8; max-height: 94vh; padding: 0 1; border: solid #718291; background: #000000; color: #ffffff; }
 .isy-dialog-title { height: auto; max-height: 3; margin-bottom: 1; color: #ffffff; text-style: bold; }
-.isy-dialog-body { height: 1fr; min-height: 1; border: none; padding: 0; background: #000000; overflow-y: auto; }
+.isy-dialog-body { height: auto; min-height: 1; border: none; padding: 0; background: #000000; overflow-y: auto; }
 .isy-dialog-body Static { height: auto; margin-bottom: 1; color: #ffffff; text-style: none; }
 .isy-dialog-detail { height: auto; border: none; padding: 0; background: #000000; }
 .isy-dialog-actions { height: 3; margin-top: 1; align-horizontal: right; }
@@ -41,13 +41,14 @@ DECISION_CSS = """
 .isy-dialog-options { height: 4; min-height: 4; border: none; background: #000000; }
 .isy-dialog-options > .option-list--option { text-style: none; }
 .isy-dialog-options > .option-list--option-highlighted { color: #00d7ff; background: #002c36; text-style: none; }
-/* Short confirmations adapt to content rather than taking 90% of the screen. */
-.isy-dialog.dialog-fit, #tailscale-confirm-card, #context-access-card {
-    height: auto; min-height: 8; max-height: 92%;
-}
-.isy-dialog.dialog-fit .isy-dialog-body, #tailscale-confirm-card .isy-dialog-body, #context-access-card .isy-dialog-body {
-    height: auto; max-height: 45%;
-}
+ApprovalScreen .isy-dialog-body, ContextAccessScreen .isy-dialog-body,
+BatchApprovalScreen .isy-dialog-body, AddCredentialScreen .isy-dialog-body,
+BrokerManagementScreen .isy-dialog-body { max-height: 10; }
+/* Budget for the second action row or the form below the scroll area. */
+#write-approval-body { max-height: 7; }
+#mcp-arguments-metadata { max-height: 6; }
+#semantic-query-metadata { max-height: 3; }
+#lsp-query-metadata { max-height: 8; }
 """
 
 
@@ -61,7 +62,6 @@ class ReviewConsentScreen(Dialog):
 
     dialog_title = "External model review · GPT 6 Luna · OpenAI API"
     dialog_width = "wide"
-    dialog_height = "fill"
     dialog_tone = "approval"
     dialog_cancel_result = False
 

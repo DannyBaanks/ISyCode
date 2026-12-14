@@ -11,7 +11,7 @@ from typing import Any
 ASK_USER_TOOL_NAME = "ask_user"
 MAX_QUESTION_CHARS = 500
 MAX_CHOICES = 4
-MAX_CHOICE_CHARS = 80
+MAX_CHOICE_CHARS = 500
 MAX_ANSWER_CHARS = 500
 
 ASK_USER_TOOL = {"type": "function", "function": {
@@ -25,15 +25,14 @@ ASK_USER_TOOL = {"type": "function", "function": {
     "parameters": {"type": "object", "properties": {
         "question": {"type": "string", "description": "One plain question."},
         "choices": {"type": "array", "maxItems": MAX_CHOICES, "items": {
-            "type": "string", "description": "One selectable answer.",
+            "type": "string", "maxLength": MAX_CHOICE_CHARS, "description": "One selectable answer.",
         }},
     }, "required": ["question"], "additionalProperties": False},
 }}
 
 
-def _plain(value: str, limit: int) -> str:
-    cleaned = " ".join(value.replace("\x1b", "").split())
-    return cleaned[:limit].strip()
+def _plain(value: str) -> str:
+    return " ".join(value.replace("\x1b", "").split())
 
 
 def validate_question(arguments: Any) -> dict[str, Any]:
@@ -43,7 +42,7 @@ def validate_question(arguments: Any) -> dict[str, Any]:
     question = arguments.get("question")
     if not isinstance(question, str):
         raise ValueError("ask_user requires one question")
-    question = _plain(question, MAX_QUESTION_CHARS)
+    question = _plain(question)[:MAX_QUESTION_CHARS].rstrip()
     if not question:
         raise ValueError("ask_user requires one question")
     raw_choices = arguments.get("choices")
@@ -55,7 +54,11 @@ def validate_question(arguments: Any) -> dict[str, Any]:
     for item in raw_choices:
         if not isinstance(item, str):
             raise ValueError("each choice must be text")
-        choice = _plain(item, MAX_CHOICE_CHARS)
+        # Never turn two different answers into the same prefix, or lose a
+        # qualifier at the end of the choice returned to the provider.
+        choice = _plain(item)
+        if len(choice) > MAX_CHOICE_CHARS:
+            raise ValueError(f"each choice must be at most {MAX_CHOICE_CHARS} characters")
         if not choice or choice in choices:
             raise ValueError("each choice must be a distinct short answer")
         choices.append(choice)

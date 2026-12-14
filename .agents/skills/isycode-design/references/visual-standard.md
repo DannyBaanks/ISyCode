@@ -56,6 +56,8 @@ Workspace Authority, IsySentinel, execution owners and the journal retain their 
 
 ## Adaptive box and modal sizing (Anti-Void & Anti-Slit)
 
+Question dialogs (2026-12-14). Give each answer four open corners (┌ ┐ └ ┘), a stable number and a left-aligned label. Wrap the full label beneath its first character. Use the cyan focus surface and a pointer so the keyboard selection also reads in monochrome. Arrow keys move between answers, Tab reaches the other controls, Enter or a click submits and Esc cancels. Keep actions outside the scrolling content. Size short dialogs to their contents and give long previews a bounded scroll area that grows with the terminal.
+
 Added 2026-10-25 at Danny's request. Dialogs, cards, modal windows and expandable content boxes must dynamically adapt to their text length, respecting proportional limits:
 
 - **Anti-Void (No a la ventana gigante para 2 líneas):** No modal screen, approval prompt, confirmation card or simple action menu should set fixed `height: 90%` or `height: 94%`. Small contents (confirmations, rename, single-note views, short question prompts) must use `height: auto` with a sensible minimum (e.g., `min-height: 8-12` rows) and bounded `max-height: 88-90%`, scrolling internally (`overflow-y: auto`) only when text exceeds the bound.

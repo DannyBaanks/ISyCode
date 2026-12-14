@@ -12,9 +12,12 @@ from textual.app import ComposeResult
 from textual.containers import Horizontal, Vertical, VerticalScroll
 from textual.screen import ModalScreen
 from textual.widgets.option_list import Option
+from rich.box import Box
+from rich.panel import Panel
+from rich.table import Table
 from rich.text import Text
 import time as _time
-from isycode.tui_theme import _fit_cells, TEXT
+from isycode.tui_theme import CYAN, MUTED, TEXT, _fit_cells, ascii_only
 from isycode.tui_widgets import Collapsible, ChatArea, SelectableText
 from isycode.tui_screens_approval import DeleteSessionScreen
 from isycode.localization import tr
@@ -480,6 +483,50 @@ class IdeaBacklogScreen(QueuedMessagesScreen):
             event.button.label = tr("Processed")
 
 
+# Only the four corners are inked. Rich measures both the frame and the
+# wrapped label in terminal cells, including full-width characters.
+_ANSWER_CORNERS = Box("┌  ┐\n    \n    \n    \n    \n    \n    \n└  ┘\n")
+_ASCII_CORNERS = Box("+  +\n    \n    \n    \n    \n    \n    \n+  +\n", ascii=True)
+
+
+class AnswerChoice(Button):
+    """A single clickable answer with a stable gutter across wrapped lines."""
+
+    def __init__(self, index: int, choice: str) -> None:
+        super().__init__(Text(choice), id=f"ask-choice-{index}")
+        self.number = index + 1
+
+    def render(self) -> Panel:
+        accent = CYAN if self.has_focus or self.mouse_hover else MUTED
+        line = Table.grid(expand=True, padding=(0, 1))
+        line.add_column(width=4)
+        line.add_column(ratio=1, overflow="fold")
+        marker = (">" if ascii_only() else "›") if self.has_focus else " "
+        line.add_row(Text(f"{marker} {self.number:02}", style="bold " + accent),
+                     Text(self.label.plain, style=TEXT, overflow="fold"))
+        return Panel(line, box=_ASCII_CORNERS if ascii_only() else _ANSWER_CORNERS,
+                     style=self.rich_style, border_style=accent, padding=(0, 1))
+
+    def on_focus(self) -> None:
+        self.call_after_refresh(self._reveal)
+
+    def on_resize(self) -> None:
+        if self.has_focus:
+            self.call_after_refresh(self._reveal)
+
+    def _reveal(self) -> None:
+        if self.has_focus:
+            self.scroll_visible(animate=False, immediate=True)
+
+    def key_down(self, event) -> None:
+        event.stop()
+        self.screen.focus_next(AnswerChoice)
+
+    def key_up(self, event) -> None:
+        event.stop()
+        self.screen.focus_previous(AnswerChoice)
+
+
 class AgentQuestionScreen(ModalScreen[dict]):
     """One selector or text answer. Escape cancels and grants nothing."""
 
@@ -487,14 +534,16 @@ class AgentQuestionScreen(ModalScreen[dict]):
 
     CSS = """
     AgentQuestionScreen { align: center middle; background: #000000 68%; }
-    #agent-question-card { width: 84; max-width: 94%; height: 94%; padding: 0 1; border: solid #718291; background: #000000; }
-    #ask-body { height: 1fr; }
+    #agent-question-card { width: 84; max-width: 94%; height: auto; min-height: 8; max-height: 90vh;
+        padding: 0 2; border: solid #718291; background: #000000; }
+    #ask-title { height: 1; color: #38e1ee; text-style: bold; margin: 0 0 1 0; }
+    #ask-body { height: auto; min-height: 1; }
     #ask-question { height: auto; color: #edf1f5; text-style: none; margin-bottom: 1; }
-    #ask-choices { height: auto; margin-bottom: 1; }
-    #ask-choices Button { width: 100%; height: 3; margin-bottom: 0; }
-    #ask-text { margin-bottom: 1; }
-    #ask-actions { height: 3; margin-top: 0; align-horizontal: right; }
-    #ask-actions Button { margin-left: 1; }
+    #ask-body AnswerChoice { width: 100%; height: auto; padding: 0;
+        text-style: none; text-align: left; content-align: left top; }
+    #ask-actions { height: 3; margin-top: 0; align: right middle; }
+    #ask-keys { width: 1fr; height: 3; content-align: left middle; color: #a9b5c2; }
+    #ask-actions Button { width: auto; margin-left: 1; }
     """
     BINDINGS = [Binding("escape", "cancel_question", "Cancel", show=False),
                 Binding("ctrl+c", "cancel_question", "Cancel", show=False)]
@@ -506,19 +555,25 @@ class AgentQuestionScreen(ModalScreen[dict]):
 
     def compose(self) -> ComposeResult:
         with Vertical(id="agent-question-card", classes="isy-dialog"):
-            yield Static(tr("Question"), classes="isy-dialog-title")
+            mark = "?" if ascii_only() else "✦"
+            yield Static(f"{mark}  {tr('Question')}", id="ask-title", classes="isy-dialog-title")
             with VerticalScroll(id="ask-body", classes="isy-dialog-body"):
                 yield Static(self.question, id="ask-question", markup=False)
-                if self.choices:
-                    with Vertical(id="ask-choices"):
-                        for index, choice in enumerate(self.choices):
-                            yield Button(choice, id=f"ask-choice-{index}")
+                for index, choice in enumerate(self.choices):
+                    yield AnswerChoice(index, choice)
             if not self.choices:
                 yield Input(placeholder=tr("Your answer"), id="ask-text", max_length=500)
             with Horizontal(id="ask-actions", classes="isy-dialog-actions"):
-                yield Button(tr("Cancel"), id="ask-cancel")
+                if self.choices:
+                    yield Static("Tab  /  Enter" if ascii_only() else "↑ ↓   ·   Tab   ·   Enter", id="ask-keys")
+                yield Button(("Esc / " if ascii_only() else "Esc · ") + tr("Cancel"), id="ask-cancel")
                 if not self.choices:
                     yield Button(tr("Send"), id="ask-submit", variant="primary")
+
+    def on_resize(self, event) -> None:
+        # Reserve frame, heading and footer, plus the optional text field.
+        fixed = 7 if self.choices else 10
+        self.query_one("#ask-body").styles.max_height = max(1, event.size.height * 9 // 10 - fixed)
 
     def on_button_pressed(self, event: Button.Pressed) -> None:
         event.stop()

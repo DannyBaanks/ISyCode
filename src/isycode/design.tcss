@@ -266,6 +266,72 @@ Dialog.dialog-actions-vertical .isy-dialog-actions Button {
     margin: 0 0 1 0;
 }
 
+/* Legacy cards with one scrolling region. Let brief content shrink the frame.
+   The input and action rows stay outside the scroll area. */
+#folder-card, #auto-edit-card, #subscription-card, #rtk-settings-card, #rtk-raw-card,
+#repair-confirm-card, #compose-card, #session-message-card, #child-card,
+#sessions-card, #session-search-card, #harness-card {
+    height: auto !important; min-height: 8; max-height: 94vh !important;
+}
+#folder-actions, #auto-edit-actions, #subscription-actions, #child-buttons { dock: none !important; }
+#folder-content, #auto-edit-content, #subscription-copy, #rtk-settings-body, #rtk-raw-body,
+#repair-confirm-scroll, #compose-scroll, #session-message-scroll {
+    height: auto !important; min-height: 2; max-height: 12;
+}
+#sessions-list, #session-search-list, #child-models, #harness-scroll {
+    height: auto !important; min-height: 3; max-height: 5;
+}
+
+/* Keep the two model panes usable at 80x24. Taller terminals can size
+   the card to the taller pane, even for a single search result. */
+ModelsScreen.-rows30, ModelsScreen.-rows40, ModelsScreen.-rows54 {
+    & #models-card, & #models-body, & #models-scroll, & #model-detail-scroll { height: auto; }
+    & #model-detail-scroll, & #models-scroll { min-height: 5; max-height: 9; }
+}
+GusProviderPickerScreen.dialog-fill, GusMemoryScreen.dialog-fill {
+    & .isy-dialog-card, & #gus-memory-body, & #gus-memory-list { height: auto; }
+    & .isy-dialog-body { height: auto; max-height: 8; }
+    & #gus-providers-list { height: auto; min-height: 2; max-height: 5; }
+}
+ReviewConsentScreen.dialog-fit .isy-dialog-body { max-height: 10; }
+
+/* Cell limits participate in the first auto-height pass. Reserve more room
+   for the controls on forms and selectors than on text-only previews. */
+ModalScreen.-short-dialog {
+    & #folder-content, & #auto-edit-content, & #subscription-copy, & #rtk-settings-body,
+    & #rtk-raw-body, & #repair-confirm-scroll, & #compose-scroll, & #session-message-scroll {
+        max-height: 7;
+    }
+    & > .isy-dialog > VerticalScroll.isy-dialog-body, &.dialog-fit .isy-dialog-body { max-height: 5; }
+    & #write-approval-body, & #mcp-arguments-metadata, & #lsp-query-metadata { max-height: 3; }
+    & #sessions-list, & #session-search-list, & #child-models, & #harness-scroll {
+        min-height: 1; max-height: 2;
+    }
+}
+ModalScreen.-rows30 {
+    & > .isy-dialog > VerticalScroll.isy-dialog-body, & #rtk-raw-body,
+    & #write-approval-body, & #lsp-query-metadata, & #mcp-arguments-metadata { max-height: 13; }
+    & #semantic-query-metadata, & #sessions-list, & #session-search-list,
+    & #child-models, & #harness-scroll, & #gus-providers-list { max-height: 9; }
+}
+ModalScreen.-rows40, ModalScreen.-rows54 {
+    & > .isy-dialog > VerticalScroll.isy-dialog-body, & #rtk-raw-body,
+    & #write-approval-body, & #lsp-query-metadata, & #mcp-arguments-metadata { max-height: 17; }
+    & #semantic-query-metadata, & #sessions-list, & #session-search-list, & #child-models,
+    & #harness-scroll, & #models-scroll, & #model-detail-scroll, & #gus-providers-list { max-height: 16; }
+}
+ModalScreen.-rows54 {
+    & #folder-content, & #auto-edit-content, & #subscription-copy, & #rtk-settings-body,
+    & #rtk-raw-body, & #repair-confirm-scroll, & #compose-scroll, & #session-message-scroll,
+    & #sessions-list, & #session-search-list, & #child-models, & #harness-scroll,
+    & #models-scroll, & #model-detail-scroll { max-height: 32; }
+}
+GusProviderPickerScreen.dialog-fill, GusMemoryScreen.dialog-fill, ReviewConsentScreen.dialog-fit {
+    &.-short-dialog .isy-dialog-body { max-height: 5; }
+    &.-rows30 .isy-dialog-body { max-height: 12; }
+    &.-rows40 .isy-dialog-body, &.-rows54 .isy-dialog-body { max-height: 20; }
+}
+
 /* Identity is one line; the dialog holds the full path and the bridge name. */
 #side-panel #rail-identity {
     height: 1 !important; min-height: 1; width: 100%;
