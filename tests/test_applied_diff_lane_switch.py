@@ -116,7 +116,7 @@ def test_applied_diff_survives_switching_conversations(tmp_path, monkeypatch, ca
             assert len(_applied_diffs(app)) == 2
 
             copied = "\n".join(row.text for row in copy_entries(owner) if row.role == "tool")
-            assert "+hola mundo\n" in copied and "+hola mundo feliz" in copied
+            assert {"+hola mundo", "+hola mundo feliz"} <= set(copied.splitlines())
 
     with capsys.disabled():
         asyncio.run(scenario())

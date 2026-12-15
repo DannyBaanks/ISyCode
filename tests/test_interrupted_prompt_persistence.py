@@ -116,3 +116,42 @@ def test_a_completed_turn_still_saves_one_prompt_and_its_answer(tmp_path, monkey
                 "user", "assistant", "user", "assistant"]
 
     asyncio.run(scenario())
+
+
+def test_submit_during_workspace_startup_saves_the_first_prompt(tmp_path, monkeypatch):
+    """Even when startup is slow the first provider call sees a saved prompt."""
+    configure(tmp_path, monkeypatch)
+    UserDefaultsStore().update(new_workspace="recurring")
+
+    async def scenario():
+        app = TUIApp()
+        initialize = app._initialize_workspace
+        started, release = asyncio.Event(), asyncio.Event()
+        observed = []
+
+        async def delayed_initialize():
+            started.set()
+            await release.wait()
+            await initialize()
+
+        async def complete(provider, messages, **kwargs):
+            saved = _saved(app._chat_session_owner, app._active_chat_session_id)
+            observed.extend(m["content"] for m in saved.messages)
+            return {"text": "done", "tool_calls": []}
+
+        monkeypatch.setattr(app, "_initialize_workspace", delayed_initialize)
+        monkeypatch.setattr("isycode.tui.provider_complete", complete)
+        async with app.run_test(size=(100, 40)):
+            await asyncio.wait_for(started.wait(), 30)
+            turn = asyncio.create_task(app._run_chat("first prompt"))
+            try:
+                await asyncio.sleep(0)
+                assert not app.ready and not turn.done()
+            finally:
+                release.set()
+            await asyncio.wait_for(turn, 30)
+            assert observed == ["first prompt"]
+            saved = _saved(app._chat_session_owner, app._active_chat_session_id)
+            assert [m["content"] for m in saved.messages] == ["first prompt", "done"]
+
+    asyncio.run(scenario())

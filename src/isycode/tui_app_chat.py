@@ -652,6 +652,10 @@ class ChatMixin:
 
     async def _run_chat(self, text: str, *, resume: Any | None = None) -> None:
         """One recoverable Flow unit per provider turn, including cancellation/failure."""
+        # A fast submit can race the startup worker on slower filesystems.
+        # Wait for the session owner and grants before saving the first prompt.
+        if self.is_running and not self.ready:
+            await self._ready_event.wait()
         try:
             # A first saved turn needs its session ID before opening the journal.
             await self._ensure_lane_session_async()
@@ -2416,12 +2420,7 @@ class ChatMixin:
                     for idx, followup_msg in enumerate(turn_followups):
                         fu_sent_at = self._pending_user_sent_at if idx == len(turn_followups) - 1 else None
                         await self._persist_chat_message_async(
-                            "user", text,
-                            sent_at=None if turn_followups else self._pending_user_sent_at)
-                        for idx, followup_msg in enumerate(turn_followups):
-                            fu_sent_at = self._pending_user_sent_at if idx == len(turn_followups) - 1 else None
-                            await self._persist_chat_message_async(
-                                "user", followup_msg, sent_at=fu_sent_at)
+                            "user", followup_msg, sent_at=fu_sent_at)
                     prompt_persisted = True
                 self._pending_user_sent_at = None
                 self._history.append({"role": "assistant", "content": full})

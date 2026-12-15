@@ -249,7 +249,16 @@ def test_browser_recovery_closes_old_login_and_requires_new_consent(tmp_path, mo
                     await asyncio.wait_for(task, 10)
                     assert events == [('start', 'browser'), ('close', 'browser')]
                     return
-                assert await pilot.click('#subscription-device')
+                # Mount precedes layout. Wait until the device button has a
+                # real hit target before Pilot computes its click coordinates.
+                button = browser.query_one('#subscription-device')
+                for _ in range(100):
+                    await pilot.pause(.02)
+                    if button.region and app.get_widget_at(*button.region.offset)[0] is button:
+                        break
+                else:
+                    raise AssertionError(f'Device button not clickable: {button.region}')
+                assert await pilot.click(button)
             await wait_screen(ConfirmScreen, initial)
             assert events == [('start', 'browser'), ('close', 'browser')]
             if scenario == 'expired':

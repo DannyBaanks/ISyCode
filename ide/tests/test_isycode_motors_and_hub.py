@@ -5,7 +5,6 @@ from __future__ import annotations
 import asyncio
 import json
 import os
-import shutil
 from pathlib import Path
 
 import pytest
@@ -41,7 +40,10 @@ def test_linux_runtime_allows_user_local_zig(tmp_path, monkeypatch, live):
         monkeypatch.setenv("HOME", str(home))
         zig = home / ".local/bin/fixture-zig"
         zig.parent.mkdir(parents=True)
-        shutil.copy2("/usr/bin/echo", zig)
+        # Multicall coreutils dispatches by argv[0], so renaming echo
+        # to fixture-zig does not produce a working tool on newer Ubuntu.
+        zig.write_text('#!/bin/sh\nprintf "%s\\n" "$1"\n', encoding="utf-8")
+        zig.chmod(0o700)
     req = rt.prepare({"argv": [str(zig) if live else zig.name, "version"], "timeout": 30})
     assert Path(req.identity.executable) == zig.resolve()
     report = asyncio.run(rt.run_request(req, authorize=lambda: True))
