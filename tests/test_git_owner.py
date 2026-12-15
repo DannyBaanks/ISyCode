@@ -323,7 +323,8 @@ def test_diff_pages_fit_json_and_reassemble_without_losing_long_lines(repo):
     owner, authority, _, root = repo
     _grant(authority, "git.diff")
     target = root / "app.py"
-    target.write_text(('a = "😀"\t\n' * 900) + "長" * 6000 + "\n")
+    # Bytes, not write_text: Windows would encode with cp1252 and write CRLF.
+    target.write_bytes(((('a = "😀"\t\n' * 900) + "長" * 6000 + "\n")).encode("utf-8"))
     first = owner.diff("app.py")
     assert len(first.text.encode()) <= 8192
     page = json.loads(first.text)
@@ -358,7 +359,7 @@ def test_source_truncation_is_distinct_from_paging(repo, monkeypatch):
     owner, authority, _, root = repo
     _grant(authority, "git.diff")
     monkeypatch.setattr("isycode.git_owner.MAX_GIT_OUTPUT", 12000)
-    (root / "app.py").write_text("abc\n" * 12000)
+    (root / "app.py").write_bytes(b"abc\n" * 12000)  # LF on every platform
     page = json.loads(owner.diff().text)
     assert page["source_truncated"] and page["next_cursor"]
     last = json.loads(owner.diff(cursor=page["next_cursor"]).text)
