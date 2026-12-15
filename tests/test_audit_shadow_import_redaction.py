@@ -1,4 +1,5 @@
 """Regressions from the 2026-10-08 Hermes audit (findings 1 and 3)."""
+import os
 import subprocess
 import sys
 
@@ -10,16 +11,22 @@ def test_command_bootstrap_runs_isolated_from_workspace_modules(tmp_path):
     args = sandbox_command("/usr/bin/bwrap", tmp_path, "/usr/bin/true", ("true",), ".", (), timeout_s=5)
     at = args.index(PYTHON)
     assert args[at + 1:at + 3] == ["-I", "-c"]
-    # The same flags, run for real from a folder that shadows a stdlib module the
-    # bootstrap imports: the workspace copy must not run before the limits do.
-    (tmp_path / "resource.py").write_text("raise SystemExit('SHADOWED')\n")
+    # `resource` is a builtin in some CPython builds, so it cannot provide a
+    # portable negative control for import shadowing. `sitecustomize` is loaded
+    # from PYTHONPATH during normal interpreter startup and is ignored by -I.
+    marker = tmp_path / "sitecustomize-loaded"
+    hook = f"from pathlib import Path\nPath({str(marker)!r}).write_text('loaded')\n"
+    (tmp_path / "sitecustomize.py").write_text(hook)
+    env = {**os.environ, "PYTHONPATH": str(tmp_path)}
     run = subprocess.run([sys.executable, "-I", "-c", command_bootstrap(5), "/usr/bin/true"],
-                         cwd=tmp_path, capture_output=True, text=True, timeout=30)
-    assert "SHADOWED" not in run.stderr + run.stdout
-    # Control: without -I the shadow does run, so the check above is meaningful.
+                         cwd=tmp_path, env=env, capture_output=True, text=True, timeout=30)
+    assert run.returncode == 0, run.stderr + run.stdout
+    assert not marker.exists()
+    # Control: without -I, the workspace's startup hook is imported.
     bare = subprocess.run([sys.executable, "-c", command_bootstrap(5), "/usr/bin/true"],
-                          cwd=tmp_path, capture_output=True, text=True, timeout=30)
-    assert "SHADOWED" in bare.stderr
+                          cwd=tmp_path, env=env, capture_output=True, text=True, timeout=30)
+    assert bare.returncode == 0
+    assert marker.read_text() == "loaded"
 
 
 def test_session_redaction_covers_single_quoted_keys():
