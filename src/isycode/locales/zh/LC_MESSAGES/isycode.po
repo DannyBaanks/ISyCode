@@ -6618,6 +6618,21 @@ msgstr "无 · GUS 仅对话和读取"
 msgid "This ISyCode is not running from a checkout."
 msgstr "此 ISyCode 并非从检出目录运行。"
 
+msgid "Make its own copy"
+msgstr "创建它自己的副本"
+
+msgid "Making GUS's own copy…"
+msgstr "正在为 GUS 创建副本…"
+
+msgid "Copy not made · {reason}"
+msgstr "未创建副本 · {reason}"
+
+msgid "This is the ISyCode you are running: GUS only reads it here. Make it its own copy so it can edit."
+msgstr "这是你正在运行的 ISyCode：GUS 在这里只读取。为它创建副本后它才能编辑。"
+
+msgid "GUS does not switch branches in the ISyCode you are running · make it its own copy in GUS settings"
+msgstr "GUS 不会在你正在运行的 ISyCode 中切换分支 · 请在 GUS 设置中为它创建副本"
+
 msgid "Not saved · {reason}"
 msgstr "未保存 · {reason}"
 
@@ -7787,9 +7802,6 @@ msgstr "启用"
 
 msgid "Where can GUS edit ISyCode?"
 msgstr "GUS 可在哪里编辑 ISyCode？"
-
-msgid "Use current"
-msgstr "使用当前目录"
 
 msgid "Only on a gus/* branch. The L0 kernel stays protected."
 msgstr "仅限 gus/* branch。L0 内核始终受保护。"

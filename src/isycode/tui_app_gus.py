@@ -17,7 +17,7 @@ from isycode.gus_dispatch import GusToolDispatcher
 from isycode.gus_l0 import fingerprint as l0_fingerprint
 from isycode.gus_memory import GusMemoryOwner, GusMemoryStore
 from isycode.gus_role import GusRoleError, load_gus_role
-from isycode.gus_roots import GusRoots, GusRootsError, GusSettingsStore, scope_text
+from isycode.gus_roots import GusRoots, GusRootsError, GusSettingsStore, is_running_install, scope_text
 from isycode.gus_session import GusState, GusUnavailable, gus_work
 from isycode.localization import tr
 from isycode.providers import PRESETS
@@ -316,6 +316,10 @@ class GusMixin:
         target = roots.target
         if target is None:
             self._set_activity(tr("GUS has no configured ISyCode checkout to edit."), YELLOW)
+            return None
+        if is_running_install(target):
+            self._set_activity(tr("GUS does not switch branches in the ISyCode you are running · "
+                                  "make it its own copy in GUS settings"), YELLOW)
             return None
         try:
             owner = GitOwner(target, roots.authority(), self._action_approvals)

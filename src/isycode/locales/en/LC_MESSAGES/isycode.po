@@ -6618,6 +6618,21 @@ msgstr "none · GUS talks and reads only"
 msgid "This ISyCode is not running from a checkout."
 msgstr "This ISyCode is not running from a checkout."
 
+msgid "Make its own copy"
+msgstr "Make its own copy"
+
+msgid "Making GUS's own copy…"
+msgstr "Making GUS's own copy…"
+
+msgid "Copy not made · {reason}"
+msgstr "Copy not made · {reason}"
+
+msgid "This is the ISyCode you are running: GUS only reads it here. Make it its own copy so it can edit."
+msgstr "This is the ISyCode you are running: GUS only reads it here. Make it its own copy so it can edit."
+
+msgid "GUS does not switch branches in the ISyCode you are running · make it its own copy in GUS settings"
+msgstr "GUS does not switch branches in the ISyCode you are running · make it its own copy in GUS settings"
+
 msgid "Not saved · {reason}"
 msgstr "Not saved · {reason}"
 
@@ -7787,9 +7802,6 @@ msgstr "Enable"
 
 msgid "Where can GUS edit ISyCode?"
 msgstr "Where can GUS edit ISyCode?"
-
-msgid "Use current"
-msgstr "Use current"
 
 msgid "Only on a gus/* branch. The L0 kernel stays protected."
 msgstr "Only on a gus/* branch. The L0 kernel stays protected."
