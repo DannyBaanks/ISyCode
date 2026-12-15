@@ -2432,35 +2432,35 @@
     },
     {
       "file": "isycode/session_owner.py",
-      "line": 277,
+      "line": 279,
       "callable": "isycode.session_owner.ChatSessionOwner._list",
       "action": "session.resume",
       "owner": "chat_sessions"
     },
     {
       "file": "isycode/session_owner.py",
-      "line": 364,
+      "line": 366,
       "callable": "isycode.session_owner.ChatSessionOwner.manage",
       "action": "session.create",
       "owner": "chat_sessions"
     },
     {
       "file": "isycode/session_owner.py",
-      "line": 138,
+      "line": 140,
       "callable": "isycode.session_owner.ChatSessionOwner._note",
       "action": "session.resume",
       "owner": "chat_sessions"
     },
     {
       "file": "isycode/session_owner.py",
-      "line": 227,
+      "line": 229,
       "callable": "isycode.session_owner.ChatSessionOwner.record",
       "action": "session.create",
       "owner": "chat_sessions"
     },
     {
       "file": "isycode/session_owner.py",
-      "line": 306,
+      "line": 308,
       "callable": "isycode.session_owner.ChatSessionOwner._load",
       "action": "session.resume",
       "owner": "chat_sessions"
@@ -2551,14 +2551,14 @@
     },
     {
       "file": "isycode/tui_app_sessions.py",
-      "line": 1676,
+      "line": 1678,
       "callable": "isycode.tui_app_sessions.SessionMixin._delete_chat_session",
       "action": "session.delete",
       "owner": "session_delete"
     },
     {
       "file": "isycode/tui_app_sessions.py",
-      "line": 1724,
+      "line": 1726,
       "callable": "isycode.tui_app_sessions.SessionMixin._delete_iteration_session",
       "action": "session.delete",
       "owner": "session_delete"

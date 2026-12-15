@@ -3478,14 +3478,20 @@ class TUIApp(SessionMixin, RailMixin, ProviderMixin, GusMixin, AuthorityMixin, R
             return
         if self._session_is_diverged(self._active_chat_session_id):
             return  # read-only towards the saved conversation until the user chooses
+        serialized = json.dumps(self._session_state(), sort_keys=True)
+        lane = self._active_lane()
+        if (self._active_chat_session_id
+                and getattr(lane, "persisted_state_snapshot", None) == serialized):
+            return
         try:
             outcome, sid = self._chat_session_owner.manage(
-                "state", self._active_chat_session_id, json.dumps(self._session_state()))
+                "state", self._active_chat_session_id, serialized)
             if self._session_is_diverged(self._active_chat_session_id):
                 self._session_diverged_found(self._active_chat_session_id)
                 return
             if outcome.decision == "ALLOW":
                 self._active_chat_session_id = sid
+                self._active_lane().persisted_state_snapshot = serialized
             else:
                 self._set_activity(tr("Draft not saved · {value}", value=outcome.reason[:100]), YELLOW)
         except (OSError, ValueError):

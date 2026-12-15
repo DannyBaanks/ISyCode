@@ -59,6 +59,7 @@ class ConversationLane:
         self.interrupted_turn = None
         self.idea_box = ""
         self.draft_text = ""
+        self.persisted_state_snapshot: str | None = None
         self.steering_try_active = False
         self.pending_user_sent_at = None
         self.session_save_warned = False

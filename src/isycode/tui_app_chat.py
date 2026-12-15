@@ -2490,10 +2490,14 @@ class ChatMixin:
             lane.partial_reason_chunks = []
             if on_screen:
                 chat = self.query_one(ChatArea)
-                if chat.activity is not None and lane.turn_started_at is not None:
-                    chat.activity.elapsed = _elapsed_label(_time.monotonic() - lane.turn_started_at)
-                    chat.activity.events[0]["turn_elapsed"] = chat.activity.elapsed
-                    chat.activity.paint_summary()
+                last_activity = (
+                    chat.activity
+                    or (chat.turn_activities[-1] if getattr(chat, "turn_activities", None) else None)
+                )
+                if last_activity is not None and lane.turn_started_at is not None:
+                    last_activity.elapsed = _elapsed_label(_time.monotonic() - lane.turn_started_at)
+                    last_activity.events[0]["turn_elapsed"] = last_activity.elapsed
+                    last_activity.paint_summary()
                 chat.begin_turn(active=False)
             self._finish_lane_operation()
             if block is not None and getattr(block, "is_mounted", False) and on_screen:
@@ -2610,7 +2614,14 @@ class ChatMixin:
     def _track_composer_draft(self, event: TextArea.Changed) -> None:
         if event.text_area.id != "prompt-input":
             return
-        self._draft_text = getattr(event.text_area, "pasted_text", None).expand(event.text_area.text) if hasattr(event.text_area, "pasted_text") else event.text_area.text
+        expanded = (
+            event.text_area.pasted_text.expand(event.text_area.text)
+            if hasattr(event.text_area, "pasted_text")
+            else event.text_area.text
+        )
+        if expanded == self._draft_text:
+            return
+        self._draft_text = expanded
         if self._draft_timer is not None:
             self._draft_timer.stop()
         self._draft_timer = self.set_timer(1.0, self._save_draft_when_journal_warm)

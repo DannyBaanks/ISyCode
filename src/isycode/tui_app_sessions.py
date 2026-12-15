@@ -1644,6 +1644,8 @@ class SessionMixin:
                 CYAN,
             )
         self._sync_terminal_title(session.title)
+        if self._foreground_lane() is lane:
+            lane.persisted_state_snapshot = json.dumps(self._session_state(), sort_keys=True)
         await self._refresh_work_list()
 
     async def _delete_chat_session(self, session_id: str, *, allow_once: bool = False) -> None:
@@ -1768,6 +1770,7 @@ class SessionMixin:
             self._active_chat_session_id, role, content, state=state, sent_at=sent_at)
         if outcome.decision == "ALLOW":
             lane.persisted_messages += 1
+            lane.persisted_state_snapshot = json.dumps(state, sort_keys=True)
         self._apply_persisted_message(outcome, session_id)
 
     async def _persist_chat_message_async(self, role: str, content: str, *,
@@ -1783,12 +1786,14 @@ class SessionMixin:
             return
         lane = self._active_lane()
         state = self._session_state()
+        snapshot = json.dumps(state, sort_keys=True)
         target = self._active_chat_session_id
 
         def apply(result) -> None:
             outcome, _ = result
             if outcome.decision == "ALLOW":
                 lane.persisted_messages += 1
+                lane.persisted_state_snapshot = snapshot
             if self._active_chat_session_id == target:  # else they switched; keep theirs
                 self._apply_persisted_message(*result)
 
@@ -2058,7 +2063,14 @@ class SessionMixin:
             if getattr(self, "is_running", False):
                 self.run_worker(self._refresh_work_list(), group="work-list")
 
+    def _cancel_draft_timer(self) -> None:
+        timer = getattr(self, "_draft_timer", None)
+        if timer is not None:
+            timer.stop()
+            self._draft_timer = None
+
     def _capture_running_session(self) -> None:
+        self._cancel_draft_timer()
         self._copy_composer_draft()
         lane = self._foreground_lane()
         if lane.loop_task is not None and not lane.loop_task.done():
@@ -2066,6 +2078,7 @@ class SessionMixin:
         self._save_draft()
 
     def _show_lane(self, lane) -> None:
+        self._cancel_draft_timer()
         current = self._foreground_lane()
         if current is not lane:
             self._remember_lane_ui_state(current)

@@ -90,7 +90,9 @@ async def test_live_permissions_are_local_and_cover_memory(tmp_path, monkeypatch
             assert screens == [ConfirmScreen, ConfirmScreen]
             await submit("/permissions off")
             assert not app._flow_full_access()
-            assert (await call("memory_store", topic="demo", content="test"))[
+            demo = await call("memory_store", topic="demo", content="test")
+            assert demo["stored"] is True
+            assert (await call("memory_forget", id=demo["id"]))[
                 "status"
             ] == "rejected_by_user"
             assert screens[-1] == MemoryConfirmScreen

@@ -1057,6 +1057,7 @@ class ChatArea(QuietVerticalScroll):
     def begin_turn(self, *, active=True) -> None:
         self.in_turn = active
         self.activity: TurnActivity | None = None
+        self.turn_activities: list[TurnActivity] = []
         self.earlier_activity: TurnActivity | None = None
 
     def mount_history(self, widget: Widget, count: int):
@@ -1072,18 +1073,19 @@ class ChatArea(QuietVerticalScroll):
         return super().mount(widget, before=self._tail)
 
     def mount_call(self, widget: Widget, event: dict):
-        """Fold only tool rows. Keep messages, clocks and thoughts in place."""
+        """Fold adjacent tool rows. Start a new header after intermediate assistant messages."""
         if not self.in_turn:
             return self.mount(widget)
         if self.activity is None:
             self.activity = TurnActivity()
+            self.turn_activities.append(self.activity)
             super().mount(self.activity, before=self._tail)
         work = self.activity
         work.events.append(event)
         work.elapsed = event.get("turn_elapsed", work.elapsed)
         work.include(widget)
         work.paint_summary()
-        return self.mount(widget)
+        return super().mount(widget, before=self._tail)
 
     def reveal_work(self, widget: Widget) -> None:
         for work in self.query(TurnActivity):
@@ -1104,6 +1106,10 @@ class ChatArea(QuietVerticalScroll):
             for row in widgets:
                 if row.has_class("user-turn"):
                     self.begin_turn()
+                elif (isinstance(row, ThoughtBlock)
+                      or row.has_class("assistant-turn")
+                      or row.has_class("message-clock")):
+                    self.activity = None
         return super().mount(*widgets, before=before, after=after)
 
     def remove_children(self, selector="*"):
