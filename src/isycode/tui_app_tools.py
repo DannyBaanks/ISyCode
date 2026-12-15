@@ -69,7 +69,7 @@ from isycode.tui_screens_approval import (
     ConfirmScreen, LocalMCPConfirmScreen, WorkspacePackConfirmScreen,
     MemoryConfirmScreen, BrowserReadPreviewScreen,
 )
-from isycode.workspace_memory import MEMORY_TOOL_OPERATIONS, READ_OPERATIONS, WorkspaceMemoryOwner
+from isycode.workspace_memory import FORGET_OPERATIONS, MEMORY_TOOL_OPERATIONS, READ_OPERATIONS, WorkspaceMemoryOwner
 from isycode.gateway_client import GatewayClient
 from isycode.decision_view import verified_receipt_line
 from isycode.security import ActionRequest
@@ -1313,6 +1313,8 @@ class ToolMixin:
         sends_to_model = operation in READ_OPERATIONS
         if getattr(self, "_flow_full_access", lambda: False)():
             self._append("  " + tr("Flow · Full") + f" · {tool_name}", CYAN)
+        elif operation not in FORGET_OPERATIONS and getattr(self, "_flow_folder_enabled", lambda: False)():
+            self._append(f"  Flow · {tool_name}", CYAN)
         elif not await self._await_screen(MemoryConfirmScreen(
                 operation, json.dumps(preview.arguments, ensure_ascii=False, indent=2),
                 sends_to_model=sends_to_model)):

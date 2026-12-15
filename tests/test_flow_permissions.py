@@ -111,17 +111,22 @@ async def test_delegated_pack_commit_and_memory_do_not_change_grants(tmp_path, m
             return False
 
         app._await_screen = reject
-        stored = await app._call_workspace_memory("memory_store", {"topic": "demo", "content": "test"})
-        assert json.loads(stored)["stored"] and not seen
+        stored = json.loads(await app._call_workspace_memory("memory_store", {"topic": "demo", "content": "test"}))
+        assert stored["stored"] and not seen
         await command(app, "/permissions off")
-        await app._call_workspace_memory("memory_store", {"topic": "demo", "content": "reviewed"})
-        assert seen == [MemoryConfirmScreen]
         assert not app._flow_full_access()
-        await app._call_workspace_memory("memory_list_topics", {})
+        # In normal Flow (without /permissions full), memory read/write run directly without modal,
+        # while destructive forget, edit_pack and git_commit still prompt for review.
+        reviewed = json.loads(await app._call_workspace_memory("memory_store", {"topic": "demo", "content": "reviewed"}))
+        assert reviewed["stored"] and not seen
+        listed = json.loads(await app._call_workspace_memory("memory_list_topics", {}))
+        assert "topics" in listed["data"] and not seen
+        await app._call_workspace_memory("memory_forget", {"id": stored["id"]})
+        assert seen == [MemoryConfirmScreen]
         await app._dispatch_edit_pack({"edits": [{"path": "a.txt", "content": "third\n"},
                                                  {"path": "b.txt", "content": "third\n"}]})
         await app._git_tool("git_commit", {"message": "other", "paths": ["b.txt"]})
-        assert seen[1:3] == [MemoryConfirmScreen, BatchApprovalScreen]
+        assert seen[1:2] == [BatchApprovalScreen]
         assert seen[-1].__name__ == "CommitApprovalScreen"
         authority.set_grant("workspace.memory.read", enabled=False)
         app._await_screen = enable

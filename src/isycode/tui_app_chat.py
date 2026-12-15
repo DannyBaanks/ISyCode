@@ -1028,9 +1028,9 @@ class ChatMixin:
                     "Commands (workspace_run) are explicitly disabled in this workspace policy. "
                 )
                 approval_note = (
-                    "Use enabled tools directly in Flow, including file packs, edits, moves, deletes, "
-                    "commands and local MCP calls. ISyCode handles any required review for memory, "
-                    "edit packs, local commits, publishing and permission changes. ")
+                    "Use enabled tools directly in Flow, including workspace memory reads/writes, file packs, "
+                    "edits, moves, deletes, commands and local MCP calls. ISyCode handles any required review "
+                    "for destructive memory deletion, edit packs, local commits, publishing and permission changes. ")
                 if full_access:
                     approval_note = (
                         "Flow full access is active for this chat. Workspace memory and graph operations, file packs, edit packs in selected folders and local "
