@@ -6387,6 +6387,9 @@ msgstr "已在此工作区启用 GUS"
 msgid "GUS in this workspace · {state}"
 msgstr "此工作区中的 GUS · {state}"
 
+msgid "GUS in this workspace"
+msgstr "此工作区中的 GUS"
+
 msgid "GUS is still answering."
 msgstr "GUS 仍在回答。"
 

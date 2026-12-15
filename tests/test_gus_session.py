@@ -232,6 +232,15 @@ def test_gus_in_the_tui_asks_once_then_talks_in_its_own_window(tmp_path, monkeyp
             assert not GusState(app._workspace_root).enabled()
             kinds = [entry["kind"] for entry in app._menu_entries]
             assert "gus_toggle" in kinds and "gus_settings" in kinds
+            # Settings shows GUS's real state in its own group, never a bare "Review".
+            rows = {entry["kind"]: entry for entry in app._menu_entries}
+            gus_rows = ("gus_toggle", "gus_open", "gus_settings", "gus_slot_open")
+            assert {rows[kind]["category_id"] for kind in gus_rows} == {"GUS"}
+            assert rows["gus_toggle"]["display_value"] == "Off here"
+            assert rows["gus_open"]["display_value"] == "Open"
+            assert rows["gus_settings"]["display_value"] == target.name
+            assert all(rows[kind]["display_value"] != "Review" for kind in gus_rows)
+            assert "clear_role" not in rows                # only offered when a role is selected
 
     with capsys.disabled():
         asyncio.run(scenario())

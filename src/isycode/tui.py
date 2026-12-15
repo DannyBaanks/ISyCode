@@ -1639,7 +1639,7 @@ class TUIApp(SessionMixin, RailMixin, ProviderMixin, GusMixin, AuthorityMixin, R
             self._entry(tr("Commands & shortcuts"), "shortcuts", ""),
             self._entry(tr("Workspace files"), "files", ""),
             self._entry(tr("Workspace folders & automatic edits"), "folders_open", ""),
-            self._entry(tr("Clear selected role"), "clear_role", ""),
+            *([self._entry(tr("Clear selected role"), "clear_role", "")] if self._active_role else []),
             self._entry(tr("Integrations · MCP, LSP, Gateway & remote access"), "integrations_open", "",
                         "Optional connections and remote access. Permissions remain separate."),
         ])
@@ -1648,14 +1648,16 @@ class TUIApp(SessionMixin, RailMixin, ProviderMixin, GusMixin, AuthorityMixin, R
                 "providers_open": "Choose the provider and model used for this conversation.",
                 "models_open": "Choose the model used for this conversation.",
                 "reasoning_open": "Choose supported reasoning settings for the active provider and model.",
-                "gus_slot_open": "The model GUS uses to maintain ISyCode: another provider or a local model, 32k tokens or more.",
-                "gus_toggle": "GUS answers here only after you enable it for this workspace; turning it off keeps its transcript.",
-                "gus_open": "Open GUS's own conversation. It reads across the machine and edits only the configured ISyCode checkout.",
-                "gus_settings": "Choose what GUS may read, which ISyCode checkout it edits, and how it remembers you.",
                 "roles_open": "Choose instructions for how the agent should work.",
                 "clear_role": "Remove the selected role from this conversation.",
                 "context_menu": "Review the context available to the agent.",
                 "context_inject": "Choose a Markdown or text file to add to the conversation.",
+            }),
+            tr("GUS"): (CYAN, {
+                "gus_toggle": "GUS answers here only after you enable it for this workspace; turning it off keeps its transcript.",
+                "gus_open": "Open GUS's own conversation. It reads across the machine and edits only the configured ISyCode checkout.",
+                "gus_settings": "Choose what GUS may read, which ISyCode checkout it edits, and how it remembers you.",
+                "gus_slot_open": "The model GUS uses to maintain ISyCode: another provider or a local model, 32k tokens or more.",
             }),
             tr("Preferences"): ("#c7b8d4", {
                 "rtk_settings": "Compression by RTK · https://github.com/rtk-ai/rtk · opt-in, permissions unchanged.",
@@ -1689,7 +1691,7 @@ class TUIApp(SessionMixin, RailMixin, ProviderMixin, GusMixin, AuthorityMixin, R
             for entry in entries:
                 if entry["kind"] in descriptions:
                     entry["category"] = category
-                    entry["category_id"] = next(part for part in ("Conversation", "Preferences", "Permissions", "Connections") if tr(part) == category)
+                    entry["category_id"] = next(part for part in ("Conversation", "GUS", "Preferences", "Permissions", "Connections") if tr(part) == category)
                     entry["color"] = color
                     entry["detail"] = tr(descriptions[entry["kind"]])
                     ordered.append(entry)
@@ -1712,7 +1714,11 @@ class TUIApp(SessionMixin, RailMixin, ProviderMixin, GusMixin, AuthorityMixin, R
             "roles_open": ("Role", self._active_role["name"] if self._active_role else tr("None")),
             "context_menu": ("Context", tr("Loaded") if context else tr("None")),
             "context_inject": ("Context file", context["path"] if context else tr("None")),
-            "clear_role": ("Clear selected role", tr("Selected") if self._active_role else tr("None")),
+            "clear_role": ("Clear selected role", self._active_role["name"] if self._active_role else ""),
+            "gus_toggle": ("GUS in this workspace", tr("Active here") if self._gus_enabled_here() else tr("Off here")),
+            "gus_open": ("Talk to GUS", tr("Open")),
+            "gus_settings": ("GUS settings", self._gus_target_label()),
+            "gus_slot_open": ("GUS model", self._gus_slot_label()),
             "rtk_settings": ("RTK compression", rtk_label),
             "sounds_toggle": ("Notification sounds", on if self._notification_sounds else off),
             "motion_toggle": ("Reduced motion", on if self._reduced_motion else off),
@@ -1741,6 +1747,15 @@ class TUIApp(SessionMixin, RailMixin, ProviderMixin, GusMixin, AuthorityMixin, R
                 entry["search_value"] = model
         self._menu_stack = []
         self._render_menu("settings", tr("Settings"), ordered)
+
+    def _gus_target_label(self) -> str:
+        """The folder GUS edits, by name, for the Settings row; never a guess."""
+        try:
+            from isycode.gus_roots import GusSettingsStore, configured_target
+            target = configured_target(GusSettingsStore().read())
+        except (OSError, ValueError):
+            return tr("Open")
+        return target.name if target is not None else tr("not set")
 
     def _open_workspace_config_menu(self) -> None:
         if self._workspace_identity.workspace_root_source != "isyroot":
