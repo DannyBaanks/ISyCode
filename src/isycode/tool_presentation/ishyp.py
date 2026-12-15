@@ -9,6 +9,7 @@
 """
 from __future__ import annotations
 
+import json
 import re
 
 from isycode.localization import tr
@@ -111,15 +112,35 @@ def parse_call(identification, result: str):
     if decision != "allow":
         return None
     groups, notes = (), ()
+    command_outcome = "ok"
+    command_status = ""
     if isinstance(data.get("ran"), str):
         rows, hidden = text_rows(data.get("output") if isinstance(data.get("output"), str) else "")
         groups = (group("$ " + data["ran"], rows, hidden=hidden),)
+        # The orchestrator can allow the request while the command owner denies
+        # execution or the command itself fails. The nested workspace_run result
+        # is evidence of that separate outcome, not a second approval decision.
+        try:
+            command = json.loads(data.get("output", ""))
+        except (TypeError, ValueError):
+            command = None
+        if isinstance(command, dict):
+            if command.get("error") or str(command.get("decision", "")).upper() == "DENY":
+                command_outcome = "denied" if str(command.get("decision", "")).upper() == "DENY" else "error"
+                command_status = tr("Denied before dispatch") if command_outcome == "denied" else line(command["error"], 100)
+            elif command.get("status") == "rejected_by_user":
+                command_outcome, command_status = "cancelled", tr("Command rejected · nothing ran")
+            elif command.get("timed_out") is True:
+                command_outcome, command_status = "timed_out", tr("Timed out")
+            elif isinstance(command.get("exit_code"), int) and command["exit_code"] != 0:
+                command_outcome = "error"
+                command_status = tr("exit code {code}", code=command["exit_code"])
     if reason:
         notes = (line(reason),)
     summary = tr("Orchestrator: ALLOW")
     if isinstance(data.get("ran"), str):
-        summary += " · " + tr("ran by ISyCode with the orchestrator's authority")
-    return Presentation(identification, "ok", summary, groups, notes=notes)
+        summary += " · " + (command_status or tr("ran by ISyCode with the orchestrator's authority"))
+    return Presentation(identification, command_outcome, summary, groups, notes=notes)
 
 
 def _spec():
