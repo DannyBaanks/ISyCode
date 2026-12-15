@@ -6564,17 +6564,20 @@ msgstr "尚未配置检出目录"
 msgid "GUS, your assistant and ISyCode maintainer · click to talk to it"
 msgstr "GUS，你的助手和 ISyCode 维护者 · 点击与它对话"
 
-msgid "Edits in {target} · reads the machine except credentials · L0 stays human."
-msgstr "编辑 {target} · 读取整台机器但排除凭据 · L0 仍由人负责。"
+msgid "No copy of ISyCode to edit yet · GUS reads and answers · open Settings to choose one"
+msgstr "还没有可编辑的 ISyCode 副本 · GUS 只读取并回答 · 请在设置中选择一个"
 
-msgid "Enter send · Esc close · on a gus/* branch GUS edits its target; elsewhere it reads and answers"
-msgstr "Enter 发送 · Esc 关闭 · 在 gus/* 分支上 GUS 编辑其目标；其他情况下只读取并回答"
+msgid "Read only: {target} is not on a gus/* branch · /gus branch <topic> lets GUS edit"
+msgstr "只读：{target} 不在 gus/* 分支上 · 用 /gus branch <主题> 让 GUS 编辑"
+
+msgid "Edits {branch} in {target} · reads the machine except credentials · only you change the protected core (L0)"
+msgstr "在 {target} 中编辑 {branch} · 可读取除凭据外的整台机器 · 只有你能修改受保护的核心 (L0)"
+
+msgid "Enter send · Esc close"
+msgstr "Enter 发送 · Esc 关闭"
 
 msgid "Undoing GUS's last turn…"
 msgstr "正在撤销 GUS 的最后一个回合…"
-
-msgid "no target configured"
-msgstr "未配置目标"
 
 msgid "Undo this turn"
 msgstr "撤销此回合"

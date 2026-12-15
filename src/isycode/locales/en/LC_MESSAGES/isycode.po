@@ -6564,17 +6564,20 @@ msgstr "no checkout configured yet"
 msgid "GUS, your assistant and ISyCode maintainer · click to talk to it"
 msgstr "GUS, your assistant and ISyCode maintainer · click to talk to it"
 
-msgid "Edits in {target} · reads the machine except credentials · L0 stays human."
-msgstr "Edits in {target} · reads the machine except credentials · L0 stays human."
+msgid "No copy of ISyCode to edit yet · GUS reads and answers · open Settings to choose one"
+msgstr "No copy of ISyCode to edit yet · GUS reads and answers · open Settings to choose one"
 
-msgid "Enter send · Esc close · on a gus/* branch GUS edits its target; elsewhere it reads and answers"
-msgstr "Enter send · Esc close · on a gus/* branch GUS edits its target; elsewhere it reads and answers"
+msgid "Read only: {target} is not on a gus/* branch · /gus branch <topic> lets GUS edit"
+msgstr "Read only: {target} is not on a gus/* branch · /gus branch <topic> lets GUS edit"
+
+msgid "Edits {branch} in {target} · reads the machine except credentials · only you change the protected core (L0)"
+msgstr "Edits {branch} in {target} · reads the machine except credentials · only you change the protected core (L0)"
+
+msgid "Enter send · Esc close"
+msgstr "Enter send · Esc close"
 
 msgid "Undoing GUS's last turn…"
 msgstr "Undoing GUS's last turn…"
-
-msgid "no target configured"
-msgstr "no target configured"
 
 msgid "Undo this turn"
 msgstr "Undo this turn"
