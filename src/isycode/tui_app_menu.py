@@ -491,6 +491,10 @@ async def _clear_cmd(app: "TUIApp", arg: str) -> None:
     lane.stream_block = None
     lane.retry_prompt = None
     lane.interrupted_turn = None
+    try:
+        app._session_context_file(lane=lane).resume_path.unlink(missing_ok=True)
+    except OSError:
+        pass
     lane.full_access_scope = None
     app._paint_workspace_chrome()
     app._retry_prompt = None

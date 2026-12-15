@@ -1595,6 +1595,11 @@ class SessionMixin:
         ctx_file = self._session_context_file(lane=lane)
         ctx_file.seed_from_messages(session.messages)
         lane.session_context_digest = ctx_file.file_digest()
+        try:
+            from isycode.turn_resume import load_interrupted
+            lane.interrupted_turn = load_interrupted(ctx_file.resume_path, lane.persisted_messages)
+        except (OSError, ValueError, TypeError):
+            lane.interrupted_turn = None
         self._show_lane(lane)
         if state.get("provider") and not self._provider_env_override:
             os.environ["ISYCODE_PROVIDER"] = state["provider"]
@@ -1629,6 +1634,11 @@ class SessionMixin:
                 MUTED)
         self._remember_lane_ui_state(lane)
         self._append("  " + tr("Conversation reopened · {title} · {len} messages", title=session.title, len=len(session.messages)), GREEN)
+        if lane.interrupted_turn is not None:
+            self._append(
+                "  " + tr("Interrupted turn restored · write to continue it or use /resume"),
+                CYAN,
+            )
         self._sync_terminal_title(session.title)
         await self._refresh_work_list()
 
@@ -1675,6 +1685,10 @@ class SessionMixin:
         message = tr("Conversation deletion · {decision} · {value}",
                      decision=result.decision, value=result.reason[:160])
         if result.decision == "ALLOW":
+            try:
+                SessionContextFile(self._workspace_root, session_id).resume_path.unlink(missing_ok=True)
+            except OSError:
+                pass
             if self._active_chat_session_id == session_id:
                 lane = self._foreground_lane()
                 task = lane.chat_turn_task if lane.chat_turn_task is not None and not lane.chat_turn_task.done() else lane.loop_task
@@ -2367,6 +2381,12 @@ class SessionMixin:
         lane.stream_widget = None
         lane.stream_block = None
         lane.session_context_key = session.session_id
+        try:
+            from isycode.turn_resume import load_interrupted
+            ctx_file = self._session_context_file(lane=lane)
+            lane.interrupted_turn = load_interrupted(ctx_file.resume_path, lane.persisted_messages)
+        except (OSError, ValueError, TypeError):
+            lane.interrupted_turn = None
         attachments = getattr(self, "_image_attachments", None)
         if attachments is not None:
             attachments.reserve_labels(session.messages)

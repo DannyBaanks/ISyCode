@@ -24,6 +24,7 @@ MAX_TOOL_ARGS_CHARS = 300
 MAX_TOOL_RESULT_CHARS = 900
 DEFAULT_TAIL_CHARS = 12000
 _SAFE_KEY_RE = re.compile(r"[^A-Za-z0-9._-]+")
+_EXCESS_BLANK_LINES_RE = re.compile(r"(?:\r?\n[ \t]*){3,}")
 _HEADER_MARKER = "<!-- isycode-session-turns -->"
 _WRITE_LOCK = threading.Lock()
 
@@ -61,6 +62,34 @@ def _clip(text: str | None, limit: int) -> str:
     return raw[:limit].rstrip() + "\n…[truncated]"
 
 
+def _collapse_blank_lines(text: str | None) -> str:
+    raw = str(text or "").replace("\r\n", "\n").replace("\r", "\n")
+    return _EXCESS_BLANK_LINES_RE.sub("\n\n", raw).strip()
+
+
+def _clip_head_tail(text: str | None, limit: int, *, head: int) -> str:
+    raw = _collapse_blank_lines(text)
+    if len(raw) <= limit:
+        return raw
+    marker = "\n…[middle omitted]…\n"
+    head_len = max(0, min(head, limit - len(marker)))
+    tail_len = max(0, limit - head_len - len(marker))
+    if head_len == 0:
+        return _clip_tail(raw, limit)
+    if tail_len == 0:
+        return raw[:limit].rstrip() + "\n…[truncated]"
+    return f"{raw[:head_len].rstrip()}{marker}{raw[-tail_len:].lstrip()}"
+
+
+def _clip_tail(text: str | None, limit: int) -> str:
+    raw = _collapse_blank_lines(text)
+    if len(raw) <= limit:
+        return raw
+    marker = "…[earlier omitted]…\n"
+    tail_len = max(1, limit - len(marker))
+    return f"{marker}{raw[-tail_len:].lstrip()}"
+
+
 class SessionContextFile:
     """Manage one established Markdown session context file on disk."""
 
@@ -70,6 +99,11 @@ class SessionContextFile:
         self.mode = str(mode or "classic")
         self.directory = ensure_state_root() / "session-context" / workspace_context_bucket(self.workspace_root)
         self.path = self.directory / f"{self.session_key}.md"
+
+    @property
+    def resume_path(self) -> Path:
+        """Companion snapshot file for an interrupted turn in this session."""
+        return self.directory / f"{self.session_key}.resume.json"
 
     def ensure_initialized(self) -> Path:
         """Create the canonical session file with its header once if missing."""
@@ -186,10 +220,10 @@ class SessionContextFile:
             parts.append(f"- status: {_clip(error_reason, 400)}")
         if crash_log:
             parts.append(f"- crash_log: {_clip(crash_log, 400)}")
-        reason_clipped = _clip(partial_reasoning, MAX_REASONING_CHARS)
+        reason_clipped = _clip_tail(partial_reasoning, MAX_REASONING_CHARS)
         if reason_clipped:
             parts.append(f"Partial reasoning:\n{reason_clipped}")
-        partial_clipped = _clip(partial_text, MAX_FIELD_CHARS)
+        partial_clipped = _clip_head_tail(partial_text, MAX_FIELD_CHARS, head=800)
         if partial_clipped:
             parts.append(f"Partial answer:\n{partial_clipped}")
         elif not reason_clipped:

@@ -7952,3 +7952,9 @@ msgstr "Selección · {count} de {total}"
 
 msgid "Clear"
 msgstr "Desmarcar"
+
+msgid "Continuing the interrupted turn with your message · completed tools are not repeated"
+msgstr "Continuando el turno interrumpido con tu mensaje · no se repiten las herramientas ya completadas"
+
+msgid "Interrupted turn restored · write to continue it or use /resume"
+msgstr "Turno interrumpido restaurado · escribe para continuarlo o usa /resume"

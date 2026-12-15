@@ -695,19 +695,43 @@ class ChatMixin:
                 self._session_context_digest = ctx_file.file_digest()
 
         original_prompt = text
-        if resume is not None:
-            self._append("  " + tr("Resuming interrupted turn…"), CYAN)
-            self.notify_semantic(tr("Resuming interrupted turn…"), kind="info")
-        else:
+        is_user_message = resume is None
+        auto_continued = False
+        followup_expanded: str | None = None
+        if resume is None and lane.interrupted_turn is not None and not getattr(lane, "ishyp_role", None):
+            from dataclasses import replace as _replace_dataclass
+            interrupted = lane.interrupted_turn
+            lane.interrupted_turn = None
+            followup_expanded = text
+            if getattr(lane, "workspace_root_override", None) is None:
+                followup_expanded = await self._expand_mentions(followup_expanded)
+            resumed_messages = [dict(m) for m in interrupted.messages]
+            resumed_messages.append({"role": "user", "content": followup_expanded})
+            resume = _replace_dataclass(
+                interrupted,
+                messages=resumed_messages,
+                followups=[*getattr(interrupted, "followups", ()), followup_expanded],
+            )
+            text = interrupted.prompt
+            auto_continued = True
+        elif resume is None:
             self._interrupted_turn = None
+        turn_followups: list[str] = list(getattr(resume, "followups", ()) or ()) if resume is not None else []
         if self._lane_on_screen():
             self.query_one(ChatArea).begin_turn()
-        if resume is None and self._lane_on_screen():
+        if is_user_message and self._lane_on_screen():
             self._dismiss_idle()
-        elif resume is None:
+        elif is_user_message:
             sent_at = self._pending_user_sent_at or datetime.now().astimezone().isoformat(timespec="seconds")
             self._pending_user_sent_at = sent_at
             self._mount_user_turn(original_prompt, sent_at)
+        if auto_continued:
+            notice = tr("Continuing the interrupted turn with your message · completed tools are not repeated")
+            self._append("  " + notice, CYAN)
+            self.notify_semantic(notice, kind="info")
+        elif resume is not None:
+            self._append("  " + tr("Resuming interrupted turn…"), CYAN)
+            self.notify_semantic(tr("Resuming interrupted turn…"), kind="info")
         completed = False
         cancelled_by_user = False
         prompt_persisted = False
@@ -745,6 +769,16 @@ class ChatMixin:
                     changed = True
             if changed:
                 self._tool_history = updated
+
+        def _pop_uncompleted_history() -> None:
+            if prompt_persisted:
+                return
+            expected_tail = [{"role": "user", "content": item} for item in (text, *turn_followups)]
+            if expected_tail and self._history[-len(expected_tail):] == expected_tail:
+                del self._history[-len(expected_tail):]
+                return
+            if self._history and self._history[-1] == {"role": "user", "content": text}:
+                self._history.pop()
         self._chat_turn_task = asyncio.current_task()
         # The answer keeps the color of the role it was asked under, even if
         # the user switches roles while it streams.
@@ -791,11 +825,25 @@ class ChatMixin:
                     model=resolved_chat_model(active_provider),
                     mode=self._workspace_mode(),
                 )
-            elif not self._history or self._history[-1] != {"role": "user", "content": text}:
-                self._history.append({"role": "user", "content": text})
+            else:
+                expected_tail = [{"role": "user", "content": item} for item in (text, *turn_followups)]
+                if not expected_tail or self._history[-len(expected_tail):] != expected_tail:
+                    if not self._history or self._history[-1] != {"role": "user", "content": text}:
+                        self._history.append({"role": "user", "content": text})
+                    for item in turn_followups:
+                        self._history.append({"role": "user", "content": item})
+                if auto_continued and followup_expanded is not None:
+                    active_provider = selected_provider_name()
+                    _write_session_event(
+                        ctx_file.append_user,
+                        followup_expanded,
+                        provider=active_provider,
+                        model=resolved_chat_model(active_provider),
+                        mode=self._workspace_mode(),
+                    )
             lane_turn = self._active_lane()
             lane_turn.turn_message_anchor = (
-                lane_turn.persisted_messages + 1
+                lane_turn.persisted_messages + 1 + len(turn_followups)
                 if self._sessions_persisting()
                 else len(self._history)
             )
@@ -1481,8 +1529,15 @@ class ChatMixin:
             executed_tools = dict(resume.executed_tools) if resume is not None else {}
             # Where this turn starts: its user prompt. Everything before it may be
             # replaced by the capsule if the provider says the request is too long.
-            turn_start = max((index for index, message in enumerate(messages)
-                              if message.get("role") == "user"), default=len(messages))
+            turn_start = max(
+                (index for index, message in enumerate(messages)
+                 if message.get("role") == "user" and message.get("content") == text),
+                default=max(
+                    (index for index, message in enumerate(messages)
+                     if message.get("role") == "user"),
+                    default=len(messages),
+                ),
+            )
             context_shrunk = False
             step_index = 0
             turn_budget = AgentBudget(self._turn_agent_limits())
@@ -1775,6 +1830,7 @@ class ChatMixin:
                                 denied_tools=denied_tools,
                                 error_reason=provider_result.reason,
                                 tool_history_start=turn_tool_start,
+                                followups=[] if prompt_persisted else list(turn_followups),
                             )
                         self._append("  " + tr(
                             "Provider request {decision} · {reason}; no further request was sent.",
@@ -1816,7 +1872,12 @@ class ChatMixin:
                                     turn_persisted_base,
                                     self._active_lane().persisted_messages + 1,
                                 )
-                            self._persist_chat_message("user", text, sent_at=self._pending_user_sent_at)
+                            self._persist_chat_message(
+                                "user", text,
+                                sent_at=None if turn_followups else self._pending_user_sent_at)
+                            for idx, followup_msg in enumerate(turn_followups):
+                                fu_sent_at = self._pending_user_sent_at if idx == len(turn_followups) - 1 else None
+                                self._persist_chat_message("user", followup_msg, sent_at=fu_sent_at)
                         self._update_followups(steer_trial["instructions"], status="accepted")
                         for instruction in steer_trial["instructions"]:
                             self._persist_chat_message("user", instruction)
@@ -2068,8 +2129,7 @@ class ChatMixin:
                 else:
                     self._append("  " + tr("Response stopped; no partial answer was received."), YELLOW)
                 self._append("  " + tr("Session context · {path}", path=str(ctx_file.path)), MUTED)
-                if self._history and self._history[-1] == {"role": "user", "content": text}:
-                    self._history.pop()
+                _pop_uncompleted_history()
                 raise
             except (StreamError, ProviderError) as exc:
                 # Provider rejections before any tools retain the normal prompt-only path.
@@ -2101,8 +2161,9 @@ class ChatMixin:
                     denied_tools=denied_tools,
                     error_reason=diagnostic,
                     tool_history_start=turn_tool_start,
+                    followups=[] if prompt_persisted else list(turn_followups),
                 )
-                self._retry_prompt = text
+                self._retry_prompt = original_prompt
                 if content_buf:
                     _content_line(force=True)
                 if provider_failure:
@@ -2152,7 +2213,12 @@ class ChatMixin:
                             self._active_lane().persisted_messages + 1,
                         )
                     await self._persist_chat_message_async(
-                        "user", text, sent_at=self._pending_user_sent_at)
+                        "user", text,
+                        sent_at=None if turn_followups else self._pending_user_sent_at)
+                    for idx, followup_msg in enumerate(turn_followups):
+                        fu_sent_at = self._pending_user_sent_at if idx == len(turn_followups) - 1 else None
+                        await self._persist_chat_message_async(
+                            "user", followup_msg, sent_at=fu_sent_at)
                     prompt_persisted = True
                 self._pending_user_sent_at = None
                 self._history.append({"role": "assistant", "content": full})
@@ -2203,8 +2269,7 @@ class ChatMixin:
                 self._history[:] = steer_trial["history"]
                 self._return_steering_to_queue(steer_trial["instructions"])
             if not completed:
-                if self._history and self._history[-1] == {"role": "user", "content": text}:
-                    self._history.pop()
+                _pop_uncompleted_history()
                 self._retry_prompt = original_prompt
                 if original_prompt and (not self._prompt_history or self._prompt_history[-1] != original_prompt):
                     self._prompt_history.append(original_prompt)
@@ -2283,6 +2348,19 @@ class ChatMixin:
                     self.query_one(ChatArea).follow_tail()
                 except (NoMatches, NoScreen, ScreenStackError):
                     pass
+            try:
+                resume_ctx = self._session_context_file(lane=lane)
+                if lane.interrupted_turn is not None:
+                    from isycode.turn_resume import save_interrupted
+                    save_interrupted(
+                        resume_ctx.resume_path,
+                        lane.interrupted_turn,
+                        lane.persisted_messages,
+                    )
+                else:
+                    resume_ctx.resume_path.unlink(missing_ok=True)
+            except (OSError, ValueError, TypeError):
+                pass
             # A cleanly-completed turn that returns the loop to waiting-for-user
             # IS the idle moment the hive drains inbox mail on (Stop → drain).
             # Guarded by `completed`: cancellations/exceptions leave the turn
@@ -2315,8 +2393,7 @@ class ChatMixin:
                     if resolved_provider is not None:
                         from isycode.image_attachments import record_image_result
                         record_image_result(provider.name, provider.model, False)
-            if self._history and self._history[-1] == {"role": "user", "content": text}:
-                self._history.pop()
+            _pop_uncompleted_history()
             self._append(f"  {self._provider_failure(e, 'Chat')}", RED)
         except Exception as e:
             provider_name_log = getattr(provider, "name", "") or selected_provider_name()
@@ -2335,8 +2412,7 @@ class ChatMixin:
                 error_reason=str(e),
                 crash_log=str(crash_path) if crash_path is not None else "",
             )
-            if self._history and self._history[-1] == {"role": "user", "content": text}:
-                self._history.pop()
+            _pop_uncompleted_history()
             self._append(
                 "  " + tr("Chat failed ({kind}). The request was not completed.",
                           kind=type(e).__name__), RED)

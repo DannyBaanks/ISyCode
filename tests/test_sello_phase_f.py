@@ -393,6 +393,9 @@ def test_live_interrupted_and_resumed_turns_keep_exact_reopen_anchors(tmp_path, 
             await app._run_chat("aborted prompt")
             assert app._foreground_lane().persisted_messages == 2
             assert app._tool_history[-1]["after_message"] == 2
+            # Abandon the interrupted turn explicitly so Turn 3 tests an unresumed brand-new prompt
+            # (normal follow-ups auto-continue an active interrupted turn).
+            app._interrupted_turn = None
             # Turn 3: brand-new prompt (not /resume) -> msg 3 (user), c3 (after=3), msg 4 (assistant)
             mode["phase"] = "t_after_fail"
             calls_seen["n"] = 0

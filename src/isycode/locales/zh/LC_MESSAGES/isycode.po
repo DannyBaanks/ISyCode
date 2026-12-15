@@ -7952,3 +7952,9 @@ msgstr "已选 {count} 条，共 {total} 条"
 
 msgid "Clear"
 msgstr "清除"
+
+msgid "Continuing the interrupted turn with your message · completed tools are not repeated"
+msgstr "正在带着你的消息继续中断的回合 · 已完成的工具不会重复执行"
+
+msgid "Interrupted turn restored · write to continue it or use /resume"
+msgstr "已恢复中断的回合 · 输入消息即可继续或使用 /resume"
