@@ -232,6 +232,15 @@ def test_gus_in_the_tui_asks_once_then_talks_in_its_own_window(tmp_path, monkeyp
             assert not GusState(app._workspace_root).enabled()
             kinds = [entry["kind"] for entry in app._menu_entries]
             assert "gus_toggle" in kinds and "gus_settings" in kinds
+            # Settings shows GUS's real state in its own group, never a bare "Review".
+            rows = {entry["kind"]: entry for entry in app._menu_entries}
+            gus_rows = ("gus_toggle", "gus_open", "gus_settings", "gus_slot_open")
+            assert {rows[kind]["category_id"] for kind in gus_rows} == {"GUS"}
+            assert rows["gus_toggle"]["display_value"] == "Off here"
+            assert rows["gus_open"]["display_value"] == "Open"
+            assert rows["gus_settings"]["display_value"] == target.name
+            assert all(rows[kind]["display_value"] != "Review" for kind in gus_rows)
+            assert "clear_role" not in rows                # only offered when a role is selected
 
     with capsys.disabled():
         asyncio.run(scenario())
@@ -464,8 +473,12 @@ async def test_gus_settings_model_button_picks_gus_model_without_touching_chat(t
 
         monkeypatch.setattr(app, "_pick_gus_provider_in_screen", pick)
         task = asyncio.create_task(app._open_gus_settings())
-        await pilot.pause(0.3)
-        form = app.screen
+        # A slow runner may not have laid the form out after a fixed pause.
+        for _ in range(30):
+            await pilot.pause(0.1)
+            form = app.screen
+            if isinstance(form, GusSettingsScreen) and form.query_one("#gus-settings-model").region.area:
+                break
         assert isinstance(form, GusSettingsScreen)
         button = form.query_one("#gus-settings-model")
         assert app.get_widget_at(*map(int, button.region.center))[0] is button
@@ -499,8 +512,12 @@ async def test_gus_settings_model_button_runs_the_real_picker_flow(tmp_path, mon
         await app.wait_for_ready(timeout=30)
         chat_before = (selected_provider_name(), resolved_chat_model())
         task = asyncio.create_task(app._open_gus_settings())
-        await pilot.pause(0.3)
-        form = app.screen
+        # A slow runner may not have laid the form out after a fixed pause.
+        for _ in range(30):
+            await pilot.pause(0.1)
+            form = app.screen
+            if isinstance(form, GusSettingsScreen) and form.query_one("#gus-settings-model").region.area:
+                break
         assert isinstance(form, GusSettingsScreen)
         button = form.query_one("#gus-settings-model")
         assert app.get_widget_at(*map(int, button.region.center))[0] is button

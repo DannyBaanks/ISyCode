@@ -320,8 +320,10 @@ def test_settings_reachable_categories_search_motion_and_new_chat_focus(tmp_path
             assert await pilot.click(settings)
             await pilot.pause()
             categories = app.query_one("#settings-categories", OptionList)
-            assert categories.display and categories.option_count == 4
-            categories.highlighted = 1
+            # Conversation, GUS, Preferences, Permissions, Connections.
+            assert categories.display and categories.option_count == 5
+            prompts = [str(categories.get_option_at_index(i).prompt) for i in range(5)]
+            categories.highlighted = next(i for i, p in enumerate(prompts) if "Preferences" in p)
             await pilot.pause()
             assert all(e["category_id"] == "Preferences" for e in app._menu_filtered)
             search = app.query_one("#action-search", Input)

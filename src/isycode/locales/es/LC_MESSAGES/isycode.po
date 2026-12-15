@@ -6387,6 +6387,9 @@ msgstr "GUS habilitado en este workspace"
 msgid "GUS in this workspace · {state}"
 msgstr "GUS en este workspace · {state}"
 
+msgid "GUS in this workspace"
+msgstr "GUS en este workspace"
+
 msgid "GUS is still answering."
 msgstr "GUS todavía está respondiendo."
 
