@@ -120,7 +120,7 @@ def test_steering_waits_for_running_tool_and_skips_unstarted_calls(tmp_path, mon
     asyncio.run(scenario())
 
 
-@pytest.mark.parametrize("failure", ["empty", "unsupported", "auth"])
+@pytest.mark.parametrize("failure", ["empty", "reasoning_only", "unsupported", "auth"])
 def test_empty_steer_returns_to_queue_and_resumes_original_request(tmp_path, monkeypatch, failure):
     configure(tmp_path, monkeypatch)
     monkeypatch.setattr("isycode.reasoning_options.steering_support", lambda *args: None)
@@ -139,6 +139,9 @@ def test_empty_steer_returns_to_queue_and_resumes_original_request(tmp_path, mon
                     raise ProviderError("unsupported", 400, '{"error":{"code":"unsupported_steering"}}')
                 if failure == "auth":
                     raise ProviderError("unauthorized", 401)
+                if failure == "reasoning_only":
+                    kwargs["on_chunk"]("reasoning", "working")
+                    assert not list(app.query(".user-turn"))[-1].has_class("pending")
                 return {"text": "", "tool_calls": []}
             kwargs["on_chunk"]("content", "Original completed")
             return {"text": "Original completed", "tool_calls": []}
@@ -261,6 +264,7 @@ def test_enter_joins_the_current_turn_at_a_safe_boundary(tmp_path, monkeypatch, 
         ready, release = asyncio.Event(), asyncio.Event()
         sent, executed = [], []
         received, finish = asyncio.Event(), asyncio.Event()
+        respond, streaming = asyncio.Event(), asyncio.Event()
 
         async def complete(provider, messages, **kwargs):
             sent.append([m.copy() for m in messages])
@@ -278,6 +282,12 @@ def test_enter_joins_the_current_turn_at_a_safe_boundary(tmp_path, monkeypatch, 
                     {"id": str(i), "type": "function", "function": {
                         "name": "workspace_read", "arguments": '{"path":"a.py"}'}} for i in range(count)]}
             received.set()
+            await respond.wait()
+            if boundary in {"thinking", "during_tool"}:
+                kwargs["on_chunk"]("reasoning", "reviewing the new request")
+            else:
+                kwargs["on_chunk"]("content", "Updated")
+            streaming.set()
             await finish.wait()
             return {"text": "Updated", "tool_calls": []}
 
@@ -314,6 +324,17 @@ def test_enter_joins_the_current_turn_at_a_safe_boundary(tmp_path, monkeypatch, 
             if boundary == "during_tool":
                 assert "previous result" in results[0]["content"] and "skipped" in results[1]["content"]
             assert "Pending" in str(list(app.query(".user-turn"))[-1].border_subtitle)
+            respond.set()
+            await asyncio.wait_for(streaming.wait(), 5)
+            await pilot.pause()
+            assert not task.done()
+            card = list(app.query(".user-turn"))[-1]
+            assert not card.has_class("pending") and not card.border_subtitle
+            app._repaint_conversation()
+            await pilot.pause()
+            card = list(app.query(".user-turn"))[-1]
+            assert plain_text(card) == "Use smaller batches"
+            assert not card.has_class("pending") and not card.border_subtitle
             finish.set()
             await asyncio.wait_for(task, 5)
             await pilot.pause()
@@ -350,6 +371,8 @@ def test_auto_followups_preserve_order_on_rejection_without_repeating(tmp_path, 
                 app._repaint_conversation()
                 await pilot.pause()
                 assert all("Pendiente" in str(card.border_subtitle) for card in app.query(".user-turn"))
+                app._update_followups(["primero", "segundo"], status="responding")
+                assert [card.has_class("pending") for card in app.query(".user-turn")] == [False, False, True]
                 app._return_steering_to_queue(app._pending_steering)
                 app._pending_steering.clear()
                 await pilot.pause()

@@ -1383,6 +1383,10 @@ class ChatMixin:
                 # cancelled request next yields to the event loop.
                 if not chunk or switching_request:
                     return
+                if (steer_trial is not None and not steer_trial.get("responding")
+                        and kind in {"reasoning", "content"} and chunk.strip()):
+                    self._update_followups(steer_trial["instructions"], status="responding")
+                    steer_trial["responding"] = True
                 lane = self._active_lane()
                 if lane.operation_kind != "streaming":
                     lane = self._begin_lane_operation(tr("Generating response"), kind="streaming")
@@ -1505,6 +1509,7 @@ class ChatMixin:
                             steer_trial = {"messages": list(messages), "history": list(self._history), "instructions": list(self._pending_steering)}
                         else:
                             steer_trial["instructions"].extend(self._pending_steering)
+                        steer_trial["responding"] = False
                         for instruction in self._pending_steering:
                             messages.append({"role": "user", "content": self._image_attachments.content(instruction)})
                             self._history.append({"role": "user", "content": instruction})
@@ -1812,7 +1817,7 @@ class ChatMixin:
                                     self._active_lane().persisted_messages + 1,
                                 )
                             self._persist_chat_message("user", text, sent_at=self._pending_user_sent_at)
-                        self._settle_followups(steer_trial["instructions"], accepted=True)
+                        self._update_followups(steer_trial["instructions"], status="accepted")
                         for instruction in steer_trial["instructions"]:
                             self._persist_chat_message("user", instruction)
                             positions = self._steering_restore_positions.get(instruction, [])
@@ -2228,7 +2233,7 @@ class ChatMixin:
                     self._append("  " + tr("The turn ended without an answer because a tool call was blocked · {names} · nothing was executed; the prompt is kept in the composer.", names=names), SECURITY)
             self._steering_try_active = False
             if self._pending_steering:
-                self._settle_followups(self._pending_steering, accepted=False)
+                self._update_followups(self._pending_steering, status="returned")
                 pending = "\n".join(self._pending_steering)
                 for instruction in self._pending_steering:
                     positions = self._steering_restore_positions.get(instruction)

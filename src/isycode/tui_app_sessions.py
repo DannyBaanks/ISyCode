@@ -11,7 +11,7 @@ import json
 import re
 import time
 from pathlib import Path
-from typing import Any, TYPE_CHECKING
+from typing import Any, Literal, TYPE_CHECKING
 
 if TYPE_CHECKING:
     from isycode.tui import TUIApp
@@ -452,31 +452,37 @@ class SessionMixin:
     def _user_card(text, pending=None):
         card = SelectableText(Text(text, style=TEXT), selection_text=text, classes="user-turn")
         if pending is not None:
-            card.add_class("pending")
             pending["card"] = card
-            card.border_subtitle = tr("Pending")
+            if not pending.get("responding"):
+                card.add_class("pending")
+                card.border_subtitle = tr("Pending")
         return card
 
-    def _settle_followups(self, instructions, *, accepted):
-        """Resolve only the submitted cards, including after a lane switch."""
+    def _update_followups(self, instructions, *, status: Literal["responding", "accepted", "returned"]):
+        """Show receipt immediately, retaining rollback state until the step succeeds."""
         lines = self._active_lane().lines
         remaining = list(instructions)
         removed = []
         for index, line in enumerate(lines):
+            if not remaining:
+                break
             if line[0] != "pending_user" or line[1] not in remaining:
                 continue
             _, text, state = line
             remaining.remove(text)
             card = state.get("card")
-            if accepted:
-                lines[index] = ("user", text, None)
-                if card is not None:
-                    card.border_subtitle = ""
-                    card.remove_class("pending")
-            else:
+            if status == "returned":
                 removed.append(index)
                 if card is not None and card.is_attached:
                     card.remove()
+                continue
+            if status == "accepted":
+                lines[index] = ("user", text, None)
+            else:
+                state["responding"] = True
+            if card is not None and card.has_class("pending"):
+                card.border_subtitle = ""
+                card.remove_class("pending")
         for index in reversed(removed):
             lines.pop(index)
 
@@ -601,7 +607,7 @@ class SessionMixin:
 
     def _return_steering_to_queue(self, instructions, *, unsupported=False):
         from isycode.reasoning_options import record_steering_result
-        self._settle_followups(instructions, accepted=False)
+        self._update_followups(instructions, status="returned")
         for instruction in reversed(list(instructions)):
             positions = self._steering_restore_positions.get(instruction, [])
             position = positions.pop() if positions else len(self._queued_messages)
