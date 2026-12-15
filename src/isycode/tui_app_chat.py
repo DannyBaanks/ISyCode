@@ -815,7 +815,7 @@ class ChatMixin:
         blocked_calls: list[tuple[str, str]] = []
 
         async def _prepare_chat_tools() -> None:
-            nonlocal chat_tools, command_active, context_plan, messages, notes, provider_supports_tools, session_excerpt, text, tools_active, using_compact_resume
+            nonlocal chat_tools, command_active, context_plan, messages, notes, prompt_persisted, provider_supports_tools, session_excerpt, text, tools_active, using_compact_resume
             from isycode.image_attachments import labels_in_text
             if resume is None:
                 if self._agent_context and self._agent_context.get("path") == "AGENTS.md":
@@ -829,7 +829,13 @@ class ChatMixin:
                         prompt_img_paths = self._image_attachments.persist_for_labels(prompt_img_labels, ctx_file.images_dir)
                     except OSError:
                         prompt_img_paths = {}
-                self._history.append({"role": "user", "content": text})
+                # A retried prompt that was never answered is the same message, not
+                # a new one: keep one copy in the conversation and in the request.
+                lane_prompt = self._active_lane()
+                prompt_already_saved = bool(
+                    self._sessions_persisting() and lane_prompt.open_user_prompt == text)
+                if not prompt_already_saved:
+                    self._history.append({"role": "user", "content": text})
                 if not ctx_file.has_entries() and len(self._history) > 1:
                     _write_session_event(ctx_file.seed_from_messages, self._history[:-1])
                 prior_tail = ctx_file.read_tail()
@@ -850,6 +856,16 @@ class ChatMixin:
                     mode=self._workspace_mode(),
                     image_paths=prompt_img_paths or None,
                 )
+                # Save the prompt before the provider answers: a turn stopped,
+                # closed or killed never gets to the reply, and the conversation
+                # must still show what was asked. ``turn_followups`` belong to a
+                # resumed turn, so this prompt is the only new message here.
+                if not prompt_already_saved:
+                    await self._persist_chat_message_async(
+                        "user", text,
+                        sent_at=None if turn_followups else self._pending_user_sent_at)
+                    lane_prompt.open_user_prompt = text
+                prompt_persisted = True
             else:
                 expected_tail = [{"role": "user", "content": item} for item in (text, *turn_followups)]
                 if not expected_tail or self._history[-len(expected_tail):] != expected_tail:
@@ -876,7 +892,8 @@ class ChatMixin:
                     )
             lane_turn = self._active_lane()
             lane_turn.turn_message_anchor = (
-                lane_turn.persisted_messages + 1 + len(turn_followups)
+                (lane_turn.persisted_messages if prompt_persisted
+                 else lane_turn.persisted_messages + 1 + len(turn_followups))
                 if self._sessions_persisting()
                 else len(self._history)
             )
@@ -2381,23 +2398,27 @@ class ChatMixin:
                 _content_line(force=True)
             if full:
                 if not prompt_persisted:
-                    if resume is not None and self._sessions_persisting():
-                        _reanchor_turn_tools(
-                            turn_persisted_base,
-                            self._active_lane().persisted_messages + 1,
-                        )
-                    await self._persist_chat_message_async(
-                        "user", text,
-                        sent_at=None if turn_followups else self._pending_user_sent_at)
-                    for idx, followup_msg in enumerate(turn_followups):
-                        fu_sent_at = self._pending_user_sent_at if idx == len(turn_followups) - 1 else None
+                    # A resumed turn may already have its prompt saved by the
+                    # attempt that stopped: keep one copy, never two.
+                    if not self._prompt_already_saved(text):
+                        if resume is not None and self._sessions_persisting():
+                            _reanchor_turn_tools(
+                                turn_persisted_base,
+                                self._active_lane().persisted_messages + 1,
+                            )
                         await self._persist_chat_message_async(
-                            "user", followup_msg, sent_at=fu_sent_at)
+                            "user", text,
+                            sent_at=None if turn_followups else self._pending_user_sent_at)
+                        for idx, followup_msg in enumerate(turn_followups):
+                            fu_sent_at = self._pending_user_sent_at if idx == len(turn_followups) - 1 else None
+                            await self._persist_chat_message_async(
+                                "user", followup_msg, sent_at=fu_sent_at)
                     prompt_persisted = True
                 self._pending_user_sent_at = None
                 self._history.append({"role": "assistant", "content": full})
                 await self._persist_chat_message_async("assistant", full, sent_at=assistant_sent_at)
                 done_lane = self._active_lane()
+                done_lane.open_user_prompt = None
                 done_lane.partial = ""
                 done_lane.partial_reason = ""
                 done_lane.partial_reason_chunks = []

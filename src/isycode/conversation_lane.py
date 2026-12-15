@@ -42,6 +42,7 @@ class ConversationLane:
         self.persisted_messages: int = 0
         self.turn_message_anchor: int | None = None
         self.conversation_summary = ""
+        self.open_user_prompt: str | None = None
         self.conversation_recent_context = ""
         self.usage = UsageLedger()
         self.last_context_input_tokens = None

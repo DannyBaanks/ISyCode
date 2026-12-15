@@ -1432,6 +1432,7 @@ class SessionMixin:
         self._tool_history = []
         lane.persisted_messages = 0
         lane.turn_message_anchor = None
+        lane.open_user_prompt = None
         self._idea_box = ""
         self._idea_nudge_due = False
         self._paint_idea_box()
@@ -1578,6 +1579,10 @@ class SessionMixin:
         lane.history = [{"role": message["role"], "content": message["content"]}
                         for message in session.messages]
         lane.persisted_messages = len(session.messages)
+        # An unanswered prompt at the tail is the message a retry or resume answers.
+        lane.open_user_prompt = (
+            session.messages[-1].get("content")
+            if session.messages and session.messages[-1].get("role") == "user" else None)
         lane.turn_message_anchor = None
         lane.session_save_warned = False
         state = session.state if isinstance(session.state, dict) else {}
@@ -1779,6 +1784,15 @@ class SessionMixin:
         if self._sessions_persisting():
             return lane.persisted_messages
         return len(self._history)
+
+    def _prompt_already_saved(self, text: str) -> bool:
+        """True when this exact prompt is the saved conversation's open message.
+
+        A turn stopped before its answer already stored the prompt; resuming or
+        retrying answers that message instead of appending a duplicate.
+        """
+        lane = self._active_lane()
+        return bool(self._sessions_persisting() and lane.open_user_prompt == text)
 
     def _persist_chat_message(self, role: str, content: str, *, sent_at: str | None = None) -> None:
         """Save one message through the owner when this workspace saves conversations."""
