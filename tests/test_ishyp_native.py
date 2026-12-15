@@ -1249,8 +1249,12 @@ def test_ishyp_boxes_wrap_long_lines_instead_of_clipping_them(tmp_path, monkeypa
                    "activity": [long_line], "error": ""}
             panel._orq_box.paint_orq(orq, icon="*", state_word="trabajando",
                                      working=1, alive_count=1)
-            await pilot.pause()
             log = panel._orq_box._log
+            # A slow runner may need more than one refresh to lay the wrapped line out.
+            for _ in range(30):
+                await pilot.pause(0.1)
+                if log.size.height >= 2:
+                    break
             assert log.size.width <= panel._orq_box._scroll.content_size.width
             assert log.size.height >= 2, "a long line must wrap, not be clipped"
 

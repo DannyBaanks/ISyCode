@@ -471,9 +471,13 @@ def test_permissions_usage_and_ui_slash_commands_run_mid_turn_without_interrupti
                     break
             assert isinstance(app.screen, ConfirmScreen)
             assert app._loop_task is running_loop and not running_loop.done()
-            await pilot.click("#tailscale-confirm")
-            for _ in range(30):
-                await pilot.pause(0.02)
+            for _ in range(50):  # pushed is not yet laid out on slow runners
+                if app.screen.query("#tailscale-confirm") and app.screen.query_one("#tailscale-confirm").region.area:
+                    break
+                await pilot.pause(0.05)
+            assert await pilot.click("#tailscale-confirm")
+            for _ in range(50):
+                await pilot.pause(0.05)
                 if app._flow_full_access():
                     break
             assert app._flow_full_access() is True

@@ -87,9 +87,11 @@ async def test_live_permissions_are_local_and_cover_memory(tmp_path, monkeypatch
             assert screens == [ConfirmScreen, ConfirmScreen]
             await submit("/permissions off")
             assert not app._flow_full_access()
-            assert (await call("memory_store", topic="demo", content="test"))[
-                "status"
-            ] == "rejected_by_user"
+            # Normal Flow stores memory directly; only forgetting asks for review.
+            before = list(screens)
+            stored = await call("memory_store", topic="demo", content="test")
+            assert stored["stored"] and screens == before
+            assert (await call("memory_forget", id=stored["id"]))["status"] == "rejected_by_user"
             assert screens[-1] == MemoryConfirmScreen
             await submit("/permissions yolo")
             assert app._flow_full_access()
