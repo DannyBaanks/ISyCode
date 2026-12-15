@@ -1247,8 +1247,11 @@ def test_ishyp_boxes_wrap_long_lines_instead_of_clipping_them(tmp_path, monkeypa
             orq = {"name": "orq", "title": "ORQ", "short_model": "", "model": "",
                    "state": "working", "flow": False, "job_label": "", "elapsed": 3,
                    "activity": [long_line], "error": ""}
-            panel._orq_box.paint_orq(orq, icon="*", state_word="trabajando",
-                                     working=1, alive_count=1)
+            # Keep the fixture visible across the panel's periodic repaint.
+            # Painting the box directly lost the line on slow CI runners.
+            orq["role"] = "audit"
+            monkeypatch.setattr(runner, "snapshot", lambda: ([orq], []))
+            panel.tick()
             log = panel._orq_box._log
             # A slow runner may need more than one refresh to lay the wrapped line out.
             for _ in range(30):
