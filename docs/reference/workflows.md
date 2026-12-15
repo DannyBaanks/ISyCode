@@ -24,6 +24,27 @@ The launcher leaves the profile marker and project permissions unchanged.
 To work on another project, start in that folder with its own `.isyroot`.
 Explicit commands such as `isycode tui` keep the current directory.
 
+## Local feedback and optional GitHub review
+
+Use `/feedback` after an error or `/feedback short description` for other
+problems. Without a recent error, a form asks what happened. The explicit
+`/feedback ultimo` command reads only the header of the latest crash on this
+machine within 24 hours, which can belong to a different project.
+
+ISyMem must be installed. A failure entry in the local `isycode` project
+includes timing, system, version, mode, a diagnostic category and any text
+you supply. Review it from another terminal with `isymem isycode --fails`.
+Do not include credentials or personal data. Filters are not exhaustive.
+On Windows the Python installation next to the ISyMem batch launcher is
+used directly so report text never passes through a command shell.
+
+In Flow with GitHub CLI installed, keeping the report local is the default.
+An optional model draft shares the displayed report with the selected
+provider, without chat history or tools. The separate final confirmation
+publishes the displayed title and body to the public nodannybaanks/ISyCode
+repository through the authenticated GitHub CLI account. Esc cancels.
+If publication is uncertain, check GitHub before trying again.
+
 ## Interface
 
 The idle landscape and cat give way to chat as work begins. The header shows

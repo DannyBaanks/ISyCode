@@ -636,6 +636,11 @@ async def _ishyp_cmd(app: "TUIApp", arg: str) -> None:
         app.query_one(ChatArea).follow_tail()
 
 
+async def _feedback_cmd(app: "TUIApp", arg: str) -> None:
+    from isycode.feedback import feedback
+    await feedback(app, arg)
+
+
 async def _isymem_cmd(app: "TUIApp", arg: str) -> None:
     from isycode.isymem_bridge import run_isymem_cli
     rc, output = await asyncio.to_thread(run_isymem_cli, arg, workspace_root=app._workspace_root)
@@ -1083,6 +1088,7 @@ class MenuMixin:
                 PluginCommand("context", "read workspace AGENTS.md with permission, or clear", _context_cmd),
                 PluginCommand("cases", "open durable local project cases", _cases_cmd),
                 PluginCommand("audit", "open security cases and verification history", _audit_cmd),
+                PluginCommand("feedback", "guardar un fallo en ISyMem y revisar un issue opcional", _feedback_cmd),
                 PluginCommand("isymem", "query or update shared multi-harness memory (isymem)", _isymem_cmd),
                 PluginCommand("ishyp", "PR workers: orchestrator audits, sub-agents fix; /ishyp [1-4] | stop | status", _ishyp_cmd),
                 PluginCommand("review", "ask GPT-6 Luna for one explicit external review", _review_cmd),
