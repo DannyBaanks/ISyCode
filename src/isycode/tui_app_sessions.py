@@ -416,9 +416,10 @@ def _weave_restored_tools(
     single header at the top when messages exist, so reopening a conversation
     never floods the bottom below the latest answer.
 
-    ``interrupted`` is the saved turn that stopped before its answer. Its prompt
-    is not a saved message yet (it is saved when the turn completes), so it is
-    shown after the saved messages, followed by the tools that turn ran.
+    ``interrupted`` is the saved turn that stopped before its answer. When its
+    prompt was saved early it is already in ``lines`` and is not drawn again;
+    otherwise it is shown after the saved messages, followed by the tools that
+    turn ran.
     """
     if any(entry[0] in {"tool", "restored_sello", "restored_tools", "restored_legacy_tools"}
            for entry in lines):
@@ -426,10 +427,14 @@ def _weave_restored_tools(
     open_prompts: list[str] = []
     turn_start = None
     if interrupted is not None:
-        open_prompts = [item for item in (interrupted.prompt, *(interrupted.followups or ()))
-                        if isinstance(item, str) and item]
+        raw_prompts = [item for item in (interrupted.prompt, *(interrupted.followups or ()))
+                       if isinstance(item, str) and item]
+        # A prompt saved early (before the turn stopped) is already in `lines`;
+        # don't draw it a second time from the resume snapshot.
+        saved_user = {entry[1] for entry in lines if entry[0] in {"user", "pending_user"}}
+        open_prompts = [p for p in raw_prompts if p not in saved_user]
         start = interrupted.tool_history_start
-        if open_prompts and type(start) is int and 0 <= start <= len(tool_history):
+        if raw_prompts and type(start) is int and 0 <= start <= len(tool_history):
             turn_start = start
     tail = [("interrupted_user", prompt, None) for prompt in open_prompts]
     if not tool_history:

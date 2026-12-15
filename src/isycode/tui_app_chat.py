@@ -786,8 +786,9 @@ class ChatMixin:
                 self._tool_history = updated
 
         def _pop_uncompleted_history() -> None:
-            if prompt_persisted:
-                return
+            # The prompt may already be persisted to disk (early-save), but it
+            # must still be removed from the in-memory history so the next turn
+            # (resume) starts fresh and does not double-send it.
             expected_tail = [{"role": "user", "content": item} for item in (text, *turn_followups)]
             if expected_tail and self._history[-len(expected_tail):] == expected_tail:
                 del self._history[-len(expected_tail):]
@@ -2059,14 +2060,15 @@ class ChatMixin:
                         record_steering_result(provider.name, provider.model, True)
                         if not prompt_persisted:
                             prompt_persisted = True
-                            if resume is not None and self._sessions_persisting():
-                                _reanchor_turn_tools(
-                                    turn_persisted_base,
-                                    self._active_lane().persisted_messages + 1,
-                                )
-                            self._persist_chat_message(
-                                "user", text,
-                                sent_at=None if turn_followups else self._pending_user_sent_at)
+                            if not self._prompt_already_saved(text):
+                                if resume is not None and self._sessions_persisting():
+                                    _reanchor_turn_tools(
+                                        turn_persisted_base,
+                                        self._active_lane().persisted_messages + 1,
+                                    )
+                                self._persist_chat_message(
+                                    "user", text,
+                                    sent_at=None if turn_followups else self._pending_user_sent_at)
                             for idx, followup_msg in enumerate(turn_followups):
                                 fu_sent_at = self._pending_user_sent_at if idx == len(turn_followups) - 1 else None
                                 self._persist_chat_message("user", followup_msg, sent_at=fu_sent_at)
@@ -2399,7 +2401,9 @@ class ChatMixin:
             if full:
                 if not prompt_persisted:
                     # A resumed turn may already have its prompt saved by the
-                    # attempt that stopped: keep one copy, never two.
+                    # attempt that stopped: keep one copy, never two. The
+                    # followups of a resumed turn are always new messages and
+                    # must be persisted even when the prompt was early-saved.
                     if not self._prompt_already_saved(text):
                         if resume is not None and self._sessions_persisting():
                             _reanchor_turn_tools(
@@ -2409,10 +2413,10 @@ class ChatMixin:
                         await self._persist_chat_message_async(
                             "user", text,
                             sent_at=None if turn_followups else self._pending_user_sent_at)
-                        for idx, followup_msg in enumerate(turn_followups):
-                            fu_sent_at = self._pending_user_sent_at if idx == len(turn_followups) - 1 else None
-                            await self._persist_chat_message_async(
-                                "user", followup_msg, sent_at=fu_sent_at)
+                    for idx, followup_msg in enumerate(turn_followups):
+                        fu_sent_at = self._pending_user_sent_at if idx == len(turn_followups) - 1 else None
+                        await self._persist_chat_message_async(
+                            "user", followup_msg, sent_at=fu_sent_at)
                     prompt_persisted = True
                 self._pending_user_sent_at = None
                 self._history.append({"role": "assistant", "content": full})

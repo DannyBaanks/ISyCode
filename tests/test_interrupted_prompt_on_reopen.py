@@ -84,15 +84,16 @@ def test_reopened_interrupted_turn_shows_its_prompt_once(tmp_path, monkeypatch):
             await app2._resume_chat_session(sid)
             await pilot.pause()
             lane = app2._active_lane()
-            # Storage is unchanged: the prompt is saved when the turn finishes.
-            assert lane.persisted_messages == 0
+            # The prompt is saved early (before the turn stopped), so it is a
+            # persisted message now; the resume snapshot still carries the turn
+            # but the prompt must not be drawn a second time from it.
+            assert lane.persisted_messages == 1
             assert lane.interrupted_turn is not None
             chat = app2.query_one(ChatArea)
             cards = list(chat.query(SelectableText).filter(".user-turn"))
             assert [card.selection_text for card in cards] == ["Check notes.py"]
-            assert cards[0].has_class("interrupted")
-            order = [entry[0] for entry in lane.lines]
-            assert order.index("interrupted_user") < order.index("restored_tools")
+            prompt_rows = [entry for entry in lane.lines if entry[1] == "Check notes.py"]
+            assert [entry[0] for entry in prompt_rows] == ["user"]
             assert ("user", "Check notes.py") in [(row.role, row.text) for row in copy_entries(lane)]
 
     asyncio.run(scenario())
