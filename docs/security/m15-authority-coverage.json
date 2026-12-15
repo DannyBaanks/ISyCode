@@ -2551,14 +2551,14 @@
     },
     {
       "file": "isycode/tui_app_sessions.py",
-      "line": 1678,
+      "line": 1711,
       "callable": "isycode.tui_app_sessions.SessionMixin._delete_chat_session",
       "action": "session.delete",
       "owner": "session_delete"
     },
     {
       "file": "isycode/tui_app_sessions.py",
-      "line": 1726,
+      "line": 1759,
       "callable": "isycode.tui_app_sessions.SessionMixin._delete_iteration_session",
       "action": "session.delete",
       "owner": "session_delete"

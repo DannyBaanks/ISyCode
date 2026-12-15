@@ -45,7 +45,7 @@ def test_linux_runtime_allows_user_local_zig(tmp_path, monkeypatch, live):
     req = rt.prepare({"argv": [str(zig) if live else zig.name, "version"], "timeout": 30})
     assert Path(req.identity.executable) == zig.resolve()
     report = asyncio.run(rt.run_request(req, authorize=lambda: True))
-    assert report["returncode"] == 0
+    assert report["returncode"] == 0, report
     assert report["stdout"].strip() != ""
 
 

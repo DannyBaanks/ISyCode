@@ -3,10 +3,16 @@ import os
 import subprocess
 import sys
 
+import pytest
+
 from isycode.chat_sessions import ChatSessionStore
 from isycode.command_runner import PYTHON, command_bootstrap, sandbox_command
 
 
+@pytest.mark.skipif(
+    not sys.platform.startswith("linux"),
+    reason="the command sandbox bootstrap is Linux-only: /proc, libseccomp and bubblewrap",
+)
 def test_command_bootstrap_runs_isolated_from_workspace_modules(tmp_path):
     args = sandbox_command("/usr/bin/bwrap", tmp_path, "/usr/bin/true", ("true",), ".", (), timeout_s=5)
     at = args.index(PYTHON)
