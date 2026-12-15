@@ -181,3 +181,11 @@ def load_interrupted(path: Path | str, expected_persisted_messages: int) -> Inte
     if type(stored_count) is not int or stored_count != expected_persisted_messages:
         return None
     return InterruptedTurn.from_state(payload.get("turn"))
+
+
+def clear_interrupted(path: Path | str) -> None:
+    """Best-effort removal of a saved interrupted-turn snapshot."""
+    try:
+        Path(path).unlink(missing_ok=True)
+    except OSError:
+        pass

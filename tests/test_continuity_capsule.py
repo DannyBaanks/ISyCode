@@ -365,3 +365,61 @@ def test_a_subagent_starts_with_the_capsule(chat, monkeypatch, capsys):
 
     with capsys.disabled():
         run_app(scenario)
+
+
+def test_large_tool_history_is_capsuled_even_on_million_token_window():
+    from isycode.continuity_capsule import MAX_RAW_NOTES_CHARS
+
+    history = conversation(4, size=100)
+    bloated_notes = [
+        note("workspace_read", {"path": f"src/file_{i}.py"}, "x" * 10_000)
+        for i in range(30)
+    ]
+    plan = plan_context(history, bloated_notes, budget_chars=1_500_000)
+    assert plan["history"] == history
+    assert plan["older"] == []
+    assert plan["notes"] == ""
+    assert plan["capsule"].startswith(CAPSULE_HEADER)
+    assert len(plan["capsule"]) <= MAX_RAW_NOTES_CHARS
+
+
+def test_completion_deadline_classifies_as_timeout():
+    err = StreamError("provider request exceeded its completion deadline")
+    assert classify_provider_error(err)["error_kind"] == "TIMEOUT"
+    assert plan_recovery(err, 1).retry is True
+
+
+def test_proactive_compact_trims_bloated_turn_tools_before_ceiling(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+
+    configure(tmp_path, monkeypatch)
+
+    async def scenario():
+        app = TUIApp()
+        async with app.run_test():
+            await app.wait_for_ready()
+            monkeypatch.setattr(app, "_context_window", lambda: (1_048_576, "declared"))
+            provider = SimpleNamespace(name="spur", model="spur-glm-5-3")
+            messages = [{"role": "system", "content": "sys"}, {"role": "user", "content": "go"}]
+            for i in range(8):
+                messages.append({
+                    "role": "assistant", "content": "",
+                    "tool_calls": [{"id": f"c{i}", "type": "function",
+                                    "function": {"name": "workspace_read", "arguments": "{}"}}],
+                })
+                messages.append({
+                    "role": "tool", "tool_call_id": f"c{i}",
+                    "content": f"BODY-{i}-" + ("z" * 18_000),
+                })
+            trimmed, new_start, changed = await app._maybe_proactive_compact(
+                provider, None, messages, 1, None, {"older": []}
+            )
+            assert changed is True
+            assert new_start == 1
+            tool_msgs = [m for m in trimmed if m.get("role") == "tool"]
+            assert len(tool_msgs) == 8
+            # Oldest 4 truncated; newest 4 kept verbatim.
+            assert all(m["content"].endswith("\n[truncated]") for m in tool_msgs[:4])
+            assert all(not m["content"].endswith("\n[truncated]") for m in tool_msgs[4:])
+
+    asyncio.run(scenario())

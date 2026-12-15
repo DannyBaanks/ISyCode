@@ -1685,10 +1685,8 @@ class SessionMixin:
         message = tr("Conversation deletion · {decision} · {value}",
                      decision=result.decision, value=result.reason[:160])
         if result.decision == "ALLOW":
-            try:
-                SessionContextFile(self._workspace_root, session_id).resume_path.unlink(missing_ok=True)
-            except OSError:
-                pass
+            from isycode.turn_resume import clear_interrupted
+            clear_interrupted(SessionContextFile(self._workspace_root, session_id).resume_path)
             if self._active_chat_session_id == session_id:
                 lane = self._foreground_lane()
                 task = lane.chat_turn_task if lane.chat_turn_task is not None and not lane.chat_turn_task.done() else lane.loop_task

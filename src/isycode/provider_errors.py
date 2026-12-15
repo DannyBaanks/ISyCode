@@ -248,7 +248,8 @@ def classify_provider_error(exc):
         kind = "PROVIDER"
     elif isinstance(status, int) and status >= 400:
         kind = "REQUEST"
-    elif isinstance(exc, TimeoutError) or "timed out" in str(exc).casefold():
+    elif (isinstance(exc, TimeoutError) or "timed out" in str(exc).casefold()
+          or "completion deadline" in str(exc).casefold()):
         kind = "TIMEOUT"
     elif any(word in str(exc).casefold() for word in ("truncated", "incomplete", "closed", "streaming api", "stream interrupted")):
         kind = "STREAM"

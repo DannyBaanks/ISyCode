@@ -377,11 +377,26 @@ class ChatMixin:
         if ceiling is None:
             return messages, turn_start, False
         projected = self._project_request_tokens(provider, messages, chat_tools)
-        if projected < ceiling:
-            return messages, turn_start, False
-
         head = list(messages[:turn_start])
         turn = list(messages[turn_start:])
+        if projected < ceiling:
+            turn_tool_chars = sum(
+                len(message["content"])
+                for message in turn
+                if message.get("role") == "tool" and isinstance(message.get("content"), str)
+            )
+            if turn_tool_chars <= 96_000:
+                return messages, turn_start, False
+            pruned_outputs_turn, pruned_count = prune_tool_outputs(turn, keep_recent=4)
+            if pruned_count:
+                self._last_context_input_tokens = None
+                self._last_request_chars = None
+                self._append(
+                    f"  Context trimmed · {pruned_count} older tool result{'s' if pruned_count != 1 else ''} "
+                    "truncated to keep responses fast (already executed, not re-run)", MUTED)
+                return head + pruned_outputs_turn, turn_start, True
+            return messages, turn_start, False
+
         pruned_outputs_turn, pruned_count = prune_tool_outputs(turn, keep_recent=2)
         if pruned_count:
             candidate = head + pruned_outputs_turn
@@ -2349,16 +2364,16 @@ class ChatMixin:
                 except (NoMatches, NoScreen, ScreenStackError):
                     pass
             try:
+                from isycode.turn_resume import clear_interrupted, save_interrupted
                 resume_ctx = self._session_context_file(lane=lane)
                 if lane.interrupted_turn is not None:
-                    from isycode.turn_resume import save_interrupted
                     save_interrupted(
                         resume_ctx.resume_path,
                         lane.interrupted_turn,
                         lane.persisted_messages,
                     )
                 else:
-                    resume_ctx.resume_path.unlink(missing_ok=True)
+                    clear_interrupted(resume_ctx.resume_path)
             except (OSError, ValueError, TypeError):
                 pass
             # A cleanly-completed turn that returns the loop to waiting-for-user

@@ -29,12 +29,12 @@ import os
 def _default_stream_timeout() -> float:
     raw = os.environ.get("ISYCODE_STREAM_TIMEOUT_S", "").strip()
     if not raw:
-        return 120.0
+        return 300.0
     try:
         value = float(raw)
-        return value if math.isfinite(value) and value > 0 else 120.0
+        return value if math.isfinite(value) and value > 0 else 300.0
     except ValueError:
-        return 120.0
+        return 300.0
 
 DEFAULT_STREAM_TIMEOUT_S = _default_stream_timeout()
 MAX_STREAM_RESPONSE_BYTES = 16 * 1024 * 1024
