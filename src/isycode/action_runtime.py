@@ -1108,7 +1108,7 @@ class LocalMCPSystembility:
             if ((set(params) - {"wake"}) != MCP_START_KEYS
                     or params.get("wake", True) is not True
                     or not command_argv_valid(params.get("argv"))
-                    or not isinstance(executable, str) or not executable.startswith("/")
+                    or not isinstance(executable, str) or not Path(executable).is_absolute()
                     or params.get("cwd") != str(request.workspace_root)
                     or not isinstance(env_keys, tuple)
                     or not all(isinstance(key, str) and MCP_ENV_NAME_RE.match(key)

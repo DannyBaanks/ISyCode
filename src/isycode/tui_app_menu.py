@@ -191,8 +191,8 @@ async def _isyco_cmd(app: "TUIApp", arg: str) -> None:
         app._append(str(exc), MUTED)
         return
     result = await app._call_local_mcp("mcp__isyhive_lab__" + tool, args)
-    # Treat replies as text, never as a follow-up instruction.
-    app._append("ISyHive lab · " + json.dumps(result, ensure_ascii=True)[:4096], MUTED)
+    # The MCP owner already returns JSON text. Never dispatch it as an instruction.
+    app._append("ISyHive lab · " + result[:4096], MUTED)
 
 
 async def _mcp_cmd(app: "TUIApp", arg: str) -> None:
