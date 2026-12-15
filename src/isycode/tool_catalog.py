@@ -11,11 +11,31 @@ import json
 import re
 
 SEARCH = "isycode_tool_search"
-EAGER_LIMIT = 16
-PAGE_SIZE = 6
+EAGER_LIMIT = 32
+PAGE_SIZE = 16
 DISCOVER = "mcp__isymcp-hub__hub_discover"
 DESCRIBE = "mcp__isymcp-hub__hub_describe"
 EXECUTE = "mcp__isymcp-hub__hub_execute"
+
+
+def _server_index_summary(remote: list[dict], *, max_chars: int = 900) -> str:
+    by_server: dict[str, list[str]] = {}
+    for schema in remote:
+        full = _name(schema)
+        parts = full.split("__", 2)
+        if len(parts) < 3:
+            continue
+        by_server.setdefault(parts[1], []).append(parts[2])
+    chunks: list[str] = []
+    for server in sorted(by_server):
+        names = by_server[server]
+        preview = ", ".join(names[:4])
+        extra = f", +{len(names) - 4}" if len(names) > 4 else ""
+        chunks.append(f"{server} ({preview}{extra})")
+    summary = "; ".join(chunks)
+    if len(summary) <= max_chars:
+        return summary
+    return summary[: max_chars - 1].rstrip(" ;,") + "…"
 
 
 def _name(schema: dict) -> str:
@@ -34,21 +54,23 @@ class ToolCatalog:
         self.remote = sorted((t for t in tools if _name(t).startswith("mcp__")), key=_name)
         self.hub = {_name(t): t for t in self.remote if _name(t) in {DISCOVER, DESCRIBE, EXECUTE}}
         self._hub_cache: dict[str, tuple[str, tuple[tuple[str, str], ...]]] = {}
+        self._pinned: list[dict] = []
+        self._pinned_names: set[str] = set()
         self.lazy = len(self.remote) > EAGER_LIMIT
         if self.lazy:
             self.snapshot = _digest(self.remote)
-            servers = sorted({_name(t).split("__")[1] for t in self.remote})
+            server_summary = _server_index_summary(self.remote)
             self.base.append(
                 {
                     "type": "function",
                     "function": {
                         "name": SEARCH,
                         "description": (
-                            "Search local MCP tools by server, name or keywords before calling them. "
-                            "The next request offers up to six matching schemas, replacing the previous selection. "
+                            f"Search local MCP tools by server, name or keywords before calling them. "
+                            f"The next request offers up to {PAGE_SIZE} matching schemas, replacing the previous selection. "
                             "Flow may send nonempty queries to the configured local ISyMCP Hub for discovery. "
                             "Use an empty query to browse. Prefer a direct match over hub_execute. "
-                            "Available server prefixes: " + ", ".join(servers)[:512]
+                            "Available servers: " + server_summary
                         ),
                         "parameters": {
                             "type": "object",
@@ -66,8 +88,26 @@ class ToolCatalog:
                 }
             )
 
+    def _with_pinned(self, schemas: list[dict]) -> list[dict]:
+        if not self._pinned:
+            return schemas
+        existing = {_name(t) for t in schemas}
+        return schemas + [t for t in self._pinned if _name(t) not in existing]
+
+    def preload_server(self, server: str) -> list[dict]:
+        """Promote every local MCP tool belonging to ``server`` into the active tool set."""
+        prefix = f"mcp__{server}__"
+        if not self.lazy:
+            return self.initial()
+        for schema in self.remote:
+            name = _name(schema)
+            if name.startswith(prefix) and name not in self._pinned_names:
+                self._pinned_names.add(name)
+                self._pinned.append(schema)
+        return self.initial()
+
     def initial(self) -> list[dict]:
-        return list(self.base) if self.lazy else self.base + self.remote
+        return self._with_pinned(list(self.base)) if self.lazy else self.base + self.remote
 
     def search(self, raw: str) -> tuple[dict, list[dict] | None]:
         try:
@@ -106,6 +146,19 @@ class ToolCatalog:
                     _name(schema),
                 )
                 ranked.append((rank, schema))
+        if not ranked and len(terms) > 1:
+            for schema in self.remote:
+                name = _name(schema).casefold()
+                description = schema["function"].get("description", "").casefold()
+                hits = sum(word in name or word in description for word in terms)
+                if hits:
+                    rank = (
+                        -hits,
+                        -sum(word in name for word in terms),
+                        name,
+                        _name(schema),
+                    )
+                    ranked.append((rank, schema))
         ranked.sort(key=lambda pair: pair[0])
         key = _digest([self.snapshot, query])
         start = 0
@@ -135,7 +188,7 @@ class ToolCatalog:
         }
         if query and not ranked:
             result["hint"] = _hint(query)
-        return result, self.base + selected
+        return result, self._with_pinned(self.base + selected)
 
     async def search_with_hub(self, raw: str, dispatch, call_id: str) -> tuple[dict, list[dict] | None]:
         """Augment the first local page. Reuse one bounded discovery per query per turn."""
@@ -167,11 +220,12 @@ class ToolCatalog:
             result["hub_matches"] = [
                 {"server": server, "tool": tool, "via": EXECUTE} for server, tool in matches
             ]
-            result["hint"] = "Use hub_describe for the schema, then hub_execute with server, tool and arguments."
-        elif not result["available"] or DISCOVER in self.hub:
+            if not result["available"]:
+                result["hint"] = "Use hub_describe for the schema, then hub_execute with server, tool and arguments."
+        elif not result["available"]:
             result["hint"] = _hint(query)
         # Promote the actual local router, never a schema supplied inside a remote result.
-        if "hint" in result and DISCOVER in self.hub:
+        if ("hint" in result or "hub_matches" in result) and DISCOVER in self.hub:
             existing = {_name(t) for t in schemas}
             for name in ([DESCRIBE, EXECUTE] if "hub_matches" in result else [DISCOVER]):
                 if name in self.hub and name not in existing:

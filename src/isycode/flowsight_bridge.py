@@ -41,24 +41,31 @@ def flowsight_mcp_running(mcp_owner: object | None) -> bool:
     return proc is not None and getattr(proc, "returncode", None) is None
 
 
-def build_blind_image_guidance(
+def build_image_guidance(
     staged_images: Iterable[dict[str, object]],
     *,
     mcp_running: bool = False,
     mcp_configured: bool = False,
     flowsight_cli_dir: Path | None = None,
+    native_vision: bool = False,
 ) -> str:
-    """Build a bounded, plain-text perception & user-confirmation prompt for blind models."""
+    """Build bounded local-path & FlowSight guidance for both blind and vision-capable models."""
     items = list(staged_images)
     if not items:
         return ""
 
     cli_script = _default_flowsight_cli(flowsight_cli_dir)
-    lines = [
-        "[FLOWSIGHT BLIND-VISION FALLBACK]",
-        "Tu modelo activo no tiene visión nativa para la(s) imagen(es) adjunta(s).",
-        "Imagen(es) disponible(s) solo en esta sesión local (fuera del repositorio git):",
-    ]
+    if native_vision:
+        lines = [
+            "[LOCAL IMAGE PATHS & FLOWSIGHT]",
+            "Imagen(es) adjunta(s) también guardada(s) en disco local (ruta exacta; no busques en /tmp ni en el disco):",
+        ]
+    else:
+        lines = [
+            "[FLOWSIGHT BLIND-VISION FALLBACK]",
+            "Tu modelo activo no tiene visión nativa para la(s) imagen(es) adjunta(s).",
+            "Imagen(es) disponible(s) solo en esta sesión local (fuera del repositorio git):",
+        ]
     for item in items:
         # Bracketed [IMAGE#n] tokens request a native attachment. Keep the
         # number for reference without spending image budget on text retries.
@@ -68,6 +75,21 @@ def build_blind_image_guidance(
         size = int(item.get("size_bytes") or 0)
         sha = str(item.get("sha256") or "")[:12]
         lines.append(f"  - {label}: path={path} mime={mime} bytes={size} sha256={sha}")
+
+    if native_vision:
+        if mcp_running:
+            lines.append(
+                "Si necesitas OCR preciso, coordenadas, layout o verificar con FlowSight, pasa esa ruta exacta "
+                "directamente a `mcp__flowsight__flowsight_screen_run` (por ejemplo "
+                "`vf=\"theme,layout,controls,text_bands,ocr,ui_map=48:20\"`), "
+                "`mcp__flowsight__flowsight_screen_query` o `mcp__flowsight__flowsight_map_blocks`."
+            )
+        elif mcp_configured:
+            lines.append(
+                "El servidor MCP `flowsight` está configurado en `~/.config/isycode/mcp.json` pero detenido "
+                "(o usa esa ruta exacta con cualquier herramienta local autorizada)."
+            )
+        return "\n".join(lines)
 
     if mcp_running:
         lines.append(
@@ -100,6 +122,23 @@ def build_blind_image_guidance(
         "`mcp__flowsight__flowsight_log_failure` (o `flowsight_corpus.py log`) con la corrección del usuario."
     )
     return "\n".join(lines)
+
+
+def build_blind_image_guidance(
+    staged_images: Iterable[dict[str, object]],
+    *,
+    mcp_running: bool = False,
+    mcp_configured: bool = False,
+    flowsight_cli_dir: Path | None = None,
+) -> str:
+    """Build a bounded, plain-text perception & user-confirmation prompt for blind models."""
+    return build_image_guidance(
+        staged_images,
+        mcp_running=mcp_running,
+        mcp_configured=mcp_configured,
+        flowsight_cli_dir=flowsight_cli_dir,
+        native_vision=False,
+    )
 
 
 def image_digest(data: bytes) -> str:

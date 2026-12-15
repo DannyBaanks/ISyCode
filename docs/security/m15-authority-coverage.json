@@ -2593,7 +2593,7 @@
     },
     {
       "file": "isycode/workspace_memory.py",
-      "line": 562,
+      "line": 570,
       "callable": "isycode.workspace_memory.WorkspaceMemoryOwner.prepare",
       "action": null,
       "owner": "workspace_memory"
@@ -2735,7 +2735,7 @@
     },
     {
       "file": "isycode/workspace_memory.py",
-      "line": 562,
+      "line": 570,
       "callable": "isycode.workspace_memory.WorkspaceMemoryOwner.prepare",
       "action": null,
       "owner": "workspace_memory"

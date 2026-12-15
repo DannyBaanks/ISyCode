@@ -30,11 +30,11 @@ CHARS_PER_TOKEN = 3            # conservative: most tokenizers average 3.5-4 for
 ASSUMED_WINDOW_TOKENS = 128_000  # used when the model window is unknown
 HISTORY_SHARE = 0.5            # of the window: history + notes; the rest is system, tools, turn, answer
 MIN_BUDGET_CHARS = 24_000
-MAX_RAW_NOTES_CHARS = 32_000   # cap raw cross-turn tool notes so large windows don't replay 300 KB+ every step
+MAX_RAW_NOTES_CHARS = 64_000   # cap raw cross-turn tool notes so large windows don't replay 300 KB+ every step
 CAPSULE_SHARE = 0.25           # of the history budget, at most
-SUBAGENT_CAPSULE_CHARS = 6_000
-RECENT_RESULTS = 3             # newest tool results kept as text inside the capsule
-RESULT_PREVIEW_CHARS = 1_200
+SUBAGENT_CAPSULE_CHARS = 16_000
+RECENT_RESULTS = 6             # newest tool results kept as text inside the capsule
+RESULT_PREVIEW_CHARS = 3_200
 REQUEST_PREVIEW_CHARS = 240
 RESERVE_MIN_TOKENS = 16_384
 MIN_SOFT_LIMIT_TOKENS = 16_384
@@ -229,8 +229,9 @@ def build_capsule(*, budget_chars: int, tool_history: list | None = None,
         sections.append(("Tool activity so far (outcomes as the tools reported them):", activity))
     recent = [note for note in notes if note["name"] not in _CHANGES][-RECENT_RESULTS:]
     if recent:
+        preview_limit = RESULT_PREVIEW_CHARS if budget_chars >= 24_000 else 1_200
         sections.append(("Latest tool results (trimmed):", [
-            f"- {note['name']} {_target(note['arguments'])}: {_clip(note['result'], RESULT_PREVIEW_CHARS)}"
+            f"- {note['name']} {_target(note['arguments'])}: {_clip(note['result'], preview_limit)}"
             for note in recent]))
     if not sections:
         return ""

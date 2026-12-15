@@ -18,11 +18,11 @@ import uuid
 
 from isycode.workspace_setup import ensure_state_root
 
-MAX_FIELD_CHARS = 3500
-MAX_REASONING_CHARS = 1200
-MAX_TOOL_ARGS_CHARS = 300
-MAX_TOOL_RESULT_CHARS = 900
-DEFAULT_TAIL_CHARS = 12000
+MAX_FIELD_CHARS = 12000
+MAX_REASONING_CHARS = 4000
+MAX_TOOL_ARGS_CHARS = 1200
+MAX_TOOL_RESULT_CHARS = 3200
+DEFAULT_TAIL_CHARS = 36000
 _SAFE_KEY_RE = re.compile(r"[^A-Za-z0-9._-]+")
 _EXCESS_BLANK_LINES_RE = re.compile(r"(?:\r?\n[ \t]*){3,}")
 _HEADER_MARKER = "<!-- isycode-session-turns -->"
@@ -172,15 +172,32 @@ class SessionContextFile:
             return bool(body.strip())
         return bool(raw.strip())
 
-    def append_user(self, text: str, *, provider: str = "", model: str = "", mode: str = "") -> bool:
+    def append_user(
+        self,
+        text: str,
+        *,
+        provider: str = "",
+        model: str = "",
+        mode: str = "",
+        image_paths: dict[str, str] | None = None,
+    ) -> bool:
         meta_parts = []
         if provider or model:
             meta_parts.append(f"model: {provider}/{model}".strip("/"))
         if mode or self.mode:
             meta_parts.append(f"mode: {mode or self.mode}")
         meta = f" ({' · '.join(meta_parts)})" if meta_parts else ""
+        body = _clip(text, MAX_FIELD_CHARS)
+        if image_paths:
+            img_lines = [
+                f"- {str(label).strip('[]')}: {path}"
+                for label, path in image_paths.items()
+                if isinstance(path, str) and path.strip()
+            ]
+            if img_lines:
+                body = f"{body}\n\nImages:\n" + "\n".join(img_lines)
         return self._append_block(
-            f"## Turn — {_now_iso()} [user]{meta}\n\n{_clip(text, MAX_FIELD_CHARS)}"
+            f"## Turn — {_now_iso()} [user]{meta}\n\n{body}"
         )
 
     def append_tool(self, tool_name: str, args_summary: str = "", result_summary: str = "") -> bool:

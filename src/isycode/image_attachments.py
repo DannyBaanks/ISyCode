@@ -342,6 +342,69 @@ class ImageAttachments:
                         break
         return resolved
 
+    def image_metadata_for_labels(
+        self,
+        labels: Iterable[str],
+        *,
+        directory: Path | None = None,
+    ) -> list[dict[str, object]]:
+        """Return local-file metadata for ``labels``, preferring persistent session paths."""
+        ordered: list[str] = []
+        seen: set[str] = set()
+        for raw_label in labels:
+            match = _IMAGE_LABEL_CI_RE.fullmatch(str(raw_label or "").strip())
+            if not match:
+                continue
+            canonical = f"[IMAGE#{match.group(1)}]"
+            if canonical not in seen:
+                seen.add(canonical)
+                ordered.append(canonical)
+        if not ordered:
+            return []
+        persisted: dict[str, str] = {}
+        if directory is not None:
+            try:
+                persisted = self.persist_for_labels(ordered, directory)
+            except OSError:
+                persisted = {}
+        missing = [label for label in ordered if label not in persisted and label in self.items]
+        staged_by_label: dict[str, dict[str, object]] = {}
+        if missing:
+            for item in self.stage_for_labels(missing):
+                staged_by_label[str(item.get("label") or "")] = item
+        records: list[dict[str, object]] = []
+        for label in ordered:
+            path_str = persisted.get(label)
+            if path_str:
+                if label in self.items:
+                    mime, data = self.items[label]
+                    records.append({
+                        "label": label,
+                        "path": path_str,
+                        "mime": mime,
+                        "size_bytes": len(data),
+                        "sha256": hashlib.sha256(data).hexdigest(),
+                    })
+                else:
+                    p = Path(path_str)
+                    if p.is_file():
+                        try:
+                            data = p.read_bytes()
+                        except OSError:
+                            data = b""
+                        ext = p.suffix.lower()
+                        mime = next((m for m, e in _MIME_EXT.items() if e == ext), "image/png")
+                        records.append({
+                            "label": label,
+                            "path": path_str,
+                            "mime": mime,
+                            "size_bytes": len(data),
+                            "sha256": hashlib.sha256(data).hexdigest() if data else "",
+                        })
+            elif label in staged_by_label:
+                records.append(staged_by_label[label])
+        return records
+
     def cleanup(self) -> None:
         """Release retained images and remove session-private staged files."""
         stage_dir = self._stage_dir
@@ -467,15 +530,22 @@ class ImageAttachments:
             result.append(copied)
         return result
 
-    def prepare(self, messages, provider, model):
+    def prepare(self, messages, provider, model, *, image_guidance: str | None = None):
         self.validate_request(messages)
         result = []
-        for message in messages:
+        last_img_idx: int | None = None
+        for idx, message in enumerate(messages):
             copied = dict(message)
             text = copied.get("content")
             if copied.get("role") == "user" and isinstance(text, str) and re.search(r"\[IMAGE#\d+\]", text):
                 if accepts_images(provider, model) is False:
                     raise ValueError("This provider/model reports no image support; choose another model or remove the image")
                 copied["content"] = self.content(text)
+                last_img_idx = idx
             result.append(copied)
+        if image_guidance and last_img_idx is not None and isinstance(result[last_img_idx].get("content"), list):
+            result[last_img_idx]["content"] = [
+                *result[last_img_idx]["content"],
+                {"type": "text", "text": image_guidance.strip()},
+            ]
         return result

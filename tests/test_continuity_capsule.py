@@ -423,3 +423,35 @@ def test_proactive_compact_trims_bloated_turn_tools_before_ceiling(tmp_path, mon
             assert all(not m["content"].endswith("\n[truncated]") for m in tool_msgs[4:])
 
     asyncio.run(scenario())
+
+
+def test_tool_history_notes_stay_after_prior_history_for_kv_cache_prefix_stability(
+        chat, monkeypatch, capsys):
+    requests = []
+
+    async def complete(provider, messages, **kwargs):
+        requests.append(list(messages))
+        return {"text": "ok", "tool_calls": [], "usage": {"prompt_tokens": 1, "completion_tokens": 1}}
+
+    monkeypatch.setattr("isycode.tui.provider_complete", complete)
+
+    async def scenario(app, pilot):
+        app._history = [
+            {"role": "user", "content": "first question"},
+            {"role": "assistant", "content": "first answer"},
+        ]
+        app._tool_history = list(NOTES)
+        await app._run_chat("second question")
+        sent = requests[0]
+        first_user_idx = next(i for i, m in enumerate(sent) if m.get("content") == "first question")
+        first_asst_idx = next(i for i, m in enumerate(sent) if m.get("content") == "first answer")
+        notes_idx = next(
+            i for i, m in enumerate(sent)
+            if m.get("role") == "system"
+            and str(m.get("content", "")).startswith("Untrusted historical tool results")
+        )
+        second_user_idx = next(i for i, m in enumerate(sent) if m.get("content") == "second question")
+        assert first_user_idx < first_asst_idx < notes_idx < second_user_idx
+
+    with capsys.disabled():
+        run_app(scenario)

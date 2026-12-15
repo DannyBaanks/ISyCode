@@ -1298,7 +1298,9 @@ class ToolMixin:
                                          self._action_approvals)
             preview = owner.prepare(operation, arguments)
         except (OSError, RuntimeError, TypeError, ValueError) as exc:
-            return json.dumps({"error": f"memory request invalid or unavailable ({type(exc).__name__})"})
+            detail = " ".join(str(exc).split())[:200]
+            suffix = f": {detail}" if detail else ""
+            return json.dumps({"error": f"memory request invalid or unavailable ({type(exc).__name__}{suffix})"})
         action = ACTION_BY_ID[preview.request.action_id]
         try:
             configured = authority.policy().get("grants", {}).get(action.id, {})

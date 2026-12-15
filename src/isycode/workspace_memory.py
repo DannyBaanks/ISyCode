@@ -77,17 +77,27 @@ def _fts_query(query: str) -> str:
     return " OR ".join(f'"{term}"' for term in terms)
 
 
+def _normalize_label(value: Any, label: str) -> str:
+    word = _validate_text(value, label, 64)
+    normalized = re.sub(r"\s+", "-", word)
+    normalized = re.sub(r"-{2,}", "-", normalized).strip("-")
+    if not normalized or not _LABEL.fullmatch(normalized):
+        raise ValueError(
+            f"{label} {word!r} may contain only letters, digits, dot, underscore, colon and hyphen"
+        )
+    return normalized
+
+
 def _validate_keywords(value: Any) -> list[str]:
     if not isinstance(value, list) or len(value) > MAX_KEYWORDS:
         raise ValueError(f"keywords must be a list of at most {MAX_KEYWORDS} values")
-    result = []
+    result: list[str] = []
+    seen: set[str] = set()
     for item in value:
-        word = _validate_text(item, "keyword", 64)
-        if not _LABEL.fullmatch(word):
-            raise ValueError("keywords may contain only letters, digits, dot, underscore, colon and hyphen")
-        result.append(word.casefold())
-    if len(set(result)) != len(result):
-        raise ValueError("keywords must be unique")
+        key = _normalize_label(item, "keyword").casefold()
+        if key not in seen:
+            seen.add(key)
+            result.append(key)
     return result
 
 
@@ -167,9 +177,7 @@ def _validate_arguments(operation: str, arguments: Any) -> dict[str, Any]:
         labels = args.get("labels", [])
         if not isinstance(labels, list) or len(labels) > 20:
             raise ValueError("labels must be a list of at most 20 values")
-        args["labels"] = [_validate_text(label, "label", 64) for label in labels]
-        if any(not _LABEL.fullmatch(label) for label in args["labels"]):
-            raise ValueError("labels contain unsupported characters")
+        args["labels"] = list(dict.fromkeys(_normalize_label(label, "label") for label in labels))
     elif operation == "link_concepts":
         fields({"memoir", "source_id", "target_id", "relation"})
         args["memoir"] = _validate_text(args["memoir"], "memoir name", 96)

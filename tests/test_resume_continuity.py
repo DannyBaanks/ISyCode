@@ -365,10 +365,10 @@ def test_append_interrupted_keeps_tail_and_collapses_blank_lines(tmp_path, monke
     reasoning_tail = "LATEST_REASONING_DECISION_AT_TAIL"
     long_answer = (
         f"{head_marker}\n\n\n\n\nStep 1 output.\n\n\n\n"
-        + ("middle filler line\n" * 350)
+        + ("middle filler line\n" * 900)
         + f"\n\n\n\n{tail_marker}"
     )
-    long_reasoning = ("earlier thought\n\n\n\n" * 150) + reasoning_tail
+    long_reasoning = ("earlier thought\n\n\n\n" * 350) + reasoning_tail
 
     assert ctx.append_interrupted(
         "stream_error",

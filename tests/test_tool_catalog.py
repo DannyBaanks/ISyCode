@@ -178,3 +178,33 @@ async def test_hub_search_empty_invalid_unavailable_and_denied():
     result, selected = await catalog.search_with_hub('{"query":"disk"}', offline, "4")
     assert result["hub_status"] == "unavailable" and DISCOVER in result["hint"]
     assert selected[-1]["function"]["name"] == DISCOVER
+
+
+@pytest.mark.asyncio
+async def test_catalog_or_fallback_preload_and_no_hub_hint_on_local_match():
+    from isycode.tool_catalog import DISCOVER, EXECUTE
+
+    flowsight_tools = [
+        schema("mcp__flowsight__flowsight_screen_run"),
+        schema("mcp__flowsight__flowsight_screen_query"),
+    ]
+    catalog = ToolCatalog(tools() + flowsight_tools + [schema(DISCOVER), schema(EXECUTE)])
+    assert catalog.lazy
+
+    # Preloading flowsight promotes its tools immediately and keeps them pinned across searches.
+    preloaded = catalog.preload_server("flowsight")
+    preloaded_names = [t["function"]["name"] for t in preloaded]
+    assert "mcp__flowsight__flowsight_screen_run" in preloaded_names
+
+    # OR fallback finds flowsight_screen_run even when one query term ("screenshot") isn't in schema.
+    result, selected = catalog.search('{"query":"flowsight screenshot"}')
+    assert "mcp__flowsight__flowsight_screen_run" in result["available"]
+    assert "hint" not in result
+
+    # When local search already matches, search_with_hub should not push hub_discover hint.
+    async def empty_hub(call):
+        return call["id"], json.dumps({"structuredContent": {"matches": []}})
+
+    hub_result, _ = await catalog.search_with_hub('{"query":"flowsight"}', empty_hub, "9")
+    assert "mcp__flowsight__flowsight_screen_run" in hub_result["available"]
+    assert "hint" not in hub_result

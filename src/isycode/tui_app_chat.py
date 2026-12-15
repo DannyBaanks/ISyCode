@@ -385,7 +385,7 @@ class ChatMixin:
                 for message in turn
                 if message.get("role") == "tool" and isinstance(message.get("content"), str)
             )
-            if turn_tool_chars <= 96_000:
+            if turn_tool_chars <= 128_000:
                 return messages, turn_start, False
             pruned_outputs_turn, pruned_count = prune_tool_outputs(turn, keep_recent=4)
             if pruned_count:
@@ -823,11 +823,12 @@ class ChatMixin:
                 if getattr(self._active_lane(), "workspace_root_override", None) is None:
                     text = await self._expand_mentions(text)
                 prompt_img_labels = labels_in_text(text)
+                prompt_img_paths: dict[str, str] = {}
                 if prompt_img_labels:
                     try:
-                        self._image_attachments.persist_for_labels(prompt_img_labels, ctx_file.images_dir)
+                        prompt_img_paths = self._image_attachments.persist_for_labels(prompt_img_labels, ctx_file.images_dir)
                     except OSError:
-                        pass
+                        prompt_img_paths = {}
                 self._history.append({"role": "user", "content": text})
                 if not ctx_file.has_entries() and len(self._history) > 1:
                     _write_session_event(ctx_file.seed_from_messages, self._history[:-1])
@@ -847,6 +848,7 @@ class ChatMixin:
                     provider=active_provider,
                     model=resolved_chat_model(active_provider),
                     mode=self._workspace_mode(),
+                    image_paths=prompt_img_paths or None,
                 )
             else:
                 expected_tail = [{"role": "user", "content": item} for item in (text, *turn_followups)]
@@ -857,11 +859,12 @@ class ChatMixin:
                         self._history.append({"role": "user", "content": item})
                 if auto_continued and followup_expanded is not None:
                     fu_img_labels = labels_in_text(followup_expanded)
+                    fu_img_paths: dict[str, str] = {}
                     if fu_img_labels:
                         try:
-                            self._image_attachments.persist_for_labels(fu_img_labels, ctx_file.images_dir)
+                            fu_img_paths = self._image_attachments.persist_for_labels(fu_img_labels, ctx_file.images_dir)
                         except OSError:
-                            pass
+                            fu_img_paths = {}
                     active_provider = selected_provider_name()
                     _write_session_event(
                         ctx_file.append_user,
@@ -869,6 +872,7 @@ class ChatMixin:
                         provider=active_provider,
                         model=resolved_chat_model(active_provider),
                         mode=self._workspace_mode(),
+                        image_paths=fu_img_paths or None,
                     )
             lane_turn = self._active_lane()
             lane_turn.turn_message_anchor = (
@@ -1332,7 +1336,7 @@ class ChatMixin:
                 api_key=saved_key or None)
 
             self._active_chat_provider = (provider.name, provider.model)
-            from isycode.flowsight_bridge import build_blind_image_guidance, flowsight_mcp_running
+            from isycode.flowsight_bridge import build_image_guidance, flowsight_mcp_running
             from isycode.image_attachments import ImageTurnLimitError, accepts_images, labels_in_messages
             model_accepts_images = accepts_images(provider.name, provider.model)
             active_turn_idx = max(
@@ -1349,12 +1353,21 @@ class ChatMixin:
                 model_accepts_images=model_accepts_images,
             )
             base_messages = [dict(message) for message in messages]
-            known_blind = model_accepts_images is False and bool(labels_in_messages(base_messages))
+            turn_image_labels = labels_in_messages(base_messages)
+            known_blind = model_accepts_images is False and bool(turn_image_labels)
             image_fallback_used = False
             tool_image_labels: list[str] = []
 
-            def _blind_guidance_for_labels(labels: list[str]) -> str:
-                staged = self._image_attachments.stage_for_labels(labels)
+            def _preload_flowsight_tools() -> None:
+                nonlocal chat_tools
+                if catalog.lazy and flowsight_mcp_running(getattr(self, "_mcp_local", None)):
+                    chat_tools = catalog.preload_server("flowsight")
+
+            def _image_guidance_for_labels(labels: list[str], *, native_vision: bool = False) -> str:
+                staged = self._image_attachments.image_metadata_for_labels(
+                    labels,
+                    directory=ctx_file.images_dir,
+                )
                 if not staged:
                     return ""
                 fs_running = flowsight_mcp_running(getattr(self, "_mcp_local", None))
@@ -1365,18 +1378,26 @@ class ChatMixin:
                         fs_configured = "flowsight" in load_mcp_config()
                     except (OSError, ValueError):
                         fs_configured = False
-                return build_blind_image_guidance(
+                if fs_running:
+                    _preload_flowsight_tools()
+                return build_image_guidance(
                     staged,
                     mcp_running=fs_running,
                     mcp_configured=fs_configured,
+                    native_vision=native_vision,
                 )
 
             if known_blind:
-                self._append(
-                    "  " + tr("Picture not sent · this model does not take images. The question goes as text."),
-                    YELLOW)
-                guidance = _blind_guidance_for_labels(labels_in_messages(base_messages))
+                guidance = _image_guidance_for_labels(turn_image_labels, native_vision=False)
                 messages = self._image_attachments.without_images(base_messages, blind_guidance=guidance)
+            elif turn_image_labels:
+                guidance = _image_guidance_for_labels(turn_image_labels, native_vision=True)
+                messages = self._image_attachments.prepare(
+                    messages,
+                    provider.name,
+                    provider.model,
+                    image_guidance=guidance,
+                )
             else:
                 messages = self._image_attachments.prepare(messages, provider.name, provider.model)
 
@@ -1549,9 +1570,15 @@ class ChatMixin:
                     recent_context=getattr(self, "_conversation_recent_context", ""),
                 ))
             if notes:
-                leading = next((index for index, message in enumerate(messages)
-                                if message.get("role") != "system"), len(messages))
-                messages.insert(leading, {"role": "system", "content": notes})
+                # Insert mutable cross-turn tool notes right before the active user prompt
+                # (instead of at index 1 before earlier history) so the system + prior
+                # conversation prefix stays immutable for provider KV/prompt caching.
+                insert_at = (
+                    len(messages) - 1
+                    if messages and messages[-1].get("role") == "user"
+                    else len(messages)
+                )
+                messages.insert(insert_at, {"role": "system", "content": notes})
             from isycode.chat_transport import STREAM_USAGE_PROVIDERS
             request_material = {
                 "operation": "chat.completions", "messages": messages,
@@ -1802,10 +1829,9 @@ class ChatMixin:
                                 *labels_in_messages(messages),
                                 *tool_image_labels,
                             ]))
-                            guidance = _blind_guidance_for_labels(fallback_labels)
+                            guidance = _image_guidance_for_labels(fallback_labels, native_vision=False)
+                            request_material["tools"] = chat_tools
                             messages = self._image_attachments.without_images(messages, blind_guidance=guidance)
-                            self._append(
-                                "  " + tr("Picture not accepted · sending the question as text."), YELLOW)
                             continue
                         from isycode.provider_errors import classify_provider_error
                         if (not steered and not context_shrunk
@@ -2205,20 +2231,23 @@ class ChatMixin:
                                 pending_tool_images.append((img_label, str(img_info.get("path") or "")))
                     for img_label, img_path in pending_tool_images:
                         if accepts_images(provider.name, provider.model) is False:
-                            self._append(
-                                "  " + tr("Picture not sent · this model does not take images. The question goes as text."),
-                                YELLOW)
-                            guidance = _blind_guidance_for_labels([img_label])
+                            guidance = _image_guidance_for_labels([img_label], native_vision=False)
+                            request_material["tools"] = chat_tools
                             if guidance:
                                 messages.append({
                                     "role": "user",
                                     "content": f"Image loaded by workspace_read_image ({img_path}) could not be sent natively.\n\n{guidance}",
                                 })
                             continue
+                        guidance = _image_guidance_for_labels([img_label], native_vision=True)
+                        request_material["tools"] = chat_tools
+                        caption = f"Image loaded by workspace_read_image ({img_path})."
+                        if guidance:
+                            caption = f"{caption}\n\n{guidance}"
                         try:
                             image_content = self._image_attachments.content_for_label(
                                 img_label,
-                                f"Image loaded by workspace_read_image ({img_path}).",
+                                caption,
                                 messages=messages,
                             )
                         except ValueError as exc:
