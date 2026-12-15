@@ -1,5 +1,6 @@
 """Replay controlled stream times without sampling a live model."""
 import asyncio
+import sys
 from types import SimpleNamespace
 
 from isycode.throughput import ThroughputMeter
@@ -151,7 +152,7 @@ def test_claude_partial_usage_never_fabricates_a_zero(tmp_path, monkeypatch):
     from isycode.claude_connector import ClaudeConnector
     from test_claude_undeclared_tool import _Process
 
-    connector = ClaudeConnector("/usr/bin/claude", tmp_path / "home")
+    connector = ClaudeConnector(sys.executable, tmp_path / "home")
 
     async def fake_spawn(argv, stdin=False):
         return _Process([{"type": "result", "subtype": "success", "result": "ok",

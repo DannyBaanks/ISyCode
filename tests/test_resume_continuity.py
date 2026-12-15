@@ -25,6 +25,11 @@ from isycode.user_defaults import UserDefaultsStore
 from test_daily_tui import configure
 
 
+def _json_text(path) -> str:
+    """A path as it appears inside a json.dumps string (backslashes escaped)."""
+    return json.dumps(str(path), ensure_ascii=False)[1:-1]
+
+
 def _patch_no_wait(monkeypatch) -> list[float]:
     waits: list[float] = []
 
@@ -688,8 +693,9 @@ def test_compact_resume_replaces_image_labels_with_exact_local_paths(tmp_path, m
 
             resumed_req = requests[-1]
             serialized = json.dumps(resumed_req, ensure_ascii=False)
-            assert str(clip_disk_path) in serialized
-            assert str(shot_file) in serialized
+            # json.dumps escapes Windows backslashes, so look for the escaped path.
+            assert _json_text(clip_disk_path) in serialized
+            assert _json_text(shot_file) in serialized
             assert "[IMAGE#1]" not in serialized
             assert "[IMAGE#2]" not in serialized
             assert "base64" not in serialized.lower()
@@ -848,7 +854,7 @@ def test_compact_resume_survives_restart_with_exact_image_paths(tmp_path, monkey
             ]
             serialized = json.dumps(resumed_req, ensure_ascii=False)
             assert "RESTART_IMG_MARKER" in serialized
-            assert str(persisted_img) in serialized
+            assert _json_text(persisted_img) in serialized
             assert "[IMAGE#1]" not in serialized
             assert "base64" not in serialized.lower()
             assert not ctx1.resume_text_path.exists()

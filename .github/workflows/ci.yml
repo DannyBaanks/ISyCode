@@ -158,6 +158,62 @@ jobs:
           python -m pip install --upgrade pip
           python -m pip install -e '.[test]'
 
+      - name: Install Git for Windows the way ISyCode trusts it
+        # ISyCode only runs an admin-installed Git found through the registry
+        # (platform_windows_git). Reinstall it with the official installer so
+        # the git tests use the same discovery as a real Windows machine.
+        shell: pwsh
+        run: |
+          choco install git --force --no-progress -y --params "'/NoShellIntegration /NoAutoCrlf'"
+          if ($LASTEXITCODE -ne 0) { throw 'Installing Git for Windows failed.' }
+
+      - name: Show which git ISyCode trusts
+        # Diagnostic only: the test suite below is what decides the job.
+        continue-on-error: true
+        shell: pwsh
+        run: |
+          @'
+          from pathlib import Path
+          import winreg
+          import win32security as security
+          from isycode.platform_windows_git import WindowsGit
+
+          git = WindowsGit()
+          found = git.discover()
+          print("ISyCode trusted git:", found)
+          if found is None:
+              try:
+                  with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, r"SOFTWARE\GitForWindows") as key:
+                      base = Path(winreg.QueryValueEx(key, "InstallPath")[0])
+              except OSError as error:
+                  raise SystemExit(f"No GitForWindows registry key: {error}")
+              print("InstallPath:", base)
+              print("Top folders:", sorted(child.name for child in base.iterdir()))
+              print("git.exe copies:", [str(path) for path in base.rglob("git.exe")])
+              print("git-core folders:", [str(path) for path in base.rglob("git-core") if path.is_dir()])
+              native = base / "mingw64" / "bin"
+              items = [base, *base.parents, native, native / "git.exe"]
+              for folder in (native, base / "mingw64" / "libexec" / "git-core", base / "usr" / "bin"):
+                  items += [folder, *folder.rglob("*")]
+              shown = 0
+              for item in items:
+                  if git._trusted(item) or (item in base.parents and git._safe_security(item, 0x40 | 0x10000 | 0x40000 | 0x80000 | 0x10000000 | 0x40000000)):
+                      continue
+                  try:
+                      descriptor = security.GetNamedSecurityInfo(str(item), security.SE_FILE_OBJECT,
+                          security.OWNER_SECURITY_INFORMATION | security.DACL_SECURITY_INFORMATION)
+                      owner = security.ConvertSidToStringSid(descriptor.GetSecurityDescriptorOwner())
+                      acl = descriptor.GetSecurityDescriptorDacl()
+                      aces = [(kind, flags, hex(mask), security.ConvertSidToStringSid(sid))
+                              for (kind, flags), mask, sid in (acl.GetAce(i) for i in range(acl.GetAceCount()))] if acl else None
+                      print("Not trusted:", item, "owner", owner, "aces", aces)
+                  except Exception as error:
+                      print("Unreadable:", item, "length", len(str(item)), "link", item.is_symlink(), "error", error)
+                  shown += 1
+                  if shown == 5:
+                      break
+          '@ | python -
+
       - name: Run the full Windows test suite
         run: python -m pytest -v -m "not integration" -o faulthandler_timeout=120
 

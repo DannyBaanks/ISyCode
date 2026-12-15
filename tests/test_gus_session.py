@@ -417,8 +417,12 @@ async def test_gus_settings_choices_are_drafts_until_save(tmp_path, monkeypatch,
             await app.wait_for_ready(timeout=30)
             configure_locale(locale)
             task = asyncio.create_task(app._open_gus_settings())
-            await pilot.pause(0.3)
-            form = app.screen
+            # A slow runner may not have mounted and laid out the form after a fixed pause.
+            for _ in range(50):
+                await pilot.pause(0.1)
+                form = app.screen
+                if isinstance(form, GusSettingsScreen) and form.query_one("#gus-scope-machine").region.area:
+                    break
             assert isinstance(form, GusSettingsScreen)
             assert form.query_one("#gus-scope-machine").has_class("chosen")
             assert not form.query_one("#gus-scope-input").display

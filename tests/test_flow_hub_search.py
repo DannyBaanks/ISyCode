@@ -7,7 +7,7 @@ from types import SimpleNamespace
 import pytest
 
 from isycode.mcp_local import MCPSession, ServerConfig
-from isycode.tool_catalog import DESCRIBE, DISCOVER, EXECUTE, SEARCH
+from isycode.tool_catalog import DESCRIBE, DISCOVER, EAGER_LIMIT, EXECUTE, SEARCH
 from isycode.tui import TUIApp
 from isycode.workspace_authority import WorkspaceAuthority
 from test_daily_tui import configure
@@ -19,7 +19,8 @@ async def test_flow_routes_discovery_through_mcp_owner_once(tmp_path, monkeypatc
     WorkspaceAuthority(project).set_mode("flow")
     config = ServerConfig("isymcp-hub", (sys.executable,))
     monkeypatch.setattr("isycode.mcp_local.load_config", lambda: {config.name: config})
-    names = ["hub_discover", "hub_execute", "hub_describe"] + [f"stub{i}" for i in range(20)]
+    # More tools than the eager limit, so the catalog stays lazy and offers search.
+    names = ["hub_discover", "hub_execute", "hub_describe"] + [f"stub{i}" for i in range(EAGER_LIMIT)]
     session = MCPSession(config, SimpleNamespace(returncode=None), tools=[
         {"name": name, "description": "router", "inputSchema": {"type": "object"}}
         for name in names

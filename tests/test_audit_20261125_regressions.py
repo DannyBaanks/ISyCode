@@ -330,7 +330,7 @@ def test_host_snapshot_walk_budget_never_skips_restorable_paths(tmp_path, monkey
     root = _env(tmp_path, monkeypatch)
     deep = root / "zz" / "deep"
     deep.mkdir(parents=True)
-    (deep / "restorable.txt").write_text("keep\n", encoding="utf-8")
+    (deep / "restorable.txt").write_bytes(b"keep\n")  # exact bytes on every OS
     (root / "other.txt").write_text("other\n", encoding="utf-8")
 
     snapshot = _snapshot_host_files(root, root, focus=frozenset({"zz/deep/restorable.txt"}),
