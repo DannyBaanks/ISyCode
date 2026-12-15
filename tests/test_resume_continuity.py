@@ -928,3 +928,138 @@ def test_chained_interruptions_preserve_all_turns_without_duplication(tmp_path, 
 
     with capsys.disabled():
         asyncio.run(scenario())
+
+
+@pytest.mark.parametrize("with_history", [False, True])
+def test_long_resume_keeps_audit_scope_and_latest_progress(with_history):
+    from isycode.turn_resume import build_compact_resume, MAX_COMPACT_RESUME_INJECT_CHARS
+
+    messages = [{"role": "user", "content": "Audit the renderer"}]
+    for i in range(130):
+        name = "ask_user" if i == 40 else "workspace_read"
+        call = {"id": str(i), "function": {"name": name, "arguments": "{}"}}
+        messages.extend([
+            {"role": "assistant", "content": "Audit findings: contrast and OCR" if i == 35 else "",
+             "tool_calls": [call]},
+            {"role": "tool", "tool_call_id": str(i),
+             "content": '{"answer":"A+B only"}' if i == 40 else f"read {i} " + "x" * 1800},
+        ])
+    history = [{"role": "user", "content": "Previous task"}] if with_history else []
+    full, bounded = build_compact_resume(
+        history=history, turn_messages=messages, prompt="Audit the renderer",
+        partial_text="Last step: implement the chosen scope",
+    )
+    assert len(full) > MAX_COMPACT_RESUME_INJECT_CHARS >= len(bounded)
+    for marker in ("U: Audit the renderer", "Audit findings: contrast and OCR", "A+B only",
+                   "read 129 ", "Last step: implement the chosen scope"):
+        assert bounded.count(marker) == 1
+    _, again = build_compact_resume(
+        history=history, turn_messages=[], prompt="Audit the renderer",
+        prior_resume_text=bounded, new_followup="continúa",
+    )
+    assert again.count("A+B only") == 1 and again.count("U: continúa") == 1
+
+
+def test_large_snapshot_retains_compact_resume_and_receipts(tmp_path):
+    path = tmp_path / "large.resume.json"
+    turn = InterruptedTurn(
+        prompt="Audit",
+        messages=[{"role": "user", "content": "x" * MAX_RESUME_BYTES}],
+        compact_resume_text="INTERRUPTED_TURN:\nU: Audit\nA: Decision A+B",
+        executed_tools={"choice": "A+B"}, denied_tools={"blocked"},
+    )
+    assert save_interrupted(path, turn, persisted_messages=3)
+    assert path.stat().st_size < MAX_RESUME_BYTES
+    recovered = load_interrupted(path, expected_persisted_messages=3)
+    assert recovered.compact_resume_text == turn.compact_resume_text
+    assert recovered.executed_tools == turn.executed_tools
+    assert recovered.denied_tools == turn.denied_tools
+    assert load_interrupted(path, expected_persisted_messages=2) is None
+
+
+@pytest.mark.parametrize("ending", ["stream_error", "reasoning_only"])
+def test_resume_after_pruning_and_provider_rejection(tmp_path, monkeypatch, ending):
+    from isycode.agent_loop import ELIDED_TOOL_RESULT
+    from isycode.providers import ProviderError
+
+    configure(tmp_path, monkeypatch)
+    UserDefaultsStore().update(new_workspace="recurring")
+    _patch_no_wait(monkeypatch)
+    requests = []
+    dispatched = []
+
+    async def complete(provider, messages, **kwargs):
+        requests.append([dict(m) for m in messages])
+        if len(requests) == 1:
+            kwargs["on_chunk"]("content", "Audit of the renderer complete.")
+            return {"text": "", "tool_calls": [
+                {"id": "scope", "function": {"name": "ask_user", "arguments": '{"question":"Scope?"}'}}
+            ]}
+        if len(requests) == 2:
+            if ending == "reasoning_only":
+                kwargs["on_chunk"]("reasoning", "Planning the next step")
+                return {"text": "", "tool_calls": []}
+            raise StreamError("provider returned HTTP 400", status=400)
+        return {"text": "Implementing selected scope.", "tool_calls": []}
+
+    async def dispatch(self, call):
+        dispatched.append(call["id"])
+        return call["id"], '{"answer":"A+B only"}'
+
+    async def compact(self, provider, owner, messages, turn_start, *args):
+        return [dict(m, content=ELIDED_TOOL_RESULT) if m.get("role") == "tool" else m
+                for m in messages], turn_start, True
+
+    monkeypatch.setattr("isycode.tui.provider_complete", complete)
+    monkeypatch.setattr(TUIApp, "_dispatch_chat_tool", dispatch)
+    monkeypatch.setattr(TUIApp, "_maybe_proactive_compact", compact)
+
+    async def run():
+        app = TUIApp()
+        async with app.run_test(size=(100, 32)) as pilot:
+            await app.wait_for_ready()
+            await app._run_chat("Audit the renderer")
+            ctx = app._session_context_file()
+            assert "A+B only" in app._interrupted_turn.compact_resume_text
+            with monkeypatch.context() as patch:
+                attempts = []
+
+                def reject(*args, **kwargs):
+                    attempts.append(True)
+                    raise ProviderError("Provider unavailable", status=400)
+
+                patch.setattr(app, "_turn_agent_limits", reject)
+                app._accept_prompt(app.query_one("#prompt-input"), "/resume")
+                for _ in range(100):
+                    await pilot.pause(0.05)
+                    if attempts and app._interrupted_turn is not None:
+                        break
+                assert attempts == [True]
+                assert app._interrupted_turn is not None and ctx.resume_path.exists()
+                await app._run_chat("Skip the slow tests")
+                assert attempts == [True, True]
+            await app._run_chat("CONTINUA")
+            sent = json.dumps(requests[-1])
+            assert sent.count("Skip the slow tests") == 1
+            assert sent.count("A+B only") == 1 and "Audit of the renderer complete." in sent
+            assert dispatched == ["scope"]
+            assert app._interrupted_turn is None and not ctx.resume_path.exists()
+
+    asyncio.run(run())
+
+
+def test_large_unicode_resume_file_retains_decision_and_work(tmp_path):
+    from isycode.turn_resume import (
+        MAX_COMPACT_RESUME_FILE_BYTES, load_compact_resume, save_compact_resume,
+    )
+
+    path = tmp_path / "long.resume.txt"
+    text = ("WORKSPACE: demo\nCONVERSATION:\nU: First task\nINTERRUPTED_TURN:\nU: Audit\n"
+            "A: Found two issues\nT: ask_user(question=Scope?) -> A+B\n"
+            + ("T: workspace_read() -> " + "好" * 2000 + "\n") * 190
+            + "A_PARTIAL: Final edit")
+    assert save_compact_resume(path, text)
+    assert path.stat().st_size <= MAX_COMPACT_RESUME_FILE_BYTES
+    restored = load_compact_resume(path)
+    assert "INTERRUPTED_TURN:\n" in restored and "A+B" in restored and "Found two issues" in restored
+    assert restored.endswith("A_PARTIAL: Final edit") and "\ufffd" not in restored

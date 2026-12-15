@@ -495,44 +495,62 @@ def bound_compact_resume(
     if len(full_text) <= max_chars:
         return full_text
 
-    marker_conv = "\nCONVERSATION:\n"
-    marker_int = "\nINTERRUPTED_TURN:\n"
-    if marker_conv in full_text and marker_int in full_text:
-        prefix, _, rest = full_text.partition(marker_conv)
-        conv_body, _, interrupted_body = rest.partition(marker_int)
-        interrupted_section = f"INTERRUPTED_TURN:\n{interrupted_body}".rstrip()
-        static_len = len(prefix) + len(interrupted_section) + 4
-        if static_len >= max_chars:
-            keep_int = max(400, max_chars - len(prefix) - 4)
-            return f"{prefix}\n{_clip_tail(interrupted_section, keep_int)}"
-        turns: list[str] = []
-        current: list[str] = []
-        for line in conv_body.splitlines():
-            if line.startswith(("U: ", "A: ")) and current:
-                turns.append("\n".join(current))
-                current = [line]
-            else:
-                current.append(line)
-        if current:
-            turns.append("\n".join(current))
-        remaining = max_chars - static_len - 120
-        kept: list[str] = []
-        used = 0
-        for turn in reversed(turns):
-            cost = len(turn) + 1
-            if used + cost > remaining:
-                break
-            kept.append(turn)
-            used += cost
-        kept.reverse()
-        omitted = len(turns) - len(kept)
-        path_note = f"; full transcript: {resume_path}" if resume_path else ""
-        conv_lines = [f"[... {omitted} earlier turns omitted{path_note} ...]"] if omitted > 0 else []
-        conv_lines.extend(kept)
-        conv_section = "CONVERSATION:\n" + "\n".join(conv_lines)
-        return f"{prefix}\n{conv_section}\n{interrupted_section}"
+    if max_chars <= 0:
+        return ""
+    if max_chars < 256:
+        return full_text[:max_chars]
+    header, marker, active = full_text.partition("\nINTERRUPTED_TURN:\n")
+    if not marker:
+        return _clip_head_tail(full_text, max_chars, head=min(1200, max_chars // 4))
 
-    return _clip_head_tail(full_text, max_chars, head=min(1200, max_chars // 4))
+    prefix, _, conversation = header.partition("\nCONVERSATION:\n")
+    # Reserve space for the active turn even if tasks, paths or old chat are huge.
+    prefix = _clip_head_tail(prefix, max_chars // 4, head=min(1200, max_chars // 8))
+    budget = max_chars - len(prefix) - len(marker)
+    if len(active) > budget:
+        # Preserve the question, the audit behind a choice, and the choice itself.
+        # Select whole entries before filling the remaining space with recent work.
+        omitted = "[... earlier steps omitted ...]"
+        blocks = re.split(r"\n(?=(?:U|A|T|A_PARTIAL|REASONING_TAIL): )",
+                          active.removeprefix(omitted + "\n"))
+        remaining = budget - len(omitted) - 1
+        kept: dict[int, str] = {}
+
+        def keep(index: int, limit: int) -> None:
+            nonlocal remaining
+            if index in kept or remaining < 32:
+                return
+            entry = _clip_head_tail(blocks[index], min(limit, remaining - 1), head=limit // 3)
+            kept[index] = entry
+            remaining -= len(entry) + 1
+
+        keep(0, budget // 8)
+        # An agent can read several files between reporting its findings and
+        # asking for a choice. A tool result is not a substitute for that report.
+        need_report = True
+        for i in reversed(range(len(blocks))):
+            if remaining <= budget // 2:
+                break
+            if blocks[i].startswith("T: ask_user("):
+                keep(i, min(4000, budget // 8))
+                need_report = True
+            elif blocks[i].startswith("A: ") and need_report:
+                keep(i, min(_HISTORY_MSG_CHARS + 3, budget // 6))
+                need_report = False
+            elif blocks[i].startswith("U: "):
+                keep(i, min(_HISTORY_MSG_CHARS + 3, budget // 8))
+        for i in reversed(range(len(blocks))):
+            if remaining < 32:
+                break
+            keep(i, remaining - 1)
+        active = omitted + "\n" + "\n".join(kept[i] for i in sorted(kept))
+
+    if conversation:
+        label = "\nCONVERSATION:\n"
+        available = budget - len(active) - len(label)
+        if available > 64:
+            prefix += label + _clip_tail(conversation, available)
+    return prefix + marker + active
 
 
 def build_compact_resume(
@@ -697,6 +715,10 @@ def save_compact_resume(path: Path | str, text: str) -> bool:
     if not isinstance(text, str) or not text.strip():
         return False
     target = Path(path)
+    if len(text.encode("utf-8", errors="replace")) > MAX_COMPACT_RESUME_FILE_BYTES:
+        # A subsequent interruption rebuilds from this file. Keep the section
+        # boundaries and decisions even when the transcript is mostly Unicode.
+        text = bound_compact_resume(text, max_chars=MAX_COMPACT_RESUME_FILE_BYTES // 4)
     encoded = _truncate_utf8_for_file(text, MAX_COMPACT_RESUME_FILE_BYTES)
     target.parent.mkdir(parents=True, exist_ok=True)
     if os.name == "posix":
@@ -735,6 +757,13 @@ def load_compact_resume(path: Path | str) -> str:
         return ""
 
 
+def remember_unsent_followup(turn: InterruptedTurn, message: str, path: Path) -> None:
+    """Keep a correction made while retry setup failed, once, for the next /resume."""
+    text = _clean_text(message, turn.image_paths)
+    if text:
+        append_compact_resume_note(turn, "U: " + _clip(text, _HISTORY_MSG_CHARS), text_path=path)
+
+
 def append_compact_resume_note(
     turn: InterruptedTurn,
     note: str,
@@ -764,8 +793,8 @@ def append_compact_resume_note(
 def save_interrupted(path: Path | str, turn: InterruptedTurn, persisted_messages: int) -> bool:
     """Atomically persist an interrupted turn beside the session context file.
 
-    Returns False if the serialized snapshot exceeds ``MAX_RESUME_BYTES`` (removing
-    any stale file at ``path``) or if inputs are invalid.
+    Use compact text instead of duplicate wire messages for large turns.
+    Never discard a completed or denied call ID just to make a checkpoint fit.
     """
     if not isinstance(turn, InterruptedTurn):
         raise TypeError("turn must be an InterruptedTurn")
@@ -778,6 +807,21 @@ def save_interrupted(path: Path | str, turn: InterruptedTurn, persisted_messages
     }
     encoded = json.dumps(payload, ensure_ascii=False).encode("utf-8")
     target = Path(path)
+    if len(encoded) > MAX_RESUME_BYTES and turn.compact_resume_text.strip():
+        state = payload["turn"]
+        state["messages"] = [{"role": "user", "content": turn.prompt}]
+        state["partial_text"] = _clip_head_tail(turn.partial_text, _PARTIAL_TEXT_CHARS)
+        state["partial_reasoning"] = ""
+        encoded = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+        if len(encoded) > MAX_RESUME_BYTES:
+            # Return a bounded replay receipt instead of executing large calls again.
+            state["executed_tools"] = {
+                key: value if len(value) <= _RECENT_TOOL_RESULT_CHARS else json.dumps({
+                    "status": "already_executed", "output": "Result omitted from saved snapshot.",
+                })
+                for key, value in turn.executed_tools.items()
+            }
+            encoded = json.dumps(payload, ensure_ascii=False).encode("utf-8")
     if len(encoded) > MAX_RESUME_BYTES:
         try:
             target.unlink(missing_ok=True)
