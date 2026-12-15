@@ -31,7 +31,7 @@ from isycode.authority_view import displayed_on
 from isycode.localization import tr
 from isycode.security import ActionRequest
 from isycode.diff_view import change_counts
-from isycode.tui_diff import DiffView
+from isycode.tui_diff import applied_diff_card
 from rich.text import Text
 from textual.widgets import Button
 from isycode.tui_widgets import Collapsible
@@ -979,17 +979,25 @@ class WorkspaceMixin:
             return
         lines = diff.splitlines()
         added, removed = change_counts(diff)
+        shown = {
+            "diff": diff,
+            "title": tr("Diff · {path} · +{added} −{removed} · applied without a review screen",
+                        path=preview.path, added=added, removed=removed),
+            "collapsed": len(lines) > 40,
+        }
+        # Kept on the call, like its command card, so switching conversations
+        # and coming back rebuilds the side-by-side view instead of raw text.
+        event = self._current_tool_event()
+        if event is not None:
+            event.setdefault("applied_diffs", []).append(shown)
         if hasattr(self, "_lane_on_screen") and not self._lane_on_screen():
             lane = self._active_lane() if hasattr(self, "_active_lane") else None
-            if lane is not None:
+            if lane is not None and event is None:
                 preview_diff = "\n".join(lines[:14])
                 lane.lines.append(("note", f"Diff · {preview.path} · +{added} -{removed}\n{preview_diff}", CYAN))
             return
         chat = self.query_one(ChatArea)
-        self._mount_tool_detail(chat, Collapsible(
-            DiffView(diff, show_paths=False),
-            title=tr("Diff · {path} · +{added} −{removed} · applied without a review screen", path=preview.path, added=added, removed=removed),
-            collapsed=len(lines) > 40, classes="applied-diff"))
+        self._mount_tool_detail(chat, applied_diff_card(shown))
         chat.follow_tail()
 
     def _session_trust_active(self, folder_alias: str) -> bool:

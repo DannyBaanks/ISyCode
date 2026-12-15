@@ -118,6 +118,10 @@ async def test_motion_only_repaints_the_visible_scene(tmp_path, monkeypatch):
         await pilot.pause()
         board = app.query_one("#idle-board")
         assert board._scene_timer is None  # headless
+        for _ in range(50):  # the board paints after its resize pass; slow runners need more frames
+            if board._painted_width and board._painted_width == board.content_size.width:
+                break
+            await pilot.pause(0.05)
         app._reduced_motion = False
         await board._advance_scene()
         await pilot.pause()

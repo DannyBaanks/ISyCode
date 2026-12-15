@@ -197,6 +197,22 @@ def test_ishyp_access_allow_and_deny():
     assert deny.outcome == "denied" and deny.summary == "Orchestrator: DENY"
 
 
+@pytest.mark.parametrize("command,outcome,summary", [
+    ({"exit_code": 2, "output": "failed"}, "error", "Orchestrator: ALLOW · exit code 2"),
+    ({"error": "command did not run", "decision": "DENY", "reason": "policy"},
+     "denied", "Orchestrator: ALLOW · Denied before dispatch"),
+    ({"exit_code": 0, "timed_out": True, "output": "partial"},
+     "timed_out", "Orchestrator: ALLOW · Timed out"),
+])
+def test_ishyp_access_distinguishes_orchestrator_approval_from_command_result(command, outcome, summary):
+    found = tp.identify_call("ishyp_request_access", {"kind": "run", "argv": ["git", "fetch"]})
+    result = json.dumps({"decision": "allow", "ran": "git fetch", "output": json.dumps(command)})
+    presentation = tp.present_call(found, result)
+    assert presentation.outcome == outcome
+    assert presentation.summary == summary
+    assert json.dumps(command) in render_expanded(presentation, ascii_only=True).plain
+
+
 @pytest.mark.parametrize("name,arguments,fixture,outcome,summary", [
     ("bridge_peers", {}, "bridge/peers.json", "ok", "2 peers"),
     ("bridge_send", {"to": "codex_a", "message": "m"}, "bridge/send_allow.json", "ok", "Delivered · ALLOW"),

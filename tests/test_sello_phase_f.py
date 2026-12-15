@@ -387,20 +387,20 @@ def test_live_interrupted_and_resumed_turns_keep_exact_reopen_anchors(tmp_path, 
             monkeypatch.setattr(app, "_dispatch_chat_tool_impl", dispatch)
             # Turn 1: succeeds with tool c1 -> msg 1 (user), c1 (after=1), msg 2 (assistant)
             await app._run_chat("prompt 1")
-            # Turn 2: runs tool c2, then drops -> clamped to after=2 (not persisted!)
+            # Turn 2 keeps the unanswered prompt at slot 3, followed by c2.
             mode["phase"] = "fail_turn"
             calls_seen["n"] = 0
             await app._run_chat("aborted prompt")
-            assert app._foreground_lane().persisted_messages == 2
-            assert app._tool_history[-1]["after_message"] == 2
+            assert app._foreground_lane().persisted_messages == 3
+            assert app._tool_history[-1]["after_message"] == 3
             # Abandon the interrupted turn explicitly so Turn 3 tests an unresumed brand-new prompt
             # (normal follow-ups auto-continue an active interrupted turn).
             app._interrupted_turn = None
-            # Turn 3: brand-new prompt (not /resume) -> msg 3 (user), c3 (after=3), msg 4 (assistant)
+            # Turn 3: brand-new prompt (not /resume) -> msg 4 (user), c3 (after=4), msg 5 (assistant)
             mode["phase"] = "t_after_fail"
             calls_seen["n"] = 0
             await app._run_chat("prompt 3")
-            # Turn 4: plain answer, no tools -> msg 5 (user), msg 6 (assistant)
+            # Turn 4: plain answer, no tools -> msg 6 (user), msg 7 (assistant)
             mode["phase"] = "plain"
             calls_seen["n"] = 0
             await app._run_chat("prompt 4")
@@ -408,7 +408,7 @@ def test_live_interrupted_and_resumed_turns_keep_exact_reopen_anchors(tmp_path, 
             assert sid is not None
             outcome, saved = app._chat_session_owner.resume(sid)
             assert outcome.decision == "ALLOW" and saved is not None
-            assert [t.get("after_message") for t in saved.state["tool_history"]] == [1, 2, 3]
+            assert [t.get("after_message") for t in saved.state["tool_history"]] == [1, 3, 4]
             # Reopen cold from disk through the real resume path and check exact visual widget order.
             app._start_new_conversation()
             await pilot.pause()
@@ -427,17 +427,18 @@ def test_live_interrupted_and_resumed_turns_keep_exact_reopen_anchors(tmp_path, 
                     order.append(("tools", str(child.title)))
             assert [k[0] for k in order] == [
                 "user", "tools", "assistant",
-                "tools",
+                "user", "tools",
                 "user", "tools", "assistant",
                 "user", "assistant",
             ], order
+            assert order[3] == ("user", "aborted prompt")
             assert order[-1] == ("assistant", "final plain answer")
 
-            # Also test /resume promoting an interrupted turn's tool back into its resumed turn.
+            # /resume keeps the original prompt and its tool at the same slot.
             mode["phase"] = "fail_turn"
             calls_seen["n"] = 0
             await app._run_chat("resumable prompt")
-            assert app._tool_history[-1]["after_message"] == 6
+            assert app._tool_history[-1]["after_message"] == 8
             assert app._interrupted_turn is not None
             interrupted = app._interrupted_turn
             app._interrupted_turn = None
@@ -446,7 +447,10 @@ def test_live_interrupted_and_resumed_turns_keep_exact_reopen_anchors(tmp_path, 
             await app._run_chat(interrupted.prompt, resume=interrupted)
             _, saved2 = app._chat_session_owner.resume(sid)
             assert saved2 is not None
-            assert saved2.state["tool_history"][-1]["after_message"] == 7
+            assert saved2.state["tool_history"][-1]["after_message"] == 8
+            assert len(saved2.messages) == 9
+            assert [m["content"] for m in saved2.messages[-2:]] == [
+                "resumable prompt", "resumed answer"]
     asyncio.run(scenario())
 
 

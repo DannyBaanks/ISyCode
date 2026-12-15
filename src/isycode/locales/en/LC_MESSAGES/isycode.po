@@ -4062,8 +4062,11 @@ msgstr "Keys · credential status"
 msgid "Use /providers to choose a provider. Secret values are never displayed."
 msgstr "Use /providers to choose a provider. Secret values are never displayed."
 
-msgid "ctx last input · Σ reported session tokens · ~ estimate · +? incomplete · t/s includes waiting"
-msgstr "ctx last input · Σ reported session tokens · ~ estimate · +? incomplete · t/s includes waiting"
+msgid "waiting"
+msgstr "waiting"
+
+msgid "ctx last input · Σ reported session tokens · ≥ some requests reported no usage · ~ estimate · t/s includes waiting"
+msgstr "ctx last input · Σ reported session tokens · ≥ some requests reported no usage · ~ estimate · t/s includes waiting"
 
 msgid "Project context removed."
 msgstr "Project context removed."
@@ -6300,6 +6303,9 @@ msgstr "Selected skills · {names}"
 msgid "Workspace mode · click to switch between Classic, Flow and Security"
 msgstr "Workspace mode · click to switch between Classic, Flow and Security"
 
+msgid "Flow: host commands run without a sandbox and without asking each time · click to switch between Classic, Flow and Security"
+msgstr "Flow: host commands run without a sandbox and without asking each time · click to switch between Classic, Flow and Security"
+
 msgid "GUS model · {model}"
 msgstr "GUS model · {model}"
 
@@ -6386,6 +6392,9 @@ msgstr "GUS enabled in this workspace"
 
 msgid "GUS in this workspace · {state}"
 msgstr "GUS in this workspace · {state}"
+
+msgid "GUS in this workspace"
+msgstr "GUS in this workspace"
 
 msgid "GUS is still answering."
 msgstr "GUS is still answering."
@@ -6564,17 +6573,20 @@ msgstr "no checkout configured yet"
 msgid "GUS, your assistant and ISyCode maintainer · click to talk to it"
 msgstr "GUS, your assistant and ISyCode maintainer · click to talk to it"
 
-msgid "Edits in {target} · reads the machine except credentials · L0 stays human."
-msgstr "Edits in {target} · reads the machine except credentials · L0 stays human."
+msgid "No copy of ISyCode to edit yet · GUS reads and answers · open Settings to choose one"
+msgstr "No copy of ISyCode to edit yet · GUS reads and answers · open Settings to choose one"
 
-msgid "Enter send · Esc close · on a gus/* branch GUS edits its target; elsewhere it reads and answers"
-msgstr "Enter send · Esc close · on a gus/* branch GUS edits its target; elsewhere it reads and answers"
+msgid "Read only: {target} is not on a gus/* branch · /gus branch <topic> lets GUS edit"
+msgstr "Read only: {target} is not on a gus/* branch · /gus branch <topic> lets GUS edit"
+
+msgid "Edits {branch} in {target} · reads the machine except credentials · only you change the protected core (L0)"
+msgstr "Edits {branch} in {target} · reads the machine except credentials · only you change the protected core (L0)"
+
+msgid "Enter send · Esc close"
+msgstr "Enter send · Esc close"
 
 msgid "Undoing GUS's last turn…"
 msgstr "Undoing GUS's last turn…"
-
-msgid "no target configured"
-msgstr "no target configured"
 
 msgid "Undo this turn"
 msgstr "Undo this turn"
@@ -6617,6 +6629,21 @@ msgstr "none · GUS talks and reads only"
 
 msgid "This ISyCode is not running from a checkout."
 msgstr "This ISyCode is not running from a checkout."
+
+msgid "Make its own copy"
+msgstr "Make its own copy"
+
+msgid "Making GUS's own copy…"
+msgstr "Making GUS's own copy…"
+
+msgid "Copy not made · {reason}"
+msgstr "Copy not made · {reason}"
+
+msgid "This is the ISyCode you are running: GUS only reads it here. Make it its own copy so it can edit."
+msgstr "This is the ISyCode you are running: GUS only reads it here. Make it its own copy so it can edit."
+
+msgid "GUS does not switch branches in the ISyCode you are running · make it its own copy in GUS settings"
+msgstr "GUS does not switch branches in the ISyCode you are running · make it its own copy in GUS settings"
 
 msgid "Not saved · {reason}"
 msgstr "Not saved · {reason}"
@@ -7787,9 +7814,6 @@ msgstr "Enable"
 
 msgid "Where can GUS edit ISyCode?"
 msgstr "Where can GUS edit ISyCode?"
-
-msgid "Use current"
-msgstr "Use current"
 
 msgid "Only on a gus/* branch. The L0 kernel stays protected."
 msgstr "Only on a gus/* branch. The L0 kernel stays protected."

@@ -675,6 +675,8 @@ class TUIApp(SessionMixin, RailMixin, ProviderMixin, GusMixin, AuthorityMixin, R
             self._paint_idle()
 
     def on_mount(self) -> None:
+        from isycode.option_click_guard import install as _install_option_click_guard
+        _install_option_click_guard()
         if self._high_contrast:
             self._apply_high_contrast(True)
         self._apply_sidebar_file_preview(self._sidebar_file_preview)
@@ -730,7 +732,7 @@ class TUIApp(SessionMixin, RailMixin, ProviderMixin, GusMixin, AuthorityMixin, R
         # every start reads like an error. The reason stays available in Settings.
         if self._workspace_config_warning and "grant" not in self._workspace_config_warning:
             self._append_startup("  " + tr("Workspace preferences · {warning}", warning=self._workspace_config_warning[:200]), YELLOW)
-        self.run_worker(self._startup_workspace(), exclusive=True, group="workspace-startup",
+        self.run_worker(self._run_workspace_startup(), exclusive=True, group="workspace-startup",
                         exit_on_error=False)
         # Mobile Host and Bridge have catalog actions but no product execution owners yet.
         # A saved preference is not an Authority grant, approval, or Sentinel decision.
@@ -1639,7 +1641,7 @@ class TUIApp(SessionMixin, RailMixin, ProviderMixin, GusMixin, AuthorityMixin, R
             self._entry(tr("Commands & shortcuts"), "shortcuts", ""),
             self._entry(tr("Workspace files"), "files", ""),
             self._entry(tr("Workspace folders & automatic edits"), "folders_open", ""),
-            self._entry(tr("Clear selected role"), "clear_role", ""),
+            *([self._entry(tr("Clear selected role"), "clear_role", "")] if self._active_role else []),
             self._entry(tr("Integrations · MCP, LSP, Gateway & remote access"), "integrations_open", "",
                         "Optional connections and remote access. Permissions remain separate."),
         ])
@@ -1648,14 +1650,16 @@ class TUIApp(SessionMixin, RailMixin, ProviderMixin, GusMixin, AuthorityMixin, R
                 "providers_open": "Choose the provider and model used for this conversation.",
                 "models_open": "Choose the model used for this conversation.",
                 "reasoning_open": "Choose supported reasoning settings for the active provider and model.",
-                "gus_slot_open": "The model GUS uses to maintain ISyCode: another provider or a local model, 32k tokens or more.",
-                "gus_toggle": "GUS answers here only after you enable it for this workspace; turning it off keeps its transcript.",
-                "gus_open": "Open GUS's own conversation. It reads across the machine and edits only the configured ISyCode checkout.",
-                "gus_settings": "Choose what GUS may read, which ISyCode checkout it edits, and how it remembers you.",
                 "roles_open": "Choose instructions for how the agent should work.",
                 "clear_role": "Remove the selected role from this conversation.",
                 "context_menu": "Review the context available to the agent.",
                 "context_inject": "Choose a Markdown or text file to add to the conversation.",
+            }),
+            tr("GUS"): (CYAN, {
+                "gus_toggle": "GUS answers here only after you enable it for this workspace; turning it off keeps its transcript.",
+                "gus_open": "Open GUS's own conversation. It reads across the machine and edits only the configured ISyCode checkout.",
+                "gus_settings": "Choose what GUS may read, which ISyCode checkout it edits, and how it remembers you.",
+                "gus_slot_open": "The model GUS uses to maintain ISyCode: another provider or a local model, 32k tokens or more.",
             }),
             tr("Preferences"): ("#c7b8d4", {
                 "rtk_settings": "Compression by RTK · https://github.com/rtk-ai/rtk · opt-in, permissions unchanged.",
@@ -1689,7 +1693,7 @@ class TUIApp(SessionMixin, RailMixin, ProviderMixin, GusMixin, AuthorityMixin, R
             for entry in entries:
                 if entry["kind"] in descriptions:
                     entry["category"] = category
-                    entry["category_id"] = next(part for part in ("Conversation", "Preferences", "Permissions", "Connections") if tr(part) == category)
+                    entry["category_id"] = next(part for part in ("Conversation", "GUS", "Preferences", "Permissions", "Connections") if tr(part) == category)
                     entry["color"] = color
                     entry["detail"] = tr(descriptions[entry["kind"]])
                     ordered.append(entry)
@@ -1712,7 +1716,11 @@ class TUIApp(SessionMixin, RailMixin, ProviderMixin, GusMixin, AuthorityMixin, R
             "roles_open": ("Role", self._active_role["name"] if self._active_role else tr("None")),
             "context_menu": ("Context", tr("Loaded") if context else tr("None")),
             "context_inject": ("Context file", context["path"] if context else tr("None")),
-            "clear_role": ("Clear selected role", tr("Selected") if self._active_role else tr("None")),
+            "clear_role": ("Clear selected role", self._active_role["name"] if self._active_role else ""),
+            "gus_toggle": ("GUS in this workspace", tr("Active here") if self._gus_enabled_here() else tr("Off here")),
+            "gus_open": ("Talk to GUS", tr("Open")),
+            "gus_settings": ("GUS settings", self._gus_target_label()),
+            "gus_slot_open": ("GUS model", self._gus_slot_label()),
             "rtk_settings": ("RTK compression", rtk_label),
             "sounds_toggle": ("Notification sounds", on if self._notification_sounds else off),
             "motion_toggle": ("Reduced motion", on if self._reduced_motion else off),
@@ -1741,6 +1749,15 @@ class TUIApp(SessionMixin, RailMixin, ProviderMixin, GusMixin, AuthorityMixin, R
                 entry["search_value"] = model
         self._menu_stack = []
         self._render_menu("settings", tr("Settings"), ordered)
+
+    def _gus_target_label(self) -> str:
+        """The folder GUS edits, by name, for the Settings row; never a guess."""
+        try:
+            from isycode.gus_roots import GusSettingsStore, configured_target
+            target = configured_target(GusSettingsStore().read())
+        except (OSError, ValueError):
+            return tr("Open")
+        return target.name if target is not None else tr("not set")
 
     def _open_workspace_config_menu(self) -> None:
         if self._workspace_identity.workspace_root_source != "isyroot":
@@ -1973,7 +1990,7 @@ class TUIApp(SessionMixin, RailMixin, ProviderMixin, GusMixin, AuthorityMixin, R
             reported_tokens=reported, estimate=meter.estimated_input,
             quota_line=quota_line, samples=() if self._reduced_motion else meter.samples,
             ascii_only=self._ascii_only, **chart_options))
-        hint = tr("ctx last input · Σ reported session tokens · ~ estimate · +? incomplete · t/s includes waiting")
+        hint = tr("ctx last input · Σ reported session tokens · ≥ some requests reported no usage · ~ estimate · t/s includes waiting")
         if not collapsed and meter.samples and not self._reduced_motion:
             hint += "\n" + tr("Graph · relative text volume per 0.5 s · clock · request duration")
         widget.tooltip = Text("/usage · " + hint)
@@ -3188,6 +3205,16 @@ class TUIApp(SessionMixin, RailMixin, ProviderMixin, GusMixin, AuthorityMixin, R
         except (NoMatches, NoScreen, ScreenStackError):
             pass
 
+    async def _run_workspace_startup(self) -> None:
+        """Signal completion even for a minimal or failed workspace initializer."""
+        try:
+            await self._startup_workspace()
+        finally:
+            # F-01: release waiters even when startup failed partway through.
+            self._ready_event.set()
+            if self._auto_submit_prompt and self._initial_prompt.strip():
+                self.call_after_refresh(self._submit_initial_prompt)
+
     async def _startup_workspace(self) -> None:
         """Offer recurrence once, then choose persistent or temporary chat storage."""
         try:
@@ -3323,11 +3350,6 @@ class TUIApp(SessionMixin, RailMixin, ProviderMixin, GusMixin, AuthorityMixin, R
                 self._append_startup(f"  Workspace startup failed ({type(exc).__name__}).", RED)
             except (NoMatches, NoScreen, ScreenStackError):
                 return
-        finally:
-            # F-01: release waiters even when startup failed partway through.
-            self._ready_event.set()
-            if self._auto_submit_prompt and self._initial_prompt.strip():
-                self.call_after_refresh(self._submit_initial_prompt)
 
     def _submit_initial_prompt(self) -> None:
         """Auto-submit the CLI-supplied initial prompt once startup is ready."""
@@ -3463,14 +3485,20 @@ class TUIApp(SessionMixin, RailMixin, ProviderMixin, GusMixin, AuthorityMixin, R
             return
         if self._session_is_diverged(self._active_chat_session_id):
             return  # read-only towards the saved conversation until the user chooses
+        serialized = json.dumps(self._session_state(), sort_keys=True)
+        lane = self._active_lane()
+        if (self._active_chat_session_id
+                and getattr(lane, "persisted_state_snapshot", None) == serialized):
+            return
         try:
             outcome, sid = self._chat_session_owner.manage(
-                "state", self._active_chat_session_id, json.dumps(self._session_state()))
+                "state", self._active_chat_session_id, serialized)
             if self._session_is_diverged(self._active_chat_session_id):
                 self._session_diverged_found(self._active_chat_session_id)
                 return
             if outcome.decision == "ALLOW":
                 self._active_chat_session_id = sid
+                self._active_lane().persisted_state_snapshot = serialized
             else:
                 self._set_activity(tr("Draft not saved · {value}", value=outcome.reason[:100]), YELLOW)
         except (OSError, ValueError):

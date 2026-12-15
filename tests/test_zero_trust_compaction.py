@@ -233,18 +233,13 @@ def test_tui_sync_terminal_title_emits_window_title(tmp_path, monkeypatch, capsy
 def test_tui_learns_explicit_limit_on_overflow_without_repeating_tools(tmp_path, monkeypatch, capsys):
     from isycode.providers import save_provider_selection
     from isycode.tui import TUIApp
-    from isycode.workspace_authority import WorkspaceAuthority
+    from test_daily_tui import configure
 
-    monkeypatch.setenv("ISYCODE_STATE_HOME", str(tmp_path / "state"))
-    monkeypatch.setenv("OPENAI_API_KEY", "sk-test-zero-trust")
+    # Complete onboarding before submitting directly to the chat worker.
+    root = configure(tmp_path, monkeypatch)
     monkeypatch.delenv("ISYCODE_PROVIDER", raising=False)
     monkeypatch.delenv("ISYCODE_MODEL", raising=False)
-    root = tmp_path / "project"
-    root.mkdir()
     (root / "notes.txt").write_text("tool-result-marker\n", encoding="utf-8")
-    monkeypatch.chdir(root)
-    auth = WorkspaceAuthority(root)
-    auth.set_mode("classic")
     save_provider_selection("openai", "spur-glm-5-3")
     record_model_metadata("openai", "spur-glm-5-3", {"context_length": 1_048_576})
 
@@ -279,8 +274,8 @@ def test_tui_learns_explicit_limit_on_overflow_without_repeating_tools(tmp_path,
 
     async def scenario():
         app = TUIApp()
-        async with app.run_test(size=(120, 40)) as pilot:
-            await pilot.pause(0.1)
+        async with app.run_test(size=(120, 40)):
+            await app.wait_for_ready()
             assert app.title == "ISyCode | project"
             app._history = [
                 {"role": "user", "content": "turn 1 " + "x" * 100},

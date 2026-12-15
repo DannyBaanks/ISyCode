@@ -201,6 +201,74 @@ def validate_target(value: str) -> Path:
     return candidate
 
 
+def is_running_install(target: Path | None) -> bool:
+    """Whether ``target`` is the checkout executing this ISyCode.
+
+    GUS never edits it: a ``gus/*`` branch switch or an edit there changes the
+    program the person is using while it runs.
+    """
+    if target is None:
+        return False
+    running = running_checkout()
+    if running is None:
+        return False
+    try:
+        return Path(target).expanduser().resolve() == running
+    except (OSError, RuntimeError):
+        return False
+
+
+def default_copy_path() -> Path:
+    """Where GUS's own ISyCode copy lives by default, outside the user state."""
+    if os.name == "nt":
+        base = Path(os.environ.get("LOCALAPPDATA") or Path.home() / "AppData" / "Local") / "ISyCode"
+    else:
+        base = Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local" / "share") / "isycode"
+    return base / "gus-checkout"
+
+
+def make_own_copy(source: Path, dest: Path, *, timeout: float = 600) -> Path:
+    """Clone ``source`` into ``dest`` so GUS edits a copy, never the running ISyCode.
+
+    Only committed history is copied; uncommitted work in ``source`` stays there.
+    An ISyCode checkout already at ``dest`` is reused as it is. The copy's
+    ``origin`` is ``source``, so its ``gus/*`` branches can be fetched back.
+    """
+    import subprocess
+
+    from isycode.git_owner import git_executable
+
+    try:
+        source = Path(source).expanduser().resolve(strict=True)
+    except (OSError, RuntimeError) as exc:
+        raise GusRootsError("the running ISyCode cannot be resolved") from exc
+    if not is_isycode_checkout(source):
+        raise GusRootsError("the source is not an ISyCode checkout")
+    dest = Path(dest).expanduser()
+    if dest.exists() or dest.is_symlink():
+        if dest.is_dir() and not dest.is_symlink() and is_isycode_checkout(dest):
+            copy = validate_target(str(dest))
+            if copy == source:
+                raise GusRootsError("the copy cannot be the running ISyCode")
+            return copy
+        if dest.is_symlink() or not dest.is_dir() or any(dest.iterdir()):
+            raise GusRootsError("the copy folder already holds something else")
+    git = git_executable()
+    if git is None:
+        raise GusRootsError("git is not installed")
+    try:
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        subprocess.run([git, "clone", "--quiet", "--", str(source), str(dest)],
+                       check=True, capture_output=True, text=True, timeout=timeout,
+                       env={**os.environ, "GIT_TERMINAL_PROMPT": "0"})
+    except subprocess.CalledProcessError as exc:
+        detail = (exc.stderr or "").strip().splitlines()[-1:] or [""]
+        raise GusRootsError(("git clone failed: " + detail[0])[:200]) from exc
+    except (OSError, subprocess.SubprocessError) as exc:
+        raise GusRootsError(f"the copy could not be made: {type(exc).__name__}") from exc
+    return validate_target(str(dest))
+
+
 def configure_target_grants(authority: WorkspaceAuthority, target: Path) -> None:
     """Write the exact, auditable target grants. Nothing is implicit here."""
     from isycode.command_runner import sandbox_executable
@@ -293,6 +361,9 @@ class GusRoots:
             return False, "GUS's target is not an ISyCode checkout"
         if (target / ".git").is_symlink() or not (target / ".git").is_dir():
             return False, "GUS's target has no real .git folder"
+        if is_running_install(target):
+            return False, ("GUS does not edit the ISyCode you are running; "
+                           "make it its own copy in GUS settings")
         if broad_workspace_reason(target):
             return False, "GUS does not edit a broad folder"
         from isycode.git_owner import GitOwner
@@ -313,6 +384,6 @@ class GusRoots:
 __all__ = [
     "DEFAULT_SETTINGS", "GusRoots", "GusRootsError", "GusSettingsStore", "GusTargetAuthority",
     "MEMORY_MODES", "READ_SCOPE_MODES", "SETTINGS_VERSION", "TARGET_GIT_ACTIONS",
-    "configure_target_grants", "configured_target", "running_checkout", "scope_digest",
-    "scope_text", "validate_target",
+    "configure_target_grants", "configured_target", "default_copy_path", "is_running_install",
+    "make_own_copy", "running_checkout", "scope_digest", "scope_text", "validate_target",
 ]

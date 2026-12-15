@@ -214,9 +214,10 @@ async def test_consecutive_turns_keep_all_messages_and_alerts_visible(tmp_path, 
             await app._run_chat(prompt)
         await pilot.pause()
         chat = app.query_one(ChatArea)
-        first, second = chat.query(TurnActivity)
-        assert first.collapsed and second.collapsed
-        assert "Issues 2" in app._render_searchable_text(first)
+        first_a, first_b, second = chat.query(TurnActivity)
+        assert first_a.collapsed and first_b.collapsed and second.collapsed
+        assert "Issues 1" in app._render_searchable_text(first_a)
+        assert "Issues 1" in app._render_searchable_text(first_b)
 
         def check_transcript():
             assert [row.selection_text for row in chat.query(".assistant-turn") if row.display] == replies
@@ -226,11 +227,15 @@ async def test_consecutive_turns_keep_all_messages_and_alerts_visible(tmp_path, 
             assert any("Tool blocked" in row.selection_text and row.display for row in chat.query(SelectableText))
 
         check_transcript()
-        first.expand()
+        first_a.expand()
+        await pilot.pause()
+        assert [row.display for row in chat.query(ToolActivityGroup)] == [True, False, False]
+        first_b.expand()
         await pilot.pause()
         assert [row.display for row in chat.query(ToolActivityGroup)] == [True, True, False]
         check_transcript()
-        first.action_toggle_work()
+        first_a.action_toggle_work()
+        first_b.action_toggle_work()
         await pilot.pause()
         assert all(not row.display for row in chat.query(ToolActivityGroup))
         check_transcript()
@@ -242,7 +247,7 @@ async def test_consecutive_turns_keep_all_messages_and_alerts_visible(tmp_path, 
         assert not chat.query(".assistant-turn")
         app._show_lane(original)
         await pilot.pause()
-        assert [work.collapsed for work in chat.query(TurnActivity)] == [True, True]
+        assert [work.collapsed for work in chat.query(TurnActivity)] == [True, True, True]
         check_transcript()
 
 
@@ -287,8 +292,10 @@ async def test_fold_during_followup_keeps_both_updates_on_screen(tmp_path, monke
             resume.set()
             await asyncio.wait_for(running.wait(), 5)
             await pilot.pause()
-            _, work = app.query_one(ChatArea).query(TurnActivity)
-            assert len(work.events) == 2
+            activities = list(app.query_one(ChatArea).query(TurnActivity))
+            assert len(activities) == 3
+            work = activities[-1]
+            assert len(work.events) == 1
 
             def check_screen(collapsed):
                 assert work.collapsed == collapsed

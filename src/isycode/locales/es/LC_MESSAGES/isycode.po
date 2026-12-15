@@ -818,7 +818,7 @@ msgid "See git status and diffs"
 msgstr "Ver git status y diffs"
 
 msgid "Lets the assistant see the branch, changed files and diffs. Sensitive files stay hidden, and repositories that configure their own programs are refused."
-msgstr "Deja que el asistente vea la branch, archivos cambiados y diffs. Los archivos sensibles se ocultan, y se rechazan repos que configuran sus propios programas."
+msgstr "Deja que el asistente vea la rama, los archivos cambiados y los diffs. Los archivos sensibles se ocultan, y se rechazan repos que configuran sus propios programas."
 
 msgid "Create git commits · asks before every commit"
 msgstr "Crear commits de git · pregunta antes de cada commit"
@@ -4062,8 +4062,11 @@ msgstr "Claves · estado de las credenciales"
 msgid "Use /providers to choose a provider. Secret values are never displayed."
 msgstr "Usa /providers para elegir un proveedor. Los valores secretos nunca se muestran."
 
-msgid "ctx last input · Σ reported session tokens · ~ estimate · +? incomplete · t/s includes waiting"
-msgstr "ctx última entrada · Σ tokens informados en la sesión · ~ estimación · +? incompleto · t/s incluye la espera"
+msgid "waiting"
+msgstr "esperando"
+
+msgid "ctx last input · Σ reported session tokens · ≥ some requests reported no usage · ~ estimate · t/s includes waiting"
+msgstr "ctx última entrada · Σ tokens informados en la sesión · ≥ algunas peticiones no informaron su uso · ~ estimación · t/s incluye la espera"
 
 msgid "Project context removed."
 msgstr "Contexto del proyecto eliminado."
@@ -5629,7 +5632,7 @@ msgid "bundled workflow guidance: list, use <name>, clear"
 msgstr "guía de flujo incluida: list, use <nombre>, clear"
 
 msgid "show git branch and changed files"
-msgstr "mostrar la branch de git y los archivos cambiados"
+msgstr "mostrar la rama de git y los archivos cambiados"
 
 msgid "show the git diff (optional path, --staged)"
 msgstr "mostrar el diff de git (ruta opcional, --staged)"
@@ -6300,6 +6303,9 @@ msgstr "Skills seleccionadas · {names}"
 msgid "Workspace mode · click to switch between Classic, Flow and Security"
 msgstr "Modo del workspace · clic para cambiar entre Classic, Flow y Security"
 
+msgid "Flow: host commands run without a sandbox and without asking each time · click to switch between Classic, Flow and Security"
+msgstr "Flow: los comandos corren en tu máquina sin sandbox y sin preguntar cada vez · clic para cambiar entre Classic, Flow y Security"
+
 msgid "GUS model · {model}"
 msgstr "Modelo de GUS · {model}"
 
@@ -6387,6 +6393,9 @@ msgstr "GUS habilitado en este workspace"
 msgid "GUS in this workspace · {state}"
 msgstr "GUS en este workspace · {state}"
 
+msgid "GUS in this workspace"
+msgstr "GUS en este workspace"
+
 msgid "GUS is still answering."
 msgstr "GUS todavía está respondiendo."
 
@@ -6424,7 +6433,7 @@ msgid "{provider} / {model}"
 msgstr "{provider} / {model}"
 
 msgid "talk to GUS, the ISyCode maintainer; /gus branch <topic> creates gus/<topic>, /gus seal runs the gates (ISyCode repository only)"
-msgstr "hablar con GUS, el mantenedor de ISyCode; /gus branch <tema> crea gus/<tema>, /gus seal corre las puertas (solo en el repositorio de ISyCode)"
+msgstr "hablar con GUS, el mantenedor de ISyCode; /gus branch <tema> crea gus/<tema>, /gus seal corre las verificaciones (solo en el repositorio de ISyCode)"
 
 msgid "GUS answers here only after you enable it for this workspace; turning it off keeps its transcript."
 msgstr "GUS responde aquí solo después de que lo habilites en este workspace; apagarlo conserva su transcripción."
@@ -6517,13 +6526,13 @@ msgid "ISyCode checks what GUS committed on this branch. V: nothing in L0 change
 msgstr "ISyCode revisa lo que GUS commiteó en esta rama. V: nada de L0 cambió. T: las pruebas del código tocado. A: el auditor de cobertura y las pruebas de L0. L: lint. T, A y L corren en el sandbox de comandos. Solo si todas pasan se sella el trabajo; lo activas al mergear la rama."
 
 msgid "Run the gates"
-msgstr "Correr las puertas"
+msgstr "Correr verificaciones"
 
 msgid "GUS generation not prepared · {reason}"
 msgstr "Generación de GUS no preparada · {reason}"
 
 msgid "GUS gates running on {branch}…"
-msgstr "Puertas de GUS corriendo en {branch}…"
+msgstr "Verificaciones de GUS corriendo en {branch}…"
 
 msgid "Sealed {branch} · {gates} · seal {seal}"
 msgstr "Sellada {branch} · {gates} · sello {seal}"
@@ -6532,7 +6541,7 @@ msgid "Rejected {branch} · {gates} · {reason}"
 msgstr "Rechazada {branch} · {gates} · {reason}"
 
 msgid "GUS gates running…"
-msgstr "Puertas de GUS corriendo…"
+msgstr "Verificaciones de GUS corriendo…"
 
 msgid "GUS settings · target, reads and memory"
 msgstr "Ajustes de GUS · objetivo, lecturas y memoria"
@@ -6564,17 +6573,20 @@ msgstr "aún no hay checkout configurado"
 msgid "GUS, your assistant and ISyCode maintainer · click to talk to it"
 msgstr "GUS, tu asistente y mantenedor de ISyCode · haz clic para hablar con él"
 
-msgid "Edits in {target} · reads the machine except credentials · L0 stays human."
-msgstr "Edita en {target} · lee la máquina excepto credenciales · L0 sigue siendo humano."
+msgid "No copy of ISyCode to edit yet · GUS reads and answers · open Settings to choose one"
+msgstr "Todavía no hay una copia de ISyCode para editar · GUS lee y responde · elige una en Ajustes"
 
-msgid "Enter send · Esc close · on a gus/* branch GUS edits its target; elsewhere it reads and answers"
-msgstr "Enter envía · Esc cierra · en una rama gus/* GUS edita su objetivo; en otros casos lee y responde"
+msgid "Read only: {target} is not on a gus/* branch · /gus branch <topic> lets GUS edit"
+msgstr "Solo lectura: {target} no está en una rama gus/* · /gus branch <tema> deja editar a GUS"
+
+msgid "Edits {branch} in {target} · reads the machine except credentials · only you change the protected core (L0)"
+msgstr "Edita {branch} en {target} · lee la máquina excepto credenciales · solo tú cambias el núcleo protegido (L0)"
+
+msgid "Enter send · Esc close"
+msgstr "Enter envía · Esc cierra"
 
 msgid "Undoing GUS's last turn…"
 msgstr "Deshaciendo el último turno de GUS…"
-
-msgid "no target configured"
-msgstr "ningún objetivo configurado"
 
 msgid "Undo this turn"
 msgstr "Deshacer este turno"
@@ -6617,6 +6629,21 @@ msgstr "ninguno · GUS solo conversa y lee"
 
 msgid "This ISyCode is not running from a checkout."
 msgstr "Este ISyCode no se está ejecutando desde un checkout."
+
+msgid "Make its own copy"
+msgstr "Crear su copia"
+
+msgid "Making GUS's own copy…"
+msgstr "Creando la copia de GUS…"
+
+msgid "Copy not made · {reason}"
+msgstr "No se creó la copia · {reason}"
+
+msgid "This is the ISyCode you are running: GUS only reads it here. Make it its own copy so it can edit."
+msgstr "Este es el ISyCode que estás usando: aquí GUS solo lee. Crea su copia para que pueda editar."
+
+msgid "GUS does not switch branches in the ISyCode you are running · make it its own copy in GUS settings"
+msgstr "GUS no cambia de rama en el ISyCode que estás usando · crea su copia en Ajustes de GUS"
 
 msgid "Not saved · {reason}"
 msgstr "No guardado · {reason}"
@@ -7738,7 +7765,7 @@ msgid "PR URL"
 msgstr "URL del PR"
 
 msgid "Target branch"
-msgstr "Branch destino"
+msgstr "Rama destino"
 
 msgid "Reported merge SHA"
 msgstr "SHA del merge reportado"
@@ -7786,13 +7813,10 @@ msgid "Enable"
 msgstr "Activar"
 
 msgid "Where can GUS edit ISyCode?"
-msgstr "¿Dónde puede editar ISyCode?"
-
-msgid "Use current"
-msgstr "Usar actual"
+msgstr "¿Qué copia de ISyCode edita GUS?"
 
 msgid "Only on a gus/* branch. The L0 kernel stays protected."
-msgstr "Solo en una branch gus/*. El núcleo L0 está protegido."
+msgstr "Solo en una rama gus/*. El núcleo protegido (L0) no se toca."
 
 msgid "What else can GUS read?"
 msgstr "¿Qué más puede leer GUS?"
@@ -7822,7 +7846,7 @@ msgid "Automatically"
 msgstr "Automáticamente"
 
 msgid "You approve each memory. Memories are shared across workspaces."
-msgstr "Apruebas cada recuerdo. Se comparte entre workspaces."
+msgstr "Apruebas cada recuerdo. Los recuerdos se comparten entre workspaces."
 
 msgid "GUS can save across workspaces without asking each time."
 msgstr "GUS puede guardar recuerdos entre workspaces sin preguntar."

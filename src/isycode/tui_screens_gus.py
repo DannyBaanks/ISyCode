@@ -10,7 +10,7 @@ from textual.containers import VerticalScroll
 from textual.widgets import Input, OptionList, Static
 
 from isycode.catalog import role_color
-from isycode.gus_l0 import on_gus_branch
+from isycode.gus_l0 import current_gus_branch, on_gus_branch
 from isycode.gus_session import GusState, GusUnavailable, gus_reply
 from isycode.localization import tr
 from isycode.tui_dialog import Dialog, DialogAction
@@ -150,12 +150,19 @@ class GusScreen(Dialog):
         return (DialogAction("gus-provider", f"{tr('Providers')} ▾"),)
 
     def dialog_note(self) -> str:
+        """Say what GUS can do right now, before the person writes, not after a turn."""
         target = self.target
-        return tr("Edits in {target} · reads the machine except credentials · L0 stays human.",
-                  target=target if target is not None else tr("no target configured"))
+        if target is None:
+            return tr("No copy of ISyCode to edit yet · GUS reads and answers · open Settings to choose one")
+        branch = current_gus_branch(target)
+        if branch is None:
+            return tr("Read only: {target} is not on a gus/* branch · /gus branch <topic> lets GUS edit",
+                      target=target)
+        return tr("Edits {branch} in {target} · reads the machine except credentials · "
+                  "only you change the protected core (L0)", branch=branch, target=target)
 
     def dialog_hint(self) -> str:
-        return tr("Enter send · Esc close · on a gus/* branch GUS edits its target; elsewhere it reads and answers")
+        return tr("Enter send · Esc close")
 
     def compose_body(self) -> ComposeResult:
         with VerticalScroll(id="gus-transcript"):

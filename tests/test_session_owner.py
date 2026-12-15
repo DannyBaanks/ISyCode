@@ -110,3 +110,28 @@ def test_sentinel_rejects_forged_session_requests(sessions, action, target, para
     gate = ProductActionGate(root, authority, owner_id="chat_sessions")
     request = ActionRequest(action, root, target, parameters, execution_owner="chat_sessions")
     assert not gate.authorize(request)[1].allowed
+
+
+def test_state_and_auto_title_preserve_updated_at_on_existing_conversations(sessions):
+    import json
+
+    owner, authority, _, store_root = sessions
+    grant(authority)
+    _, older = owner.record(None, "user", "old question")
+    _, newer = owner.record(None, "user", "new question")
+    older_stamp = owner.resume(older)[1].updated_at
+    newer_stamp = owner.resume(newer)[1].updated_at
+    assert older_stamp < newer_stamp
+
+    assert [s.session_id for s in owner.list_conversations()[1]] == [newer, older]
+    assert [s.session_id for s in owner.list_conversation_summaries()[1]] == [newer, older]
+
+    assert owner.manage("state", older, json.dumps({"draft": "reading"}))[0].decision == "ALLOW"
+    assert owner.manage("auto_title", older, "Auto title")[0].decision == "ALLOW"
+    assert owner.resume(older)[1].updated_at == older_stamp
+    assert [s.session_id for s in owner.list_conversations()[1]] == [newer, older]
+    assert [s.session_id for s in owner.list_conversation_summaries()[1]] == [newer, older]
+
+    assert owner.record(older, "user", "continuing old chat")[0].decision == "ALLOW"
+    assert [s.session_id for s in owner.list_conversations()[1]] == [older, newer]
+    assert [s.session_id for s in owner.list_conversation_summaries()[1]] == [older, newer]

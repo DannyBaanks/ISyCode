@@ -81,6 +81,14 @@ from rich.console import Console
 from textual.widgets import Collapsible as TextualCollapsible
 
 
+def workspace_chip_style(mode: str) -> str:
+    """Flow runs host commands without a sandbox or per-action prompts, so its
+    chip never looks as quiet as Security: it takes the warning color."""
+    if mode == "Flow":
+        return f"bold {YELLOW}"
+    return CYAN if mode == "Classic" else MUTED
+
+
 class IdentityDialog(Dialog):
     """The full workspace identity, one key press away from the one-line rail."""
 
@@ -1460,8 +1468,9 @@ class RailMixin:
             return
         header.paint()
         mode = workspace_mode_name(self)
-        button.label = Text(workspace_mode_chip(self), style=CYAN if mode == "Classic" else MUTED)
-        button.tooltip = tr("Workspace mode · click to switch between Classic, Flow and Security")
+        button.label = Text(workspace_mode_chip(self), style=workspace_chip_style(mode))
+        flow_tip = tr("Flow: host commands run without a sandbox and without asking each time · click to switch between Classic, Flow and Security")
+        button.tooltip = flow_tip if mode == "Flow" else tr("Workspace mode · click to switch between Classic, Flow and Security")
         try:
             gus = self.query_one("#gus-button", Button)
         except (NoMatches, NoScreen):

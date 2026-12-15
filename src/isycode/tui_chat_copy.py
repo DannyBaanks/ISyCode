@@ -36,6 +36,8 @@ def copy_entries(lane: ConversationLane) -> list[CopyEntry]:
     for kind, text, extra, *_ in _weave_restored_tools(list(lane.lines), lane.tool_history):
         if kind == "pending_user" and extra.get("responding"):
             kind = "user"
+        if kind == "interrupted_user":
+            kind = "user"
         if kind in ("user", "assistant") and text:
             rows.append(CopyEntry(kind, text))
         elif kind == "tool":
@@ -43,7 +45,8 @@ def copy_entries(lane: ConversationLane) -> list[CopyEntry]:
             output = card.copy_text() if card is not None else ""
             if extra.get("sello") is not None:
                 output = extra.get("raw") or ""
-            tool(extra.get("label") or text, extra.get("notes"), output)
+            diffs = [shown["diff"] for shown in extra.get("applied_diffs") or ()]
+            tool(extra.get("label") or text, extra.get("notes"), *diffs, output)
         elif kind == "restored_sello":
             call = extra["restored_call"]
             tool(call.title, call.raw)

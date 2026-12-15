@@ -4062,8 +4062,11 @@ msgstr "密钥 · 凭据状态"
 msgid "Use /providers to choose a provider. Secret values are never displayed."
 msgstr "使用 /providers 选择提供商。密钥值永远不会显示。"
 
-msgid "ctx last input · Σ reported session tokens · ~ estimate · +? incomplete · t/s includes waiting"
-msgstr "ctx 最近一次输入 · Σ 会话已报告令牌 · ~ 估算 · +? 不完整 · t/s 包含等待时间"
+msgid "waiting"
+msgstr "等待中"
+
+msgid "ctx last input · Σ reported session tokens · ≥ some requests reported no usage · ~ estimate · t/s includes waiting"
+msgstr "ctx 上次输入 · Σ 已报告的会话 token · ≥ 部分请求未报告用量 · ~ 估算 · t/s 包含等待时间"
 
 msgid "Project context removed."
 msgstr "已移除项目上下文。"
@@ -6300,6 +6303,9 @@ msgstr "已选技能 · {names}"
 msgid "Workspace mode · click to switch between Classic, Flow and Security"
 msgstr "工作区模式 · 点击在 Classic、Flow 和 Security 之间切换"
 
+msgid "Flow: host commands run without a sandbox and without asking each time · click to switch between Classic, Flow and Security"
+msgstr "Flow：主机命令在无沙箱环境下运行，且不会每次询问 · 点击在 Classic、Flow 和 Security 之间切换"
+
 msgid "GUS model · {model}"
 msgstr "GUS 模型 · {model}"
 
@@ -6386,6 +6392,9 @@ msgstr "已在此工作区启用 GUS"
 
 msgid "GUS in this workspace · {state}"
 msgstr "此工作区中的 GUS · {state}"
+
+msgid "GUS in this workspace"
+msgstr "此工作区中的 GUS"
 
 msgid "GUS is still answering."
 msgstr "GUS 仍在回答。"
@@ -6564,17 +6573,20 @@ msgstr "尚未配置检出目录"
 msgid "GUS, your assistant and ISyCode maintainer · click to talk to it"
 msgstr "GUS，你的助手和 ISyCode 维护者 · 点击与它对话"
 
-msgid "Edits in {target} · reads the machine except credentials · L0 stays human."
-msgstr "编辑 {target} · 读取整台机器但排除凭据 · L0 仍由人负责。"
+msgid "No copy of ISyCode to edit yet · GUS reads and answers · open Settings to choose one"
+msgstr "还没有可编辑的 ISyCode 副本 · GUS 只读取并回答 · 请在设置中选择一个"
 
-msgid "Enter send · Esc close · on a gus/* branch GUS edits its target; elsewhere it reads and answers"
-msgstr "Enter 发送 · Esc 关闭 · 在 gus/* 分支上 GUS 编辑其目标；其他情况下只读取并回答"
+msgid "Read only: {target} is not on a gus/* branch · /gus branch <topic> lets GUS edit"
+msgstr "只读：{target} 不在 gus/* 分支上 · 用 /gus branch <主题> 让 GUS 编辑"
+
+msgid "Edits {branch} in {target} · reads the machine except credentials · only you change the protected core (L0)"
+msgstr "在 {target} 中编辑 {branch} · 可读取除凭据外的整台机器 · 只有你能修改受保护的核心 (L0)"
+
+msgid "Enter send · Esc close"
+msgstr "Enter 发送 · Esc 关闭"
 
 msgid "Undoing GUS's last turn…"
 msgstr "正在撤销 GUS 的最后一个回合…"
-
-msgid "no target configured"
-msgstr "未配置目标"
 
 msgid "Undo this turn"
 msgstr "撤销此回合"
@@ -6617,6 +6629,21 @@ msgstr "无 · GUS 仅对话和读取"
 
 msgid "This ISyCode is not running from a checkout."
 msgstr "此 ISyCode 并非从检出目录运行。"
+
+msgid "Make its own copy"
+msgstr "创建它自己的副本"
+
+msgid "Making GUS's own copy…"
+msgstr "正在为 GUS 创建副本…"
+
+msgid "Copy not made · {reason}"
+msgstr "未创建副本 · {reason}"
+
+msgid "This is the ISyCode you are running: GUS only reads it here. Make it its own copy so it can edit."
+msgstr "这是你正在运行的 ISyCode：GUS 在这里只读取。为它创建副本后它才能编辑。"
+
+msgid "GUS does not switch branches in the ISyCode you are running · make it its own copy in GUS settings"
+msgstr "GUS 不会在你正在运行的 ISyCode 中切换分支 · 请在 GUS 设置中为它创建副本"
 
 msgid "Not saved · {reason}"
 msgstr "未保存 · {reason}"
@@ -7787,9 +7814,6 @@ msgstr "启用"
 
 msgid "Where can GUS edit ISyCode?"
 msgstr "GUS 可在哪里编辑 ISyCode？"
-
-msgid "Use current"
-msgstr "使用当前目录"
 
 msgid "Only on a gus/* branch. The L0 kernel stays protected."
 msgstr "仅限 gus/* branch。L0 内核始终受保护。"

@@ -21,7 +21,7 @@ from pathlib import Path
 
 import markdown
 from PySide6.QtCore import QBuffer, QIODevice, QSize, Qt, QTimer, Signal
-from PySide6.QtGui import QGuiApplication, QImage, QTextCursor, QPixmap
+from PySide6.QtGui import QGuiApplication, QImage, QKeySequence, QShortcut, QTextCursor, QPixmap
 from PySide6.QtWidgets import (
     QApplication,
     QFileDialog,
@@ -254,6 +254,7 @@ class ApprovalCard(QFrame):
         self.diff = diff
         self._decided = False
         self._compact_mode = False
+        self._approval_shortcuts = []
         self.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
         self._build()
 
@@ -262,6 +263,12 @@ class ApprovalCard(QFrame):
         layout.setContentsMargins(14, 12, 14, 12)
         layout.setSpacing(8)
         command = self.arguments.get("approval_kind") == "command"
+        self._approval_shortcuts = [QShortcut(QKeySequence(key), self) for key in ("Y", "N", "Esc")]
+        for shortcut in self._approval_shortcuts:
+            shortcut.setContext(Qt.ShortcutContext.WidgetWithChildrenShortcut)
+        self._approval_shortcuts[0].activated.connect(lambda: self._choose(True))
+        self._approval_shortcuts[1].activated.connect(lambda: self._choose(False))
+        self._approval_shortcuts[2].activated.connect(lambda: self._choose(False))
 
         header = QHBoxLayout()
         self._header_row = header
@@ -280,6 +287,17 @@ class ApprovalCard(QFrame):
         layout.addLayout(header)
 
         paths = self.arguments.get("paths", [])
+        target = str(self.arguments.get("cwd", ".")) if command else str(
+            self.arguments.get("path") or "\n".join(paths)
+        )
+        summary = QLabel(
+            "El agente quiere ejecutar este comando en esta carpeta: " + target
+            if command else "El agente propone editar este archivo: " + target
+        )
+        summary.setObjectName("approvalSummary")
+        summary.setTextFormat(Qt.TextFormat.PlainText)
+        summary.setWordWrap(True)
+        layout.addWidget(summary)
         path_label = QLabel("Comando aislado · " + str(self.arguments.get("cwd", ".")) if command else
                             str(self.arguments.get("path") or "\n".join(paths)))
         path_label.setTextFormat(Qt.TextFormat.PlainText)
@@ -289,14 +307,26 @@ class ApprovalCard(QFrame):
         base = self.arguments.get("executable_sha256") if command else self.arguments.get("before_sha256")
         base_label = QLineEdit(f"SHA-256 {'ejecutable' if command else 'base'}: {base or ('varias bases en el diff' if paths else 'archivo nuevo')}")
         base_label.setReadOnly(True)
-        base_label.hide()
-        details = QPushButton("Identidad y base")
+        argv = self.arguments.get("argv", self.arguments.get("command", ""))
+        profile = self.arguments.get("profile", self.arguments.get("sandbox_profile", "predeterminado"))
+        technical = QWidget(self)
+        technical_layout = QVBoxLayout(technical)
+        technical_layout.setContentsMargins(0, 0, 0, 0)
+        technical_layout.addWidget(path_label)
+        technical_layout.addWidget(base_label)
+        technical_layout.addWidget(QLabel("argv: " + (json.dumps(argv, ensure_ascii=False) if isinstance(argv, (list, dict)) else str(argv))))
+        technical_layout.addWidget(QLabel("Perfil: " + str(profile)))
+        technical.setVisible(False)
+        path_label.setVisible(False)
+        base_label.setVisible(False)
+        details = QPushButton("Detalles técnicos ▸")
         self._base_details = details
         details.setProperty("variant", "ghost")
-        details.setToolTip("Inspeccionar el hash de la base o del ejecutable antes de aprobar")
-        details.clicked.connect(lambda: base_label.setVisible(not base_label.isVisible()))
-        header.addWidget(details)
-        layout.addWidget(base_label)
+        details.setAccessibleName("Detalles técnicos")
+        details.setToolTip("Mostrar argv, carpeta de trabajo, SHA-256 y perfil")
+        details.clicked.connect(lambda: self._toggle_technical_details(technical, details))
+        layout.addWidget(details)
+        layout.addWidget(technical)
 
         detail = self.diff or json.dumps(self.arguments, indent=2, ensure_ascii=False)
         self.detail_view = QTextBrowser()
@@ -320,15 +350,31 @@ class ApprovalCard(QFrame):
         self.approve_button = QPushButton("Permitir una vez (Y)" if command else "Aprobar una vez (Y)")
         self.approve_button.setProperty("variant", "primary")
         self.approve_button.clicked.connect(lambda: self._choose(True))
-        row.addWidget(self.approve_button, 1)
         self.always_button = None
         if command:
-            self.always_button = QPushButton("Permitir siempre este comando")
+            self.always_button = QPushButton("Permitir automáticamente en este proyecto")
             self.always_button.setToolTip("Solo este argv, ejecutable/hash, cwd y perfil en este proyecto. Revocable en Ajustes.")
             self.always_button.clicked.connect(lambda: self._choose("always"))
-            layout.addWidget(self.always_button)
         row.addWidget(self.reject_button, 1)
+        row.addWidget(self.approve_button, 1)
         layout.addLayout(row)
+        if self.always_button is not None:
+            self.more_actions_button = QPushButton("Más opciones ▸")
+            self.more_actions_button.setProperty("variant", "ghost")
+            self.more_actions_button.clicked.connect(self._toggle_more_actions)
+            self.always_button.setVisible(False)
+            layout.addWidget(self.more_actions_button)
+            layout.addWidget(self.always_button)
+
+    def _toggle_technical_details(self, widget, button) -> None:
+        visible = not widget.isVisible()
+        widget.setVisible(visible)
+        button.setText("Detalles técnicos ▾" if visible else "Detalles técnicos ▸")
+
+    def _toggle_more_actions(self) -> None:
+        visible = not self.always_button.isVisible()
+        self.always_button.setVisible(visible)
+        self.more_actions_button.setText("Más opciones ▾" if visible else "Más opciones ▸")
 
     def keyPressEvent(self, event) -> None:
         focus = QApplication.focusWidget()
@@ -392,6 +438,8 @@ class ApprovalCard(QFrame):
         if self._decided:
             return
         self._decided = True
+        for shortcut in self._approval_shortcuts:
+            shortcut.setEnabled(False)
         self.approve_button.setEnabled(False)
         self.reject_button.setEnabled(False)
         if self.always_button is not None:
@@ -735,6 +783,9 @@ class EmptyState(QWidget):
     """Shown while the conversation is empty."""
 
     provider_setup_requested = Signal()
+    open_project_requested = Signal()
+    SHORTCUTS_FULL = "Enter enviar · Shift+Enter nueva línea · Esc detener<br>Ctrl+K comandos · Ctrl+N nueva sesión · Ctrl+B workspace · Ctrl+` paneles"
+    SHORTCUTS_COMPACT = "Enter enviar · Shift+Enter nueva línea<br>Esc detener · Ctrl+K comandos"
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -750,14 +801,19 @@ class EmptyState(QWidget):
         self.subtitle.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.subtitle.setWordWrap(True)
         layout.addWidget(self.subtitle)
-        self.configure_button = QPushButton("Configurar provider")
+        steps = QLabel("1. Abre una carpeta de proyecto<br>2. Configura una conexión<br>3. Elige modelo<br>4. Escribe tu petición y pulsa Enviar")
+        steps.setObjectName("emptySteps")
+        steps.setTextFormat(Qt.TextFormat.RichText)
+        layout.addWidget(steps, alignment=Qt.AlignmentFlag.AlignHCenter)
+        self.open_project_button = QPushButton("Abrir proyecto")
+        self.open_project_button.clicked.connect(self.open_project_requested.emit)
+        layout.addWidget(self.open_project_button, alignment=Qt.AlignmentFlag.AlignCenter)
+        self.configure_button = QPushButton("Configurar conexión")
         self.configure_button.setProperty("variant", "primary")
         self.configure_button.clicked.connect(self.provider_setup_requested.emit)
         layout.addWidget(self.configure_button, alignment=Qt.AlignmentFlag.AlignCenter)
         layout.addSpacing(18)
-        keys = QLabel(
-            "Enter enviar  ·  Shift+Enter nueva línea  ·  Esc detener<br>"
-            "Ctrl+K comandos  ·  Ctrl+N nueva sesión  ·  Ctrl+B workspace  ·  Ctrl+` paneles")
+        keys = QLabel(self.SHORTCUTS_FULL)
         keys.setObjectName("emptyKeys")
         keys.setWordWrap(True)
         self.keys = keys
@@ -783,6 +839,7 @@ class ChatPanel(QWidget):
 
     prompt_submitted = Signal(str)
     provider_setup_requested = Signal()
+    open_project_requested = Signal()
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -810,6 +867,7 @@ class ChatPanel(QWidget):
         self.stack = QStackedWidget()
         self.empty_state = EmptyState()
         self.empty_state.provider_setup_requested.connect(self.provider_setup_requested.emit)
+        self.empty_state.open_project_requested.connect(self._open_project_from_empty_state)
         self.stack.addWidget(self.empty_state)
 
         self.scroll = QScrollArea()
@@ -866,7 +924,9 @@ class ChatPanel(QWidget):
 
         input_row = QHBoxLayout()
         input_row.setSpacing(8)
-        self.attach_button = QPushButton("📎")
+        self.attach_button = QPushButton("Adjuntar")
+        self.attach_button.setAccessibleName("Adjuntar archivos o imágenes")
+        self.attach_button.setAccessibleDescription("Selecciona archivos o imágenes para adjuntarlos a tu petición")
         self.attach_button.setToolTip("Adjuntar fotos o archivos (cualquier extensión) · también puedes pegar con Ctrl+V o arrastrar")
         self.attach_button.setFixedSize(QSize(38, PromptComposer.MIN_H))
         self.attach_button.setStyleSheet(
@@ -908,6 +968,15 @@ class ChatPanel(QWidget):
 
         self._set_state("ready", "● Listo")
 
+    def _open_project_from_empty_state(self) -> None:
+        """Reuse MainWindow's existing workspace action when hosted there."""
+        window = self.window()
+        open_workspace = getattr(window, "_open_workspace", None)
+        if callable(open_workspace):
+            open_workspace()
+        else:
+            self.open_project_requested.emit()
+
     # --- layout helpers ---------------------------------------------------
 
     def set_compact(self, compact: bool) -> None:
@@ -917,8 +986,7 @@ class ChatPanel(QWidget):
             card.set_compact(compact)
         self._apply_reading_width()
         self.stats_label.setVisible(not compact)
-        self.empty_state.keys.setText("Enter enviar · Shift+Enter nueva línea\nEsc detener" if compact else
-                                      "Enter enviar · Shift+Enter nueva línea · Esc detener\nCtrl+K comandos · Ctrl+N conversación · Ctrl+B archivos")
+        self.empty_state.keys.setText(EmptyState.SHORTCUTS_COMPACT if compact else EmptyState.SHORTCUTS_FULL)
         self.input.setPlaceholderText("Pide un cambio o haz una pregunta…")
 
     READING_WIDTH = 880

@@ -232,6 +232,15 @@ def test_gus_in_the_tui_asks_once_then_talks_in_its_own_window(tmp_path, monkeyp
             assert not GusState(app._workspace_root).enabled()
             kinds = [entry["kind"] for entry in app._menu_entries]
             assert "gus_toggle" in kinds and "gus_settings" in kinds
+            # Settings shows GUS's real state in its own group, never a bare "Review".
+            rows = {entry["kind"]: entry for entry in app._menu_entries}
+            gus_rows = ("gus_toggle", "gus_open", "gus_settings", "gus_slot_open")
+            assert {rows[kind]["category_id"] for kind in gus_rows} == {"GUS"}
+            assert rows["gus_toggle"]["display_value"] == "Off here"
+            assert rows["gus_open"]["display_value"] == "Open"
+            assert rows["gus_settings"]["display_value"] == target.name
+            assert all(rows[kind]["display_value"] != "Review" for kind in gus_rows)
+            assert "clear_role" not in rows                # only offered when a role is selected
 
     with capsys.disabled():
         asyncio.run(scenario())
@@ -269,11 +278,12 @@ def test_gus_window_and_settings_fit_80x24(tmp_path, monkeypatch, capsys):
             assert screen.size.width == 80 and screen.size.height == 24
             assert screen.query_one("#gus-input").region.width > 0
             note = str(screen.query_one(".isy-dialog-copy").render())
-            # The note is the capability sentence with the target named in it.
+            # The note says what GUS can do now, with the target named in it.
             # Testing that no "80" appears was a proxy for the same idea, and a
             # false one: a folder name can contain 80, as macOS temp paths do.
-            assert note == (f"Edits in {target} · reads the machine except "
-                            "credentials · L0 stays human.")
+            # The fixture target has no gus/* branch, so GUS only reads it.
+            assert note == (f"Read only: {target} is not on a gus/* branch · "
+                            "/gus branch <topic> lets GUS edit")
             screen.dismiss(None)
             await task
             await pilot.pause()
@@ -407,8 +417,12 @@ async def test_gus_settings_choices_are_drafts_until_save(tmp_path, monkeypatch,
             await app.wait_for_ready(timeout=30)
             configure_locale(locale)
             task = asyncio.create_task(app._open_gus_settings())
-            await pilot.pause(0.3)
-            form = app.screen
+            # A slow runner may not have mounted and laid out the form after a fixed pause.
+            for _ in range(50):
+                await pilot.pause(0.1)
+                form = app.screen
+                if isinstance(form, GusSettingsScreen) and form.query_one("#gus-scope-machine").region.area:
+                    break
             assert isinstance(form, GusSettingsScreen)
             assert form.query_one("#gus-scope-machine").has_class("chosen")
             assert not form.query_one("#gus-scope-input").display
@@ -419,7 +433,7 @@ async def test_gus_settings_choices_are_drafts_until_save(tmp_path, monkeypatch,
             await pilot.pause()
             assert form.query_one("#gus-scope-input").has_focus
             for name in ("gus-settings-toggle", "gus-settings-model", "gus-settings-save", "gus-settings-close",
-                         "gus-memory-automatic", "gus-settings-memories", "gus-settings-running"):
+                         "gus-memory-automatic", "gus-settings-memories", "gus-settings-copy"):
                 button = form.query_one("#" + name)
                 assert app.get_widget_at(*map(int, button.region.center))[0] is button
             await pilot.click("#gus-memory-automatic")
@@ -463,8 +477,12 @@ async def test_gus_settings_model_button_picks_gus_model_without_touching_chat(t
 
         monkeypatch.setattr(app, "_pick_gus_provider_in_screen", pick)
         task = asyncio.create_task(app._open_gus_settings())
-        await pilot.pause(0.3)
-        form = app.screen
+        # A slow runner may not have laid the form out after a fixed pause.
+        for _ in range(30):
+            await pilot.pause(0.1)
+            form = app.screen
+            if isinstance(form, GusSettingsScreen) and form.query_one("#gus-settings-model").region.area:
+                break
         assert isinstance(form, GusSettingsScreen)
         button = form.query_one("#gus-settings-model")
         assert app.get_widget_at(*map(int, button.region.center))[0] is button
@@ -498,8 +516,12 @@ async def test_gus_settings_model_button_runs_the_real_picker_flow(tmp_path, mon
         await app.wait_for_ready(timeout=30)
         chat_before = (selected_provider_name(), resolved_chat_model())
         task = asyncio.create_task(app._open_gus_settings())
-        await pilot.pause(0.3)
-        form = app.screen
+        # A slow runner may not have laid the form out after a fixed pause.
+        for _ in range(30):
+            await pilot.pause(0.1)
+            form = app.screen
+            if isinstance(form, GusSettingsScreen) and form.query_one("#gus-settings-model").region.area:
+                break
         assert isinstance(form, GusSettingsScreen)
         button = form.query_one("#gus-settings-model")
         assert app.get_widget_at(*map(int, button.region.center))[0] is button

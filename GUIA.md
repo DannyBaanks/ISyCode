@@ -20,6 +20,42 @@ se alcanza el límite, la consulta del índice.
 al aplicar los archivos. Si la operación falla y se confirma la reversión,
 los archivos vuelven a su estado anterior. Pueden quedar directorios vacíos.
 
+## Retomar una respuesta interrumpida
+
+Escribe **`/resume`** en la conversación que se cortó. Si necesitas corregir el
+rumbo, escribe directamente tu indicación, por ejemplo «Continúa solo con A y B».
+El siguiente mensaje retoma el trabajo pendiente. Para empezar otra tarea sin
+ese contexto, abre una conversación nueva.
+
+| Aviso | Qué hacer |
+| --- | --- |
+| Reanudando el turno interrumpido… | Espera la respuesta. ISyCode recupera el trabajo guardado. |
+| No hay ningún turno interrumpido para reanudar. | Comprueba que abriste la conversación correcta. |
+
+En sesiones largas se conservan con prioridad el encargo, las decisiones de
+las preguntas y los últimos pasos. Algunas salidas extensas se recortan.
+Si se interrumpió una operación externa y no viste su resultado, comprueba su
+estado antes de repetirla. Una pregunta contestada no concede permisos.
+
+## Copiar parte de una conversación
+
+Abre **`/copy`**. La lista refleja el chat al abrirla, incluso si la respuesta
+sigue llegando. Ciérrala y vuelve a abrirla para incluir texto más reciente.
+
+| Control | Efecto |
+| --- | --- |
+| Clic o Espacio | Marca o desmarca el mensaje de esa fila. |
+| A Inicio y B Fin | Selecciona ambos extremos y las filas intermedias en cualquier dirección. |
+| T | Muestra las herramientas. Al ocultarlas, se desmarcan sus salidas. |
+| Ctrl+A | Marca todas las filas visibles o desmarca todas si ya estaban seleccionadas. |
+| C o Copiar | Copia en orden de conversación. Pega con Ctrl+V en la aplicación de destino. |
+| Esc | Cierra sin copiar. |
+
+El contador muestra, por ejemplo, `Selección · 0 de 4`. Se copia el texto
+completo de los mensajes marcados, separado por una línea en blanco.
+Si supera 1 MiB, selecciona un tramo menor. El espacio de trabajo puede
+pedir permiso para usar el portapapeles.
+
 ## Enviar otro mensaje mientras ISyCode trabaja
 
 Escribe tu indicación y pulsa **Enter** una vez. Puedes seguir escribiendo

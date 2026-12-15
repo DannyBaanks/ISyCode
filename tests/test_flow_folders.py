@@ -1,6 +1,7 @@
 """Exercise the actual tool router without a provider or shell permission prompts."""
 
 import json
+import os
 
 import pytest
 
@@ -11,6 +12,20 @@ from isycode.workspace_authority import WorkspaceAuthority
 from test_daily_tui import configure
 from test_flow_commit import _git
 from test_flow_permissions import command, enable
+
+
+def _ran_in(output: str, folder) -> bool:
+    """True when the host execution report names `folder` as its working directory.
+
+    `pwd` is not portable (Git for Windows prints ``/c/Users/...``) and JSON
+    escapes the backslashes of a Windows path, so the report's own ``cwd`` field
+    is compared after normalising both sides for the running platform.
+    """
+    report = json.loads(output)
+    return report.get("exit_code") == 0 and (
+        os.path.normcase(os.path.normpath(report.get("cwd") or ""))
+        == os.path.normcase(os.path.normpath(str(folder)))
+    )
 
 
 @pytest.mark.asyncio
@@ -52,12 +67,12 @@ async def test_host_flow_targets_other_folders_without_switching_projects(tmp_pa
             assert "after" in await call(
                 "workspace_pack", folder=path, paths=["demo.txt"], token_budget=500
             )
-            assert str(other) in await call("workspace_run", folder=path, argv=["pwd"])
+            assert _ran_in(await call("workspace_run", folder=path, argv=["pwd"]), other)
         assert not WorkspaceAuthority(other).policy_path.exists()
         app._folder_store().add("other", str(other), editable=True)
         original = WorkspaceAuthority(other).policy_path.read_bytes()
         assert json.loads(await call("git_status", repository="other"))["repository"] == str(other)
-        assert str(other) in await call("workspace_run", folder="other", argv=["pwd"])
+        assert _ran_in(await call("workspace_run", folder="other", argv=["pwd"]), other)
         assert "after" in await call("workspace_grep", folder="other", query="after")
         edited = json.loads(
             await call(
@@ -70,7 +85,7 @@ async def test_host_flow_targets_other_folders_without_switching_projects(tmp_pa
         assert app._flow_full_access()
         app._await_screen = unexpected
         await command(app, "/permissions on")
-        assert str(other) in await call("workspace_run", folder="other", argv=["pwd"])
+        assert _ran_in(await call("workspace_run", folder="other", argv=["pwd"]), other)
         assert "v2" in await call("workspace_read", folder="other", path="demo.txt")
         result = json.loads(
             await call(

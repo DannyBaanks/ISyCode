@@ -225,7 +225,8 @@ class ChatSessionStore:
         self.save(session, expected_revision=None)
         return session
 
-    def save(self, session: ChatSession, *, expected_revision: object = UNCHECKED) -> Path:
+    def save(self, session: ChatSession, *, expected_revision: object = UNCHECKED,
+             touch: bool = True) -> Path:
         """Atomically write a transcript under the directory lock.
 
         With ``expected_revision`` the write happens only if the file on disk still
@@ -237,10 +238,10 @@ class ChatSessionStore:
                 current = self.revision(session.session_id)
                 if current != expected_revision:
                     raise SessionDiverged(session.session_id, expected_revision, current)
-            path, self.last_revision = self._write(session)
+            path, self.last_revision = self._write(session, touch=touch)
             return path
 
-    def _write(self, session: ChatSession) -> tuple[Path, str]:
+    def _write(self, session: ChatSession, *, touch: bool = True) -> tuple[Path, str]:
         state = self._validated_state(session.state)
         for message in session.messages:
             if (not isinstance(message, dict)
@@ -248,7 +249,8 @@ class ChatSessionStore:
                     or not isinstance(message.get("content"), str)):
                 raise ChatSessionError("chat message is malformed")
             self._validate_sent_at(message)
-        session.updated_at = time.time()
+        if touch:
+            session.updated_at = time.time()
         target = self._path(session.session_id)
         payload = json.dumps({
             "version": 2,

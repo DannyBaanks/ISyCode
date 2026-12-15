@@ -9,6 +9,7 @@ from __future__ import annotations
 import asyncio
 import json
 import subprocess
+import sys
 
 import pytest
 
@@ -69,7 +70,7 @@ def _frames(requests, offered):
 
 
 def _batch(tmp_path, monkeypatch, requests, *, schemas, offered):
-    connector = ClaudeConnector("/usr/bin/claude", tmp_path / "home")
+    connector = ClaudeConnector(sys.executable, tmp_path / "home")
 
     async def fake_spawn(argv, stdin=False):
         return _Process(_frames(requests, offered))
@@ -127,7 +128,7 @@ def test_invalid_init_cannot_add_tools(tmp_path, monkeypatch, extra):
 
 @pytest.mark.asyncio
 async def test_flow_dispatches_short_batch_once_with_lazy_mcp_catalog(tmp_path, monkeypatch):
-    from isycode.tool_catalog import SEARCH
+    from isycode.tool_catalog import EAGER_LIMIT, SEARCH
     from isycode.tui import TUIApp
     from isycode.workspace_authority import WorkspaceAuthority
     from test_daily_tui import configure
@@ -154,7 +155,7 @@ async def test_flow_dispatches_short_batch_once_with_lazy_mcp_catalog(tmp_path, 
     async def provider(provider, messages, **kwargs):
         steps.append({t["function"]["name"] for t in kwargs["tools"]})
         if len(steps) == 1:
-            async with ClaudeConnector("/usr/bin/claude", tmp_path / "home") as connector:
+            async with ClaudeConnector(sys.executable, tmp_path / "home") as connector:
                 return await connector.complete("auto", messages, tools=kwargs["tools"])
         results.extend(json.loads(m["content"]) for m in messages if m["role"] == "tool")
         return {"text": "done", "tool_calls": []}
@@ -168,7 +169,8 @@ async def test_flow_dispatches_short_batch_once_with_lazy_mcp_catalog(tmp_path, 
     async with app.run_test(size=(120, 40)):
         await app.wait_for_ready(timeout=30)
         monkeypatch.setattr(app._local_mcp_owner(), "chat_tools",
-                            lambda: [_tool(f"mcp__demo__item{i}") for i in range(20)])
+                            # More tools than the eager limit, so the catalog stays lazy.
+                            lambda: [_tool(f"mcp__demo__item{i}") for i in range(EAGER_LIMIT + 4)])
         await app._run_chat("Check both repositories")
     assert len(steps) == 2
     assert {SEARCH, "git_status", "update_tasks"} <= steps[0]

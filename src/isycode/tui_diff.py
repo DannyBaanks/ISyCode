@@ -193,3 +193,12 @@ class DiffView(Static):
                 result.append("\n")
             result.append(frag.source[a:b])
         return "".join(result), "\n"
+
+
+def applied_diff_card(shown: dict):
+    """One diff applied without a review screen, built the same way live and on repaint."""
+    from isycode.tui_widgets import Collapsible
+
+    return Collapsible(
+        DiffView(shown["diff"], show_paths=False),
+        title=shown["title"], collapsed=bool(shown.get("collapsed")), classes="applied-diff")

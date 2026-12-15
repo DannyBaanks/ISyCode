@@ -25,6 +25,7 @@ from textual.scrollbar import ScrollBar
 from rich.style import Style
 from rich.text import Text
 from textual.widget import Widget
+import re
 import time as _time
 from rich.cells import cell_len
 import inspect
@@ -54,6 +55,19 @@ from isycode.terminal_links import semantic_plain
 SPINNER_FRAMES = ("⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏")
 SPINNER_FRAMES_ASCII = ("|", "/", "-", "\\")
 
+
+
+_MD_LINK = re.compile(r"\[([^\]]+)\]\([^)]*\)")
+_MD_LINE_MARK = re.compile(r"(?m)^\s{0,3}(?:#{1,6}\s+|>\s?|[-*+]\s+)")
+_MD_EMPHASIS = re.compile(r"(\*\*|__|`+|~~)")
+
+
+def _plain_preview(text: str) -> str:
+    """One readable line for a collapsed card: no headings, bullets, bold or code marks."""
+    text = _MD_LINK.sub(r"\1", text)
+    text = _MD_LINE_MARK.sub("", text)
+    text = _MD_EMPHASIS.sub("", text)
+    return " ".join(text.split())
 
 
 def activate_on_second_click(host, event, key) -> bool:
@@ -328,7 +342,7 @@ class ExpandableBox(Collapsible, inherit_bindings=False):
 
     def _compact_preview(self) -> str:
         if hasattr(self, "_full_text"):
-            return " ".join(self._full_text[:500].split())
+            return _plain_preview(self._full_text[:500])
         return " ".join(" ".join(plain_text(widget).split()) for widget in self.query(Static)
                         if not isinstance(widget, CollapsibleTitle))
 
@@ -842,7 +856,7 @@ class ThoughtBlock(Collapsible, inherit_bindings=False):
         base_title = _fit_cells(self._base_title, title_width)
         if self.collapsed:
             budget = max(0, title_width - cell_len(base_title) - 5)
-            preview = " ".join(self._full_text[:max(1, budget) * 4].split()) if budget else ""
+            preview = _plain_preview(self._full_text[:max(1, budget) * 4]) if budget else ""
             self.title = base_title + ("     " + _fit_cells(preview, budget) if preview else "")
         else:
             self.title = base_title
@@ -1043,6 +1057,7 @@ class ChatArea(QuietVerticalScroll):
     def begin_turn(self, *, active=True) -> None:
         self.in_turn = active
         self.activity: TurnActivity | None = None
+        self.turn_activities: list[TurnActivity] = []
         self.earlier_activity: TurnActivity | None = None
 
     def mount_history(self, widget: Widget, count: int):
@@ -1058,18 +1073,19 @@ class ChatArea(QuietVerticalScroll):
         return super().mount(widget, before=self._tail)
 
     def mount_call(self, widget: Widget, event: dict):
-        """Fold only tool rows. Keep messages, clocks and thoughts in place."""
+        """Fold adjacent tool rows. Start a new header after intermediate assistant messages."""
         if not self.in_turn:
             return self.mount(widget)
         if self.activity is None:
             self.activity = TurnActivity()
+            self.turn_activities.append(self.activity)
             super().mount(self.activity, before=self._tail)
         work = self.activity
         work.events.append(event)
         work.elapsed = event.get("turn_elapsed", work.elapsed)
         work.include(widget)
         work.paint_summary()
-        return self.mount(widget)
+        return super().mount(widget, before=self._tail)
 
     def reveal_work(self, widget: Widget) -> None:
         for work in self.query(TurnActivity):
@@ -1090,6 +1106,10 @@ class ChatArea(QuietVerticalScroll):
             for row in widgets:
                 if row.has_class("user-turn"):
                     self.begin_turn()
+                elif (isinstance(row, ThoughtBlock)
+                      or row.has_class("assistant-turn")
+                      or row.has_class("message-clock")):
+                    self.activity = None
         return super().mount(*widgets, before=before, after=after)
 
     def remove_children(self, selector="*"):

@@ -10,6 +10,16 @@ from isycode.tui_chat_copy import ChatCopyScreen, CopyEntry, copy_entries
 from test_daily_tui import configure
 
 
+async def _copy_screen(app, pilot):
+    """Slow runners need more than one frame to mount and lay out the dialog."""
+    for _ in range(50):
+        await pilot.pause(0.05)
+        screen = app.screen
+        if isinstance(screen, ChatCopyScreen) and screen.query_one("#copy-list").region.area:
+            return screen
+    return app.screen
+
+
 def test_saved_calls_keep_their_places_and_use_the_displayed_detail():
     lane = ConversationLane("memory")
     lane.lines = [("user", "one", None), ("assistant", "two", None)]
@@ -43,8 +53,7 @@ def test_copy_select_and_reverse_range_at_80_columns(tmp_path, monkeypatch):
                 ("assistant", "Entendido", None),
             ]
             app._accept_prompt(app.query_one(PromptArea), "/copy")
-            await pilot.pause()
-            screen = app.screen
+            screen = await _copy_screen(app, pilot)
             assert isinstance(screen, ChatCopyScreen)
             listing = screen.query_one(OptionList)
             assert listing.option_count == 4 and listing.highlighted == 3
@@ -74,8 +83,7 @@ def test_tools_mouse_range_and_streaming_snapshot(tmp_path, monkeypatch):
             lane.loop_task = turn
             try:
                 app._accept_prompt(app.query_one(PromptArea), "/copy")
-                await pilot.pause()
-                screen = app.screen
+                screen = await _copy_screen(app, pilot)
                 listing = screen.query_one(OptionList)
                 assert listing.option_count == 2
                 lane.partial = "more text"
@@ -113,7 +121,7 @@ def test_empty_oversize_and_cancel_never_copy(tmp_path, monkeypatch):
             for lines in ([], [("user", "é" * (MAX_COPY_BYTES // 2 + 1), None)]):
                 app._foreground_lane().lines = lines
                 app._accept_prompt(app.query_one(PromptArea), "/copy")
-                await pilot.pause()
+                await _copy_screen(app, pilot)
                 await pilot.press("ctrl+a", "c")
                 assert app.screen.query_one("#copy-ok", Button).disabled
                 await pilot.press("escape")

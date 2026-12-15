@@ -17,7 +17,7 @@ class PolicyPanel(QWidget):
         layout.setSpacing(8)
 
         hdr_row = QHBoxLayout()
-        title_lbl = QLabel("POLÍTICAS DE SEGURIDAD (ISYVM DEFAULT RULES)")
+        title_lbl = QLabel("POLÍTICAS DE SEGURIDAD (REGLAS PREDETERMINADAS DE ISyVM)")
         title_lbl.setStyleSheet("font-size: 11px; font-weight: 700; color: #6b7385; letter-spacing: 1px;")
         hdr_row.addWidget(title_lbl)
         hdr_row.addStretch(1)
@@ -29,6 +29,8 @@ class PolicyPanel(QWidget):
 
         self.help_button = QPushButton("?")
         self.help_button.setObjectName("helpButton")
+        self.help_button.setAccessibleName("Ayuda de políticas de seguridad")
+        self.help_button.setAccessibleDescription("Explica cómo se deciden las acciones permitidas y las que requieren revisión")
         self.help_button.setToolTip(
             "Policy: Define las políticas del sandbox y límites de ejecución (IsyVM).\n"
             "El modelo propone acciones, pero Policy decide si se permiten (ALLOW), si se deniegan (DENY)\n"
@@ -39,7 +41,7 @@ class PolicyPanel(QWidget):
 
         self.table = QTableWidget(0, 5)
         self.table.setHorizontalHeaderLabels(
-            ["Action", "Runtime", "Allowed", "Requires verify", "Reason"])
+            ["Acción", "Entorno", "Permitido", "Requiere revisión", "Motivo"])
         self.table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
         header = self.table.horizontalHeader()
         header.setSectionResizeMode(0, QHeaderView.ResizeMode.ResizeToContents)

@@ -107,6 +107,7 @@ from isycode.conversation_lane import (
     open_lane,
     rekey_lane,
 )
+from isycode.tui_diff import applied_diff_card
 from isycode.tui_widgets import (
     Collapsible,
     ChatArea,
@@ -405,6 +406,7 @@ def _weave_restored_tools(
     tool_history: list,
     *,
     inferred_anchors: dict[int, int] | None = None,
+    interrupted=None,
 ) -> list:
     """Place saved tool notes in their chronological turn slots instead of at the bottom.
 
@@ -413,17 +415,39 @@ def _weave_restored_tools(
     the assistant reply). Legacy notes without any anchor stay collapsed in a
     single header at the top when messages exist, so reopening a conversation
     never floods the bottom below the latest answer.
+
+    ``interrupted`` is the saved turn that stopped before its answer. When its
+    prompt was saved early it is already in ``lines`` and is not drawn again;
+    otherwise it is shown after the saved messages, followed by the tools that
+    turn ran.
     """
-    if not tool_history:
-        return lines
     if any(entry[0] in {"tool", "restored_sello", "restored_tools", "restored_legacy_tools"}
            for entry in lines):
         return lines
+    open_prompts: list[str] = []
+    turn_start = None
+    if interrupted is not None:
+        raw_prompts = [item for item in (interrupted.prompt, *(interrupted.followups or ()))
+                       if isinstance(item, str) and item]
+        # A prompt saved early (before the turn stopped) is already in `lines`;
+        # don't draw it a second time from the resume snapshot.
+        saved_user = {entry[1] for entry in lines if entry[0] in {"user", "pending_user"}}
+        open_prompts = [p for p in raw_prompts if p not in saved_user]
+        start = interrupted.tool_history_start
+        if raw_prompts and type(start) is int and 0 <= start <= len(tool_history):
+            turn_start = start
+    tail = [("interrupted_user", prompt, None) for prompt in open_prompts]
+    if not tool_history:
+        return [*lines, *tail]
     restored = _restored_sello_notes(tool_history)
+    turn_tools: list[tuple[int, dict]] = []
     total_messages = sum(1 for entry in lines if entry[0] in {"user", "assistant"})
     anchored: dict[int, list[tuple[int, dict]]] = {}
     unanchored: list[tuple[int, dict]] = []
     for index, event in enumerate(tool_history, start=1):
+        if turn_start is not None and index > turn_start:
+            turn_tools.append((index, event))
+            continue
         pos = event.get("after_message") if isinstance(event, dict) else None
         if not (type(pos) is int and pos >= 0) and inferred_anchors:
             pos = inferred_anchors.get(index)
@@ -446,6 +470,9 @@ def _weave_restored_tools(
             msg_idx += 1
             if msg_idx in anchored:
                 woven.extend(_restored_tool_line_entries(anchored[msg_idx], restored))
+    woven.extend(tail)
+    if turn_tools:
+        woven.extend(_restored_tool_line_entries(turn_tools, restored))
     return woven
 
 
@@ -1410,6 +1437,7 @@ class SessionMixin:
         self._tool_history = []
         lane.persisted_messages = 0
         lane.turn_message_anchor = None
+        lane.open_user_prompt = None
         self._idea_box = ""
         self._idea_nudge_due = False
         self._paint_idea_box()
@@ -1556,6 +1584,10 @@ class SessionMixin:
         lane.history = [{"role": message["role"], "content": message["content"]}
                         for message in session.messages]
         lane.persisted_messages = len(session.messages)
+        # An unanswered prompt at the tail is the message a retry or resume answers.
+        lane.open_user_prompt = (
+            session.messages[-1].get("content")
+            if session.messages and session.messages[-1].get("role") == "user" else None)
         lane.turn_message_anchor = None
         lane.session_save_warned = False
         state = session.state if isinstance(session.state, dict) else {}
@@ -1591,7 +1623,6 @@ class SessionMixin:
                 base_lines.append(("user", message["content"], message.get("sent_at")))
             elif message["role"] == "assistant":
                 base_lines.append(("assistant", message["content"], message.get("sent_at")))
-        lane.lines = _weave_restored_tools(base_lines, lane.tool_history, inferred_anchors=inferred)
         ctx_file = self._session_context_file(lane=lane)
         ctx_file.seed_from_messages(session.messages)
         lane.session_context_digest = ctx_file.file_digest()
@@ -1604,6 +1635,8 @@ class SessionMixin:
             )
         except (OSError, ValueError, TypeError):
             lane.interrupted_turn = None
+        lane.lines = _weave_restored_tools(base_lines, lane.tool_history, inferred_anchors=inferred,
+                                           interrupted=lane.interrupted_turn)
         self._show_lane(lane)
         if state.get("provider") and not self._provider_env_override:
             os.environ["ISYCODE_PROVIDER"] = state["provider"]
@@ -1644,6 +1677,8 @@ class SessionMixin:
                 CYAN,
             )
         self._sync_terminal_title(session.title)
+        if self._foreground_lane() is lane:
+            lane.persisted_state_snapshot = json.dumps(self._session_state(), sort_keys=True)
         await self._refresh_work_list()
 
     async def _delete_chat_session(self, session_id: str, *, allow_once: bool = False) -> None:
@@ -1755,6 +1790,15 @@ class SessionMixin:
             return lane.persisted_messages
         return len(self._history)
 
+    def _prompt_already_saved(self, text: str) -> bool:
+        """True when this exact prompt is the saved conversation's open message.
+
+        A turn stopped before its answer already stored the prompt; resuming or
+        retrying answers that message instead of appending a duplicate.
+        """
+        lane = self._active_lane()
+        return bool(self._sessions_persisting() and lane.open_user_prompt == text)
+
     def _persist_chat_message(self, role: str, content: str, *, sent_at: str | None = None) -> None:
         """Save one message through the owner when this workspace saves conversations."""
         owner = self._chat_session_owner
@@ -1768,6 +1812,7 @@ class SessionMixin:
             self._active_chat_session_id, role, content, state=state, sent_at=sent_at)
         if outcome.decision == "ALLOW":
             lane.persisted_messages += 1
+            lane.persisted_state_snapshot = json.dumps(state, sort_keys=True)
         self._apply_persisted_message(outcome, session_id)
 
     async def _persist_chat_message_async(self, role: str, content: str, *,
@@ -1783,12 +1828,14 @@ class SessionMixin:
             return
         lane = self._active_lane()
         state = self._session_state()
+        snapshot = json.dumps(state, sort_keys=True)
         target = self._active_chat_session_id
 
         def apply(result) -> None:
             outcome, _ = result
             if outcome.decision == "ALLOW":
                 lane.persisted_messages += 1
+                lane.persisted_state_snapshot = snapshot
             if self._active_chat_session_id == target:  # else they switched; keep theirs
                 self._apply_persisted_message(*result)
 
@@ -2058,7 +2105,14 @@ class SessionMixin:
             if getattr(self, "is_running", False):
                 self.run_worker(self._refresh_work_list(), group="work-list")
 
+    def _cancel_draft_timer(self) -> None:
+        timer = getattr(self, "_draft_timer", None)
+        if timer is not None:
+            timer.stop()
+            self._draft_timer = None
+
     def _capture_running_session(self) -> None:
+        self._cancel_draft_timer()
         self._copy_composer_draft()
         lane = self._foreground_lane()
         if lane.loop_task is not None and not lane.loop_task.done():
@@ -2066,6 +2120,7 @@ class SessionMixin:
         self._save_draft()
 
     def _show_lane(self, lane) -> None:
+        self._cancel_draft_timer()
         current = self._foreground_lane()
         if current is not lane:
             self._remember_lane_ui_state(current)
@@ -2212,7 +2267,10 @@ class SessionMixin:
                     running = event.get("state") == "Running"
                     base_label = str(event.get("base_label") or base_label)
                     label = base_label + " · Running" if running else str(event.get("label") or base_label)
-                    details = []
+                    # Live, each diff is mounted at the top of the leaf, so the
+                    # newest comes first; repaint keeps that order.
+                    details = [applied_diff_card(shown)
+                               for shown in reversed(event.get("applied_diffs") or ())]
                     old = event.get("command_card")
                     if old is not None:
                         output = CommandOutputCard(old.command, identification=old.identification)
@@ -2240,10 +2298,15 @@ class SessionMixin:
                         group.finish_leaf(card, str(event.get("label") or card.title))
                 continue
             index += 1
-            if kind in {"user", "pending_user"}:
+            if kind in {"user", "pending_user", "interrupted_user"}:
                 if kind == "user" and clock_label(extra):
                     chat.mount(Static(Text(clock_label(extra), style=MUTED), classes="message-clock"))
-                chat.mount(self._user_card(text, extra if kind == "pending_user" else None))
+                card = self._user_card(text, extra if kind == "pending_user" else None)
+                if kind == "interrupted_user":
+                    # Asked before the turn stopped; saved once the turn finishes.
+                    card.add_class("interrupted")
+                    card.border_subtitle = tr("Interrupted")
+                chat.mount(card)
             elif kind == "assistant":
                 role_name = role[0] if role else None
                 if clock_label(extra):
@@ -2404,7 +2467,8 @@ class SessionMixin:
                 base_lines.append(("user", message.get("content", ""), message.get("sent_at")))
             elif message.get("role") == "assistant":
                 base_lines.append(("assistant", message.get("content", ""), message.get("sent_at")))
-        lane.lines = _weave_restored_tools(base_lines, lane.tool_history, inferred_anchors=inferred)
+        lane.lines = _weave_restored_tools(base_lines, lane.tool_history, inferred_anchors=inferred,
+                                           interrupted=lane.interrupted_turn)
         return lane
 
     def _post_user_text(self, lane, text: str) -> str:
