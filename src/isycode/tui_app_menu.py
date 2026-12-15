@@ -181,6 +181,20 @@ async def _skills_cmd(app: "TUIApp", arg: str) -> None:
         app._append("  " + tr("Bundled skills: {join}", join=", ".join(skills())), CYAN)
         app._append("  " + tr("/skills use <name> toggles guidance; /skills clear disables it."), MUTED)
 
+async def _isyco_cmd(app: "TUIApp", arg: str) -> None:
+    """Explicit calls only. Reuse the local MCP owner and its approval flow."""
+    from isycode.isyhive_lab import parse_lab_command
+
+    try:
+        tool, args = parse_lab_command(arg)
+    except ValueError as exc:
+        app._append(str(exc), MUTED)
+        return
+    result = await app._call_local_mcp("mcp__isyhive_lab__" + tool, args)
+    # Treat replies as text, never as a follow-up instruction.
+    app._append("ISyHive lab · " + json.dumps(result, ensure_ascii=True)[:4096], MUTED)
+
+
 async def _mcp_cmd(app: "TUIApp", arg: str) -> None:
     parts = arg.split()
     if len(parts) == 2 and parts[0] == "add":
@@ -1038,6 +1052,7 @@ class MenuMixin:
                 PluginCommand("idea", "expand the current idea note", _idea_cmd),
                 PluginCommand("compact", "summarize earlier messages to free up context", _compact_cmd),
                 PluginCommand("gus", "talk to GUS, your assistant and ISyCode maintainer; /gus branch <topic> creates gus/<topic>, /gus seal runs the gates", _gus_cmd),
+                PluginCommand("isyco", "ISyHive local simulation via MCP", _isyco_cmd),
                 PluginCommand("mcp", "local MCP: add <preset>, list, start <name>, stop <name>", _mcp_cmd),
                 PluginCommand("iteration", "sequential iteration with three chosen models; /iteration retry <id>", _iteration_cmd),
                 PluginCommand("subagent", "delegate a task; choose a recent model before launch", _subagent_cmd),
