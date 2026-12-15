@@ -98,6 +98,28 @@ def test_repeated_multimodal_requests_stop_at_the_turn_budget(monkeypatch):
         )
 
 
+def test_delivered_image_references_are_idempotent_and_do_not_mutate_originals():
+    images = ImageAttachments()
+    first = images.capture("image/png", PNG)
+    second = images.capture("image/png", PNG + b"different")
+    prompt = f"Compare {first} with {second}"
+    original = [
+        {"role": "user", "content": images.content(prompt)},
+        {"role": "assistant", "content": "Checking the file."},
+        {"role": "tool", "content": first, "tool_call_id": "img"},
+        {"role": "user", "content": images.content_for_label(first, "File shot.png.")},
+    ]
+    delivered = images.delivered_as_text(original)
+    assert images.delivered_as_text(delivered) == delivered
+    assert images.validate_request(delivered) == (0, 0)
+    assert images.validate_request(original)[0] == 3
+    assert original[0]["content"][0]["text"] == prompt
+    assert delivered[0]["content"].count("earlier image #") == 2
+    assert "Compare" in delivered[0]["content"]
+    assert delivered[1:3] == original[1:3]
+    assert "shot.png" in delivered[3]["content"] and "not attached" in delivered[3]["content"]
+
+
 def test_image_turn_can_continue_as_text_once():
     from isycode.image_attachments import image_failure_should_continue, plain_prompt
     from isycode.providers import ProviderError

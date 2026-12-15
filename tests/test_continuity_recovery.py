@@ -496,12 +496,84 @@ def test_multistep_workspace_read_image_http_400_falls_back_to_text(chat, monkey
         run_app(scenario)
 
 
+def test_only_pending_images_travel_across_retries_tools_and_followups(chat, monkeypatch):
+    from isycode import image_attachments
+    from test_image_attachments import PNG
+
+    _, waits = chat
+    monkeypatch.setattr(image_attachments, "accepts_images", lambda *_: True)
+    sent = []
+
+    async def complete(provider, messages, **kwargs):
+        sent.append(list(messages))
+        if len(sent) == 1:
+            raise StreamError("provider returned HTTP 429", status=429)
+        if len(sent) <= 6:
+            return {"text": "The screenshot shows a terminal." if len(sent) == 2 else "",
+                    "tool_calls": [{"id": f"list-{len(sent)}", "function": {
+                        "name": "workspace_list", "arguments": '{"path":"."}'}}]}
+        return {"text": "Done.", "tool_calls": []}
+
+    monkeypatch.setattr("isycode.tui.provider_complete", complete)
+
+    async def scenario(app, pilot):
+        images = app._image_attachments
+        label = images.capture("image/png", PNG)
+        prompt = f"{label} Inspect the screenshot."
+        await app._run_chat(prompt)
+        await app._run_chat("Continue.")
+        await app._run_chat(prompt)
+        assert waits == [3.0]
+        assert [images.validate_request(step)[0] for step in sent] == [1, 1, 0, 0, 0, 0, 0, 0, 1]
+        assert any("Inspect the screenshot." in m["content"] for m in sent[6] if m["role"] == "user")
+        assert any("shows a terminal" in (m.get("content") or "") for m in sent[6])
+        assert sum(m.get("content") == prompt for m in app._history) == 2
+
+    run_app(scenario)
+
+
+def test_resume_reusing_tool_result_does_not_reattach_delivered_image(chat, monkeypatch):
+    from isycode import image_attachments
+    from test_image_attachments import PNG
+
+    root, _ = chat
+    (root / "shot.png").write_bytes(PNG)
+    monkeypatch.setattr(image_attachments, "accepts_images", lambda *_: True)
+    sent = []
+
+    async def complete(provider, messages, **kwargs):
+        sent.append(list(messages))
+        if len(sent) in (1, 4):
+            return {"text": "", "tool_calls": [{"id": "img", "function": {
+                "name": "workspace_read_image", "arguments": '{"path":"shot.png"}'}}]}
+        if len(sent) == 2:
+            return {"text": "I saw the screenshot.", "tool_calls": [{"id": "list", "function": {
+                "name": "workspace_list", "arguments": '{"path":"."}'}}]}
+        if len(sent) == 3:
+            raise ProviderError("request rejected", status=401)
+        return {"text": "Done.", "tool_calls": []}
+
+    monkeypatch.setattr("isycode.tui.provider_complete", complete)
+
+    async def scenario(app, pilot):
+        await app._run_chat("Review shot.png")
+        resume = app._interrupted_turn
+        assert resume and "img" in resume.executed_tools
+        await app._run_chat(resume.prompt, resume=resume)
+        assert [app._image_attachments.validate_request(step)[0] for step in sent] == [0, 1, 0, 0, 0]
+        assert any(m.get("content") == "I saw the screenshot." for m in sent[-1])
+        assert app._history[-1]["content"] == "Done."
+
+    run_app(scenario)
+
+
 @pytest.mark.parametrize("limit", ["requests", "bytes"])
 def test_long_image_turn_continues_with_tool_results_after_budget(chat, monkeypatch, limit):
     from isycode import image_attachments
-    from test_flowsight_blind_bridge import PNG
+    from test_image_attachments import PNG
 
-    _, waits = chat
+    root, waits = chat
+    (root / "shot.png").write_bytes(PNG)
     monkeypatch.setattr(image_attachments, "accepts_images", lambda *_: True)
     allowed = image_attachments.MAX_TURN_IMAGE_REQUESTS
     if limit == "bytes":
@@ -514,7 +586,7 @@ def test_long_image_turn_continues_with_tool_results_after_budget(chat, monkeypa
         sent.append(list(messages))
         if len(sent) <= allowed:
             return {"text": "", "tool_calls": [{"id": f"read-{len(sent)}", "function": {
-                "name": "workspace_list", "arguments": '{"path":"."}'}}]}
+                "name": "workspace_read_image", "arguments": '{"path":"shot.png"}'}}]}
         return {"text": "Inspection finished.", "tool_calls": []}
 
     monkeypatch.setattr("isycode.tui.provider_complete", complete)
@@ -523,8 +595,9 @@ def test_long_image_turn_continues_with_tool_results_after_budget(chat, monkeypa
         label = app._image_attachments.capture("image/png", PNG)
         await app._run_chat(f"{label} Inspect the directory.")
         assert len(sent) == allowed + 1 and not waits
-        assert all(any(isinstance(m.get("content"), list) for m in step) for step in sent[:-1])
+        assert all(app._image_attachments.validate_request(step)[0] == 1 for step in sent[:-1])
         final = sent[-1]
+        assert any("turn image limit" in m["content"] for m in final if m["role"] == "user")
         assert app._image_attachments.validate_request(final) == (0, 0)
         assert any("Inspect the directory." in m["content"] for m in final if m["role"] == "user")
         assert [m["tool_call_id"] for m in final if m["role"] == "tool"] == [

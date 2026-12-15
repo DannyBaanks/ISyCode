@@ -56,6 +56,10 @@ def record_image_result(provider, model, supported):
 _IMAGE_RETRY_KINDS = {"IMAGES", "STREAM", "REQUEST", "UNKNOWN", "TIMEOUT"}
 
 
+def _earlier_image(match: re.Match[str]) -> str:
+    return f"(earlier image #{match.group(0)[7:-1]}, not attached here) "
+
+
 def plain_prompt(text: str) -> str:
     """The words of a turn after its image labels are removed."""
     cleaned = re.sub(r"\[IMAGE#\d+\]", "", text)
@@ -272,6 +276,28 @@ class ImageAttachments:
             )
         return result
 
+    @staticmethod
+    def delivered_as_text(messages):
+        """Retire accepted payloads in the next request, leaving the original turn intact."""
+        result = []
+        for message in messages:
+            parts = message.get("content")
+            if (message.get("role") == "user" and isinstance(parts, list)
+                    and any(isinstance(p, dict) and p.get("type") == "image_url" for p in parts)):
+                words = [str(p.get("text") or "") for p in parts
+                         if isinstance(p, dict) and p.get("type") == "text"]
+                # content() adds a copy of each label immediately before its image.
+                # Tool images instead have just a caption.
+                text = "\n".join(w for i, w in enumerate(words)
+                                 if not (i and _IMAGE_LABEL_RE.fullmatch(w) and w in words[0]))
+                if _IMAGE_LABEL_RE.search(text):
+                    text = _IMAGE_LABEL_RE.sub(_earlier_image, text)
+                else:
+                    text = f"{text} (earlier image, not attached here)".strip()
+                message = {**message, "content": text}
+            result.append(message)
+        return result
+
     def reserve_labels(self, messages) -> None:
         """Advance sequence past [IMAGE#n] labels already present in a reopened transcript."""
         for label in labels_in_messages(messages):
@@ -288,7 +314,7 @@ class ImageAttachments:
         keep_from: int | None = None,
         model_accepts_images: bool | None = None,
     ) -> list[dict]:
-        """Replace unattached [IMAGE#n] labels in earlier turns so reopened chats never fail.
+        """Keep earlier attachments as references, even while their bytes are cached.
 
         Messages at or after ``keep_from`` (default: the last user turn) are left
         untouched so missing attachments in the active prompt still fail closed.
@@ -309,7 +335,7 @@ class ImageAttachments:
                 def _replace(match: re.Match[str]) -> str:
                     label = match.group(0)
                     if model_accepts_images is not False and label in self.items:
-                        return label
+                        return _earlier_image(match)
                     num = label[7:-1]
                     return f"(earlier image #{num} unavailable) "
                 copied["content"] = _IMAGE_LABEL_RE.sub(_replace, copied["content"])

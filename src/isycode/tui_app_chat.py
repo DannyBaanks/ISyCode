@@ -1243,9 +1243,7 @@ class ChatMixin:
                 model_accepts_images=model_accepts_images,
             )
             base_messages = [dict(message) for message in messages]
-            image_turn = "[IMAGE#" in text
-            known_blind = image_turn and model_accepts_images is False
-            image_sent = image_turn and not known_blind
+            known_blind = model_accepts_images is False and bool(labels_in_messages(base_messages))
             image_fallback_used = False
             tool_image_labels: list[str] = []
 
@@ -1522,10 +1520,11 @@ class ChatMixin:
                     # Decide the payload before authorization. Only send_provider_request
                     # charges the turn, so a denied request never spends its budget.
                     try:
-                        self._image_attachments.account_turn_request(
+                        next_image_requests, _ = self._image_attachments.account_turn_request(
                             messages, requests_sent=image_requests_sent,
                             payload_bytes_sent=image_payload_bytes_sent,
                         )
+                        image_sent = next_image_requests > image_requests_sent
                     except ImageTurnLimitError:
                         messages = self._image_attachments.without_images(
                             messages, blind_guidance=(
@@ -1790,8 +1789,6 @@ class ChatMixin:
                             error_reason=provider_result.reason,
                         )
                         return
-                    if image_sent:
-                        image_sent = False
                     if recovery_failures:
                         self._append(
                             "  " + (tr("✓ Response recovered after {count} automatic retries · no tool effects repeated", count=recovery_failures) if recovery_failures != 1 else tr("✓ Response recovered after 1 automatic retry · no tool effects repeated")), MUTED)
@@ -1841,6 +1838,12 @@ class ChatMixin:
                         self._take_turn_followups()
                     if not calls and not self._pending_steering:
                         break
+                    # Only a successful step consumes its images. Retries and rolled-back
+                    # follow-ups above still have their original payload.
+                    if image_sent:
+                        messages = self._image_attachments.delivered_as_text(messages)
+                    tool_image_labels.clear()
+                    image_fallback_used = False
                     lane = self._active_lane()
                     if step_reason:
                         lane.lines.append(("reasoning", "".join(step_reason),
@@ -1985,7 +1988,9 @@ class ChatMixin:
                         result_message = tool_message(call_id, tool_result, result_name, replay=replay)
                         messages.append(result_message)
                         executed_tools[call_id] = result_message["content"]
-                        if (isinstance(call_function, dict)
+                        # A replay restores the recorded result. Its image, if still
+                        # pending, already travels in the interrupted request.
+                        if (not replay and isinstance(call_function, dict)
                                 and call_function.get("name") == "workspace_read_image"):
                             try:
                                 img_info = json.loads(result_message["content"])["data"]
@@ -2022,7 +2027,6 @@ class ChatMixin:
                             continue
                         messages.append({"role": "user", "content": image_content})
                         tool_image_labels.append(img_label)
-                        image_sent = True
             except AgentLimitError as exc:
                 _write_session_event(
                     ctx_file.append_interrupted,
