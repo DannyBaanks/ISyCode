@@ -1839,7 +1839,15 @@ class TUIApp(SessionMixin, RailMixin, ProviderMixin, GusMixin, AuthorityMixin, R
 
     def _request_is_quiet(self, request) -> bool:
         if request.parameters.get("rtk", {}).get("decision") == "ask":
-            return False
+            if request.parameters.get("host_execution") is not True:
+                return False
+            try:
+                lane = self._active_lane() if hasattr(self, "_active_lane") else None
+                if (getattr(lane, "ishyp_role", None) is not None
+                        or self._workspace_mode(request.workspace_root) != "flow"):
+                    return False
+            except (AttributeError, OSError, ValueError):
+                return False
         # An ISHYP lane (orchestrator included) never stops production with a
         # modal: its sandboxed commands run quietly. A host command still takes
         # the normal path, and the lane guards block the ones that need a human.
