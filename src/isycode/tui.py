@@ -732,7 +732,7 @@ class TUIApp(SessionMixin, RailMixin, ProviderMixin, GusMixin, AuthorityMixin, R
         # every start reads like an error. The reason stays available in Settings.
         if self._workspace_config_warning and "grant" not in self._workspace_config_warning:
             self._append_startup("  " + tr("Workspace preferences · {warning}", warning=self._workspace_config_warning[:200]), YELLOW)
-        self.run_worker(self._startup_workspace(), exclusive=True, group="workspace-startup",
+        self.run_worker(self._run_workspace_startup(), exclusive=True, group="workspace-startup",
                         exit_on_error=False)
         # Mobile Host and Bridge have catalog actions but no product execution owners yet.
         # A saved preference is not an Authority grant, approval, or Sentinel decision.
@@ -3205,6 +3205,16 @@ class TUIApp(SessionMixin, RailMixin, ProviderMixin, GusMixin, AuthorityMixin, R
         except (NoMatches, NoScreen, ScreenStackError):
             pass
 
+    async def _run_workspace_startup(self) -> None:
+        """Signal completion even for a minimal or failed workspace initializer."""
+        try:
+            await self._startup_workspace()
+        finally:
+            # F-01: release waiters even when startup failed partway through.
+            self._ready_event.set()
+            if self._auto_submit_prompt and self._initial_prompt.strip():
+                self.call_after_refresh(self._submit_initial_prompt)
+
     async def _startup_workspace(self) -> None:
         """Offer recurrence once, then choose persistent or temporary chat storage."""
         try:
@@ -3340,11 +3350,6 @@ class TUIApp(SessionMixin, RailMixin, ProviderMixin, GusMixin, AuthorityMixin, R
                 self._append_startup(f"  Workspace startup failed ({type(exc).__name__}).", RED)
             except (NoMatches, NoScreen, ScreenStackError):
                 return
-        finally:
-            # F-01: release waiters even when startup failed partway through.
-            self._ready_event.set()
-            if self._auto_submit_prompt and self._initial_prompt.strip():
-                self.call_after_refresh(self._submit_initial_prompt)
 
     def _submit_initial_prompt(self) -> None:
         """Auto-submit the CLI-supplied initial prompt once startup is ready."""
