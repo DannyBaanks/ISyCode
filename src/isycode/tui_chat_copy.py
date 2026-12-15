@@ -36,6 +36,8 @@ def copy_entries(lane: ConversationLane) -> list[CopyEntry]:
     for kind, text, extra, *_ in _weave_restored_tools(list(lane.lines), lane.tool_history):
         if kind == "pending_user" and extra.get("responding"):
             kind = "user"
+        if kind == "interrupted_user":
+            kind = "user"
         if kind in ("user", "assistant") and text:
             rows.append(CopyEntry(kind, text))
         elif kind == "tool":

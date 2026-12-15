@@ -405,6 +405,7 @@ def _weave_restored_tools(
     tool_history: list,
     *,
     inferred_anchors: dict[int, int] | None = None,
+    interrupted=None,
 ) -> list:
     """Place saved tool notes in their chronological turn slots instead of at the bottom.
 
@@ -413,17 +414,34 @@ def _weave_restored_tools(
     the assistant reply). Legacy notes without any anchor stay collapsed in a
     single header at the top when messages exist, so reopening a conversation
     never floods the bottom below the latest answer.
+
+    ``interrupted`` is the saved turn that stopped before its answer. Its prompt
+    is not a saved message yet (it is saved when the turn completes), so it is
+    shown after the saved messages, followed by the tools that turn ran.
     """
-    if not tool_history:
-        return lines
     if any(entry[0] in {"tool", "restored_sello", "restored_tools", "restored_legacy_tools"}
            for entry in lines):
         return lines
+    open_prompts: list[str] = []
+    turn_start = None
+    if interrupted is not None:
+        open_prompts = [item for item in (interrupted.prompt, *(interrupted.followups or ()))
+                        if isinstance(item, str) and item]
+        start = interrupted.tool_history_start
+        if open_prompts and type(start) is int and 0 <= start <= len(tool_history):
+            turn_start = start
+    tail = [("interrupted_user", prompt, None) for prompt in open_prompts]
+    if not tool_history:
+        return [*lines, *tail]
     restored = _restored_sello_notes(tool_history)
+    turn_tools: list[tuple[int, dict]] = []
     total_messages = sum(1 for entry in lines if entry[0] in {"user", "assistant"})
     anchored: dict[int, list[tuple[int, dict]]] = {}
     unanchored: list[tuple[int, dict]] = []
     for index, event in enumerate(tool_history, start=1):
+        if turn_start is not None and index > turn_start:
+            turn_tools.append((index, event))
+            continue
         pos = event.get("after_message") if isinstance(event, dict) else None
         if not (type(pos) is int and pos >= 0) and inferred_anchors:
             pos = inferred_anchors.get(index)
@@ -446,6 +464,9 @@ def _weave_restored_tools(
             msg_idx += 1
             if msg_idx in anchored:
                 woven.extend(_restored_tool_line_entries(anchored[msg_idx], restored))
+    woven.extend(tail)
+    if turn_tools:
+        woven.extend(_restored_tool_line_entries(turn_tools, restored))
     return woven
 
 
@@ -1591,7 +1612,6 @@ class SessionMixin:
                 base_lines.append(("user", message["content"], message.get("sent_at")))
             elif message["role"] == "assistant":
                 base_lines.append(("assistant", message["content"], message.get("sent_at")))
-        lane.lines = _weave_restored_tools(base_lines, lane.tool_history, inferred_anchors=inferred)
         ctx_file = self._session_context_file(lane=lane)
         ctx_file.seed_from_messages(session.messages)
         lane.session_context_digest = ctx_file.file_digest()
@@ -1604,6 +1624,8 @@ class SessionMixin:
             )
         except (OSError, ValueError, TypeError):
             lane.interrupted_turn = None
+        lane.lines = _weave_restored_tools(base_lines, lane.tool_history, inferred_anchors=inferred,
+                                           interrupted=lane.interrupted_turn)
         self._show_lane(lane)
         if state.get("provider") and not self._provider_env_override:
             os.environ["ISYCODE_PROVIDER"] = state["provider"]
@@ -2253,10 +2275,15 @@ class SessionMixin:
                         group.finish_leaf(card, str(event.get("label") or card.title))
                 continue
             index += 1
-            if kind in {"user", "pending_user"}:
+            if kind in {"user", "pending_user", "interrupted_user"}:
                 if kind == "user" and clock_label(extra):
                     chat.mount(Static(Text(clock_label(extra), style=MUTED), classes="message-clock"))
-                chat.mount(self._user_card(text, extra if kind == "pending_user" else None))
+                card = self._user_card(text, extra if kind == "pending_user" else None)
+                if kind == "interrupted_user":
+                    # Asked before the turn stopped; saved once the turn finishes.
+                    card.add_class("interrupted")
+                    card.border_subtitle = tr("Interrupted")
+                chat.mount(card)
             elif kind == "assistant":
                 role_name = role[0] if role else None
                 if clock_label(extra):
@@ -2417,7 +2444,8 @@ class SessionMixin:
                 base_lines.append(("user", message.get("content", ""), message.get("sent_at")))
             elif message.get("role") == "assistant":
                 base_lines.append(("assistant", message.get("content", ""), message.get("sent_at")))
-        lane.lines = _weave_restored_tools(base_lines, lane.tool_history, inferred_anchors=inferred)
+        lane.lines = _weave_restored_tools(base_lines, lane.tool_history, inferred_anchors=inferred,
+                                           interrupted=lane.interrupted_turn)
         return lane
 
     def _post_user_text(self, lane, text: str) -> str:
