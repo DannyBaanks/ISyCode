@@ -2416,7 +2416,12 @@ class ChatMixin:
                     for idx, followup_msg in enumerate(turn_followups):
                         fu_sent_at = self._pending_user_sent_at if idx == len(turn_followups) - 1 else None
                         await self._persist_chat_message_async(
-                            "user", followup_msg, sent_at=fu_sent_at)
+                            "user", text,
+                            sent_at=None if turn_followups else self._pending_user_sent_at)
+                        for idx, followup_msg in enumerate(turn_followups):
+                            fu_sent_at = self._pending_user_sent_at if idx == len(turn_followups) - 1 else None
+                            await self._persist_chat_message_async(
+                                "user", followup_msg, sent_at=fu_sent_at)
                     prompt_persisted = True
                 self._pending_user_sent_at = None
                 self._history.append({"role": "assistant", "content": full})
