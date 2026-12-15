@@ -125,7 +125,16 @@ QLineEdit, QPlainTextEdit, QTextEdit, QTextBrowser, QComboBox, QSpinBox {{
     padding: 5px 8px; selection-background-color: {ACCENT_DIM};
 }}
 QLineEdit:focus, QPlainTextEdit:focus, QTextEdit:focus, QComboBox:focus {{
-    border-color: {ACCENT};
+    border: 2px solid {ACCENT};
+}}
+QPushButton:focus, QToolButton:focus {{
+    border: 2px solid {ACCENT};
+}}
+QTabBar::tab:focus {{
+    border: 2px solid {ACCENT};
+}}
+QTreeView:focus, QListWidget:focus {{
+    border: 2px solid {ACCENT};
 }}
 QComboBox {{
     padding-right: 26px;
@@ -247,6 +256,17 @@ QWidget#workspacePanel {{ background: {BG}; }}
 QLabel#sectionTitle {{
     color: {TEXT_DIM}; font-size: 11px; font-weight: 700; letter-spacing: 1px;
 }}
+QFrame#editorReloadBanner {{
+    background: #2a2412; border: 1px solid #6b5517; border-radius: 6px; padding: 4px 8px;
+}}
+QLabel#editorReloadLabel {{ color: {WARN}; font-size: 12px; font-weight: 600; }}
+QFrame#editorFindBar {{
+    background: {SURFACE_2}; border: 1px solid {BORDER}; border-radius: 6px;
+}}
+QLabel#editorFindStatus, QLabel#editorMessage {{ color: {TEXT_FAINT}; font-size: 11px; }}
+QLabel#editorEmptyState {{
+    background: {SURFACE}; border: 1px solid {BORDER_SOFT}; border-radius: 6px;
+}}
 QLabel#gitLabel {{ color: {TEXT_FAINT}; font-size: 12px; }}
 QTreeView, QListWidget, QTreeWidget, QTableWidget {{
     background: {BG}; border: none; outline: none; alternate-background-color: {SURFACE};
@@ -271,6 +291,15 @@ QLabel#metricValue {{ color: {ACCENT}; font-size: 18px; font-weight: 600; }}
 QLabel#githubSectionTitle {{ font-size: 18px; font-weight: 600; }}
 QLabel#githubAccount {{ color: {TEXT_DIM}; font-size: 14px; }}
 QLabel#githubAccount[verified="true"] {{ color: {OK}; }}
+QLabel#githubNotice {{
+    background: {SURFACE_2}; border: 1px solid {BORDER_SOFT}; border-radius: 6px;
+    padding: 8px 10px;
+}}
+QLabel#githubNotice[state="loading"] {{ color: {ACCENT}; border-color: {ACCENT_DIM}; }}
+QLabel#githubNotice[state="success"] {{ color: {OK}; border-color: #2f6b40; }}
+QLabel#githubNotice[state="error"] {{ color: {ERR}; border-color: #6b2f33; background: #2a1517; }}
+QPushButton#githubRetryButton {{ border-color: {WARN}; color: {WARN}; }}
+QPushButton#githubRetryButton:hover {{ background: #3b2f12; }}
 QLabel#syncCount {{ color: {WARN}; font-size: 19px; font-weight: 600; }}
 QTreeWidget#githubRepositories::item {{ padding: 10px; border-bottom: 1px solid {BORDER_SOFT}; border-radius: 8px; }}
 QTextBrowser#githubActivity {{ background: {SURFACE}; border: none; padding: 14px; }}
@@ -321,12 +350,6 @@ QDialog#commandPalette QListWidget {{ background: {SURFACE_2}; }}
 QWidget#chatgptSidebar {{
     background: {BG};
     border-right: 1px solid {BORDER_SOFT};
-}}
-QLabel#sectionTitle {{
-    font-size: 12px;
-    font-weight: 700;
-    color: {TEXT_FAINT};
-    letter-spacing: 1.2px;
 }}
 QListWidget#chatgptNavList {{
     background: transparent;

@@ -1,7 +1,7 @@
 import asyncio
 import json
 
-from core.conversations import ConversationStore
+from core.conversations import ConversationStore, ConversationService
 from core.agent.chat import IsycoAgentApp
 from core.ide_state import migrate_provider_metadata, migrate_project_metadata
 
@@ -98,4 +98,46 @@ store.begin(sys.argv[2], "abandoned", "fixture", "model", "openai")
     assert store.turn_status(session) == "interrupted"
     second = store.begin(session, "B", "fixture", "model", "openai")
     store.finish(second, "completed")
+    assert store.turn_status(session) == "completed"
+
+
+def test_run_agent_records_user_attachments_without_stalling_turn(tmp_path):
+    from types import SimpleNamespace
+
+    store = ConversationStore(tmp_path)
+    session = store.create()
+    service = ConversationService(store)
+
+    class FakeAgent:
+        def __init__(self):
+            self.session_id = session
+            self.ctx = SimpleNamespace(
+                provider_config=SimpleNamespace(name="nvidia", model="m1", provider_type="openai"),
+                provider_name="nvidia",
+                model="m1",
+                history=[],
+            )
+            self.tool_execution = SimpleNamespace(on_event=None)
+            self.on_reasoning = None
+            self.messages = []
+
+        async def run(self, prompt: str):
+            yield f"ok:{prompt}"
+
+    async def exercise():
+        chunks = []
+        async for part in service.run_agent(FakeAgent(), "que ves", attachments=[str(tmp_path / "captura.png")]):
+            chunks.append(part)
+        assert "".join(chunks) == "ok:que ves"
+        # A second turn in the same session must not fail with active-turn lock.
+        chunks2 = []
+        async for part in service.run_agent(FakeAgent(), "otra", attachments=[str(tmp_path / "captura2.png")]):
+            chunks2.append(part)
+        assert "".join(chunks2) == "ok:otra"
+
+    asyncio.run(exercise())
+    events = store.events(session)
+    att_events = [e["payload"] for e in events if e["kind"] == "user_attachments"]
+    assert len(att_events) == 2
+    assert att_events[0]["paths"] == [str(tmp_path / "captura.png")]
     assert store.turn_status(session) == "completed"

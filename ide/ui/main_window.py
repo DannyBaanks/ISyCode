@@ -143,6 +143,8 @@ class MainWindow(QMainWindow):
         self._close_retries = 0
         self._quick_open_dialog = None
         self.ui_preferences = UiPreferences()
+        self.controller.ui_state_bus.connect("workspace_changed", self._on_workspace_changed)
+        self.controller.ui_state_bus.connect("provider_changed", lambda **_: self._refresh_provider_models())
 
         self.setWindowTitle(f"ISyCode IDE — {self.controller.working_dir}")
         self.resize(1360, 840)
@@ -249,6 +251,35 @@ class MainWindow(QMainWindow):
         self._ping_worker = None
         self._ping_popup = None
         self._auto_discovered_providers: set[str] = set()
+        self.connection_menu_button = QToolButton()
+        self.connection_menu_button.setObjectName("connectionMenuButton")
+        self.connection_menu_button.setIcon(icon("provider"))
+        self.connection_menu_button.setText("Conexión")
+        self.connection_menu_button.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
+        self.connection_menu_button.setToolTip("Conexión: provider, modelo y prueba Ping")
+        connection_menu = QMenu(self)
+        connection_menu.addAction("Configurar conexiones y modelos…", self.open_providers)
+        connection_menu.addAction("Probar modelo (Ping)", self._ping_current_model)
+        connection_menu.addAction("Ver último resultado de Ping", self._show_last_ping_popup)
+        self.connection_menu_button.setMenu(connection_menu)
+        self.connection_menu_button.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
+        toolbar.addWidget(self.connection_menu_button)
+        self.more_menu_button = QToolButton()
+        self.more_menu_button.setObjectName("moreMenuButton")
+        self.more_menu_button.setIcon(icon("menu"))
+        self.more_menu_button.setText("Más")
+        self.more_menu_button.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
+        self.more_menu_button.setToolTip("Más acciones del workspace")
+        more_menu = QMenu(self)
+        more_menu.addAction("Nueva conversación", self._new_session)
+        more_menu.addAction("Mostrar u ocultar árbol", self._toggle_workspace)
+        more_menu.addAction("Mostrar u ocultar navegación", self._toggle_drawer)
+        more_menu.addAction("Abrir archivo rápido…", self.open_quick_open)
+        self.more_menu_button.setMenu(more_menu)
+        self.more_menu_button.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
+        toolbar.addWidget(self.more_menu_button)
+        self.connection_menu_button.hide()
+        self.more_menu_button.hide()
         spacer = QWidget()
         spacer.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred)
         toolbar.addWidget(spacer)
@@ -265,10 +296,16 @@ class MainWindow(QMainWindow):
         segment_layout.setContentsMargins(3, 3, 3, 3)
         segment_layout.setSpacing(2)
         for mode in ("plan", "coder"):
-            button = QPushButton(mode.upper())
+            button = QPushButton("PLAN · analizar" if mode == "plan" else "CODER · proponer cambios")
             button.setObjectName("modeSwitch")
             button.setCheckable(True)
-            button.setToolTip("PLAN inspecciona y propone" if mode == "plan" else "CODER pide permiso para aplicar")
+            button.setToolTip(
+                "PLAN · analizar e inspeccionar sin modificar archivos"
+                if mode == "plan" else
+                "CODER · proponer cambios y pedir permiso para aplicarlos"
+            )
+            button.setAccessibleName(button.text())
+            button.setAccessibleDescription(button.toolTip())
             button.clicked.connect(lambda checked=False, m=mode: self._set_mode(m))
             segment_layout.addWidget(button)
             self.mode_buttons[mode] = button
@@ -285,10 +322,13 @@ class MainWindow(QMainWindow):
         new_sess_act.setShortcut(QKeySequence("Ctrl+N"))
         providers_action = menu.addAction("Providers…", self.open_providers)
         providers_action.setShortcut(QKeySequence("Ctrl+Shift+P"))
+        providers_action.setToolTip("Abrir conexiones y modelos")
         menu.addAction("GitHub y carpetas", lambda: self.panel_bar.show_title("GitHub"))
         menu.addAction("Vista Conversación", lambda: self.panel_bar.set_view("conversation"))
         menu.addAction("Vista Código + chat", lambda: self.panel_bar.set_view("code"))
         menu.addAction("Abrir proyecto…", self._open_workspace)
+        menu.addAction("Paleta de comandos…", self.open_command_palette)
+        menu.addAction("Abrir archivo rápido…", self.open_quick_open)
         self.mode_action = menu.addAction("Alternar PLAN / CODER", self._toggle_mode)
         menu.addAction("Limpiar chat", lambda: self.chat.clear_log())
         menu.addSeparator()
@@ -372,7 +412,7 @@ class MainWindow(QMainWindow):
         self.panel_windows.clear()
 
     def open_providers(self) -> None:
-        """Providers in their own window: it is the first thing anyone needs."""
+        """Open the connections/models panel; kept as the public compatibility API."""
         self.panel_bar.show_title("Config")
 
     def open_quick_open(self):
@@ -380,13 +420,13 @@ class MainWindow(QMainWindow):
         try:
             from .palette import Command, QuickOpenDialog
         except ImportError:
-            self.open_providers()
+            self.open_command_palette()
             return None
         commands = [
             Command("new_session", "Nueva sesión", self._new_session, "Ctrl+N"),
             Command("open_workspace", "Abrir workspace…", self._open_workspace, "Ctrl+O"),
             Command("toggle_mode", "Alternar modo PLAN / CODER", self._toggle_mode, "Shift+Tab"),
-            Command("providers", "Configurar providers…", self.open_providers, "Ctrl+Shift+P"),
+            Command("providers", "Configurar conexiones y modelos…", self.open_providers, "Ctrl+Shift+P"),
             Command("toggle_workspace", "Mostrar/Ocultar Workspace (árbol)", self._toggle_workspace, "Ctrl+B"),
             Command("toggle_drawer", "Mostrar/Ocultar navegación", self._toggle_drawer, "Ctrl+`"),
             Command("clear_chat", "Limpiar historial de chat", lambda: self.chat.clear_log()),
@@ -629,6 +669,7 @@ class MainWindow(QMainWindow):
         self._total_tokens_estimated = 0
         self._update_context_meter(0)
         self.chat.add_system_message("Nueva sesión iniciada.")
+        self.controller.ui_state_bus.emit("session_changed", session=None)
         self._update_statusbar()
 
     @staticmethod
@@ -713,6 +754,7 @@ class MainWindow(QMainWindow):
         for leftover in events_by_turn.values():
             self._replay_turn_events(leftover)
         self._last_prompt = last_user_prompt
+        self.controller.ui_state_bus.emit("session_changed", session=session_id)
         self._total_tokens_estimated = tokens
         self._update_context_meter(tokens)
         if status in {"interrupted", "cancelled", "failed"}:
@@ -799,10 +841,11 @@ class MainWindow(QMainWindow):
         self._refresh_ping_badge()
 
     def _set_ping_badge_visible(self, visible: bool) -> None:
+        self._ping_badge_requested = bool(visible)
         if hasattr(self, "model_ping_badge_action") and self.model_ping_badge_action is not None:
-            self.model_ping_badge_action.setVisible(visible)
+            self.model_ping_badge_action.setVisible(visible and self.width() >= 1100)
         if hasattr(self, "model_ping_badge"):
-            self.model_ping_badge.setVisible(visible)
+            self.model_ping_badge.setVisible(visible and self.width() >= 1100)
 
     def _refresh_ping_badge(self) -> None:
         if not hasattr(self, "model_ping_badge"):
@@ -1118,6 +1161,10 @@ class MainWindow(QMainWindow):
                 self.ui_preferences.save(last_workspace=str(resolved))
             except (OSError, ValueError):
                 pass
+
+    def _on_workspace_changed(self, *, workspace=None, **_payload) -> None:
+        """Refresh every workspace-bound panel from one observable state event."""
+        chosen = Path(workspace or self.controller.working_dir).resolve()
         if hasattr(self.editor_panel, "reset_workspace"):
             self.editor_panel.reset_workspace()
         else:
@@ -1143,13 +1190,14 @@ class MainWindow(QMainWindow):
         self.panel_bar.conversation_title.setText("Nueva conversación")
         self.chat.clear_log()
         self.conversations_panel.refresh()
-        self.workspace.set_root(chosen)
+        self.workspace.set_root(str(chosen))
         if getattr(self, "worktrees_panel", None) is not None:
-            self.worktrees_panel.set_repo(chosen)
+            self.worktrees_panel.set_repo(str(chosen))
         self._refresh_project_selector()
         self._refresh_local_git_indicator()
         self.setWindowTitle(f"ISyCode IDE — {self.controller.working_dir}")
         self._update_statusbar()
+        self.controller.ui_state_bus.emit("session_changed", session=None)
 
     def _open_file(self, path: str) -> None:
         if self.editor_panel.open_file(path):
@@ -1202,7 +1250,7 @@ class MainWindow(QMainWindow):
             ("Abrir workspace…", "Ctrl+O", self._open_workspace),
             ("Alternar modo PLAN / CODER", "Shift+Tab", self._toggle_mode),
             ("Abrir archivo rápido…", "Ctrl+P", self.open_quick_open),
-            ("Configurar providers…", "Ctrl+Shift+P", self.open_providers),
+            ("Configurar conexiones y modelos…", "Ctrl+Shift+P", self.open_providers),
             ("Mostrar/Ocultar Workspace (árbol)", "Ctrl+B", self._toggle_workspace),
             ("Mostrar/Ocultar navegación", "Ctrl+`", self._toggle_drawer),
             ("Limpiar historial de chat", "", lambda: self.chat.clear_log()),
@@ -1249,8 +1297,29 @@ class MainWindow(QMainWindow):
 
     def resizeEvent(self, event):
         super().resizeEvent(event)
+        width = self.width()
+        compact_text = width < 1366
+        compact_menu = width < 1100
+        if hasattr(self, "workspace_toggle_button"):
+            self.workspace_toggle_button.setText("Árbol" if not compact_text else "")
+            self.workspace_toggle_button.setToolButtonStyle(
+                Qt.ToolButtonStyle.ToolButtonTextBesideIcon if not compact_text
+                else Qt.ToolButtonStyle.ToolButtonIconOnly
+            )
+        if hasattr(self, "command_search"):
+            self.command_search.setText("Buscar · Ctrl+K" if compact_text else "Buscar archivos y comandos · Ctrl+K")
+            self.command_search.setToolTip("Abrir la paleta de comandos (Ctrl+K)")
         if hasattr(self, "command_search_action"):
-            self.command_search_action.setVisible(self.width() >= 1300)
+            self.command_search_action.setVisible(True)
+        if hasattr(self, "connection_menu_button"):
+            self.connection_menu_button.setVisible(compact_menu)
+            self.more_menu_button.setVisible(compact_menu)
+            self.model_ping_button.setVisible(not compact_menu)
+            self.model_ping_badge.setVisible(not compact_menu and getattr(self, "_ping_badge_requested", False))
+            if compact_menu:
+                self.workspace_toggle_button.hide()
+            else:
+                self.workspace_toggle_button.show()
 
     def _start_agent(self, prompt: str) -> None:
         if self.controller.working_dir.resolve() in {Path.home().resolve(), Path("/")}:
