@@ -196,13 +196,16 @@ jobs:
               for item in items:
                   if git._trusted(item) or (item in base.parents and git._safe_security(item, 0x40 | 0x10000 | 0x40000 | 0x80000 | 0x10000000 | 0x40000000)):
                       continue
-                  descriptor = security.GetNamedSecurityInfo(str(item), security.SE_FILE_OBJECT,
-                      security.OWNER_SECURITY_INFORMATION | security.DACL_SECURITY_INFORMATION)
-                  owner = security.ConvertSidToStringSid(descriptor.GetSecurityDescriptorOwner())
-                  acl = descriptor.GetSecurityDescriptorDacl()
-                  aces = [(kind, flags, hex(mask), security.ConvertSidToStringSid(sid))
-                          for (kind, flags), mask, sid in (acl.GetAce(i) for i in range(acl.GetAceCount()))] if acl else None
-                  print("Not trusted:", item, "owner", owner, "aces", aces)
+                  try:
+                      descriptor = security.GetNamedSecurityInfo(str(item), security.SE_FILE_OBJECT,
+                          security.OWNER_SECURITY_INFORMATION | security.DACL_SECURITY_INFORMATION)
+                      owner = security.ConvertSidToStringSid(descriptor.GetSecurityDescriptorOwner())
+                      acl = descriptor.GetSecurityDescriptorDacl()
+                      aces = [(kind, flags, hex(mask), security.ConvertSidToStringSid(sid))
+                              for (kind, flags), mask, sid in (acl.GetAce(i) for i in range(acl.GetAceCount()))] if acl else None
+                      print("Not trusted:", item, "owner", owner, "aces", aces)
+                  except Exception as error:
+                      print("Unreadable:", item, "length", len(str(item)), "link", item.is_symlink(), "error", error)
                   shown += 1
                   if shown == 5:
                       break

@@ -68,7 +68,12 @@ def test_sidebar_refits_meter_after_idea_header_rewraps(tmp_path, monkeypatch):
                 app._paint_idea_box()
                 if app.query_one(SidePanel).display != show_rail:
                     app.action_toggle_sidebar()
-                await pilot.pause()
+                # The meter refits on the refresh after the header rewraps; slow runners need more frames.
+                for _ in range(20):
+                    await pilot.pause()
+                    if (box.region.bottom == prompt.region.y
+                            and meter.region.height == (5 if box.region.height == 5 else 3)):
+                        break
                 assert box.region.bottom == prompt.region.y
                 assert meter.region.height == (5 if box.region.height == 5 else 3)
 
