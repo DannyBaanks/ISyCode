@@ -1227,7 +1227,7 @@ class ChatMixin:
 
             self._active_chat_provider = (provider.name, provider.model)
             from isycode.flowsight_bridge import build_blind_image_guidance, flowsight_mcp_running
-            from isycode.image_attachments import accepts_images, labels_in_messages
+            from isycode.image_attachments import ImageTurnLimitError, accepts_images, labels_in_messages
             model_accepts_images = accepts_images(provider.name, provider.model)
             active_turn_idx = max(
                 (i for i, m in enumerate(messages)
@@ -1519,7 +1519,24 @@ class ChatMixin:
                         messages, turn_start, _ = await self._maybe_proactive_compact(
                             provider, owner, messages, turn_start, chat_tools, context_plan)
                     step_index += 1
-                    self._image_attachments.validate_request(messages)
+                    # Decide the payload before authorization. Only send_provider_request
+                    # charges the turn, so a denied request never spends its budget.
+                    try:
+                        self._image_attachments.account_turn_request(
+                            messages, requests_sent=image_requests_sent,
+                            payload_bytes_sent=image_payload_bytes_sent,
+                        )
+                    except ImageTurnLimitError:
+                        messages = self._image_attachments.without_images(
+                            messages, blind_guidance=(
+                                "Images omitted from this request because the turn image limit "
+                                "was reached. Continue using the available text and tool results."
+                            ),
+                        )
+                        self._image_attachments.validate_request(messages)
+                        image_sent = False
+                        self._append(
+                            "  " + tr("Image limit reached for this turn · continuing with text."), YELLOW)
                     request_material["messages"] = messages
                     # Clear the previous speed before authorization and DNS,
                     # including when a request is denied before send().

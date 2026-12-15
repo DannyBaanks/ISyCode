@@ -31,6 +31,10 @@ _DATA_IMAGE_URL_RE = re.compile(
 )
 
 
+class ImageTurnLimitError(ValueError):
+    """A valid request would exceed the cumulative image budget for this turn."""
+
+
 def record_image_capability(provider, model, entry):
     architecture = entry.get("architecture")
     architecture = architecture if isinstance(architecture, dict) else {}
@@ -169,7 +173,7 @@ class ImageAttachments:
             return requests_sent, payload_bytes_sent
         if (requests_sent >= MAX_TURN_IMAGE_REQUESTS
                 or payload_bytes_sent + payload_bytes > MAX_TURN_IMAGE_PAYLOAD_BYTES):
-            raise ValueError("image attachment turn limit reached")
+            raise ImageTurnLimitError("image attachment turn limit reached")
         return requests_sent + 1, payload_bytes_sent + payload_bytes
 
     def stage_for_labels(self, labels) -> list[dict[str, object]]:

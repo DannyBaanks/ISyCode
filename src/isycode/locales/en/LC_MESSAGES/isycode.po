@@ -3894,6 +3894,9 @@ msgstr "Picture not sent · this model does not take images. The question goes a
 msgid "Sending your message…"
 msgstr "Sending your message…"
 
+msgid "Image limit reached for this turn · continuing with text."
+msgstr "Image limit reached for this turn · continuing with text."
+
 msgid "Picture not accepted · sending the question as text."
 msgstr "Picture not accepted · sending the question as text."
 

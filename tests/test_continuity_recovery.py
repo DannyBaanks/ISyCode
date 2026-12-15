@@ -496,6 +496,44 @@ def test_multistep_workspace_read_image_http_400_falls_back_to_text(chat, monkey
         run_app(scenario)
 
 
+@pytest.mark.parametrize("limit", ["requests", "bytes"])
+def test_long_image_turn_continues_with_tool_results_after_budget(chat, monkeypatch, limit):
+    from isycode import image_attachments
+    from test_flowsight_blind_bridge import PNG
+
+    _, waits = chat
+    monkeypatch.setattr(image_attachments, "accepts_images", lambda *_: True)
+    allowed = image_attachments.MAX_TURN_IMAGE_REQUESTS
+    if limit == "bytes":
+        allowed = 1
+        monkeypatch.setattr(image_attachments, "MAX_TURN_IMAGE_PAYLOAD_BYTES",
+                            image_attachments.ImageAttachments._payload_size("image/png", PNG))
+    sent = []
+
+    async def complete(provider, messages, **kwargs):
+        sent.append(list(messages))
+        if len(sent) <= allowed:
+            return {"text": "", "tool_calls": [{"id": f"read-{len(sent)}", "function": {
+                "name": "workspace_list", "arguments": '{"path":"."}'}}]}
+        return {"text": "Inspection finished.", "tool_calls": []}
+
+    monkeypatch.setattr("isycode.tui.provider_complete", complete)
+
+    async def scenario(app, pilot):
+        label = app._image_attachments.capture("image/png", PNG)
+        await app._run_chat(f"{label} Inspect the directory.")
+        assert len(sent) == allowed + 1 and not waits
+        assert all(any(isinstance(m.get("content"), list) for m in step) for step in sent[:-1])
+        final = sent[-1]
+        assert app._image_attachments.validate_request(final) == (0, 0)
+        assert any("Inspect the directory." in m["content"] for m in final if m["role"] == "user")
+        assert [m["tool_call_id"] for m in final if m["role"] == "tool"] == [
+            f"read-{i}" for i in range(1, allowed + 1)]
+        assert app._history[-1]["content"] == "Inspection finished."
+
+    run_app(scenario)
+
+
 def test_async_stream_midstream_eof_and_chunked_eof_are_retryable(monkeypatch):
     from isycode.streaming import async_stream_complete
     monkeypatch.setattr("urllib.request.getproxies", dict)

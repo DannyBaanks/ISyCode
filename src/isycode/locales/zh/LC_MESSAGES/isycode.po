@@ -3894,6 +3894,9 @@ msgstr "图片未发送 · 此模型不支持图片。问题将以文本发送�
 msgid "Sending your message…"
 msgstr "正在发送你的消息…"
 
+msgid "Image limit reached for this turn · continuing with text."
+msgstr "本轮图片已达上限 · 将继续使用文本。"
+
 msgid "Picture not accepted · sending the question as text."
 msgstr "图片未被接受 · 正在以文本发送问题。"
 
