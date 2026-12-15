@@ -224,7 +224,9 @@ jobs:
     name: Tests (macOS)
     # platform-parity only runs the native subset on macOS, so the matrix
     # could never move macOS past PARTIAL (IC-01).
-    runs-on: macos-latest
+    # Use Intel for PRs where hosted ARM queues can expire without a runner.
+    # Main and release builds keep their native Apple Silicon coverage.
+    runs-on: ${{ github.event_name == 'pull_request' && 'macos-26-intel' || 'macos-latest' }}
     timeout-minutes: 60
     steps:
       - name: Check out repository
