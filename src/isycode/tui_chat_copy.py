@@ -45,7 +45,8 @@ def copy_entries(lane: ConversationLane) -> list[CopyEntry]:
             output = card.copy_text() if card is not None else ""
             if extra.get("sello") is not None:
                 output = extra.get("raw") or ""
-            tool(extra.get("label") or text, extra.get("notes"), output)
+            diffs = [shown["diff"] for shown in extra.get("applied_diffs") or ()]
+            tool(extra.get("label") or text, extra.get("notes"), *diffs, output)
         elif kind == "restored_sello":
             call = extra["restored_call"]
             tool(call.title, call.raw)

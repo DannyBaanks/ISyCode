@@ -107,6 +107,7 @@ from isycode.conversation_lane import (
     open_lane,
     rekey_lane,
 )
+from isycode.tui_diff import applied_diff_card
 from isycode.tui_widgets import (
     Collapsible,
     ChatArea,
@@ -2247,7 +2248,10 @@ class SessionMixin:
                     running = event.get("state") == "Running"
                     base_label = str(event.get("base_label") or base_label)
                     label = base_label + " · Running" if running else str(event.get("label") or base_label)
-                    details = []
+                    # Live, each diff is mounted at the top of the leaf, so the
+                    # newest comes first; repaint keeps that order.
+                    details = [applied_diff_card(shown)
+                               for shown in reversed(event.get("applied_diffs") or ())]
                     old = event.get("command_card")
                     if old is not None:
                         output = CommandOutputCard(old.command, identification=old.identification)
