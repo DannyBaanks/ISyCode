@@ -4,6 +4,18 @@ This reference describes the local source accompanying the product README.
 See [verification](verification.md) for the distinction between implemented
 behavior, fixtures and live service evidence.
 
+## Windows startup from the user profile
+
+When you run `isycode` without arguments from your Windows home directory
+and it contains private ISyCode state, the launcher opens
+`%USERPROFILE%\ISyCode-Trabajo`. On first use it creates the folder and an
+empty `.isyroot`. An existing folder needs its own valid empty marker.
+If the destination is unsuitable, open a separate project folder instead.
+
+The launcher leaves the profile marker and project permissions unchanged.
+To work on another project, start in that folder with its own `.isyroot`.
+Explicit commands such as `isycode tui` keep the current directory.
+
 ## Interface
 
 The idle landscape and cat give way to chat as work begins. The header shows
