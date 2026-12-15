@@ -176,7 +176,7 @@ def test_usage_and_budget_fit_the_standard_terminal_width(tmp_path, monkeypatch,
             app._refresh_usage()
             text = plain_text(app.query_one('#usage-status', Static))
             assert len(text) <= 80
-            assert '+?' in text
+            assert 'Σ ≥0' in text and '+?' not in text
     with capsys.disabled():
         asyncio.run(scenario())
 

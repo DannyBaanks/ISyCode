@@ -1988,7 +1988,7 @@ class TUIApp(SessionMixin, RailMixin, ProviderMixin, GusMixin, AuthorityMixin, R
             reported_tokens=reported, estimate=meter.estimated_input,
             quota_line=quota_line, samples=() if self._reduced_motion else meter.samples,
             ascii_only=self._ascii_only, **chart_options))
-        hint = tr("ctx last input · Σ reported session tokens · ~ estimate · +? incomplete · t/s includes waiting")
+        hint = tr("ctx last input · Σ reported session tokens · ≥ some requests reported no usage · ~ estimate · t/s includes waiting")
         if not collapsed and meter.samples and not self._reduced_motion:
             hint += "\n" + tr("Graph · relative text volume per 0.5 s · clock · request duration")
         widget.tooltip = Text("/usage · " + hint)

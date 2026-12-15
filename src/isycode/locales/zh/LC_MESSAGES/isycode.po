@@ -4062,8 +4062,11 @@ msgstr "密钥 · 凭据状态"
 msgid "Use /providers to choose a provider. Secret values are never displayed."
 msgstr "使用 /providers 选择提供商。密钥值永远不会显示。"
 
-msgid "ctx last input · Σ reported session tokens · ~ estimate · +? incomplete · t/s includes waiting"
-msgstr "ctx 最近一次输入 · Σ 会话已报告令牌 · ~ 估算 · +? 不完整 · t/s 包含等待时间"
+msgid "waiting"
+msgstr "等待中"
+
+msgid "ctx last input · Σ reported session tokens · ≥ some requests reported no usage · ~ estimate · t/s includes waiting"
+msgstr "ctx 上次输入 · Σ 已报告的会话 token · ≥ 部分请求未报告用量 · ~ 估算 · t/s 包含等待时间"
 
 msgid "Project context removed."
 msgstr "已移除项目上下文。"
@@ -6299,6 +6302,9 @@ msgstr "已选技能 · {names}"
 
 msgid "Workspace mode · click to switch between Classic, Flow and Security"
 msgstr "工作区模式 · 点击在 Classic、Flow 和 Security 之间切换"
+
+msgid "Flow: host commands run without a sandbox and without asking each time · click to switch between Classic, Flow and Security"
+msgstr "Flow：主机命令在无沙箱环境下运行，且不会每次询问 · 点击在 Classic、Flow 和 Security 之间切换"
 
 msgid "GUS model · {model}"
 msgstr "GUS 模型 · {model}"
