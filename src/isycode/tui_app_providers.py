@@ -1384,6 +1384,14 @@ class ProviderMixin:
             ctx_file.append_model_switch(name, provider.model)
             self._session_context_initialized = True
             self._session_context_digest = ctx_file.file_digest()
+        interrupted = getattr(self._active_lane(), "interrupted_turn", None)
+        if interrupted is not None and getattr(interrupted, "compact_resume_text", ""):
+            from isycode.turn_resume import append_compact_resume_note
+            append_compact_resume_note(
+                interrupted,
+                f"[Model switched] -> {name}/{provider.model}",
+                text_path=ctx_file.resume_text_path,
+            )
         if provider.configured():
             self._append("  " + tr("Selected for this session · {model_display_label}", model_display_label=self._model_display_label(name, provider.model)), GREEN)
             self._close_menu()

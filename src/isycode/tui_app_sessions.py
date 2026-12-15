@@ -1597,7 +1597,11 @@ class SessionMixin:
         lane.session_context_digest = ctx_file.file_digest()
         try:
             from isycode.turn_resume import load_interrupted
-            lane.interrupted_turn = load_interrupted(ctx_file.resume_path, lane.persisted_messages)
+            lane.interrupted_turn = load_interrupted(
+                ctx_file.resume_path,
+                lane.persisted_messages,
+                text_path=ctx_file.resume_text_path,
+            )
         except (OSError, ValueError, TypeError):
             lane.interrupted_turn = None
         self._show_lane(lane)
@@ -1686,7 +1690,8 @@ class SessionMixin:
                      decision=result.decision, value=result.reason[:160])
         if result.decision == "ALLOW":
             from isycode.turn_resume import clear_interrupted
-            clear_interrupted(SessionContextFile(self._workspace_root, session_id).resume_path)
+            ctx_del = SessionContextFile(self._workspace_root, session_id)
+            clear_interrupted(ctx_del.resume_path, ctx_del.resume_text_path)
             if self._active_chat_session_id == session_id:
                 lane = self._foreground_lane()
                 task = lane.chat_turn_task if lane.chat_turn_task is not None and not lane.chat_turn_task.done() else lane.loop_task
@@ -2382,7 +2387,11 @@ class SessionMixin:
         try:
             from isycode.turn_resume import load_interrupted
             ctx_file = self._session_context_file(lane=lane)
-            lane.interrupted_turn = load_interrupted(ctx_file.resume_path, lane.persisted_messages)
+            lane.interrupted_turn = load_interrupted(
+                ctx_file.resume_path,
+                lane.persisted_messages,
+                text_path=ctx_file.resume_text_path,
+            )
         except (OSError, ValueError, TypeError):
             lane.interrupted_turn = None
         attachments = getattr(self, "_image_attachments", None)

@@ -1,12 +1,14 @@
 """Session-local images; transport payloads are bound to provider requests."""
 import atexit
 import base64
+from collections.abc import Iterable, Mapping
 import hashlib
 import os
 from pathlib import Path
 import re
 import shutil
 import tempfile
+import uuid
 
 _CAPABILITIES: dict[tuple[str, str], bool] = {}
 
@@ -26,6 +28,7 @@ MAX_TURN_IMAGE_REQUESTS = 4
 MAX_TURN_IMAGE_PAYLOAD_BYTES = 48 * 1024 * 1024
 
 _IMAGE_LABEL_RE = re.compile(r"\[IMAGE#\d+\]")
+_IMAGE_LABEL_CI_RE = re.compile(r"\[IMAGE#(\d+)\]", re.IGNORECASE)
 _DATA_IMAGE_URL_RE = re.compile(
     r"data:image/(?:png|jpeg|gif|webp);base64,[A-Za-z0-9+/]*={0,2}"
 )
@@ -66,6 +69,41 @@ def plain_prompt(text: str) -> str:
     cleaned = re.sub(r"[ \t]+\n", "\n", cleaned)
     cleaned = re.sub(r"\n{3,}", "\n\n", cleaned).strip()
     return cleaned or "I attached an image, but it could not be sent."
+
+
+def labels_in_text(text: str) -> list[str]:
+    """Return unique canonical [IMAGE#n] labels found in text in order."""
+    found: list[str] = []
+    seen: set[str] = set()
+    for match in _IMAGE_LABEL_CI_RE.finditer(str(text or "")):
+        label = f"[IMAGE#{match.group(1)}]"
+        if label not in seen:
+            seen.add(label)
+            found.append(label)
+    return found
+
+
+def replace_image_labels_with_paths(text: str, image_paths: Mapping[str, str]) -> str:
+    """Replace every [IMAGE#n] label with its exact local file path (never leaking [IMAGE#n])."""
+    raw = str(text or "")
+    if not raw:
+        return ""
+    lookup: dict[str, str] = {}
+    for key, value in (image_paths or {}).items():
+        if not isinstance(key, str) or not isinstance(value, str) or not value.strip():
+            continue
+        match = _IMAGE_LABEL_CI_RE.fullmatch(key.strip())
+        if match:
+            lookup[f"[IMAGE#{match.group(1)}]"] = value.strip()
+
+    def _sub(match: re.Match[str]) -> str:
+        canonical = f"[IMAGE#{match.group(1)}]"
+        resolved = lookup.get(canonical)
+        if resolved:
+            return resolved
+        return "[image unavailable]"
+
+    return _IMAGE_LABEL_CI_RE.sub(_sub, raw)
 
 
 def labels_in_messages(messages) -> list[str]:
@@ -111,14 +149,23 @@ class ImageAttachments:
         self._total_bytes = 0
         self._stage_dir: Path | None = None
         self._staged_paths: dict[str, Path] = {}
+        self._source_paths: dict[str, Path] = {}
 
-    def capture(self, mime, data):
+    def capture(self, mime, data, *, source_path: Path | str | None = None):
         signatures = {"image/png": data.startswith(b"\x89PNG\r\n\x1a\n"), "image/jpeg": data.startswith(b"\xff\xd8\xff"), "image/gif": data.startswith((b"GIF87a", b"GIF89a")), "image/webp": data.startswith(b"RIFF") and data[8:12] == b"WEBP"}
         if not signatures.get(mime) or len(data) > MAX_IMAGE_BYTES:
             raise ValueError("unsupported or invalid image")
+        resolved_source: Path | None = None
+        if source_path is not None:
+            try:
+                resolved_source = Path(source_path).expanduser().resolve()
+            except OSError:
+                resolved_source = Path(source_path).expanduser()
         digest = hashlib.sha256(data).hexdigest()
         existing = self._digests.get((mime, digest))
         if existing is not None and self.items.get(existing) == (mime, data):
+            if resolved_source is not None and existing not in self._source_paths:
+                self._source_paths[existing] = resolved_source
             return existing
         if (len(self.items) >= MAX_SESSION_IMAGE_COUNT
                 or self._total_bytes + len(data) > MAX_SESSION_IMAGE_BYTES):
@@ -129,6 +176,8 @@ class ImageAttachments:
         self.items[label] = (mime, retained)
         self._digests[(mime, digest)] = label
         self._total_bytes += len(retained)
+        if resolved_source is not None:
+            self._source_paths[label] = resolved_source
         return label
 
     @staticmethod
@@ -218,11 +267,87 @@ class ImageAttachments:
             })
         return staged
 
+    def persist_for_labels(self, labels: Iterable[str], directory: Path) -> dict[str, str]:
+        """Resolve each [IMAGE#n] label to a persistent local file path.
+
+        Uses the original disk path when known and present; otherwise atomically
+        writes the retained image bytes into ``directory`` (never deleted by
+        ``cleanup()``). If the image is no longer in memory (e.g. after restart),
+        reuses any existing ``image_<n>.*`` file in ``directory``.
+        """
+        target_dir = Path(directory)
+        resolved: dict[str, str] = {}
+        seen: set[str] = set()
+        for raw_label in labels:
+            match = _IMAGE_LABEL_CI_RE.fullmatch(str(raw_label or "").strip())
+            if not match:
+                continue
+            num = match.group(1)
+            label = f"[IMAGE#{num}]"
+            if label in seen:
+                continue
+            seen.add(label)
+            source = self._source_paths.get(label)
+            if source is not None and source.is_file():
+                resolved[label] = str(source)
+                continue
+            if label in self.items:
+                mime, data = self.items[label]
+                ext = _MIME_EXT.get(mime, ".png")
+                target_dir.mkdir(parents=True, exist_ok=True)
+                if os.name == "posix":
+                    try:
+                        os.chmod(target_dir, 0o700)
+                    except OSError:
+                        pass
+                target = target_dir / f"image_{num}{ext}"
+                reused = False
+                if target.is_file():
+                    try:
+                        if target.read_bytes() == data:
+                            reused = True
+                    except OSError:
+                        reused = False
+                if not reused:
+                    tmp_path = target_dir / f".{target.name}.{os.getpid()}.{uuid.uuid4().hex[:8]}.tmp"
+                    fd = os.open(tmp_path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
+                    try:
+                        with os.fdopen(fd, "wb") as handle:
+                            handle.write(data)
+                            handle.flush()
+                            os.fsync(handle.fileno())
+                        os.replace(tmp_path, target)
+                    except BaseException:
+                        try:
+                            tmp_path.unlink(missing_ok=True)
+                        except OSError:
+                            pass
+                        raise
+                try:
+                    final_path = target.resolve()
+                except OSError:
+                    final_path = target
+                self._source_paths[label] = final_path
+                resolved[label] = str(final_path)
+                continue
+            if target_dir.is_dir():
+                for candidate in sorted(target_dir.glob(f"image_{num}.*")):
+                    if candidate.is_file() and not candidate.name.startswith(".") and candidate.suffix != ".tmp":
+                        try:
+                            final_path = candidate.resolve()
+                        except OSError:
+                            final_path = candidate
+                        self._source_paths[label] = final_path
+                        resolved[label] = str(final_path)
+                        break
+        return resolved
+
     def cleanup(self) -> None:
         """Release retained images and remove session-private staged files."""
         stage_dir = self._stage_dir
         self._stage_dir = None
         self._staged_paths.clear()
+        self._source_paths.clear()
         self.items.clear()
         self._digests.clear()
         self._total_bytes = 0

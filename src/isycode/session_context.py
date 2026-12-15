@@ -105,6 +105,16 @@ class SessionContextFile:
         """Companion snapshot file for an interrupted turn in this session."""
         return self.directory / f"{self.session_key}.resume.json"
 
+    @property
+    def resume_text_path(self) -> Path:
+        """Compact raw-text session resume file for an interrupted turn."""
+        return self.directory / f"{self.session_key}.resume.txt"
+
+    @property
+    def images_dir(self) -> Path:
+        """Persistent local directory for session images referenced by compact resumes."""
+        return self.directory / f"{self.session_key}.images"
+
     def ensure_initialized(self) -> Path:
         """Create the canonical session file with its header once if missing."""
         with _WRITE_LOCK:

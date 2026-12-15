@@ -739,7 +739,11 @@ class ToolMixin:
                 err = "read failed" if result.decision == "ERROR" else "ISyCode denied the action"
                 return tool_call_id, json.dumps({"error": err, "decision": result.decision, "reason": reason[:300]})
             try:
-                label = self._image_attachments.capture(mime, data)
+                target_path = Path(target).expanduser()
+                resolved_source = (
+                    target_path.resolve() if target_path.is_absolute() else (root / target_path).resolve()
+                )
+                label = self._image_attachments.capture(mime, data, source_path=resolved_source)
             except ValueError as exc:
                 self._append("  " + tr("Tool stopped · image attachment limit reached"), SECURITY)
                 return tool_call_id, json.dumps({"error": str(exc)})

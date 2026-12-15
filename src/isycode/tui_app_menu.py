@@ -492,7 +492,8 @@ async def _clear_cmd(app: "TUIApp", arg: str) -> None:
     lane.retry_prompt = None
     lane.interrupted_turn = None
     from isycode.turn_resume import clear_interrupted
-    clear_interrupted(app._session_context_file(lane=lane).resume_path)
+    ctx_clear = app._session_context_file(lane=lane)
+    clear_interrupted(ctx_clear.resume_path, ctx_clear.resume_text_path)
     lane.full_access_scope = None
     app._paint_workspace_chrome()
     app._retry_prompt = None

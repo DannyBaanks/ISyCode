@@ -808,18 +808,26 @@ class ChatMixin:
         # TypeError instead of UnboundLocalError masking the original fault.
         chat_tools = command_active = messages = notes = context_plan = None
         provider = provider_supports_tools = thought_started = tools_active = None
+        using_compact_resume = False
         session_excerpt = ""
         # (tool name, reason) for every call Sentinel or the registry blocked in
         # this turn; the closing note says why the turn ended when no answer came.
         blocked_calls: list[tuple[str, str]] = []
 
         async def _prepare_chat_tools() -> None:
-            nonlocal chat_tools, command_active, context_plan, messages, notes, provider_supports_tools, session_excerpt, text, tools_active
+            nonlocal chat_tools, command_active, context_plan, messages, notes, provider_supports_tools, session_excerpt, text, tools_active, using_compact_resume
+            from isycode.image_attachments import labels_in_text
             if resume is None:
                 if self._agent_context and self._agent_context.get("path") == "AGENTS.md":
                     await self._load_project_context(refresh=True)
                 if getattr(self._active_lane(), "workspace_root_override", None) is None:
                     text = await self._expand_mentions(text)
+                prompt_img_labels = labels_in_text(text)
+                if prompt_img_labels:
+                    try:
+                        self._image_attachments.persist_for_labels(prompt_img_labels, ctx_file.images_dir)
+                    except OSError:
+                        pass
                 self._history.append({"role": "user", "content": text})
                 if not ctx_file.has_entries() and len(self._history) > 1:
                     _write_session_event(ctx_file.seed_from_messages, self._history[:-1])
@@ -848,6 +856,12 @@ class ChatMixin:
                     for item in turn_followups:
                         self._history.append({"role": "user", "content": item})
                 if auto_continued and followup_expanded is not None:
+                    fu_img_labels = labels_in_text(followup_expanded)
+                    if fu_img_labels:
+                        try:
+                            self._image_attachments.persist_for_labels(fu_img_labels, ctx_file.images_dir)
+                        except OSError:
+                            pass
                     active_provider = selected_provider_name()
                     _write_session_event(
                         ctx_file.append_user,
@@ -1116,14 +1130,7 @@ class ChatMixin:
                 "person can cancel. update_idea_box only updates the visible Idea box. Neither changes "
                 "the workspace; ask_user and update_idea_box grant nothing. " + tool_availability
             )
-            if resume is not None:
-                context_plan = {"capsule": None, "notes": "", "history": []}
-                notes = ""
-                messages = [dict(m) for m in resume.messages]
-            else:
-                context_plan = await self._plan_turn_context()
-                notes = context_plan["notes"]
-                messages = [dict(message) for message in context_plan["history"]]
+            def _build_system_messages() -> list[dict[str, Any]]:
                 if is_flow:
                     bookmarks = [
                         {"name": item["alias"], "path": item["path"]}
@@ -1175,12 +1182,9 @@ class ChatMixin:
                             "Use memoir tools only for graphs, isymem for explicitly shared project context, "
                             "and MCP memory only for an explicitly requested server. Never mirror a fact "
                             "between stores automatically. Prefer a direct tool over a duplicate hub route. ")
-                messages.insert(0, {"role": "system", "content": system_content})
-                if self._active_skills:
-                    from isycode.skill_catalog import guidance
-                    messages.insert(1, {"role": "system", "content": guidance(self._active_skills)})
+                sys_msgs: list[dict[str, Any]] = [{"role": "system", "content": system_content}]
                 if self._active_role:
-                    messages.insert(1, {
+                    sys_msgs.append({
                         "role": "system",
                         "content": (
                             f"Apply the selected ISyCode role contract for {self._active_role['name']}.\n"
@@ -1195,8 +1199,7 @@ class ChatMixin:
                         ),
                     })
                 if self._agent_context:
-                    insert_at = 2 if self._active_role else 1
-                    messages.insert(insert_at, {
+                    sys_msgs.append({
                         "role": "system",
                         "content": (
                             "The user explicitly injected the following repository context file. "
@@ -1211,6 +1214,46 @@ class ChatMixin:
                             "END USER-INJECTED AGENT CONTEXT"
                         ),
                     })
+                if self._active_skills:
+                    from isycode.skill_catalog import guidance
+                    sys_msgs.append({"role": "system", "content": guidance(self._active_skills)})
+                return sys_msgs
+
+            if resume is not None:
+                compact_resume_text = str(getattr(resume, "compact_resume_text", "") or "").strip()
+                context_plan = {"capsule": None, "notes": "", "history": [], "older": []}
+                notes = ""
+                session_excerpt = ""
+                if compact_resume_text:
+                    using_compact_resume = True
+                    resume_file_label = str(getattr(resume, "compact_resume_path", "") or ctx_file.resume_text_path)
+                    messages = _build_system_messages()
+                    messages.append({
+                        "role": "system",
+                        "content": (
+                            f"Previous call was interrupted. Complete compact raw-text transcript of this session (saved at {resume_file_label}):\n"
+                            "Use this as your full prior context and continue directly from where work stopped without repeating completed tools or re-exploring. "
+                            "Any image path listed below is an exact local file path.\n"
+                            "BEGIN COMPACT RESUME\n"
+                            f"{compact_resume_text}\n"
+                            "END COMPACT RESUME"
+                        ),
+                    })
+                    if auto_continued and followup_expanded is not None:
+                        messages.append({"role": "user", "content": followup_expanded})
+                    else:
+                        messages.append({
+                            "role": "user",
+                            "content": "Continue directly from the interrupted turn above without repeating completed tools.",
+                        })
+                else:
+                    using_compact_resume = False
+                    messages = [dict(m) for m in resume.messages]
+            else:
+                using_compact_resume = False
+                context_plan = await self._plan_turn_context()
+                notes = context_plan["notes"]
+                messages = _build_system_messages() + [dict(message) for message in context_plan["history"]]
                 from isycode.isymem_bridge import load_isymem_context
                 mem_authority = (
                     self._workspace_authority(workspace_root)
@@ -1498,7 +1541,7 @@ class ChatMixin:
                 leading = next((index for index, message in enumerate(messages)
                                 if message.get("role") != "system"), len(messages))
                 messages.insert(leading, capsule_message(context_plan["capsule"]))
-            elif self._conversation_summary:
+            elif self._conversation_summary and not using_compact_resume:
                 leading = next((index for index, message in enumerate(messages)
                                 if message.get("role") != "system"), len(messages))
                 messages.insert(leading, summary_system_message(
@@ -1556,6 +1599,96 @@ class ChatMixin:
             context_shrunk = False
             step_index = 0
             turn_budget = AgentBudget(self._turn_agent_limits())
+
+            def _capture_interrupted(kind: str, error_reason: str = "") -> None:
+                from isycode.turn_resume import (
+                    InterruptedTurn,
+                    build_compact_resume,
+                    extract_all_image_labels,
+                    load_compact_resume,
+                    save_compact_resume,
+                )
+                denied_tools = set(resume.denied_tools) if resume is not None else set()
+                if getattr(self, "_denied_tool_calls", None):
+                    denied_tools.update(self._denied_tool_calls)
+                prior_image_paths = dict(getattr(resume, "image_paths", {}) or {}) if resume is not None else {}
+                partial_str = "".join(content_buf).strip()
+                reasoning_str = "".join(reason_buf).strip()
+                all_labels = extract_all_image_labels(
+                    self._history,
+                    messages,
+                    text,
+                    turn_followups,
+                    partial_str,
+                    prior_image_paths,
+                )
+                image_paths = dict(prior_image_paths)
+                if all_labels:
+                    try:
+                        resolved_paths = self._image_attachments.persist_for_labels(
+                            all_labels, ctx_file.images_dir
+                        )
+                        image_paths.update(resolved_paths)
+                    except OSError:
+                        pass
+                expected_tail = [{"role": "user", "content": item} for item in (text, *turn_followups)]
+                if expected_tail and self._history[-len(expected_tail):] == expected_tail:
+                    completed_history = list(self._history[:-len(expected_tail)])
+                elif self._history and self._history[-1] == {"role": "user", "content": text}:
+                    completed_history = list(self._history[:-1])
+                else:
+                    completed_history = list(self._history)
+                prior_resume_text = ""
+                if resume is not None:
+                    prior_path = str(getattr(resume, "compact_resume_path", "") or "")
+                    if prior_path:
+                        prior_resume_text = load_compact_resume(prior_path)
+                    if not prior_resume_text:
+                        prior_resume_text = str(getattr(resume, "compact_resume_text", "") or "")
+                if messages:
+                    if prior_resume_text:
+                        active_turn_messages = list(messages[turn_start + 1:])
+                    else:
+                        active_turn_messages = list(messages[turn_start:])
+                else:
+                    active_turn_messages = []
+                full_text, inject_text = build_compact_resume(
+                    history=completed_history,
+                    turn_messages=active_turn_messages,
+                    prompt=text,
+                    followups=[] if prompt_persisted else list(turn_followups),
+                    partial_text=partial_str,
+                    partial_reasoning=reasoning_str,
+                    error_reason=error_reason,
+                    kind=kind,
+                    workspace_root=workspace_root,
+                    mode=self._workspace_mode(),
+                    resume_path=ctx_file.resume_text_path,
+                    tasks=list(getattr(self, "_agent_tasks", ()) or ()),
+                    idea_box=str(getattr(self, "_idea_box", "") or ""),
+                    image_paths=image_paths,
+                    prior_resume_text=prior_resume_text,
+                    new_followup=followup_expanded if (auto_continued and followup_expanded) else "",
+                )
+                try:
+                    save_compact_resume(ctx_file.resume_text_path, full_text)
+                except OSError:
+                    pass
+                self._interrupted_turn = InterruptedTurn(
+                    prompt=text,
+                    messages=list(messages),
+                    partial_text=partial_str,
+                    partial_reasoning=reasoning_str,
+                    executed_tools=executed_tools,
+                    denied_tools=denied_tools,
+                    error_reason=error_reason,
+                    tool_history_start=turn_tool_start,
+                    followups=[] if prompt_persisted else list(turn_followups),
+                    compact_resume_text=inject_text,
+                    compact_resume_path=str(ctx_file.resume_text_path),
+                    image_paths=image_paths,
+                )
+
             try:
                 if provider_supports_tools and self._idea_nudge_timer is None and self._lane_on_screen():
                     self._idea_nudge_timer = self.set_interval(
@@ -1831,22 +1964,8 @@ class ChatMixin:
                         elif reason == "provider host resolved to an unexpected private address":
                             reason = tr("DNS returned an unexpected non-public address for {provider}. Check DNS and VPN before retrying",
                                         provider=provider.name)
-                        if executed_tools and provider_result.reason == "provider host did not resolve":
-                            from isycode.turn_resume import InterruptedTurn
-                            denied_tools = set(resume.denied_tools) if resume is not None else set()
-                            if getattr(self, "_denied_tool_calls", None):
-                                denied_tools.update(self._denied_tool_calls)
-                            self._interrupted_turn = InterruptedTurn(
-                                prompt=text,
-                                messages=list(messages),
-                                partial_text="".join(content_buf).strip(),
-                                partial_reasoning="".join(reason_buf).strip(),
-                                executed_tools=executed_tools,
-                                denied_tools=denied_tools,
-                                error_reason=provider_result.reason,
-                                tool_history_start=turn_tool_start,
-                                followups=[] if prompt_persisted else list(turn_followups),
-                            )
+                        if provider_result.reason == "provider host did not resolve":
+                            _capture_interrupted("dns_error", provider_result.reason)
                         self._append("  " + tr(
                             "Provider request {decision} · {reason}; no further request was sent.",
                             decision=provider_result.decision,
@@ -2122,6 +2241,7 @@ class ChatMixin:
                     partial_reasoning="".join(reason_buf).strip(),
                     error_reason=str(exc),
                 )
+                _capture_interrupted("turn_budget_exhausted", str(exc))
                 self._append(
                     "  " + tr("Agent stopped · {reason}. Start a new turn; saved step limits can explicitly extend provider rounds.",
                               reason=str(exc)), YELLOW)
@@ -2136,6 +2256,8 @@ class ChatMixin:
                     partial_text="".join(content_buf).strip(),
                     partial_reasoning="".join(reason_buf).strip(),
                 )
+                if not getattr(self, "_shutting_down", False):
+                    _capture_interrupted("stopped_by_user", "cancelled by user")
                 if content_buf:
                     _content_line(force=True)
                     self._append(
@@ -2152,32 +2274,19 @@ class ChatMixin:
                 provider_failure = isinstance(exc, ProviderError)
                 if provider_failure and not executed_tools:
                     raise
-                from isycode.turn_resume import InterruptedTurn
                 diagnostic = _provider_diagnostic(exc, step=step_index, results=len(executed_tools),
                                                   retries=recovery_failures)
+                kind_label = "provider_error" if provider_failure else "stream_error"
                 _write_session_event(
                     ctx_file.append_interrupted,
-                    "provider_error" if provider_failure else "stream_error",
+                    kind_label,
                     provider=provider.name,
                     model=provider.model,
                     partial_text="".join(content_buf).strip(),
                     partial_reasoning="".join(reason_buf).strip(),
                     error_reason=diagnostic,
                 )
-                denied_tools = set(resume.denied_tools) if resume is not None else set()
-                if getattr(self, "_denied_tool_calls", None):
-                    denied_tools.update(self._denied_tool_calls)
-                self._interrupted_turn = InterruptedTurn(
-                    prompt=text,
-                    messages=list(messages),
-                    partial_text="".join(content_buf).strip(),
-                    partial_reasoning="".join(reason_buf).strip(),
-                    executed_tools=executed_tools,
-                    denied_tools=denied_tools,
-                    error_reason=diagnostic,
-                    tool_history_start=turn_tool_start,
-                    followups=[] if prompt_persisted else list(turn_followups),
-                )
+                _capture_interrupted(kind_label, diagnostic)
                 self._retry_prompt = original_prompt
                 if content_buf:
                     _content_line(force=True)
@@ -2270,6 +2379,7 @@ class ChatMixin:
                     model=provider.model,
                     partial_reasoning="".join(reason_buf).strip(),
                 )
+                _capture_interrupted("ended_during_reasoning", "provider ended response during reasoning")
                 self._append(
                     "  " + tr("(the provider ended the response during reasoning; its endpoint may have reached its own output or context limit)"), YELLOW)
 
@@ -2290,7 +2400,7 @@ class ChatMixin:
                     self._prompt_history.append(original_prompt)
                     self._prompt_history = self._prompt_history[-200:]
                 if cancelled_by_user:
-                    if not interrupted_turn and not shutting_down:
+                    if not shutting_down:
                         self._append("  " + tr("Prompt kept in history (↑) · /retry prepares it if needed."), MUTED)
                 else:
                     if on_screen:
@@ -2373,7 +2483,7 @@ class ChatMixin:
                         lane.persisted_messages,
                     )
                 else:
-                    clear_interrupted(resume_ctx.resume_path)
+                    clear_interrupted(resume_ctx.resume_path, resume_ctx.resume_text_path)
             except (OSError, ValueError, TypeError):
                 pass
             # A cleanly-completed turn that returns the loop to waiting-for-user

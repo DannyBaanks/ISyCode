@@ -3,6 +3,8 @@ from __future__ import annotations
 
 import asyncio
 import json
+import os
+from pathlib import Path
 import time
 
 import pytest
@@ -475,15 +477,454 @@ def test_clear_command_removes_resume_file(tmp_path, monkeypatch, capsys):
             await pilot.pause()
 
             await app._run_chat("Read file.py")
-            resume_path = app._session_context_file().resume_path
+            ctx = app._session_context_file()
+            resume_path = ctx.resume_path
+            resume_text_path = ctx.resume_text_path
             assert app._interrupted_turn is not None
             assert resume_path.exists()
+            assert resume_text_path.exists()
 
             await _clear_cmd(app, "")
             await pilot.pause()
 
             assert app._interrupted_turn is None
             assert not resume_path.exists()
+            assert not resume_text_path.exists()
+
+    with capsys.disabled():
+        asyncio.run(scenario())
+
+
+def test_compact_resume_replaces_full_history_and_tool_history(tmp_path, monkeypatch, capsys):
+    root = configure(tmp_path, monkeypatch)
+    UserDefaultsStore().update(new_workspace="recurring")
+    (root / "feature.py").write_text("FEATURE_MARKER_777 = True\n", encoding="utf-8")
+    _patch_no_wait(monkeypatch)
+
+    requests: list[list[dict]] = []
+    dispatches: list[str] = []
+    step = {"n": 0}
+
+    async def complete(provider, messages, **kwargs):
+        requests.append([dict(m) for m in messages])
+        step["n"] += 1
+        if step["n"] == 1:
+            return {"text": "First answer.", "tool_calls": []}
+        if step["n"] == 2:
+            return {"text": "Second answer.", "tool_calls": []}
+        if step["n"] == 3:
+            return {
+                "text": "Inspecting feature.py now.",
+                "tool_calls": [
+                    {
+                        "id": "call_feat_1",
+                        "function": {
+                            "name": "workspace_read",
+                            "arguments": '{"path":"feature.py"}',
+                        },
+                    }
+                ],
+            }
+        if step["n"] == 4:
+            raise StreamError("provider returned HTTP 400", status=400)
+        return {"text": "Finished feature check.", "tool_calls": []}
+
+    orig_dispatch = TUIApp._dispatch_chat_tool
+
+    async def spy_dispatch(self, call):
+        dispatches.append(call.get("id", ""))
+        return await orig_dispatch(self, call)
+
+    monkeypatch.setattr("isycode.tui.provider_complete", complete)
+    monkeypatch.setattr(TUIApp, "_dispatch_chat_tool", spy_dispatch)
+
+    async def scenario():
+        app = TUIApp()
+        async with app.run_test(size=(120, 40)) as pilot:
+            await app.wait_for_ready()
+            await pilot.pause()
+
+            await app._run_chat("First question")
+            await app._run_chat("Second question")
+            app._tool_history.append({
+                "name": "workspace_read",
+                "arguments": '{"path":"legacy.py"}',
+                "result": "OLD_BLOAT_TOOL_NOTE " + ("x" * 2000),
+                "after_message": 1,
+            })
+
+            await app._run_chat("Check feature.py")
+            sid = app._active_chat_session_id
+            ctx = app._session_context_file()
+            assert app._interrupted_turn is not None
+            assert ctx.resume_path.exists()
+            assert ctx.resume_text_path.exists()
+            if os.name == "posix":
+                assert (ctx.resume_text_path.stat().st_mode & 0o777) == 0o600
+            disk_resume = ctx.resume_text_path.read_text(encoding="utf-8")
+            assert "First question" in disk_resume
+            assert "First answer." in disk_resume
+            assert "Second question" in disk_resume
+            assert "Second answer." in disk_resume
+            assert "Check feature.py" in disk_resume
+            assert "FEATURE_MARKER_777" in disk_resume
+            assert "OLD_BLOAT_TOOL_NOTE" not in disk_resume
+
+            await app._run_chat("continua")
+            await pilot.pause()
+
+            # Tool was NOT re-executed.
+            assert dispatches == ["call_feat_1"]
+
+            # Outbound request sends ONLY system prompt(s) + compact resume + user 'continua'.
+            resumed_req = requests[-1]
+            non_system = [m for m in resumed_req if m.get("role") != "system"]
+            assert non_system == [{"role": "user", "content": "continua"}]
+            assert not any(m.get("role") == "tool" for m in resumed_req)
+            serialized = json.dumps(resumed_req, ensure_ascii=False)
+            assert "Untrusted historical tool results" not in serialized
+            assert "OLD_BLOAT_TOOL_NOTE" not in serialized
+            assert "BEGIN COMPACT RESUME" in serialized
+            assert "First question" in serialized
+            assert "First answer." in serialized
+            assert "Second question" in serialized
+            assert "Second answer." in serialized
+            assert "FEATURE_MARKER_777" in serialized
+
+            # Both resume files cleaned up after completion; saved session keeps all turns.
+            assert not ctx.resume_path.exists()
+            assert not ctx.resume_text_path.exists()
+            outcome, stored = app._chat_session_owner.resume(sid)
+            assert outcome.decision == "ALLOW" and stored is not None
+            assert [(m["role"], m["content"]) for m in stored.messages] == [
+                ("user", "First question"),
+                ("assistant", "First answer."),
+                ("user", "Second question"),
+                ("assistant", "Second answer."),
+                ("user", "Check feature.py"),
+                ("user", "continua"),
+                ("assistant", "Finished feature check."),
+            ]
+
+    with capsys.disabled():
+        asyncio.run(scenario())
+
+
+def test_compact_resume_replaces_image_labels_with_exact_local_paths(tmp_path, monkeypatch, capsys):
+    from isycode import image_attachments
+    from test_image_attachments import PNG
+
+    # Valid 1x1 GIF (distinct bytes/format from PNG so dedup assigns [IMAGE#2]).
+    GIF = (
+        b"GIF89a\x01\x00\x01\x00\x80\x00\x00\x00\x00\x00\xff\xff\xff"
+        b"!\xf9\x04\x01\x00\x00\x00\x00,\x00\x00\x00\x00\x01\x00\x01\x00\x00\x02\x02D\x01\x00;"
+    )
+
+    root = configure(tmp_path, monkeypatch)
+    UserDefaultsStore().update(new_workspace="recurring")
+    shot_file = (root / "shot.gif").resolve()
+    shot_file.write_bytes(GIF)
+    monkeypatch.setattr(image_attachments, "accepts_images", lambda *_: True)
+    _patch_no_wait(monkeypatch)
+
+    requests: list[list[dict]] = []
+    step = {"n": 0}
+
+    async def complete(provider, messages, **kwargs):
+        requests.append([dict(m) for m in messages])
+        step["n"] += 1
+        if step["n"] == 1:
+            return {
+                "text": "",
+                "tool_calls": [
+                    {
+                        "id": "call_img_read",
+                        "function": {
+                            "name": "workspace_read_image",
+                            "arguments": '{"path":"shot.gif"}',
+                        },
+                    }
+                ],
+            }
+        if step["n"] in (2, 3):
+            raise StreamError("provider returned HTTP 400", status=400)
+        return {"text": "Reviewed both images.", "tool_calls": []}
+
+    monkeypatch.setattr("isycode.tui.provider_complete", complete)
+
+    async def scenario():
+        app = TUIApp()
+        async with app.run_test(size=(120, 40)) as pilot:
+            await app.wait_for_ready()
+            await pilot.pause()
+
+            clip_label = app._image_attachments.capture("image/png", PNG)
+            assert clip_label == "[IMAGE#1]"
+            await app._run_chat(f"{clip_label} Compare with shot.gif")
+
+            ctx = app._session_context_file()
+            assert app._interrupted_turn is not None
+            assert ctx.resume_text_path.exists()
+            disk_resume = ctx.resume_text_path.read_text(encoding="utf-8")
+
+            img_paths = app._interrupted_turn.image_paths
+            assert "[IMAGE#1]" in img_paths
+            assert "[IMAGE#2]" in img_paths
+            clip_disk_path = Path(img_paths["[IMAGE#1]"])
+            read_disk_path = Path(img_paths["[IMAGE#2]"])
+            assert clip_disk_path.is_file() and clip_disk_path.read_bytes() == PNG
+            assert read_disk_path.resolve() == shot_file
+            assert read_disk_path.read_bytes() == GIF
+
+            # Exact file paths present; literal [IMAGE#x] and base64 absent.
+            assert str(clip_disk_path) in disk_resume
+            assert str(shot_file) in disk_resume
+            assert "[IMAGE#1]" not in disk_resume
+            assert "[IMAGE#2]" not in disk_resume
+            assert "base64" not in disk_resume.lower()
+
+            await app._run_chat("continua")
+            await pilot.pause()
+
+            resumed_req = requests[-1]
+            serialized = json.dumps(resumed_req, ensure_ascii=False)
+            assert str(clip_disk_path) in serialized
+            assert str(shot_file) in serialized
+            assert "[IMAGE#1]" not in serialized
+            assert "[IMAGE#2]" not in serialized
+            assert "base64" not in serialized.lower()
+            assert [m for m in resumed_req if m.get("role") != "system"] == [
+                {"role": "user", "content": "continua"}
+            ]
+
+    with capsys.disabled():
+        asyncio.run(scenario())
+
+
+def test_cancelled_turn_writes_compact_resume_for_next_call(tmp_path, monkeypatch, capsys):
+    root = configure(tmp_path, monkeypatch)
+    UserDefaultsStore().update(new_workspace="recurring")
+    started = asyncio.Event()
+    requests: list[list[dict]] = []
+    step = {"n": 0}
+
+    async def complete(provider, messages, **kwargs):
+        requests.append([dict(m) for m in messages])
+        step["n"] += 1
+        if step["n"] == 1:
+            return {"text": "Earlier completed answer.", "tool_calls": []}
+        if step["n"] == 2:
+            kwargs["on_chunk"]("reasoning", "Checking module imports before editing")
+            kwargs["on_chunk"]("content", "Partial answer before Esc stop.")
+            started.set()
+            await asyncio.Event().wait()
+        return {"text": "Completed after Esc resume.", "tool_calls": []}
+
+    monkeypatch.setattr("isycode.tui.provider_complete", complete)
+
+    async def scenario():
+        app = TUIApp()
+        async with app.run_test(size=(120, 40)) as pilot:
+            await app.wait_for_ready()
+            await pilot.pause()
+
+            await app._run_chat("Earlier completed question")
+
+            task = asyncio.create_task(app._run_chat("Work on module imports"))
+            await asyncio.wait_for(started.wait(), 5)
+            task.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await task
+            await pilot.pause()
+
+            ctx = app._session_context_file()
+            assert app._interrupted_turn is not None
+            assert ctx.resume_text_path.exists()
+            disk_resume = ctx.resume_text_path.read_text(encoding="utf-8")
+            assert "Earlier completed question" in disk_resume
+            assert "Earlier completed answer." in disk_resume
+            assert "Work on module imports" in disk_resume
+            assert "Partial answer before Esc stop." in disk_resume
+            assert "Checking module imports before editing" in disk_resume
+
+            await app._run_chat("continua")
+            await pilot.pause()
+
+            resumed_req = requests[-1]
+            assert [m for m in resumed_req if m.get("role") != "system"] == [
+                {"role": "user", "content": "continua"}
+            ]
+            serialized = json.dumps(resumed_req, ensure_ascii=False)
+            assert "BEGIN COMPACT RESUME" in serialized
+            assert "Earlier completed question" in serialized
+            assert "Work on module imports" in serialized
+            assert "Partial answer before Esc stop." in serialized
+            assert not ctx.resume_text_path.exists()
+
+    with capsys.disabled():
+        asyncio.run(scenario())
+
+
+def test_compact_resume_survives_restart_with_exact_image_paths(tmp_path, monkeypatch, capsys):
+    from isycode import image_attachments
+    from test_image_attachments import PNG
+
+    root = configure(tmp_path, monkeypatch)
+    UserDefaultsStore().update(new_workspace="recurring")
+    (root / "cfg.py").write_text("RESTART_IMG_MARKER = 55\n", encoding="utf-8")
+    monkeypatch.setattr(image_attachments, "accepts_images", lambda *_: True)
+    _patch_no_wait(monkeypatch)
+
+    requests: list[list[dict]] = []
+    dispatches: list[str] = []
+    state = {"phase": "interrupt", "n": 0}
+
+    async def complete(provider, messages, **kwargs):
+        requests.append([dict(m) for m in messages])
+        state["n"] += 1
+        if state["phase"] == "interrupt":
+            if state["n"] == 1:
+                return {
+                    "text": "Reading cfg.py for image context.",
+                    "tool_calls": [
+                        {
+                            "id": "call_restart_img",
+                            "function": {
+                                "name": "workspace_read",
+                                "arguments": '{"path":"cfg.py"}',
+                            },
+                        }
+                    ],
+                }
+            raise StreamError("provider returned HTTP 400", status=400)
+        return {"text": "Finished after restart with image path.", "tool_calls": []}
+
+    orig_dispatch = TUIApp._dispatch_chat_tool
+
+    async def spy_dispatch(self, call):
+        dispatches.append(call.get("id", ""))
+        return await orig_dispatch(self, call)
+
+    monkeypatch.setattr("isycode.tui.provider_complete", complete)
+    monkeypatch.setattr(TUIApp, "_dispatch_chat_tool", spy_dispatch)
+
+    async def scenario():
+        app1 = TUIApp()
+        async with app1.run_test(size=(120, 40)) as pilot:
+            await app1.wait_for_ready()
+            await pilot.pause()
+
+            label = app1._image_attachments.capture("image/png", PNG)
+            await app1._run_chat(f"{label} Inspect cfg.py")
+            sid = app1._active_chat_session_id
+            ctx1 = app1._session_context_file()
+            assert sid
+            assert app1._interrupted_turn is not None
+            assert ctx1.resume_text_path.exists()
+            persisted_img = Path(app1._interrupted_turn.image_paths["[IMAGE#1]"])
+            assert persisted_img.is_file() and persisted_img.read_bytes() == PNG
+
+        state["phase"] = "continue"
+        app2 = TUIApp()
+        async with app2.run_test(size=(120, 40)) as pilot:
+            await app2.wait_for_ready()
+            await pilot.pause()
+
+            await app2._resume_chat_session(sid)
+            await pilot.pause()
+
+            lane = app2._active_lane()
+            assert lane.interrupted_turn is not None
+            assert lane.interrupted_turn.compact_resume_text
+            assert lane.interrupted_turn.image_paths.get("[IMAGE#1]") == str(persisted_img)
+
+            await app2._run_chat("continua")
+            await pilot.pause()
+
+            assert dispatches == ["call_restart_img"]
+            resumed_req = requests[-1]
+            assert [m for m in resumed_req if m.get("role") != "system"] == [
+                {"role": "user", "content": "continua"}
+            ]
+            serialized = json.dumps(resumed_req, ensure_ascii=False)
+            assert "RESTART_IMG_MARKER" in serialized
+            assert str(persisted_img) in serialized
+            assert "[IMAGE#1]" not in serialized
+            assert "base64" not in serialized.lower()
+            assert not ctx1.resume_text_path.exists()
+
+    with capsys.disabled():
+        asyncio.run(scenario())
+
+
+def test_chained_interruptions_preserve_all_turns_without_duplication(tmp_path, monkeypatch, capsys):
+    root = configure(tmp_path, monkeypatch)
+    UserDefaultsStore().update(new_workspace="recurring")
+    (root / "chain.txt").write_text("CHAIN_MARKER_9000\n", encoding="utf-8")
+    _patch_no_wait(monkeypatch)
+
+    requests: list[list[dict]] = []
+    step = {"n": 0}
+
+    async def complete(provider, messages, **kwargs):
+        requests.append([dict(m) for m in messages])
+        step["n"] += 1
+        if step["n"] == 1:
+            return {"text": "Earlier reply.", "tool_calls": []}
+        if step["n"] == 2:
+            return {
+                "text": "Reading chain.txt.",
+                "tool_calls": [
+                    {
+                        "id": "call_chain_1",
+                        "function": {
+                            "name": "workspace_read",
+                            "arguments": '{"path":"chain.txt"}',
+                        },
+                    }
+                ],
+            }
+        if step["n"] in (3, 4):
+            raise StreamError("provider returned HTTP 400", status=400)
+        return {"text": "All chained steps done.", "tool_calls": []}
+
+    monkeypatch.setattr("isycode.tui.provider_complete", complete)
+
+    async def scenario():
+        app = TUIApp()
+        async with app.run_test(size=(120, 40)) as pilot:
+            await app.wait_for_ready()
+            await pilot.pause()
+
+            await app._run_chat("Earlier task")
+            await app._run_chat("Read chain.txt")
+            assert app._interrupted_turn is not None
+
+            # First continuation also interrupts (chained interruption).
+            await app._run_chat("continua 1")
+            assert app._interrupted_turn is not None
+            ctx = app._session_context_file()
+            disk_resume = ctx.resume_text_path.read_text(encoding="utf-8")
+            assert disk_resume.count("U: Earlier task") == 1
+            assert disk_resume.count("A: Earlier reply.") == 1
+            assert disk_resume.count("U: Read chain.txt") == 1
+            assert disk_resume.count("CHAIN_MARKER_9000") == 1
+            assert disk_resume.count("U: continua 1") == 1
+
+            # Second continuation succeeds with compact resume only.
+            await app._run_chat("continua 2")
+            await pilot.pause()
+
+            resumed_req = requests[-1]
+            assert [m for m in resumed_req if m.get("role") != "system"] == [
+                {"role": "user", "content": "continua 2"}
+            ]
+            serialized = json.dumps(resumed_req, ensure_ascii=False)
+            assert "Earlier task" in serialized
+            assert "Earlier reply." in serialized
+            assert "CHAIN_MARKER_9000" in serialized
+            assert "continua 1" in serialized
+            assert not ctx.resume_text_path.exists()
 
     with capsys.disabled():
         asyncio.run(scenario())

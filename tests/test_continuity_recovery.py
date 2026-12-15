@@ -561,7 +561,7 @@ def test_resume_reusing_tool_result_does_not_reattach_delivered_image(chat, monk
         assert resume and "img" in resume.executed_tools
         await app._run_chat(resume.prompt, resume=resume)
         assert [app._image_attachments.validate_request(step)[0] for step in sent] == [0, 1, 0, 0, 0]
-        assert any(m.get("content") == "I saw the screenshot." for m in sent[-1])
+        assert any("I saw the screenshot." in str(m.get("content") or "") for m in sent[-1])
         assert app._history[-1]["content"] == "Done."
 
     run_app(scenario)
