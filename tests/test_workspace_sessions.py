@@ -132,6 +132,18 @@ def test_export_import_roundtrip_sanitizes_secrets_and_creates_new_identity(tmp_
 def fake_home(tmp_path: Path, monkeypatch) -> Path:
     home = tmp_path / "home"
     (home / "projects" / "app").mkdir(parents=True)
+    # The real Windows temp directory often lives beneath the user's home.
+    # Discovery must still see every marker inside this fixture, but not a
+    # developer's own ~/.isyroot above it.
+    outside = {parent / ".isyroot" for parent in tmp_path.resolve().parents}
+    original_lstat = Path.lstat
+
+    def fixture_lstat(path):
+        if path in outside:
+            raise FileNotFoundError(path)
+        return original_lstat(path)
+
+    monkeypatch.setattr(Path, "lstat", fixture_lstat)
     monkeypatch.setenv("HOME", str(home))
     # pathlib.Path.home() reads USERPROFILE on Windows; HOME alone is a
     # POSIX convention and leaves broad-directory checks pointing at the real

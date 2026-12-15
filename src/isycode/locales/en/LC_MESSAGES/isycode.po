@@ -7910,3 +7910,6 @@ msgstr "1 call"
 
 msgid "Issues {count}"
 msgstr "Issues {count}"
+
+msgid "Workspace file tools are blocked because this root overlaps private ISyCode data. Open a separate project folder outside private storage, create an empty .isyroot there and restart ISyCode in that folder."
+msgstr "Workspace file tools are blocked because this root overlaps private ISyCode data. Open a separate project folder outside private storage, create an empty .isyroot there and restart ISyCode in that folder."

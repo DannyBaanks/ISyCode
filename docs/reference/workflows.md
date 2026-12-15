@@ -4,6 +4,14 @@ This reference describes the local source accompanying the product README.
 See [verification](verification.md) for the distinction between implemented
 behavior, fixtures and live service evidence.
 
+## When the workspace overlaps private storage
+
+An empty `.isyroot` in a parent folder can make several projects share a root.
+If that root contains ISyCode's private storage (or is inside it), file tools
+refuse the overlap. Open a separate project outside private storage, create an
+empty `.isyroot` in the project itself and restart there. This does not copy
+permissions or move sessions. You do not need to delete the parent marker.
+
 ## Interface
 
 The idle landscape and cat give way to chat as work begins. The header shows
