@@ -675,6 +675,8 @@ class TUIApp(SessionMixin, RailMixin, ProviderMixin, GusMixin, AuthorityMixin, R
             self._paint_idle()
 
     def on_mount(self) -> None:
+        from isycode.option_click_guard import install as _install_option_click_guard
+        _install_option_click_guard()
         if self._high_contrast:
             self._apply_high_contrast(True)
         self._apply_sidebar_file_preview(self._sidebar_file_preview)
