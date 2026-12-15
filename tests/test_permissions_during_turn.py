@@ -48,7 +48,10 @@ async def test_live_permissions_are_local_and_cover_memory(tmp_path, monkeypatch
             await submit("/permissions status")
             from isycode.localization import tr
 
-            assert tr("Flow · Full") in str(app.query_one("#mode-button").label)
+            chip = app.query_one("#mode-button")
+            assert tr("Flow · Full") in str(chip.label)
+            # Flow runs host commands without a sandbox: its tooltip says so.
+            assert "sandbox" in str(chip.tooltip)
             topics = await app._call_workspace_memory("memory_list_topics", {})
             assert "topics" in json.loads(topics)["data"]
             reply = await app._call_workspace_memory(

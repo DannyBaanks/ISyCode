@@ -9,6 +9,8 @@ from __future__ import annotations
 import json
 from typing import Any
 
+from isycode.localization import tr
+
 
 def _message_chars(message: dict[str, Any]) -> int:
     content = message.get("content")
@@ -82,12 +84,25 @@ def _parts(messages, provider_limit_tokens, reported_tokens, estimate, limit_sou
 
 
 def _rate_parts(rate_line, ascii_only):
+    """Speed and session total in words a person reads at a glance.
+
+    While no rate exists yet the speed says "waiting". A total marked "+?"
+    (some requests reported no usage) is a lower bound, so it reads "≥30 tok".
+    """
     speed, _, total = rate_line.partition(" · ")
     if speed == "measuring t/s":
-        speed = "... t/s" if ascii_only else "··· t/s"
+        speed = tr("waiting")
     if ascii_only:
         speed = speed.replace("—", "-")
+        if not speed.isascii():
+            speed = "..."
+    if "+?" in total:
+        total = (">=" if ascii_only else "≥") + total.replace(" +?", "").replace("+?", "")
     return speed, total
+
+
+def _incomplete(total):
+    return total.startswith(("≥", ">="))
 
 
 def _session_label(total, ascii_only):
@@ -215,7 +230,7 @@ def usage_panel(messages, width, rate_line, *, provider_limit_tokens=None, repor
             side = side.split(" (")[0]
         if len(side) + len(speed) + 1 > width and speed in {"t/s —", "t/s -"}:
             speed = ""
-    elif not session and "+?" in total and speed in {"t/s —", "t/s -"}:
+    elif not session and _incomplete(total) and speed in {"t/s —", "t/s -"}:
         side, speed = "", total
     elif not session and total and len(total) + len(speed) + 1 <= width:
         side = total

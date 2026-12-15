@@ -25,6 +25,7 @@ from textual.scrollbar import ScrollBar
 from rich.style import Style
 from rich.text import Text
 from textual.widget import Widget
+import re
 import time as _time
 from rich.cells import cell_len
 import inspect
@@ -54,6 +55,19 @@ from isycode.terminal_links import semantic_plain
 SPINNER_FRAMES = ("⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏")
 SPINNER_FRAMES_ASCII = ("|", "/", "-", "\\")
 
+
+
+_MD_LINK = re.compile(r"\[([^\]]+)\]\([^)]*\)")
+_MD_LINE_MARK = re.compile(r"(?m)^\s{0,3}(?:#{1,6}\s+|>\s?|[-*+]\s+)")
+_MD_EMPHASIS = re.compile(r"(\*\*|__|`+|~~)")
+
+
+def _plain_preview(text: str) -> str:
+    """One readable line for a collapsed card: no headings, bullets, bold or code marks."""
+    text = _MD_LINK.sub(r"\1", text)
+    text = _MD_LINE_MARK.sub("", text)
+    text = _MD_EMPHASIS.sub("", text)
+    return " ".join(text.split())
 
 
 def activate_on_second_click(host, event, key) -> bool:
@@ -328,7 +342,7 @@ class ExpandableBox(Collapsible, inherit_bindings=False):
 
     def _compact_preview(self) -> str:
         if hasattr(self, "_full_text"):
-            return " ".join(self._full_text[:500].split())
+            return _plain_preview(self._full_text[:500])
         return " ".join(" ".join(plain_text(widget).split()) for widget in self.query(Static)
                         if not isinstance(widget, CollapsibleTitle))
 
@@ -842,7 +856,7 @@ class ThoughtBlock(Collapsible, inherit_bindings=False):
         base_title = _fit_cells(self._base_title, title_width)
         if self.collapsed:
             budget = max(0, title_width - cell_len(base_title) - 5)
-            preview = " ".join(self._full_text[:max(1, budget) * 4].split()) if budget else ""
+            preview = _plain_preview(self._full_text[:max(1, budget) * 4]) if budget else ""
             self.title = base_title + ("     " + _fit_cells(preview, budget) if preview else "")
         else:
             self.title = base_title

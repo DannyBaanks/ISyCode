@@ -4062,8 +4062,11 @@ msgstr "Claves · estado de las credenciales"
 msgid "Use /providers to choose a provider. Secret values are never displayed."
 msgstr "Usa /providers para elegir un proveedor. Los valores secretos nunca se muestran."
 
-msgid "ctx last input · Σ reported session tokens · ~ estimate · +? incomplete · t/s includes waiting"
-msgstr "ctx última entrada · Σ tokens informados en la sesión · ~ estimación · +? incompleto · t/s incluye la espera"
+msgid "waiting"
+msgstr "esperando"
+
+msgid "ctx last input · Σ reported session tokens · ≥ some requests reported no usage · ~ estimate · t/s includes waiting"
+msgstr "ctx última entrada · Σ tokens informados en la sesión · ≥ algunas peticiones no informaron su uso · ~ estimación · t/s incluye la espera"
 
 msgid "Project context removed."
 msgstr "Contexto del proyecto eliminado."
@@ -6299,6 +6302,9 @@ msgstr "Skills seleccionadas · {names}"
 
 msgid "Workspace mode · click to switch between Classic, Flow and Security"
 msgstr "Modo del workspace · clic para cambiar entre Classic, Flow y Security"
+
+msgid "Flow: host commands run without a sandbox and without asking each time · click to switch between Classic, Flow and Security"
+msgstr "Flow: los comandos corren en tu máquina sin sandbox y sin preguntar cada vez · clic para cambiar entre Classic, Flow y Security"
 
 msgid "GUS model · {model}"
 msgstr "Modelo de GUS · {model}"

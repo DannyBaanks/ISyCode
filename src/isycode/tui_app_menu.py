@@ -508,7 +508,7 @@ async def _check_cmd(app: "TUIApp", arg: str) -> None:
 async def _usage_cmd(app: "TUIApp", arg: str) -> None:
     del arg
     app._append(app._usage_status_text(), MUTED)
-    app._append("  " + tr("ctx last input · Σ reported session tokens · ~ estimate · +? incomplete · t/s includes waiting"), MUTED)
+    app._append("  " + tr("ctx last input · Σ reported session tokens · ≥ some requests reported no usage · ~ estimate · t/s includes waiting"), MUTED)
     if selected_provider_name() == "antigravity":
         await app._refresh_antigravity_quota(report=True)
     elif selected_provider_name() == "claude":
