@@ -12,6 +12,18 @@ refuse the overlap. Open a separate project outside private storage, create an
 empty `.isyroot` in the project itself and restart there. This does not copy
 permissions or move sessions. You do not need to delete the parent marker.
 
+## Windows startup from the user profile
+
+When you run `isycode` without arguments from your Windows home directory
+and it contains private ISyCode state, the launcher opens
+`%USERPROFILE%\ISyCode-Trabajo`. On first use it creates the folder and an
+empty `.isyroot`. An existing folder needs its own valid empty marker.
+If the destination is unsuitable, open a separate project folder instead.
+
+The launcher leaves the profile marker and project permissions unchanged.
+To work on another project, start in that folder with its own `.isyroot`.
+Explicit commands such as `isycode tui` keep the current directory.
+
 ## Interface
 
 The idle landscape and cat give way to chat as work begins. The header shows

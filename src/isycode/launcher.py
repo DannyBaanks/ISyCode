@@ -10,6 +10,7 @@ USAGE = """ISyCode · terminal workspace agent
 
 Usage:
   isycode                 Start the chat TUI in the current directory
+                           (Windows profiles containing private state use ISyCode-Trabajo)
   isycode tui              Start the chat TUI
   isycode --mode MODE      Start in classic, flow, or security mode
   isycode --prompt "TEXT"  Start the chat TUI and submit an initial prompt (alias: -i)
@@ -95,6 +96,42 @@ def _print_update_report(report) -> None:
         print(styled)
 
 
+def _home_workspace():
+    """Choose a separate root only when starting in a blocked Windows profile."""
+    import stat
+    from pathlib import Path
+
+    from isycode.workspace_setup import state_root
+
+    home = Path.home().resolve(strict=True)
+    if Path.cwd().resolve(strict=True) != home:
+        return None
+    private = state_root().resolve()
+    if not private.is_relative_to(home):
+        return None
+
+    project = home / "ISyCode-Trabajo"
+    marker = project / ".isyroot"
+    if project.is_relative_to(private) or private.is_relative_to(project):
+        raise ValueError("The default project overlaps private storage.")
+    try:
+        project.mkdir()
+    except FileExistsError:
+        # Never add a marker to a pre-existing folder or follow a junction.
+        info = project.lstat()
+        if (not stat.S_ISDIR(info.st_mode)
+                or getattr(info, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT):
+            raise ValueError("Expected a regular project directory.")
+    else:
+        marker.touch(exist_ok=False)
+
+    info = marker.lstat()
+    if (not stat.S_ISREG(info.st_mode) or info.st_size or info.st_nlink != 1
+            or getattr(info, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT):
+        raise ValueError("Expected a regular empty .isyroot.")
+    return project
+
+
 def _run_tui(app) -> int:
     """Run the Textual app with the opt-in isymem hive presence around it.
 
@@ -158,6 +195,22 @@ def main(argv: list[str] | None = None) -> int:
     if not arguments or arguments == ["tui"]:
         from isycode.tui import TUIApp
 
+        if not arguments and sys.platform == "win32":
+            original = os.getcwd()
+            try:
+                project = _home_workspace()
+                if project is not None:
+                    os.chdir(project)
+            except (OSError, RuntimeError, ValueError) as exc:
+                print(f"Cannot open ISyCode-Trabajo ({exc}). "
+                      "Start ISyCode from a separate project directory.", file=sys.stderr)
+                return 1
+            if project is not None:
+                try:
+                    print(f"ISyCode workspace: {project}", file=sys.stderr)
+                    return _run_tui(TUIApp())
+                finally:
+                    os.chdir(original)
         return _run_tui(TUIApp())
     tui_args = arguments[1:] if arguments[:1] == ["tui"] else arguments
     if tui_args and not arguments[0].startswith("-") or tui_args != arguments or any(
