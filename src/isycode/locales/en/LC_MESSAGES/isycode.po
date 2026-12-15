@@ -7916,3 +7916,39 @@ msgstr "Issues {count}"
 
 msgid "Workspace file tools are blocked because this root overlaps private ISyCode data. Open a separate project folder outside private storage, create an empty .isyroot there and restart ISyCode in that folder."
 msgstr "Workspace file tools are blocked because this root overlaps private ISyCode data. Open a separate project folder outside private storage, create an empty .isyroot there and restart ISyCode in that folder."
+
+msgid "copy messages or a range from this chat"
+msgstr "copy messages or a range from this chat"
+
+msgid "Copy messages"
+msgstr "Copy messages"
+
+msgid "Tool"
+msgstr "Tool"
+
+msgid "A Start"
+msgstr "A Start"
+
+msgid "B End"
+msgstr "B End"
+
+msgid "Space select · A/B range · T tools · C copy"
+msgstr "Space select · A/B range · T tools · C copy"
+
+msgid "Copy"
+msgstr "Copy"
+
+msgid "Include tools"
+msgstr "Include tools"
+
+msgid "No messages to copy."
+msgstr "No messages to copy."
+
+msgid "Over 1 MiB · select fewer messages"
+msgstr "Over 1 MiB · select fewer messages"
+
+msgid "{count} of {total} selected"
+msgstr "{count} of {total} selected"
+
+msgid "Clear"
+msgstr "Clear"

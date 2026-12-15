@@ -3478,7 +3478,7 @@ class TUIApp(SessionMixin, RailMixin, ProviderMixin, GusMixin, AuthorityMixin, R
         """Built-in handlers allowed while a turn streams without interrupting it."""
         from isycode.tui_app_menu import (
             _accounts_cmd, _audit_cmd, _cases_cmd, _check_cmd, _clear_cmd,
-            _context_cmd, _diff_cmd, _doctor_cmd, _exit_cmd, _git_cmd,
+            _context_cmd, _copy_cmd, _diff_cmd, _doctor_cmd, _exit_cmd, _git_cmd,
             _gus_cmd, _harness_cmd, _help_cmd, _hive_cmd, _idea_cmd,
             _ishyp_cmd, _isymem_cmd, _keys_cmd, _log_cmd, _mcp_cmd,
             _models_cmd, _msg_cmd, _new_cmd, _permissions_cmd,
@@ -3488,7 +3488,7 @@ class TUIApp(SessionMixin, RailMixin, ProviderMixin, GusMixin, AuthorityMixin, R
         )
         return frozenset({
             _accounts_cmd, _audit_cmd, _cases_cmd, _check_cmd, _clear_cmd,
-            _context_cmd, _diff_cmd, _doctor_cmd, _exit_cmd, _git_cmd,
+            _context_cmd, _copy_cmd, _diff_cmd, _doctor_cmd, _exit_cmd, _git_cmd,
             _gus_cmd, _harness_cmd, _help_cmd, _hive_cmd, _idea_cmd,
             _ishyp_cmd, _isymem_cmd, _keys_cmd, _log_cmd, _mcp_cmd,
             _models_cmd, _msg_cmd, _new_cmd, _permissions_cmd,

@@ -375,3 +375,11 @@ GusSettingsScreen .gus-options Button:focus {
 GusSettingsScreen .isy-dialog-hint { margin-top: 1; }
 GusSettingsScreen .isy-dialog-hint.gus-notice { color: $isy-warning; }
 GusSettingsScreen .isy-dialog-actions { margin-top: 0; }
+
+/* Conversation copy picker */
+ChatCopyScreen #copy-controls { height: 1; margin-bottom: 1; }
+ChatCopyScreen #copy-controls Button { height: 1; min-height: 1; width: 1fr; min-width: 0; padding: 0; }
+ChatCopyScreen #copy-controls #copy-tools { width: 2fr; }
+ChatCopyScreen #copy-list { height: 1fr; min-height: 2; text-wrap: nowrap; text-overflow: ellipsis; border: none; padding: 0; }
+ChatCopyScreen #copy-preview { height: 2; margin-top: 1; }
+ChatCopyScreen #copy-status { height: 1; }

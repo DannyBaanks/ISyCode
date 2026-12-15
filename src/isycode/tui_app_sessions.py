@@ -214,8 +214,8 @@ def _tool_note_line(index: int, event: dict) -> str:
     return f"{head} · {target} · {summary}" if target else f"{head} · {summary}"
 
 
-def _saved_call(index: int, event: dict) -> Collapsible:
-    """A bounded, selectable preview of the already redacted session note."""
+def _saved_call_detail(event: dict) -> str:
+    """The same bounded, already redacted session note for display and copy."""
     result = str(event.get("result") or "")
     try:
         decoded = json.loads(result)
@@ -226,7 +226,11 @@ def _saved_call(index: int, event: dict) -> Collapsible:
             if isinstance(decoded.get(key), str) and decoded[key]:
                 result = decoded[key]
                 break
-    detail = _bounded_note(result, 8192) or tr("No output.")
+    return _bounded_note(result, 8192) or tr("No output.")
+
+
+def _saved_call(index: int, event: dict) -> Collapsible:
+    detail = _saved_call_detail(event)
     return Collapsible(SelectableText(detail, classes="tool-activity-body"),
                        title=_tool_note_line(index, event), collapsed=True, classes="tool-activity")
 

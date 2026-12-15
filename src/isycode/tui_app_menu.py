@@ -263,6 +263,16 @@ _TOUR_LINES = (
 )
 
 
+async def _copy_cmd(app: "TUIApp", arg: str) -> None:
+    from isycode.tui_chat_copy import ChatCopyScreen, copy_entries
+
+    lane = app._foreground_lane()
+    root = app._workspace_root
+    text = await app._await_screen(ChatCopyScreen(copy_entries(lane)))
+    if text and lane is app._foreground_lane() and root == app._workspace_root:
+        await app._request_clipboard_copy(text, "selection")
+
+
 async def _log_cmd(app: "TUIApp", arg: str) -> None:
     app._show_operational_log(arg.strip())
 
@@ -1068,6 +1078,7 @@ class MenuMixin:
                 PluginCommand("commit", "commit changed files after reviewing the diff", _commit_cmd),
                 PluginCommand("hive", "open the ISyMem Hive mailbox", _hive_cmd),
                 PluginCommand("help", "list commands", _help_cmd),
+                PluginCommand("copy", "copy messages or a range from this chat", _copy_cmd),
                 PluginCommand("log", "show recent operational events; not chat messages", _log_cmd),
                 PluginCommand("session", "show current workspace, provider, and chat role", _session_cmd),
                 PluginCommand("sessions", "list/new/resume/search/rename/fork/export/import conversations", _sessions_cmd),

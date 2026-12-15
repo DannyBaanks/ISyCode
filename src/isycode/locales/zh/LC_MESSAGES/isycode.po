@@ -7916,3 +7916,39 @@ msgstr "异常 {count}"
 
 msgid "Workspace file tools are blocked because this root overlaps private ISyCode data. Open a separate project folder outside private storage, create an empty .isyroot there and restart ISyCode in that folder."
 msgstr "工作区根目录与 ISyCode 的私有数据重叠，文件工具已被阻止。请在私有存储之外打开独立的项目文件夹，在其中创建空的 .isyroot 文件，然后在该文件夹中重启 ISyCode。"
+
+msgid "copy messages or a range from this chat"
+msgstr "复制本次对话中的消息或一段对话"
+
+msgid "Copy messages"
+msgstr "复制消息"
+
+msgid "Tool"
+msgstr "工具"
+
+msgid "A Start"
+msgstr "A 起点"
+
+msgid "B End"
+msgstr "B 终点"
+
+msgid "Space select · A/B range · T tools · C copy"
+msgstr "空格选择 · A/B 范围 · T 工具 · C 复制"
+
+msgid "Copy"
+msgstr "复制"
+
+msgid "Include tools"
+msgstr "包含工具"
+
+msgid "No messages to copy."
+msgstr "没有可复制的消息。"
+
+msgid "Over 1 MiB · select fewer messages"
+msgstr "超过 1 MiB，请减少所选消息"
+
+msgid "{count} of {total} selected"
+msgstr "已选 {count} 条，共 {total} 条"
+
+msgid "Clear"
+msgstr "清除"
