@@ -1,6 +1,7 @@
 """GUS settings (ADR 0015): target checkout, scope, memory mode and memories."""
 from __future__ import annotations
 
+import asyncio
 import os
 from pathlib import Path
 from typing import Any, Awaitable, Callable
@@ -11,7 +12,10 @@ from textual.containers import Horizontal, Vertical
 from textual.widgets import Button, Input, Static
 
 from isycode.gus_memory import GusMemoryStore
-from isycode.gus_roots import GusRoots, GusRootsError, configured_target, running_checkout, validate_target
+from isycode.gus_roots import (
+    GusRoots, GusRootsError, configured_target, default_copy_path, is_running_install,
+    make_own_copy, running_checkout, validate_target,
+)
 from isycode.localization import tr
 from isycode.tui_dialog import Dialog, DialogAction
 from isycode.tui_theme import ascii_only
@@ -84,7 +88,7 @@ class GusSettingsScreen(Dialog):
             with Horizontal(id="gus-target-row"):
                 yield Input(value=str(self.roots.target or ""),
                             placeholder=tr("/path/to/ISyCode checkout"), id="gus-target-input")
-                yield Button(tr("Use current"), id="gus-settings-running")
+                yield Button(tr("Make its own copy"), id="gus-settings-copy")
             yield Static(tr("Only on a gus/* branch. The L0 kernel stays protected."), classes="gus-help")
             if self.on_scope is not None:
                 yield Static(tr("What else can GUS read?"), classes="gus-settings-label")
@@ -106,6 +110,8 @@ class GusSettingsScreen(Dialog):
     def on_mount(self) -> None:
         self._paint_choices()
         self._fit_form()
+        if is_running_install(self.roots.target):
+            self._error(self._running_notice())
         if self.scopes:
             self.call_after_refresh(self.query_one(f"#gus-scope-{self.scope_mode}", Button).focus)
         else:
@@ -173,7 +179,15 @@ class GusSettingsScreen(Dialog):
                    or self.memory_mode != self.roots.memory_mode())
         if self.scopes and self.scope_mode == "folders":
             changed |= self.query_one("#gus-scope-input", Input).value != os.pathsep.join(scope["folders"])
-        self._error(tr("Unsaved changes") if changed else "")
+        if changed:
+            self._error(tr("Unsaved changes"))
+        else:
+            self._error(self._running_notice() if is_running_install(self.roots.target) else "")
+
+    @staticmethod
+    def _running_notice() -> str:
+        return tr("This is the ISyCode you are running: GUS only reads it here. "
+                  "Make it its own copy so it can edit.")
 
     def dialog_actions(self) -> tuple[DialogAction, ...]:
         actions = []
@@ -209,13 +223,8 @@ class GusSettingsScreen(Dialog):
             if self.on_memories is not None:
                 self.run_worker(self._open_memories(), exclusive=True, group="gus-settings")
             return
-        if action_id == "gus-settings-running":
-            candidate = running_checkout()
-            if candidate is None:
-                self._error(tr("This ISyCode is not running from a checkout."))
-                return
-            self.query_one("#gus-target-input", Input).value = str(candidate)
-            self._dirty()
+        if action_id == "gus-settings-copy":
+            self.run_worker(self._make_copy(), exclusive=True, group="gus-settings")
             return
         if action_id == "gus-settings-save":
             if self.on_scope is None:
@@ -252,6 +261,26 @@ class GusSettingsScreen(Dialog):
             if not self.query_one(".isy-dialog-hint", Static).has_class("gus-notice"):
                 self._error(tr("GUS model · {model}", model=new_label))
         self.query_one("#gus-settings-model", Button).focus()
+
+    async def _make_copy(self) -> None:
+        """Clone the running ISyCode for GUS; the person still saves the new target."""
+        source = running_checkout()
+        if source is None:
+            self._error(tr("This ISyCode is not running from a checkout."))
+            return
+        self.busy = True
+        self._error(tr("Making GUS's own copy…"))
+        try:
+            copy = await asyncio.to_thread(make_own_copy, source, default_copy_path())
+        except GusRootsError as exc:
+            self._error(tr("Copy not made · {reason}", reason=str(exc)[:160]))
+            return
+        finally:
+            self.busy = False
+        if not self.query("#gus-target-input"):
+            return
+        self.query_one("#gus-target-input", Input).value = str(copy)
+        self._dirty()
 
     async def _open_memories(self) -> None:
         assert self.on_memories is not None

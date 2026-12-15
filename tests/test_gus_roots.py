@@ -12,7 +12,8 @@ from isycode.git_owner import git_executable
 from isycode.gus_l0 import gus_turn
 from isycode.gus_roots import (
     DEFAULT_SETTINGS, GusRoots, GusRootsError, GusSettingsStore, TARGET_GIT_ACTIONS,
-    configure_target_grants, configured_target, running_checkout, validate_target,
+    configure_target_grants, configured_target, is_running_install, make_own_copy,
+    running_checkout, validate_target,
 )
 from isycode.workspace_authority import WorkspaceAuthority, known_provider_hosts
 from isycode.workspace_trust import QUIET_FLOW_ACTIONS, quiet_request
@@ -194,3 +195,42 @@ def test_quiet_gus_accepts_its_target_authority_only_inside_a_turn(state, tmp_pa
     assert not getattr(plain, "gus_target", False)
     with gus_turn(target):
         assert not quiet_request(plain, request)
+
+
+@pytest.mark.skipif(git_executable() is None, reason="git is not installed")
+def test_gus_never_edits_the_running_install(state, tmp_path, monkeypatch):
+    target = _committed_target(_checkout(tmp_path / "isycode"))
+    _set_target(target)
+    roots = GusRoots(target)
+    assert roots.target_ready() == (True, "")
+    assert not is_running_install(target)
+
+    monkeypatch.setattr("isycode.gus_roots.running_checkout", lambda: target)
+    assert is_running_install(target)
+    ready, reason = roots.target_ready()
+    assert not ready and "its own copy" in reason
+
+
+@pytest.mark.skipif(git_executable() is None, reason="git is not installed")
+def test_gus_own_copy_is_a_separate_clone(state, tmp_path):
+    source = _committed_target(_checkout(tmp_path / "running"), branch="main")
+    (source / "uncommitted.txt").write_text("stays in the running copy\n", encoding="utf-8")
+    dest = tmp_path / "data" / "gus-checkout"
+
+    copy = make_own_copy(source, dest)
+    assert copy == dest.resolve()
+    assert (copy / ".git").is_dir() and not (copy / ".git").is_symlink()
+    assert not (copy / "uncommitted.txt").exists()
+    assert _git(copy, "rev-parse", "HEAD") == _git(source, "rev-parse", "HEAD")
+    assert validate_target(str(copy)) == copy
+
+    # Pressing the button again reuses the copy instead of cloning over it.
+    assert make_own_copy(source, dest) == copy
+
+    busy = tmp_path / "busy"
+    busy.mkdir()
+    (busy / "notes.txt").write_text("mine\n", encoding="utf-8")
+    with pytest.raises(GusRootsError, match="something else"):
+        make_own_copy(source, busy)
+    with pytest.raises(GusRootsError, match="cannot be the running"):
+        make_own_copy(source, source)

@@ -419,7 +419,7 @@ async def test_gus_settings_choices_are_drafts_until_save(tmp_path, monkeypatch,
             await pilot.pause()
             assert form.query_one("#gus-scope-input").has_focus
             for name in ("gus-settings-toggle", "gus-settings-model", "gus-settings-save", "gus-settings-close",
-                         "gus-memory-automatic", "gus-settings-memories", "gus-settings-running"):
+                         "gus-memory-automatic", "gus-settings-memories", "gus-settings-copy"):
                 button = form.query_one("#" + name)
                 assert app.get_widget_at(*map(int, button.region.center))[0] is button
             await pilot.click("#gus-memory-automatic")
