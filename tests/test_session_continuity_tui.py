@@ -92,7 +92,10 @@ def test_interrupted_turn_preserves_completed_tool_context(tmp_path, monkeypatch
             await pilot.pause()
             await app._run_chat('Read and explain.')
             session = app._chat_session_owner.resume(app._active_chat_session_id)[1]
-            assert session.messages == []
+            # The failed turn keeps the prompt that was persisted before the
+            # provider call, and still no answer.
+            assert [(m['role'], m['content']) for m in session.messages] == [
+                ('user', 'Read and explain.')]
             assert 'completed_tool_marker' in session.state['tool_history'][0]['result']
             # Only the failed provider step repeats. Each 503 has unknown usage.
             assert waits == continuity_recovery.POLICIES['PROVIDER'].schedule()
@@ -369,7 +372,8 @@ def test_cancel_after_applied_edit_retains_unverified_note(tmp_path, monkeypatch
             task.cancel()
             await asyncio.gather(task, return_exceptions=True)
             session = app._chat_session_owner.resume(app._active_chat_session_id)[1]
-            assert session.messages == []
+            # A cancelled turn keeps the prompt saved before the tool ran.
+            assert [(m['role'], m['content']) for m in session.messages] == [('user', 'Edit a.py.')]
             assert 'unverified' in session.state['tool_history'][0]['result'].lower()
     with capsys.disabled():
         asyncio.run(scenario())
