@@ -188,6 +188,9 @@ jobs:
               except OSError as error:
                   raise SystemExit(f"No GitForWindows registry key: {error}")
               print("InstallPath:", base)
+              print("Top folders:", sorted(child.name for child in base.iterdir()))
+              print("git.exe copies:", [str(path) for path in base.rglob("git.exe")])
+              print("git-core folders:", [str(path) for path in base.rglob("git-core") if path.is_dir()])
               native = base / "mingw64" / "bin"
               items = [base, *base.parents, native, native / "git.exe"]
               for folder in (native, base / "mingw64" / "libexec" / "git-core", base / "usr" / "bin"):
