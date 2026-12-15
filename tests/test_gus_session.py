@@ -472,8 +472,12 @@ async def test_gus_settings_model_button_picks_gus_model_without_touching_chat(t
 
         monkeypatch.setattr(app, "_pick_gus_provider_in_screen", pick)
         task = asyncio.create_task(app._open_gus_settings())
-        await pilot.pause(0.3)
-        form = app.screen
+        # A slow runner may not have laid the form out after a fixed pause.
+        for _ in range(30):
+            await pilot.pause(0.1)
+            form = app.screen
+            if isinstance(form, GusSettingsScreen) and form.query_one("#gus-settings-model").region.area:
+                break
         assert isinstance(form, GusSettingsScreen)
         button = form.query_one("#gus-settings-model")
         assert app.get_widget_at(*map(int, button.region.center))[0] is button
@@ -507,8 +511,12 @@ async def test_gus_settings_model_button_runs_the_real_picker_flow(tmp_path, mon
         await app.wait_for_ready(timeout=30)
         chat_before = (selected_provider_name(), resolved_chat_model())
         task = asyncio.create_task(app._open_gus_settings())
-        await pilot.pause(0.3)
-        form = app.screen
+        # A slow runner may not have laid the form out after a fixed pause.
+        for _ in range(30):
+            await pilot.pause(0.1)
+            form = app.screen
+            if isinstance(form, GusSettingsScreen) and form.query_one("#gus-settings-model").region.area:
+                break
         assert isinstance(form, GusSettingsScreen)
         button = form.query_one("#gus-settings-model")
         assert app.get_widget_at(*map(int, button.region.center))[0] is button
