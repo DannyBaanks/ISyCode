@@ -20,6 +20,15 @@ async def _copy_screen(app, pilot):
     return app.screen
 
 
+async def _copied(copy, pilot):
+    """The dismiss callback copies after the dialog closes, which can take more
+    than one frame on slow runners (a Windows run once saw zero awaits)."""
+    for _ in range(50):
+        await pilot.pause(0.05)
+        if copy.await_count:
+            return
+
+
 def test_saved_calls_keep_their_places_and_use_the_displayed_detail():
     lane = ConversationLane("memory")
     lane.lines = [("user", "one", None), ("assistant", "two", None)]
@@ -61,7 +70,7 @@ def test_copy_select_and_reverse_range_at_80_columns(tmp_path, monkeypatch):
             await pilot.press("a", "up", "b")
             await pilot.click("#copy-list", offset=(3, 0))
             await pilot.click("#copy-ok")
-            await pilot.pause()
+            await _copied(copy, pilot)
             copy.assert_awaited_once_with("  [bold]hola[/bold]\n\n\nhola\n\nEntendido", "selection")
 
     asyncio.run(run())
@@ -99,7 +108,7 @@ def test_tools_mouse_range_and_streaming_snapshot(tmp_path, monkeypatch):
                 await pilot.press("end")
                 await pilot.click("#copy-finish")
                 await pilot.press("c")
-                await pilot.pause()
+                await _copied(copy, pilot)
                 copy.assert_awaited_once_with("question\n\nworkspace_run\ntest\n\npartial", "selection")
                 assert lane.loop_task is turn and not turn.done()
             finally:
