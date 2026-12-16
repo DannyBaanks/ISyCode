@@ -65,10 +65,10 @@ Contratos de autoridad por modo:
 |---|---|---|
 | Linux | CI `Tests (Linux)` y `Tests (Linux, Textual 8)`: suite completa | COVERED |
 | Windows | CI `Tests (Windows)`: suite completa; `platform-parity` agrega contratos nativos y el sandbox de Windows | COVERED |
-| macOS | CI `Tests (macOS)`: suite completa en `macos-latest` (Python 3.12), con los huecos de la tabla de abajo; `platform-parity` y `Package (macos-arm64)` corren además | PARTIAL |
+| macOS | CI `Tests (macOS)`: suite completa en `macos-26-intel` (Python 3.12), con los huecos de la tabla de abajo; `platform-parity` y `Package (macos-x86_64)` corren además, y los tags `v*` empaquetan `macos-arm64` en `macos-latest` | PARTIAL |
 
 El job `native-contracts` corre en `ubuntu-latest`, `windows-latest` y
-`macos-latest`. `test-macos` se sumó en este PR y ejecuta
+`macos-26-intel`. `test-macos` se sumó en este PR y ejecuta
 `python -m pytest -q -m "not integration"`: en macOS ya se ejercitan la TUI, la
 autoridad, el transporte SSE, los idiomas y el storage nativo. Quedan cuatro
 huecos afirmados, cada uno con su marca y su razón escrita en el código:

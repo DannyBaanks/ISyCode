@@ -224,9 +224,11 @@ jobs:
     name: Tests (macOS)
     # platform-parity only runs the native subset on macOS, so the matrix
     # could never move macOS past PARTIAL (IC-01).
-    # Use Intel for PRs where hosted ARM queues can expire without a runner.
-    # Main and release builds keep their native Apple Silicon coverage.
-    runs-on: ${{ github.event_name == 'pull_request' && 'macos-26-intel' || 'macos-latest' }}
+    # Hosted Apple Silicon queues often expire without ever assigning a
+    # runner ("not acquired by Runner of type hosted"), which turned main red
+    # with no test failing. Intel runners are picked up reliably, so every
+    # event uses them. Native arm64 coverage stays in the tag release lane.
+    runs-on: macos-26-intel
     timeout-minutes: 60
     steps:
       - name: Check out repository
@@ -285,8 +287,10 @@ jobs:
             target: windows-x86_64
           - runner: ubuntu-22.04
             target: linux-x86_64
-          - runner: macos-latest
-            target: macos-arm64
+          # Tags build the native Apple Silicon release. Other events build
+          # on Intel, because hosted arm64 queues can expire unassigned.
+          - runner: ${{ startsWith(github.ref, 'refs/tags/v') && 'macos-latest' || 'macos-26-intel' }}
+            target: ${{ startsWith(github.ref, 'refs/tags/v') && 'macos-arm64' || 'macos-x86_64' }}
     steps:
       - name: Check out repository
         uses: actions/checkout@v7
@@ -482,6 +486,7 @@ jobs:
         shell: bash
         env:
           PACKAGE_VERSION: ${{ steps.metadata.outputs.version }}
+          PACKAGE_TARGET: ${{ matrix.target }}
         run: |
           set -euo pipefail
           mkdir -p "$RUNNER_TEMP/isycode-pkgroot/usr/local/bin"
@@ -491,8 +496,8 @@ jobs:
             --version "$PACKAGE_VERSION" \
             --ownership recommended \
             --install-location / \
-            "dist/isycode-${PACKAGE_VERSION}-macos-arm64.pkg"
-          tar -C dist -czf "dist/isycode-${PACKAGE_VERSION}-macos-arm64.tar.gz" isycode
+            "dist/isycode-${PACKAGE_VERSION}-${PACKAGE_TARGET}.pkg"
+          tar -C dist -czf "dist/isycode-${PACKAGE_VERSION}-${PACKAGE_TARGET}.tar.gz" isycode
           dist/isycode --version
 
       - name: Name Windows executable
