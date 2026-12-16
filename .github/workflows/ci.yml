@@ -229,7 +229,9 @@ jobs:
     # with no test failing. Intel runners are picked up reliably, so every
     # event uses them. Native arm64 coverage stays in the tag release lane.
     runs-on: macos-26-intel
-    timeout-minutes: 60
+    # Intel runs the suite about three times slower than Apple Silicon: on
+    # 2026-12-16 it reached 83% at the 60-minute limit with nothing failing.
+    timeout-minutes: 110
     steps:
       - name: Check out repository
         uses: actions/checkout@v7
