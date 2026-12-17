@@ -2644,8 +2644,13 @@ class TUIApp(SessionMixin, RailMixin, ProviderMixin, GusMixin, AuthorityMixin, R
             return
         width = board.content_size.width
         if width <= 0:
-            # IdleBoard.on_resize requests the real first frame after layout.
-            return
+            if board._painted_width:
+                # IdleBoard.on_resize requests the real frame after layout.
+                return
+            # A slow host (Windows CI) can run this before layout has measured
+            # the board. Paint the first frame at the estimated width so the
+            # splash is never blank; on_resize repaints it at the real width.
+            width = self._idle_content_width()
         # An archived board keeps its rows; one never painted takes the budget.
         rows = board._painted_rows if archived and board._painted_width else self._landscape_row_budget()
         if self._idle_shows_landscape(width, rows):

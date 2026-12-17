@@ -370,6 +370,38 @@ def test_splash_archived_before_its_first_measured_frame_still_paints(tmp_path, 
         asyncio.run(scenario())
 
 
+def test_splash_shows_its_first_frame_before_layout_measures_it(tmp_path, monkeypatch, capsys):
+    """On a slow host the first paint can run while the board still measures
+    0 cells wide. It must still show the picture instead of staying blank."""
+    from textual.geometry import Size
+    from isycode.tui_widgets import IdleBoard
+    configure(tmp_path, monkeypatch)
+    monkeypatch.setattr(IdleBoard, "on_resize", lambda self, event: None)
+    original = TUIApp._paint_idle
+
+    def unmeasured(self, archived=False):
+        board = self.query_one("#idle-board", IdleBoard)
+        measured = IdleBoard.content_size
+        IdleBoard.content_size = property(lambda widget: Size(0, 0))
+        try:
+            original(self, archived)
+        finally:
+            IdleBoard.content_size = measured
+        assert board._painted_width > 0
+
+    monkeypatch.setattr(TUIApp, "_paint_idle", unmeasured)
+
+    async def scenario():
+        app = TUIApp()
+        async with app.run_test(size=(120, 40)) as pilot:
+            await pilot.pause()
+            board = app.query_one("#idle-board", IdleBoard)
+            assert plain_text(board).strip(), "the splash must not stay blank"
+
+    with capsys.disabled():
+        asyncio.run(scenario())
+
+
 def test_composer_help_is_visible_without_covering_input_or_navigation(tmp_path, monkeypatch, capsys):
     configure(tmp_path, monkeypatch)
 
