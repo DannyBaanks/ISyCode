@@ -12,14 +12,20 @@ from .panels.collapsible import CollapsiblePanel
 
 
 NAVIGATION = [
-    ("Conversaciones", "Conversación", "chat"), ("Editor", "Archivos", "code"),
-    ("ISyMCP", "ISyMCP Hub", "mcp"),
-    ("Tool calls", "Herramientas", "tools"),
+    ("Conversaciones", "Conversación", "chat"), ("Editor", "Código", "code"),
+    ("GitHub", "Git", "github"),
+    ("ISyMCP", "ISyMCP", "mcp"), ("Tool calls", "Herramientas", "tools"),
     ("Tests", "Pruebas", "tests"), ("Evidence", "Evidencia", "evidence"),
-    ("Status", "Sistema", "system"), ("GitHub", "GitHub", "github"),
-    ("Config", "Providers", "provider"), ("Ajustes", "Ajustes", "settings"),
+    ("Status", "Sistema", "system"), ("Policy", "Políticas", "policy"),
+    ("Config", "Conexiones", "provider"), ("Ajustes", "Ajustes", "settings"),
     ("Terminal", "Terminal", "terminal"),
 ]
+
+NAV_SECTIONS = (
+    ("Proyecto · Conversación · Código · Git", {"Conversaciones", "Editor", "GitHub"}),
+    ("Revisión · Diagnóstico", {"ISyMCP", "Tool calls", "Tests", "Evidence", "Status",
+                                "Policy", "Config", "Ajustes", "Terminal"}),
+)
 
 
 class DesktopShell(QWidget):
@@ -50,13 +56,25 @@ class DesktopShell(QWidget):
         self._nav_compact = False
         self.nav_group = QButtonGroup(self)
         self.nav_group.setExclusive(True)
+        section_labels = {title: (heading, titles) for heading, titles in NAV_SECTIONS for title in titles}
+        last_section = None
         for title, label, symbol in NAVIGATION:
+            section = section_labels.get(title)
+            if section and section[0] != last_section:
+                heading = QLabel(section[0])
+                heading.setObjectName("navigationSection")
+                heading.setAccessibleName(section[0])
+                heading.setAccessibleDescription("Grupo de destinos de navegación")
+                nav.addWidget(heading)
+                last_section = section[0]
             button = QPushButton(label)
             button.setObjectName("ideNavigationItem")
             button.setIcon(icon(symbol))
             button.setIconSize(QSize(24, 24))
             button.setCheckable(True)
-            button.setToolTip(label)
+            button.setToolTip(f"Abrir {label}")
+            button.setAccessibleName(label)
+            button.setAccessibleDescription(f"Abrir el destino de navegación {label}")
             button.clicked.connect(lambda checked=False, t=title: self.show_title(t))
             self.nav_group.addButton(button)
             self.nav_buttons[title] = button
@@ -328,7 +346,7 @@ class DesktopShell(QWidget):
         button.setText(self._format_nav_text(title, compact=self._nav_compact))
         button.setProperty("hasBadge", normalized > 0)
         label = self._nav_labels.get(title, title)
-        button.setToolTip(f"{label} ({normalized})" if normalized > 0 else label)
+        button.setToolTip(f"Abrir {label} ({normalized})" if normalized > 0 else f"Abrir {label}")
 
     def resizeEvent(self, event):
         super().resizeEvent(event)
@@ -337,5 +355,12 @@ class DesktopShell(QWidget):
         width = 58 if compact else 166
         if self.navigation.width() != width:
             self.navigation.setFixedWidth(width)
+            for heading in self.navigation.findChildren(QLabel, "navigationSection"):
+                heading.setVisible(not compact)
             for title, _label, _symbol in NAVIGATION:
-                self.nav_buttons[title].setText(self._format_nav_text(title, compact=compact))
+                button = self.nav_buttons[title]
+                button.setText(self._format_nav_text(title, compact=compact))
+                button.setAccessibleDescription(
+                    f"Abrir el destino de navegación {self._nav_labels[title]}"
+                    + (" (modo compacto; usa el icono)" if compact else "")
+                )

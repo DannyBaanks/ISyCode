@@ -133,7 +133,10 @@ def fixture_transport(observed, fail_b=False):
             task = json.loads(messages[-1]['content'])
             return {'text': '', 'tool_calls': [{'id': 'read-1', 'type': 'function', 'function': {'name': 'read_iteration',
                 'arguments': json.dumps({'ref': task['iteration_ref'], 'after_seq': 0, 'through_seq': task['head_seq']})}}]}
-        rows = json.loads(messages[-1]['content'])
+        reply = json.loads(messages[-1]['content'])
+        assert reply['v'] == 'isycode.tool.v1' and reply['tool'] == 'read_iteration'
+        assert reply['ok'] and reply['untrusted'] and not reply['truncated']
+        rows = reply['data']
         observed.append((provider.name, rows))
         if provider.name == 'nvidia':
             assert len(rows) == 1

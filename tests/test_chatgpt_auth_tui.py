@@ -241,6 +241,7 @@ def test_browser_recovery_closes_old_login_and_requires_new_consent(tmp_path, mo
             await pilot.press('y')
             if scenario in ('switch', 'cancel'):
                 browser = await wait_screen(SubscriptionLoginScreen)
+                await asyncio.wait_for(browser.ready.wait(), 10)  # mounted, not only pushed
                 assert browser.slot == 'pro2'
                 assert browser.query_one('#subscription-cancel').region.right <= 80
                 if scenario == 'cancel':
@@ -248,7 +249,16 @@ def test_browser_recovery_closes_old_login_and_requires_new_consent(tmp_path, mo
                     await asyncio.wait_for(task, 10)
                     assert events == [('start', 'browser'), ('close', 'browser')]
                     return
-                assert await pilot.click('#subscription-device')
+                # Mount precedes layout. Wait until the device button has a
+                # real hit target before Pilot computes its click coordinates.
+                button = browser.query_one('#subscription-device')
+                for _ in range(100):
+                    await pilot.pause(.02)
+                    if button.region and app.get_widget_at(*button.region.offset)[0] is button:
+                        break
+                else:
+                    raise AssertionError(f'Device button not clickable: {button.region}')
+                assert await pilot.click(button)
             await wait_screen(ConfirmScreen, initial)
             assert events == [('start', 'browser'), ('close', 'browser')]
             if scenario == 'expired':
@@ -258,6 +268,7 @@ def test_browser_recovery_closes_old_login_and_requires_new_consent(tmp_path, mo
                 return
             await pilot.press('y')
             device = await wait_screen(SubscriptionLoginScreen)
+            await asyncio.wait_for(device.ready.wait(), 10)
             assert device.slot == 'pro2' and device.challenge['method'] == 'device'
             assert not device.query('#subscription-device')
             await pilot.press('escape')

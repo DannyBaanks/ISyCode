@@ -20,9 +20,9 @@ if os.environ.get("ISYCODE_TEST_SLOW_WRITE"):
     delay = float(os.environ["ISYCODE_TEST_SLOW_WRITE"])
     original = owner.store._write
 
-    def slow_write(session):
+    def slow_write(session, *, touch=True):
         time.sleep(delay)
-        return original(session)
+        return original(session, touch=touch)
 
     owner.store._write = slow_write
 

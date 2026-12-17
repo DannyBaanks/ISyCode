@@ -52,6 +52,34 @@ def test_composer_and_idea_note_fit_beside_sidebar(tmp_path, monkeypatch, capsys
         asyncio.run(scenario())
 
 
+def test_sidebar_refits_meter_after_idea_header_rewraps(tmp_path, monkeypatch):
+    configure(tmp_path, monkeypatch)
+
+    async def scenario():
+        app = TUIApp()
+        async with app.run_test(size=(80, 36)) as pilot:
+            await app.wait_for_ready()
+            box = app.query_one("#idea-box")
+            meter = app.query_one("#usage-status")
+            prompt = app.query_one(PromptArea)
+            for show_rail, note in [(False, ""), (True, ""), (True, "long note " * 40),
+                                    (True, ""), (False, ""), (True, "")]:
+                app._idea_box = note
+                app._paint_idea_box()
+                if app.query_one(SidePanel).display != show_rail:
+                    app.action_toggle_sidebar()
+                # The meter refits on the refresh after the header rewraps; slow runners need more frames.
+                for _ in range(20):
+                    await pilot.pause()
+                    if (box.region.bottom == prompt.region.y
+                            and meter.region.height == (5 if box.region.height == 5 else 3)):
+                        break
+                assert box.region.bottom == prompt.region.y
+                assert meter.region.height == (5 if box.region.height == 5 else 3)
+
+    asyncio.run(scenario())
+
+
 def test_opening_narrow_sidebar_hides_model_button_before_refresh(tmp_path, monkeypatch):
     configure(tmp_path, monkeypatch)
 

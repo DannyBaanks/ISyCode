@@ -1,17 +1,24 @@
 """Conservative local context-size display helpers.
 
 Character counts are exact for the material ISyCode currently holds. Token
-counts are only a display estimate unless a provider supplies a real context
-limit; they never participate in authority or request truncation decisions.
+counts are only a display estimate unless a provider reports input usage.
+These display estimates never drive authority or request truncation decisions.
 """
 from __future__ import annotations
 
 import json
 from typing import Any
 
+from isycode.localization import tr
+
 
 def _message_chars(message: dict[str, Any]) -> int:
-    count = len(str(message.get("content") or ""))
+    content = message.get("content")
+    if isinstance(content, list):
+        count = sum(len(str(part.get("text") or "")) for part in content
+                    if isinstance(part, dict) and part.get("type") == "text")
+    else:
+        count = len(str(content or ""))
     calls = message.get("tool_calls")
     if calls:
         count += len(json.dumps(calls, ensure_ascii=False, sort_keys=True))
@@ -21,9 +28,9 @@ def _message_chars(message: dict[str, Any]) -> int:
 def context_snapshot(messages: list[dict[str, Any]], *,
                      provider_limit_tokens: int | None = None,
                      reported_tokens: int | None = None,
-                     limit_source: str = "unknown") -> dict[str, int | str | None]:
+                     estimate: int | None = None, limit_source: str = "unknown") -> dict[str, int | str | None]:
     characters = sum(_message_chars(message) for message in messages if isinstance(message, dict))
-    estimated_tokens = (characters + 3) // 4
+    estimated_tokens = estimate if estimate is not None else (characters + 3) // 4
     measured = type(reported_tokens) is int and reported_tokens >= 0
     used_tokens = reported_tokens if measured else estimated_tokens
     limit = (provider_limit_tokens if type(provider_limit_tokens) is int
@@ -50,9 +57,9 @@ def _compact_tokens(tokens: int) -> str:
 
 def compact_context_label(messages: list[dict[str, Any]], *,
                           provider_limit_tokens: int | None = None,
-                          reported_tokens: int | None = None) -> str:
+                          reported_tokens: int | None = None, estimate: int | None = None) -> str:
     snapshot = context_snapshot(messages, provider_limit_tokens=provider_limit_tokens,
-                                reported_tokens=reported_tokens)
+                                reported_tokens=reported_tokens, estimate=estimate)
     used = int(snapshot["used_tokens"] or 0)
     if snapshot["provider_limit_tokens"] is None:
         value = _compact_tokens(used)
@@ -64,115 +71,208 @@ def compact_context_label(messages: list[dict[str, Any]], *,
     return f"ctx {mark}{_compact_tokens(used)}/{_compact_tokens(limit)} {snapshot['percent']}%"
 
 
-_BAR_COLORS = ((60, "#77d8b0"), (85, "#e5c07b"), (101, "#e06c75"))
+def _parts(messages, provider_limit_tokens, reported_tokens, estimate, limit_source, ascii_only):
+    snap = context_snapshot(messages, provider_limit_tokens=provider_limit_tokens,
+                            reported_tokens=reported_tokens, estimate=estimate)
+    used = int(snap["used_tokens"])
+    limit = snap["provider_limit_tokens"]
+    prefix = "~" if snap["used_source"] == "local-estimate" else ""
+    mark = ("~" if ascii_only else "≈") if limit_source in {"snapshot", "session-soft-limit"} else ""
+    window = "?" if limit is None else mark + _compact_tokens(limit)
+    full = f"{prefix}{used:,}/" + ("?" if limit is None else f"{mark}{limit:,}")
+    return full, f"{prefix}{_compact_tokens(used)}/{window}", snap["percent"]
 
 
-def _fit(text: str, width: int) -> str:
-    if len(text) <= width:
-        return text.rjust(width)
-    return text[:max(0, width - 1)] + "…"
+def _rate_parts(rate_line, ascii_only):
+    """Speed and session total in words a person reads at a glance.
+
+    While no rate exists yet the speed says "waiting". A total marked "+?"
+    (some requests reported no usage) is a lower bound, so it reads "≥30 tok".
+    """
+    speed, _, total = rate_line.partition(" · ")
+    if speed == "measuring t/s":
+        speed = tr("waiting")
+    if ascii_only:
+        speed = speed.replace("—", "-")
+        if not speed.isascii():
+            speed = "..."
+    if "+?" in total:
+        total = (">=" if ascii_only else "≥") + total.replace(" +?", "").replace("+?", "")
+    return speed, total
 
 
-def usage_panel(messages: list[dict[str, Any]], width: int, rate_line: str, *,
-                provider_limit_tokens: int | None = None,
-                reported_tokens: int | None = None,
-                limit_source: str = "unknown",
-                quota_line: str = ""):
-    """Three right-aligned rows for the composer: context, a fill bar, rate/tokens (or quota).
+def _incomplete(total):
+    return total.startswith(("≥", ">="))
 
-    `~` before the used count marks a local estimate; `≈` before the window marks
-    a window taken from the offline models.dev snapshot instead of the account.
-    An unknown window draws an empty bar with `?` and is never divided by.
-    When ``quota_line`` is supplied (e.g. Antigravity 5h/weekly remaining quota),
-    it is shown cleanly on the bottom row when idle or appended as a fourth line.
+
+def _session_label(total, ascii_only):
+    if not total:
+        return ""
+    return ("sum " if ascii_only else "Σ ") + total.removesuffix(" tok")
+
+
+def _trace(samples, width, ascii_only):
+    """Relative UTF-8 traffic in half-second buckets. Silence has no height."""
+    if width < 3 or not samples:
+        return ""
+    values = samples[-min(width, 16):]
+    peak = max(values)
+    if not peak:
+        return ""
+    if ascii_only:
+        return "".join(".:-=+*#@"[(n * 8 - 1) // peak] if n else " " for n in values)
+    # Two adjacent dot columns per cell make a continuous thin trace.
+    left, right = (64, 4, 2, 1), (128, 32, 16, 8)
+    heights = [min(3, (n * 3 + peak // 2) // peak) for n in values]
+    return "".join(chr(0x2800 + left[heights[max(0, i - 1)]] + right[h])
+                   for i, h in enumerate(heights))
+
+
+def _traffic_chart(samples, width):
+    """Eight seconds of relative stream traffic, two Braille rows (8 dots tall).
+
+    A fixed time axis keeps new requests right-aligned. Interpolate the
+    outline between half-second buckets only, never before the first one.
     """
     from rich.text import Text
+    from isycode.tui_theme import CYAN, GREEN
 
-    width = max(8, width)
-    snap = context_snapshot(messages, provider_limit_tokens=provider_limit_tokens,
-                            reported_tokens=reported_tokens, limit_source=limit_source)
-    used = int(snap["used_tokens"] or 0)
-    used_mark = "~" if snap["used_source"] == "local-estimate" else ""
-    limit = snap["provider_limit_tokens"]
-    percent = snap["percent"]
-    if limit is None:
-        head = f"ctx {used_mark}{_compact_tokens(used)} / ?" if width >= 18 else f"{used_mark}{_compact_tokens(used)}/?"
-    else:
-        window_mark = "≈" if limit_source == "snapshot" else ""
-        if width >= 18:
-            head = f"ctx {used_mark}{_compact_tokens(used)}/{window_mark}{_compact_tokens(int(limit))}"
-        else:
-            head = f"{used_mark}{_compact_tokens(used)}/{window_mark}{_compact_tokens(int(limit))}"
-    tail = " ?" if percent is None else f" {percent}%"
-    cells = max(3, width - 2 - len(tail))
-    filled = 0 if percent is None else min(cells, round(cells * int(percent) / 100))
-    if percent is not None and percent > 0:
-        filled = max(1, filled)
-    color = next(c for bound, c in _BAR_COLORS if (percent or 0) < bound)
+    values = samples[-16:]
+    peak = max(values, default=0)
+    rows = [Text(), Text()]
+    dots = ((64, 4, 2, 1), (128, 32, 16, 8))
+    span = width * 2 - 1
+    previous = None
+    for x in range(width):
+        masks = [0, 0]
+        for side in (0, 1):
+            offset = (2 * x + side - span) * 15
+            index, rem = divmod(offset, span)
+            index += len(values) - 1
+            if index < 0 or not peak:
+                continue
+            value = values[index] * (span - rem) + values[min(index + 1, len(values) - 1)] * rem
+            height = round(7 * value / (span * peak))
+            # Connect steep changes without turning the trace into columns.
+            start = height if previous is None else previous
+            for y in range(min(start, height), max(start, height) + 1):
+                masks[1 - y // 4] |= dots[side][y % 4]
+            previous = height
+        for row, mask in enumerate(masks):
+            if mask:
+                color = GREEN if x == width - 1 else CYAN if row == 0 else "#60bdc8"
+                rows[row].append(chr(0x2800 + mask), style=color)
+            elif row and previous:
+                rows[row].append("⡇", style="#225465")
+            else:
+                rows[row].append("·" if x % 4 == 0 else " ", style="#3f4d59")
+    return rows
 
-    panel = Text(_fit(head, width), style="#9aa3ad")
-    panel.append("\n")
-    bar = Text(" " * max(0, width - (cells + 2 + len(tail))))
-    bar.append("[", style="#6b7280")
-    bar.append("█" * filled, style=color)
-    bar.append(("░" if percent is not None else "·") * max(0, cells - filled), style="#3f4450")
-    bar.append("]", style="#6b7280")
-    bar.append(tail, style=color if percent is not None else "#6b7280")
-    panel.append(bar)
-    panel.append("\n")
-    if quota_line:
-        display_bottom = quota_line
-        if len(display_bottom) > width:
-            display_bottom = display_bottom.split(" · ")[0]
-        panel.append(_fit(display_bottom, width), style="#77d8b0")
+
+def usage_panel(messages, width, rate_line, *, provider_limit_tokens=None, reported_tokens=None,
+                limit_source="unknown", quota_line="", estimate=None, samples=(), ascii_only=False,
+                height=3, elapsed_s=None):
+    """Window, occupancy and output speed. Each row fits the allocated terminal cells."""
+    from rich.text import Text
+
+    from isycode.tui_theme import CYAN, GREEN, MUTED, RED, TEXT, YELLOW
+
+    width = max(1, width)
+    full, compact, percent = _parts(messages, provider_limit_tokens, reported_tokens,
+                                    estimate, limit_source, ascii_only)
+    speed, total = _rate_parts(rate_line, ascii_only)
+    color = MUTED if percent is None else RED if percent >= 85 else YELLOW if percent >= 60 else CYAN
+    session = quota_line or _session_label(total, ascii_only)
+    if not total and not quota_line:
+        head = "ctx " + compact if len(compact) + 4 <= width else compact
     else:
-        if len(rate_line) > width:  # keep the token count (and its +?) over the rate
-            rate_line = rate_line.split(" · ")[-1]
-        panel.append(_fit(rate_line, width), style="#9aa3ad")
+        head = next((v for v in ("ctx " + full, "ctx " + compact, compact)
+                     if len(v) + 2 + len(session) <= width), compact)
+    if len(head) + 2 + len(session) > width:
+        session = ""
+        head = "ctx " + compact if len(compact) + 4 <= width else compact
+    panel = Text()
+    if head.startswith("ctx "):
+        panel.append("ctx ", style=CYAN)
+        panel.append(head[4:], style=TEXT)
+    else:
+        panel.append(head, style=TEXT)
+    if session:
+        panel.append(" " * (width - len(head) - len(session)) + session, style=MUTED)
+    panel.truncate(width)
+    panel.pad_right(width - panel.cell_len)
+    panel.append("\n")
+    label = "?" if percent is None else f"{percent}%"
+    cells = max(0, width - len(label) - 1)
+    rail = Text()
+    if percent is None:
+        rail.append(("." if ascii_only else "·") * cells, style="#516574")
+    elif cells:
+        filled = round((cells - 1) * percent / 100)
+        rail.append(("=" if ascii_only else "━") * filled, style=color)
+        rail.append("o" if ascii_only else "●", style="bold " + (color if percent >= 60 else TEXT))
+        rail.append(("-" if ascii_only else "┄") * (cells - filled - 1), style="#516574")
+    rail.append((" " if cells else "") + label, style="bold " + color)
+    rail.truncate(width)
+    rail.pad_right(width - rail.cell_len)
+    panel.append(rail)
+    panel.append("\n")
+    # On narrower screens reclaim the graph first, never a measured rate.
+    chart = height >= 5 and width >= 16 and not ascii_only and bool(samples)
+    if chart:
+        for row in _traffic_chart(samples, width):
+            panel.append(row)
+            panel.append("\n")
+    side = trace = "" if chart else _trace(samples, width - len(speed) - 2, ascii_only)
+    if not session and quota_line:
+        side = quota_line.split(" · ")[0]
+        if len(side) + len(speed) + 1 > width:
+            side = side.split(" (")[0]
+        if len(side) + len(speed) + 1 > width and speed in {"t/s —", "t/s -"}:
+            speed = ""
+    elif not session and _incomplete(total) and speed in {"t/s —", "t/s -"}:
+        side, speed = "", total
+    elif not session and total and len(total) + len(speed) + 1 <= width:
+        side = total
+    if chart and not side and elapsed_s is not None:
+        from isycode.tui_theme import _elapsed_label
+        side = "◷ " + _elapsed_label(elapsed_s)
+    if len(side) + len(speed) + 1 > width:
+        side = ""
+    if side and side == trace and not ascii_only:
+        palette = ("#516574", "#5990a2", "#60bdc8", CYAN)
+        for i, glyph in enumerate(side):
+            panel.append(glyph, style=palette[min(3, 4 * i // len(side))])
+    else:
+        panel.append(side, style=MUTED)
+    panel.append(speed[:width].rjust(width - len(side)), style="bold " + (
+        YELLOW if speed.startswith("~") else GREEN if speed[:1].isdigit() else MUTED))
     return panel
 
 
-def usage_row(messages: list[dict[str, Any]], width: int, rate_line: str, *,
-              provider_limit_tokens: int | None = None,
-              reported_tokens: int | None = None,
-              limit_source: str = "unknown",
-              quota_line: str = ""):
-    """The usage panel on one row, for the collapsed (small-terminal) composer.
-
-    Same marks as :func:`usage_panel` (``~`` estimate, ``≈`` snapshot window,
-    ``?`` unknown window); the bar shrinks first, then the rate/quota tail.
-    """
+def usage_row(messages, width, rate_line, *, provider_limit_tokens=None, reported_tokens=None,
+              limit_source="unknown", quota_line="", estimate=None, samples=(), ascii_only=False):
+    """Small terminals keep the speed and percentage even when the graph collapses."""
     from rich.text import Text
 
-    width = max(8, width)
-    snap = context_snapshot(messages, provider_limit_tokens=provider_limit_tokens,
-                            reported_tokens=reported_tokens, limit_source=limit_source)
-    used = int(snap["used_tokens"] or 0)
-    used_mark = "~" if snap["used_source"] == "local-estimate" else ""
-    limit = snap["provider_limit_tokens"]
-    percent = snap["percent"]
-    window = "?" if limit is None else ("≈" if limit_source == "snapshot" else "") + _compact_tokens(int(limit))
-    head = f"ctx {used_mark}{_compact_tokens(used)}/{window}"
-    tail = " ?" if percent is None else f" {percent}%"
-    extra = quota_line or rate_line.split(" · ")[-1]
-    extra = f" · {extra}" if extra else ""
-    color = next(c for bound, c in _BAR_COLORS if (percent or 0) < bound)
-    cells = min(10, width - len(head) - 3 - len(tail) - len(extra))
-    if cells < 3:
-        extra = ""
-        cells = min(10, width - len(head) - 3 - len(tail))
-    row = Text(head, style="#9aa3ad")
-    if cells >= 3:
-        filled = 0 if percent is None else min(cells, round(cells * int(percent) / 100))
-        if percent is not None and percent > 0:
-            filled = max(1, filled)
-        row.append(" [", style="#6b7280")
-        row.append("█" * filled, style=color)
-        row.append(("░" if percent is not None else "·") * (cells - filled), style="#3f4450")
-        row.append("]", style="#6b7280")
-    row.append(tail, style=color if percent is not None else "#6b7280")
-    if extra:
-        row.append(extra, style="#77d8b0" if quota_line else "#9aa3ad")
+    from isycode.tui_theme import CYAN, GREEN, MUTED, RED, YELLOW
+
+    width = max(1, width)
+    _, compact, percent = _parts(messages, provider_limit_tokens, reported_tokens,
+                                 estimate, limit_source, ascii_only)
+    speed, total = _rate_parts(rate_line, ascii_only)
+    pct = "?" if percent is None else f"{percent}%"
+    session = quota_line or _session_label(total, ascii_only)
+    if speed in {"t/s —", "t/s -"} and session:
+        speed, session = session, ""
+    head = next((v for v in (f"ctx {compact} {pct}", f"{compact} {pct}", pct)
+                 if len(v) + len(speed) + 2 <= width), "")
+    row = Text(head, style=RED if (percent or 0) >= 85 else YELLOW if (percent or 0) >= 60 else CYAN)
+    if head:
+        row.append("  ")
+    row.append(speed, style=YELLOW if speed.startswith("~") else GREEN if speed[:1].isdigit() else MUTED)
+    if session and row.cell_len + len(session) + 2 <= width:
+        row.append("  " + session, style=MUTED)
     row.truncate(width)
     return row
 

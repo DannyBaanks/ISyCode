@@ -30,10 +30,11 @@ CHARS_PER_TOKEN = 3            # conservative: most tokenizers average 3.5-4 for
 ASSUMED_WINDOW_TOKENS = 128_000  # used when the model window is unknown
 HISTORY_SHARE = 0.5            # of the window: history + notes; the rest is system, tools, turn, answer
 MIN_BUDGET_CHARS = 24_000
+MAX_RAW_NOTES_CHARS = 64_000   # cap raw cross-turn tool notes so large windows don't replay 300 KB+ every step
 CAPSULE_SHARE = 0.25           # of the history budget, at most
-SUBAGENT_CAPSULE_CHARS = 6_000
-RECENT_RESULTS = 3             # newest tool results kept as text inside the capsule
-RESULT_PREVIEW_CHARS = 1_200
+SUBAGENT_CAPSULE_CHARS = 16_000
+RECENT_RESULTS = 6             # newest tool results kept as text inside the capsule
+RESULT_PREVIEW_CHARS = 3_200
 REQUEST_PREVIEW_CHARS = 240
 RESERVE_MIN_TOKENS = 16_384
 MIN_SOFT_LIMIT_TOKENS = 16_384
@@ -228,8 +229,9 @@ def build_capsule(*, budget_chars: int, tool_history: list | None = None,
         sections.append(("Tool activity so far (outcomes as the tools reported them):", activity))
     recent = [note for note in notes if note["name"] not in _CHANGES][-RECENT_RESULTS:]
     if recent:
+        preview_limit = RESULT_PREVIEW_CHARS if budget_chars >= 24_000 else 1_200
         sections.append(("Latest tool results (trimmed):", [
-            f"- {note['name']} {_target(note['arguments'])}: {_clip(note['result'], RESULT_PREVIEW_CHARS)}"
+            f"- {note['name']} {_target(note['arguments'])}: {_clip(note['result'], preview_limit)}"
             for note in recent]))
     if not sections:
         return ""
@@ -265,9 +267,9 @@ def plan_context(history: list[dict], tool_history: list, *, budget_chars: int,
     ``capsule`` is empty: nothing changes for a conversation that fits.
     """
     notes_text = tool_history_context(tool_history)
-    if total_chars(history) + len(notes_text) <= budget_chars:
+    if len(notes_text) <= MAX_RAW_NOTES_CHARS and total_chars(history) + len(notes_text) <= budget_chars:
         return {"history": list(history), "notes": notes_text, "older": [], "capsule": ""}
-    capsule_budget = max(2_000, int(budget_chars * CAPSULE_SHARE))
+    capsule_budget = max(2_000, min(MAX_RAW_NOTES_CHARS, int(budget_chars * CAPSULE_SHARE)))
     recent_budget = budget_chars - capsule_budget
     older, recent = _split(history, recent_budget)
     capsule = build_capsule(budget_chars=capsule_budget, tool_history=tool_history,

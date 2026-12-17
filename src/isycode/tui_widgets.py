@@ -25,6 +25,7 @@ from textual.scrollbar import ScrollBar
 from rich.style import Style
 from rich.text import Text
 from textual.widget import Widget
+import re
 import time as _time
 from rich.cells import cell_len
 import inspect
@@ -54,6 +55,19 @@ from isycode.terminal_links import semantic_plain
 SPINNER_FRAMES = ("⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏")
 SPINNER_FRAMES_ASCII = ("|", "/", "-", "\\")
 
+
+
+_MD_LINK = re.compile(r"\[([^\]]+)\]\([^)]*\)")
+_MD_LINE_MARK = re.compile(r"(?m)^\s{0,3}(?:#{1,6}\s+|>\s?|[-*+]\s+)")
+_MD_EMPHASIS = re.compile(r"(\*\*|__|`+|~~)")
+
+
+def _plain_preview(text: str) -> str:
+    """One readable line for a collapsed card: no headings, bullets, bold or code marks."""
+    text = _MD_LINK.sub(r"\1", text)
+    text = _MD_LINE_MARK.sub("", text)
+    text = _MD_EMPHASIS.sub("", text)
+    return " ".join(text.split())
 
 
 def activate_on_second_click(host, event, key) -> bool:
@@ -113,6 +127,8 @@ def workspace_mode_name(app) -> str:
 
 def workspace_mode_chip(app) -> str:
     mode = workspace_mode_name(app)
+    if mode == "Flow" and hasattr(app, "_flow_full_access") and app._flow_full_access(app._foreground_lane()):
+        return ("[F] " if getattr(app, "_ascii_only", False) else "◇ ") + tr("Flow · Full")
     if getattr(app, "_ascii_only", False):
         return f"{'[C]' if mode == 'Classic' else '[F]' if mode == 'Flow' else '[S]'} {mode}"
     return f"◇ {mode}"
@@ -155,15 +171,76 @@ class ActivityStatus(Static):
 
 
 class IdleBoard(Static):
-    """One-time ASCII landscape and integration status in the chat history."""
+    """Animate only the visible welcome scene. History keeps the still frame."""
 
     _painted_width = 0
     _painted_rows = 0
+    _scene_timer = None
+    _scene_frame = 0
+    _scene_grid = None
+    _scene_strips = ()
 
     def on_mount(self) -> None:
         self.styles.height = "auto"
         self._painted_width = 0
         self._painted_rows = 0
+
+    def on_show(self) -> None:
+        from isycode.startup_art import FRAME_SECONDS
+        if (self._scene_timer is None and not self.app.is_headless
+                and not self.has_class("startup-archived")):
+            self._scene_timer = self.set_interval(FRAME_SECONDS, self._advance_scene)
+
+    def _stop_scene(self) -> None:
+        if self._scene_timer is not None:
+            self._scene_timer.stop()
+            self._scene_timer = None
+        self._scene_strips = ()
+        self._scene_grid = None
+
+    def on_hide(self) -> None:
+        self._stop_scene()
+
+    def on_unmount(self) -> None:
+        self._stop_scene()
+
+    def _visible_grid(self):
+        if (not self.is_mounted or not self.display or self.has_class("startup-archived")
+                or self.has_class("modal-covered") or self.app.screen is not self.screen
+                or getattr(self.app, "_reduced_motion", False)
+                or self._painted_width != self.content_size.width):
+            return None
+        grid = self._painted_width, self._painted_rows
+        return grid if self.app._idle_shows_landscape(*grid) else None
+
+    async def _advance_scene(self) -> None:
+        import asyncio
+
+        from isycode.startup_art import FRAME_COUNT, animation_strips, scene_changes
+
+        grid = self._visible_grid()
+        if grid is None:
+            if self._scene_strips:
+                self._scene_strips = ()
+                self.refresh()
+            if self.has_class("startup-archived"):
+                self._stop_scene()
+            return
+        index = (self._scene_frame + 1) % FRAME_COUNT
+        strips = await asyncio.to_thread(animation_strips, *grid, index)
+        if grid == self._visible_grid():
+            previous = self._scene_strips if self._scene_grid == grid else ()
+            self._scene_grid = grid
+            self._scene_frame = index
+            self._scene_strips = strips
+            dirty = tuple(scene_changes(previous, strips, grid[0]))
+            if dirty:
+                self.refresh(*dirty)
+
+    def render_line(self, y):
+        if 0 <= y < len(self._scene_strips) and self._scene_grid == self._visible_grid():
+            return self._scene_strips[y].simplify()
+        return super().render_line(y)
 
     def on_resize(self, event) -> None:
         width = self.content_size.width
@@ -266,7 +343,7 @@ class ExpandableBox(Collapsible, inherit_bindings=False):
 
     def _compact_preview(self) -> str:
         if hasattr(self, "_full_text"):
-            return " ".join(self._full_text[:500].split())
+            return _plain_preview(self._full_text[:500])
         return " ".join(" ".join(plain_text(widget).split()) for widget in self.query(Static)
                         if not isinstance(widget, CollapsibleTitle))
 
@@ -509,7 +586,7 @@ class SidePanel(Vertical):
             yield CopyTextArea("", id="doc-code", read_only=True, show_line_numbers=True, theme="monokai")
             with VerticalScroll(id="doc-markdown-scroll"):
                 yield SelectableText("", id="doc-markdown", classes="rail-doc-markdown")
-        yield Static(tr("enter open · esc back · ↑/↓ move · ^b hide"),
+        yield Static(tr("enter open · esc back · ↑/↓ move · → hide"),
                      id="rail-footer-hint", classes="rail-footer-hint")
 
     def on_mount(self) -> None:
@@ -780,7 +857,7 @@ class ThoughtBlock(Collapsible, inherit_bindings=False):
         base_title = _fit_cells(self._base_title, title_width)
         if self.collapsed:
             budget = max(0, title_width - cell_len(base_title) - 5)
-            preview = " ".join(self._full_text[:max(1, budget) * 4].split()) if budget else ""
+            preview = _plain_preview(self._full_text[:max(1, budget) * 4]) if budget else ""
             self.title = base_title + ("     " + _fit_cells(preview, budget) if preview else "")
         else:
             self.title = base_title
@@ -891,13 +968,131 @@ class QuietVerticalScroll(VerticalScroll):
         return self._vertical_scrollbar
 
 
+class TurnActivity(Static, can_focus=True):
+    """One disclosure for a turn. Keep the actual stream widgets in ChatArea.
+
+    A stream can outlive a lane switch. Reparenting its widgets breaks the
+    ownership checks in the renderer, so only change their visibility here.
+    """
+
+    BINDINGS = [Binding("space,enter", "toggle_work", "Expand / collapse", show=False)]
+    DEFAULT_CSS = """
+    TurnActivity {
+        height: 1; margin: 0 2; padding: 0 1; text-wrap: nowrap; text-overflow: ellipsis;
+    }
+    TurnActivity:hover, TurnActivity:focus { background: #03252d; }
+    """
+
+    def __init__(self):
+        super().__init__(markup=False)
+        self.collapsed = True
+        self.rows: list[Widget] = []
+        self.events: list[dict] = []
+        self.earlier = 0
+        self.elapsed = ""
+        self.tooltip = tr("Click or Space expand / collapse")
+
+    def include(self, row: Widget) -> None:
+        self.rows.append(row)
+        if isinstance(row, CommandOutputCard):
+            row.add_class("work-command")
+        row.set_class(self.collapsed, "work-folded")
+
+    def paint_summary(self) -> None:
+        from isycode.tui_theme import ascii_only, RED
+        arrow = (">" if self.collapsed else "v") if ascii_only() else ("▶" if self.collapsed else "▼")
+        if self.earlier:
+            label = tr("Earlier tools · {len} · not run again", len=self.earlier)
+            self.update(Text(f"{arrow} {label}", style="bold " + CYAN))
+            return
+        label = tr("Worked for {elapsed}", elapsed=self.elapsed) if self.elapsed else tr("Activity")
+        line = Text(f"{arrow} {label}", style="bold " + CYAN)
+        count = len(self.events)
+        calls = tr("1 call") if count == 1 else tr("{count} calls", count=count)
+        line.append("  ·  " + calls, style=TEXT)
+        issues = sum(e.get("state") not in {"Completed", "Running", "Exit 0", "ALLOW"} for e in self.events)
+        if issues:
+            line.append("  ·  " + tr("Issues {count}", count=issues), style=RED)
+        running = next((e for e in reversed(self.events) if e.get("state") == "Running"), None)
+        if running:
+            line.append("  ·  " + str(running["operation"]), style=MUTED)
+        self.update(line)
+
+    def expand(self) -> None:
+        if self.collapsed:
+            self.action_toggle_work()
+
+    def action_toggle_work(self) -> None:
+        chat = self.parent
+        if isinstance(chat, ChatArea):
+            chat.pause_tail()
+        self.collapsed = not self.collapsed
+        for row in self.rows:
+            row.set_class(self.collapsed, "work-folded")
+        self.paint_summary()
+        if not self.collapsed and isinstance(chat, ChatArea):
+            # Leave room below a low disclosure to click its first rows.
+            chat.call_after_refresh(chat.scroll_to_widget, self, top=True, animate=False)
+
+    def on_click(self, event: Click) -> None:
+        event.stop()
+        self.focus(scroll_visible=False)
+        if event.button == 1 and event.chain == 1:
+            self.action_toggle_work()
+
+
 class ChatArea(QuietVerticalScroll):
     """Chat with a layout-aware tail anchor that user scrolling can release."""
+
+    DEFAULT_CSS = "ChatArea > .work-folded { display: none; }"
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
         self._tail = Static(tr(""), classes="chat-tail")
-        self._tail.styles.height = 1
+        # Textual anchors at content height minus viewport height, even for
+        # short chats. Fill only the unused rows so the offset stays nonnegative.
+        self._tail.styles.height = "1fr"
+        self._tail.styles.min_height = 1
+        self.begin_turn(active=False)
+
+    def begin_turn(self, *, active=True) -> None:
+        self.in_turn = active
+        self.activity: TurnActivity | None = None
+        self.turn_activities: list[TurnActivity] = []
+        self.earlier_activity: TurnActivity | None = None
+
+    def mount_history(self, widget: Widget, count: int):
+        # Only adjacent restored entries share a header. A saved assistant
+        # message can itself be the anchor of a later interrupted tool.
+        if self.earlier_activity is None:
+            self.earlier_activity = TurnActivity()
+            super().mount(self.earlier_activity, before=self._tail)
+        work = self.earlier_activity
+        work.earlier += count
+        work.include(widget)
+        work.paint_summary()
+        return super().mount(widget, before=self._tail)
+
+    def mount_call(self, widget: Widget, event: dict):
+        """Fold adjacent tool rows. Start a new header after intermediate assistant messages."""
+        if not self.in_turn:
+            return self.mount(widget)
+        if self.activity is None:
+            self.activity = TurnActivity()
+            self.turn_activities.append(self.activity)
+            super().mount(self.activity, before=self._tail)
+        work = self.activity
+        work.events.append(event)
+        work.elapsed = event.get("turn_elapsed", work.elapsed)
+        work.include(widget)
+        work.paint_summary()
+        return super().mount(widget, before=self._tail)
+
+    def reveal_work(self, widget: Widget) -> None:
+        for work in self.query(TurnActivity):
+            if any(row in work.rows for row in (widget, *widget.ancestors)):
+                work.expand()
+                return
 
     def compose(self):
         yield self._tail
@@ -908,10 +1103,19 @@ class ChatArea(QuietVerticalScroll):
     def mount(self, *widgets, before=None, after=None):
         if before is None and after is None and self._tail.parent is self:
             before = self._tail
+            self.earlier_activity = None
+            for row in widgets:
+                if row.has_class("user-turn"):
+                    self.begin_turn()
+                elif (isinstance(row, ThoughtBlock)
+                      or row.has_class("assistant-turn")
+                      or row.has_class("message-clock")):
+                    self.activity = None
         return super().mount(*widgets, before=before, after=after)
 
     def remove_children(self, selector="*"):
         if selector == "*":
+            self.begin_turn(active=False)
             selector = [child for child in self.children if child is not self._tail]
             self.resume_tail()
         return super().remove_children(selector)
@@ -1191,6 +1395,9 @@ class CommandOutputCard(VerticalScroll, inherit_bindings=False):
         self._paint_output()
 
     def compose(self) -> ComposeResult:
+        if self.has_class("work-command"):
+            self._line = Static(classes="command-line", markup=False)
+            yield self._line
         yield self._body
 
     def append_output(self, chunk: str) -> None:
@@ -1244,6 +1451,12 @@ class CommandOutputCard(VerticalScroll, inherit_bindings=False):
             else:
                 subtitle = ""
         self.border_subtitle = Text(subtitle, style=MUTED)
+        if hasattr(self, "_line"):
+            self.set_class(not self.expanded, "-summary")
+            summary = Text("> " if ascii_only() else "▶ ", style=MUTED)
+            summary.append_text(self.title_text)
+            summary.append(" · " + status, style=MUTED)
+            self._line.update(summary)
         if self.presentation is not None and self.view != "raw":
             from isycode.tool_presentation.formats import FormatPresentation
             if isinstance(self.presentation, FormatPresentation):
@@ -1320,6 +1533,12 @@ class CommandOutputCard(VerticalScroll, inherit_bindings=False):
             remember_copy_selection(self)
 
     def on_click(self, event) -> None:
+        if self.has_class("work-command") and event.widget is self._line:
+            event.stop()
+            self.focus(scroll_visible=False)
+            if event.button == 1 and event.chain == 1:
+                self.action_toggle_output()
+            return
         if event.widget is not self:
             return
         self.focus(scroll_visible=False)

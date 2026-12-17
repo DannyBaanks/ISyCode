@@ -10,6 +10,7 @@ from isycode.providers import (
 @pytest.mark.parametrize(("name", "base_url", "key_env"), [
     ("groq", "https://api.groq.com/openai/v1", "GROQ_API_KEY"),
     ("openrouter", "https://openrouter.ai/api/v1", "OPENROUTER_API_KEY"),
+    ("adaption", "https://api.prod.adaptionlabs.ai/api/v1", "ADAPTION_API_KEY"),
 ])
 def test_added_cloud_provider_preset_and_env_key(monkeypatch, tmp_path,
                                                 name, base_url, key_env):
@@ -24,6 +25,53 @@ def test_added_cloud_provider_preset_and_env_key(monkeypatch, tmp_path,
     assert provider.configured()
     assert provider.base_url == base_url
     assert load_api_key(name) == "test-provider-key"
+
+
+def test_adaption_preset_applies_default_max_tokens_cap(monkeypatch):
+    import asyncio
+
+    from isycode import chat_transport
+
+    seen = {}
+
+    async def fake_stream(base_url, api_key, model, messages, **kwargs):
+        seen["max_tokens"] = kwargs.get("max_tokens")
+        seen["messages"] = messages
+        return {"text": "OK", "tool_calls": []}
+
+    monkeypatch.setattr(chat_transport, "async_stream_complete", fake_stream)
+    provider = Provider(name="adaption", model="deepseek-v4-flash", api_key="test-key")
+    original = [
+        {"role": "system", "content": "Base prompt."},
+        {"role": "system", "content": "Workspace notes."},
+        {"role": "user", "content": "hi"},
+    ]
+    asyncio.run(chat_transport.provider_complete(provider, original))
+    assert seen["max_tokens"] == 16384
+    assert seen["messages"] == [
+        {"role": "system", "content": "Base prompt.\n\nWorkspace notes."},
+        {"role": "user", "content": "hi"},
+    ]
+    assert len(original) == 3  # caller list is not mutated
+
+
+def test_adaption_qwen38_reasoning_levels_and_max_input_tokens(monkeypatch, tmp_path):
+    from isycode import reasoning_options as reasoning
+
+    monkeypatch.setenv("ISYCODE_STATE_HOME", str(tmp_path / "state"))
+    assert reasoning.reasoning_levels("adaption", "qwen3.8-27b") == ("none", "low", "medium", "xhigh")
+    assert reasoning.clamp_effort("max", reasoning.reasoning_levels("adaption", "qwen3.8-27b"),
+                                  reasoning.model_overrides("qwen3.8-27b")) == "xhigh"
+    record_model_metadata("adaption", "qwen3.8-27b", {"max_input_tokens": 262_144})
+    assert model_context_limit("adaption", "qwen3.8-27b") == (262_144, "live-catalog")
+
+
+def test_qwen38_effort_preserves_other_providers(monkeypatch):
+    from isycode.reasoning_options import effective_reasoning
+
+    monkeypatch.setenv("ISYCODE_REASONING_EFFORT", "xhigh")
+    assert effective_reasoning("adaption", "qwen3.8-27b") == "xhigh"
+    assert effective_reasoning("nvidia", "qwen3.8-27b") == "max"
 
 
 def test_provider_screen_lists_wired_presets_and_unwired_names():

@@ -79,7 +79,7 @@ def test_model_accordions_filter_and_open_provider_reasoning(tmp_path, monkeypat
             app._open_settings_menu()
             assert all(entry.get('detail') for entry in app._menu_entries)
             assert {entry['category'] for entry in app._menu_entries} == {
-                'Conversation', 'Preferences', 'Permissions', 'Connections'}
+                'Conversation', 'GUS', 'Preferences', 'Permissions', 'Connections'}
     asyncio.run(scenario())
 
 

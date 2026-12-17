@@ -37,7 +37,7 @@ MAX_PATH_CHARS = 4096
 
 
 def _deny(reason: str) -> str:
-    return json.dumps({"error": "ISyCode denied the call", "reason": reason[:300]},
+    return json.dumps({"error": "ISyCode denied the call", "decision": "DENY", "reason": reason[:300]},
                       ensure_ascii=False)
 
 
@@ -157,11 +157,12 @@ class GusToolDispatcher:
         if name == EDIT_TOOL_NAME:
             old_text, new_text = arguments.get("old_text"), arguments.get("new_text")
             replace_all = arguments.get("replace_all", False)
+            exact = arguments.get("exact", False)
             if (not isinstance(old_text, str) or not isinstance(new_text, str)
-                    or not isinstance(replace_all, bool)):
+                    or not isinstance(replace_all, bool) or not isinstance(exact, bool)):
                 return json.dumps({"error": "old_text and new_text must be strings"})
             preview = await asyncio.to_thread(owner.preview_edit, path, old_text, new_text,
-                                              replace_all)
+                                              replace_all, exact)
         else:
             content = arguments.get("content")
             if not isinstance(content, str):
@@ -220,7 +221,9 @@ class GusToolDispatcher:
             return json.dumps({"error": "repository must be a direct child folder name"})
         owner = GitOwner(self.target, self.authority, self.approvals, repository=repository)
         if name == "git_status":
-            outcome = await asyncio.to_thread(owner.status)
+            outcome = await asyncio.to_thread(owner.status, arguments.get("cursor"))
+            if outcome.decision == "ERROR":
+                return json.dumps({"error": "git action failed", "reason": outcome.reason[:300]})
             if outcome.decision != "ALLOW" or outcome.receipt is None:
                 return _deny(outcome.reason or outcome.decision)
             return outcome.text
@@ -228,7 +231,9 @@ class GusToolDispatcher:
             path, staged = arguments.get("path", "."), arguments.get("staged", False)
             if not isinstance(path, str) or not isinstance(staged, bool):
                 return json.dumps({"error": "path must be a string and staged a boolean"})
-            outcome = await asyncio.to_thread(owner.diff, path, staged)
+            outcome = await asyncio.to_thread(owner.diff, path, staged, arguments.get("cursor"))
+            if outcome.decision == "ERROR":
+                return json.dumps({"error": "git action failed", "reason": outcome.reason[:300]})
             if outcome.decision != "ALLOW" or outcome.receipt is None:
                 return _deny(outcome.reason or outcome.decision)
             return outcome.text

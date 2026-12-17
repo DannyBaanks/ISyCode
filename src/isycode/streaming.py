@@ -29,12 +29,12 @@ import os
 def _default_stream_timeout() -> float:
     raw = os.environ.get("ISYCODE_STREAM_TIMEOUT_S", "").strip()
     if not raw:
-        return 120.0
+        return 300.0
     try:
         value = float(raw)
-        return value if math.isfinite(value) and value > 0 else 120.0
+        return value if math.isfinite(value) and value > 0 else 300.0
     except ValueError:
-        return 120.0
+        return 300.0
 
 DEFAULT_STREAM_TIMEOUT_S = _default_stream_timeout()
 MAX_STREAM_RESPONSE_BYTES = 16 * 1024 * 1024
@@ -70,6 +70,22 @@ class _RejectRedirectHandler(urllib.request.HTTPRedirectHandler):
 
     def redirect_request(self, req, fp, code, msg, headers, newurl):
         return None
+
+
+def _collect_usage(usage: dict, event: dict) -> None:
+    """SSE counters are snapshots, including on frames carrying a choice."""
+    counters = event.get("usage")
+    if not counters and isinstance(event.get("x_groq"), dict):
+        counters = event["x_groq"].get("usage")
+    if isinstance(counters, dict) and counters:
+        # Preserve split counters without accumulating unbounded metadata
+        # across frames. Other fields belong to the newest snapshot.
+        previous = {k: usage[k] for k in (
+            "prompt_tokens", "completion_tokens", "input_tokens", "output_tokens",
+            "cache_read_input_tokens", "cache_creation_input_tokens") if k in usage}
+        usage.clear()
+        usage.update(previous)
+        usage.update(counters)
 
 
 class StreamError(Exception):
@@ -338,9 +354,8 @@ def stream_complete(
                     choices = []
                 if not isinstance(choices, list):
                     raise StreamError("provider returned invalid completion choices")
+                _collect_usage(usage, evt)
                 if not choices:
-                    if "usage" in evt:
-                        usage = evt["usage"]
                     continue
                 choice = choices[0]
                 if not isinstance(choice, dict):
@@ -477,7 +492,7 @@ async def async_stream_complete(
     stream_done = False
 
     def consume_sse_line(raw_line: bytes) -> bool:
-        nonlocal finish_reason, usage, stream_done
+        nonlocal finish_reason, stream_done
         line = raw_line.decode("utf-8", errors="replace").strip()
         if not line.startswith("data:"):
             return False
@@ -509,9 +524,8 @@ async def async_stream_complete(
             choices = []
         if not isinstance(choices, list):
             raise StreamError("provider returned invalid completion choices")
+        _collect_usage(usage, event)
         if not choices:
-            if isinstance(event.get("usage"), dict):
-                usage = event["usage"]
             return False
         choice = choices[0]
         if not isinstance(choice, dict):
@@ -594,6 +608,8 @@ async def async_stream_complete(
             f"Content-Length: {len(payload)}\r\n\r\n".encode("ascii") + payload)
         await bounded(writer.drain())
         status_line = await bounded(reader.readline())
+        if not status_line:
+            raise StreamError("provider closed a truncated response")
         try:
             status_parts = status_line.decode("latin-1").strip().split(" ", 2)
             version, status_text = status_parts[:2]
@@ -625,8 +641,20 @@ async def async_stream_complete(
             error_body = b""
             async def read_error_body() -> bytes:
                 if "chunked" in headers.get("transfer-encoding", "").casefold():
-                    size = int((await reader.readline()).split(b";", 1)[0].strip(), 16)
-                    return await reader.readexactly(min(size, 65536))
+                    # A quota code can span multiple chunks. Keep the same
+                    # aggregate byte limit and outer read deadline.
+                    body = bytearray()
+                    while len(body) < 65536:
+                        line = await reader.readline()
+                        if not line:
+                            break
+                        size = int(line.split(b";", 1)[0].strip(), 16)
+                        if size <= 0:
+                            break
+                        body.extend(await reader.readexactly(min(size, 65536 - len(body))))
+                        if len(body) == 65536 or await reader.readexactly(2) != b"\r\n":
+                            break
+                    return bytes(body)
                 if "content-length" in headers:
                     return await reader.readexactly(min(max(0, int(headers["content-length"])), 65536))
                 return await reader.read(65536)
@@ -643,12 +671,20 @@ async def async_stream_complete(
                 parse_context_overflow_limit(error_body)
                 if (code == "context_length_exceeded" or status in {400, 413}) else (None, None)
             )
-            raise StreamError(f"provider returned HTTP {status}", status=status, provider_code=code,
-                              retry_after=retry, context_limit=ctx_limit, prompt_tokens=prompt_toks)
+            failure = StreamError(f"provider returned HTTP {status}", status=status, provider_code=code,
+                                  retry_after=retry, context_limit=ctx_limit, prompt_tokens=prompt_toks)
+            if (include_usage and status in {400, 422} and code in {None, "invalid_request_error"}
+                    and re.search(rb"\b(stream_options|include_usage)\b", error_body, re.I)
+                    and re.search(rb"unknown|unsupported|not supported|unrecognized|not permitted|extra_forbidden",
+                                  error_body, re.I)):
+                failure.usage_unsupported = True
+            raise failure
 
         async def read_chunked() -> None:
             while True:
                 size_line = await bounded(reader.readline())
+                if not size_line:
+                    raise StreamError("provider closed a truncated chunked stream")
                 try:
                     size = int(size_line.split(b";", 1)[0].strip(), 16)
                 except ValueError as error:
@@ -708,6 +744,14 @@ async def async_stream_complete(
         }
     except asyncio.TimeoutError as error:
         raise StreamError("provider request timed out") from error
+    except asyncio.IncompleteReadError as error:
+        raise StreamError("provider closed a truncated chunked stream") from error
+    except PermissionError:
+        raise
+    except (ConnectionError, ssl.SSLError, OSError) as error:
+        if isinstance(error, ssl.SSLCertVerificationError):
+            raise StreamError("provider TLS certificate verification failed") from error
+        raise StreamError("provider connection failed") from error
     finally:
         writer.close()
         try:

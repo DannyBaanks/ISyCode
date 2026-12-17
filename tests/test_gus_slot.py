@@ -126,7 +126,7 @@ def test_settings_offer_the_gus_model_in_every_workspace(tmp_path, monkeypatch, 
             await pilot.pause()
             # ADR 0015: the GUS model is chosen here even outside an ISyCode checkout.
             gus = next(entry for entry in app._menu_entries if entry["kind"] == "gus_slot_open")
-            assert "not set" in gus["label"]
+            assert gus["label"] == "GUS model" and "not set" in gus["display_value"]
             app._open_gus_slot_menu()
             offered = [e["value"] for e in app._menu_entries if e["kind"] == "gus_slot_provider"]
             for expected in ("nvidia", "openai", "chatgpt", "anthropic", "google", "openrouter", "ollama"):
@@ -143,7 +143,7 @@ def test_settings_offer_the_gus_model_in_every_workspace(tmp_path, monkeypatch, 
             await pilot.pause()
             assert model_slot("gus") == {"provider": "openai", "model": "gpt-6-luna"}
             assert app._menu_mode == "settings"
-            assert "gpt-6-luna" in next(e["label"] for e in app._menu_entries
+            assert "gpt-6-luna" in next(e["display_value"] for e in app._menu_entries
                                         if e["kind"] == "gus_slot_open")
             app._choose_gus_model("openai\ntiny-fixture")
             assert model_slot("gus") == {"provider": "openai", "model": "gpt-6-luna"}

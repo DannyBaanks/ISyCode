@@ -16,6 +16,46 @@ def make_store(tmp_path, monkeypatch):
     return WorkspaceFolders(main), main, other
 
 
+def test_inherited_marker_explains_overlap_and_local_marker_recovers(tmp_path, monkeypatch):
+    from isycode.config import discover_workspace_identity
+    from isycode.workspace_folders import WorkspaceFolders
+    from isycode.workspace_setup import private_state_warning
+
+    home = tmp_path / "home"
+    project = home / "project"
+    project.mkdir(parents=True)
+    private = home / "state"
+    monkeypatch.setenv("ISYCODE_STATE_HOME", str(private))
+    marker = home / ".isyroot"
+    marker.touch()
+    shared = discover_workspace_identity(project).workspace_root
+    assert shared == home.resolve()
+    warning = private_state_warning(shared, private.resolve())
+    assert ".isyroot" in warning and "restart" in warning
+    with pytest.raises(ValueError) as caught:
+        WorkspaceFolders(shared)
+    assert str(caught.value) == warning
+    assert not (project / ".isyroot").exists()
+    assert not private.exists()
+
+    (project / ".isyroot").touch()
+    own = discover_workspace_identity(project).workspace_root
+    assert private_state_warning(own, private.resolve()) is None
+    assert WorkspaceFolders(own).main == project.resolve()
+    assert marker.read_bytes() == b""
+
+
+def test_private_root_and_its_children_still_refused(tmp_path, monkeypatch):
+    from isycode.workspace_folders import WorkspaceFolders
+    private = tmp_path / "state"
+    child = private / "child"
+    child.mkdir(parents=True)
+    monkeypatch.setenv("ISYCODE_STATE_HOME", str(private))
+    for root in (private, child):
+        with pytest.raises(ValueError, match="private"):
+            WorkspaceFolders(root)
+
+
 def test_attached_folder_persists_with_exact_file_grants(tmp_path, monkeypatch):
     store, main, other = make_store(tmp_path, monkeypatch)
     store.add('other', str(other), editable=True)

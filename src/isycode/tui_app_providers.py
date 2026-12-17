@@ -1205,6 +1205,10 @@ class ProviderMixin:
             rail = self.query_one(SidePanel)
         except NoMatches:
             return
+        try:
+            shells = self.query_one("#shells-button", Button)
+        except NoMatches:
+            shells = None
         # Predict from the rail's set width so a toggle hides buttons before the
         # next layout pass: the bar spans the main column minus its padding.
         rail_width = rail.styles.width
@@ -1216,7 +1220,15 @@ class ProviderMixin:
 
         fixed = 5 + sum(cells(button) for button in bar.query(Button)
                         if button.display and button.id not in
-                        {"model-button", "mode-button", "gus-button", "settings-button"})
+                        {"model-button", "mode-button", "gus-button", "settings-button", "shells-button"})
+        shells_cells = 0
+        if shells is not None:
+            offered = bool(self._background_shell_jobs())
+            shells_cells = cells(shells) if offered else 0
+            shells.display = offered and fixed + shells_cells <= width
+            if not shells.display:
+                shells_cells = 0
+        fixed += shells_cells
         mode_cells = cells(mode)
         mode.display = fixed + mode_cells <= width
         gus.display = (getattr(self, "_gus_offered", False) and mode.display
@@ -1372,6 +1384,14 @@ class ProviderMixin:
             ctx_file.append_model_switch(name, provider.model)
             self._session_context_initialized = True
             self._session_context_digest = ctx_file.file_digest()
+        interrupted = getattr(self._active_lane(), "interrupted_turn", None)
+        if interrupted is not None and getattr(interrupted, "compact_resume_text", ""):
+            from isycode.turn_resume import append_compact_resume_note
+            append_compact_resume_note(
+                interrupted,
+                f"[Model switched] -> {name}/{provider.model}",
+                text_path=ctx_file.resume_text_path,
+            )
         if provider.configured():
             self._append("  " + tr("Selected for this session · {model_display_label}", model_display_label=self._model_display_label(name, provider.model)), GREEN)
             self._close_menu()
@@ -1818,6 +1838,7 @@ class ProviderMixin:
         from isycode.tui_theme import set_ascii_only
         set_ascii_only(enabled)
         # The picture and the cat are Unicode drawings: repaint both for the new setting.
+        self._apply_idea_box_visibility()
         self._paint_idle()
         self._refresh_activity()
         self._open_settings_menu()

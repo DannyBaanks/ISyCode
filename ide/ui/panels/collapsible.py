@@ -99,6 +99,8 @@ class CollapsiblePanelBar(QWidget):
 
         self.hide_button = QPushButton("⇤")
         self.hide_button.setObjectName("drawerToggle")
+        self.hide_button.setAccessibleName("Mostrar u ocultar paneles")
+        self.hide_button.setAccessibleDescription("Alterna la visibilidad del cajón lateral de paneles técnicos")
         self.hide_button.setFixedSize(24, 24)
         self.hide_button.setToolTip("Ocultar paneles (Ctrl+` o clic)")
         self.hide_button.clicked.connect(lambda: self.set_drawer_visible(not self.drawer_visible()))

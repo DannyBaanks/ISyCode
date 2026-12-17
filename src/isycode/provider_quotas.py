@@ -336,6 +336,28 @@ def parse_codex_rate_limits(payload: Any) -> dict[str, Any] | None:
     }
 
 
+def codex_usage_reset() -> str | None:
+    """Local time when the last exhausted account window resets, if known."""
+    snapshot = get_provider_quota("chatgpt") or {}
+    buckets = snapshot.get("buckets")
+    if not isinstance(buckets, list):
+        return None
+    now = dt.datetime.now(dt.timezone.utc)
+    try:
+        observed = dt.datetime.fromisoformat(snapshot.get("updated_at", "").replace("Z", "+00:00"))
+        if not dt.timedelta() <= now - observed <= dt.timedelta(minutes=10):
+            return None
+        exhausted = [b for b in buckets if isinstance(b, dict) and b.get("family") == "primary"
+                     and _safe_float(b.get("remaining_pct")) == 0]
+        resets = [dt.datetime.fromisoformat(b.get("reset_time", "").replace("Z", "+00:00"))
+                  for b in exhausted]
+        if resets and all(t > now for t in resets):
+            return max(resets).astimezone().strftime("%Y-%m-%d %H:%M:%S")
+    except (AttributeError, TypeError, ValueError, OverflowError, OSError):
+        pass
+    return None
+
+
 def record_codex_rate_limits(payload: Any) -> dict[str, Any] | None:
     parsed = parse_codex_rate_limits(payload)
     if parsed is None:

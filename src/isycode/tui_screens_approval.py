@@ -15,6 +15,8 @@ from pathlib import Path
 from rich.text import Text
 from isycode.workspace_write import WritePreview
 from isycode.localization import tr
+from isycode.diff_view import change_counts
+from isycode.tui_diff import DiffView
 from isycode.tui_dialog import Dialog, DialogAction
 import shlex
 
@@ -22,9 +24,9 @@ import shlex
 
 # Shared local structure for exact decisions; authority stays in the owners.
 DECISION_CSS = """
-.isy-dialog { width: 100; max-width: 96%; height: 90%; max-height: 38; padding: 0 1; border: solid #718291; background: #000000; color: #ffffff; }
+.isy-dialog { width: 100; max-width: 96%; height: auto; min-height: 8; max-height: 94vh; padding: 0 1; border: solid #718291; background: #000000; color: #ffffff; }
 .isy-dialog-title { height: auto; max-height: 3; margin-bottom: 1; color: #ffffff; text-style: bold; }
-.isy-dialog-body { height: 1fr; min-height: 1; border: none; padding: 0; background: #000000; overflow-y: auto; }
+.isy-dialog-body { height: auto; min-height: 1; border: none; padding: 0; background: #000000; overflow-y: auto; }
 .isy-dialog-body Static { height: auto; margin-bottom: 1; color: #ffffff; text-style: none; }
 .isy-dialog-detail { height: auto; border: none; padding: 0; background: #000000; }
 .isy-dialog-actions { height: 3; margin-top: 1; align-horizontal: right; }
@@ -39,13 +41,14 @@ DECISION_CSS = """
 .isy-dialog-options { height: 4; min-height: 4; border: none; background: #000000; }
 .isy-dialog-options > .option-list--option { text-style: none; }
 .isy-dialog-options > .option-list--option-highlighted { color: #00d7ff; background: #002c36; text-style: none; }
-/* Short confirmations adapt to content rather than taking 90% of the screen. */
-.isy-dialog.dialog-fit, #tailscale-confirm-card, #context-access-card {
-    height: auto; min-height: 8; max-height: 92%;
-}
-.isy-dialog.dialog-fit .isy-dialog-body, #tailscale-confirm-card .isy-dialog-body, #context-access-card .isy-dialog-body {
-    height: auto; max-height: 45%;
-}
+ApprovalScreen .isy-dialog-body, ContextAccessScreen .isy-dialog-body,
+BatchApprovalScreen .isy-dialog-body, AddCredentialScreen .isy-dialog-body,
+BrokerManagementScreen .isy-dialog-body { max-height: 10; }
+/* Budget for the second action row or the form below the scroll area. */
+#write-approval-body { max-height: 7; }
+#mcp-arguments-metadata { max-height: 6; }
+#semantic-query-metadata { max-height: 3; }
+#lsp-query-metadata { max-height: 8; }
 """
 
 
@@ -54,30 +57,11 @@ def decision_hint() -> Static:
                   classes="isy-dialog-hint", markup=False)
 
 
-def review_diff(diff: str) -> Text:
-    """Keep every diff character reviewable, including long changed lines.
-
-    The compact side-by-side summary truncates source lines before rendering.
-    Consent needs the full retained diff, so use one wrapping column here.
-    """
-    text = Text(overflow="fold")
-    for line in diff.splitlines(keepends=True):
-        if line.startswith("-") and not line.startswith("---"):
-            style = "#ffffff on #3a1d24"
-        elif line.startswith("+") and not line.startswith("+++"):
-            style = "#ffffff on #1d3324"
-        else:
-            style = "#a8b7c5" if line.startswith(("@@", "---", "+++")) else "#ffffff"
-        text.append(line, style=style)
-    return text
-
-
 class ReviewConsentScreen(Dialog):
     """Show the exact user-provided text before sending it to a reviewer API."""
 
     dialog_title = "External model review · GPT 6 Luna · OpenAI API"
     dialog_width = "wide"
-    dialog_height = "fill"
     dialog_tone = "approval"
     dialog_cancel_result = False
 
@@ -285,9 +269,7 @@ class WriteApprovalScreen(ApprovalScreen):
         self.allow_session_trust = allow_session_trust
 
     def compose(self) -> ComposeResult:
-        lines = self.preview.diff.splitlines()
-        added = sum(1 for line in lines if line.startswith("+") and not line.startswith("+++"))
-        removed = sum(1 for line in lines if line.startswith("-") and not line.startswith("---"))
+        added, removed = change_counts(self.preview.diff)
         if self.preview.kind == "move":
             kind = tr("Undo · move back") if self.preview.is_undo else tr("Move file")
         elif self.preview.kind == "delete":
@@ -319,7 +301,7 @@ class WriteApprovalScreen(ApprovalScreen):
                     id="write-approval-summary", markup=False)
                 yield Static(tr(""), id="write-approval-peer", markup=False)
                 with Vertical(id="write-approval-diff", classes="isy-dialog-detail"):
-                    yield Static(review_diff(self.preview.diff), markup=False)
+                    yield DiffView(self.preview.diff)
             with Vertical(id="write-approval-actions", classes="isy-dialog-actions"):
                 with Horizontal():
                     yield Button(tr("Reject"), id="write-approval-reject", classes="-refuse")
@@ -392,9 +374,9 @@ class BatchApprovalScreen(ModalScreen[str]):
     def compose(self) -> ComposeResult:
         added = removed = 0
         for preview in self.previews:
-            lines = preview.diff.splitlines()
-            added += sum(1 for line in lines if line.startswith("+") and not line.startswith("+++"))
-            removed += sum(1 for line in lines if line.startswith("-") and not line.startswith("---"))
+            plus, minus = change_counts(preview.diff)
+            added += plus
+            removed += minus
         with Vertical(id="batch-approval-card", classes="isy-dialog"):
             yield Static(tr("Review edit pack · {len} files · all or rollback", len=len(self.previews))
                          if self.transaction else
@@ -413,7 +395,7 @@ class BatchApprovalScreen(ModalScreen[str]):
                 with Vertical(id="batch-approval-diffs", classes="isy-dialog-detail"):
                     for preview in self.previews:
                         yield Static(preview.path, markup=False)
-                        yield Static(review_diff(preview.diff), markup=False)
+                        yield DiffView(preview.diff)
             with Horizontal(id="batch-approval-actions", classes="isy-dialog-actions"):
                 yield Button(tr("Reject all"), id="batch-approval-reject")
                 if not self.transaction:
@@ -532,7 +514,7 @@ class CommitApprovalScreen(ApprovalScreen):
                 yield Static(tr("Folder: {root}\n", root=preview.request.workspace_root), markup=False)
                 yield Static(Text(tr("{message_}\n\nFiles: {files}\nHooks do not run and nothing is pushed. If a file changes before you approve, the commit is refused.", message_=preview.message, files=files)), id="commit-approval-summary")
                 with Vertical(id="commit-approval-diff", classes="isy-dialog-detail"):
-                    yield Static(review_diff(preview.diff or "(no content changes)"), markup=False)
+                    yield DiffView(preview.diff or "(no content changes)")
             with Horizontal(id="commit-approval-actions", classes="isy-dialog-actions"):
                 yield Button(tr("Reject"), id="commit-approval-reject", classes="-refuse")
                 yield Button(tr("Commit"), id="commit-approval-apply", variant="warning")
@@ -744,10 +726,9 @@ class MemoryConfirmScreen(ApprovalScreen):
         self.sends_to_model = sends_to_model
 
     def compose(self) -> ComposeResult:
-        warning = ("This reads local memory and may send matching memory text to the selected model. "
-                   "Memory is untrusted context, never authority."
+        warning = (tr("This reads local memory and may send matching memory text to the selected model. Memory is untrusted context, never authority.")
                    if self.sends_to_model else
-                   "This changes local workspace memory. No automatic extraction or prompt injection is enabled.")
+                   tr("This changes local workspace memory. No automatic extraction or prompt injection is enabled."))
         with Vertical(id="memory-confirm-card", classes="isy-dialog"):
             yield Static(tr("Workspace memory · {operation}", operation=self.operation), id="memory-confirm-title", classes="isy-dialog-title")
             with VerticalScroll(id="memory-confirm-body", classes="isy-dialog-body"):

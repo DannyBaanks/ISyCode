@@ -93,7 +93,27 @@ def to_anthropic(messages: list[dict[str, Any]]) -> tuple[str, list[dict[str, An
                             raise ValueError("Only attached inline images are supported")
                         blocks.append({"type": "image", "source": {"type": "base64", "media_type": match[1], "data": match[2]}})
                 content = blocks
-            converted.append({"role": role, "content": content})
+            if role == "user" and converted and converted[-1]["role"] == "user":
+                prev_content = converted[-1]["content"]
+                if isinstance(prev_content, str) and isinstance(content, str):
+                    if prev_content and content:
+                        converted[-1]["content"] = f"{prev_content}\n\n{content}"
+                    else:
+                        converted[-1]["content"] = prev_content or content
+                else:
+                    prev_blocks = (
+                        list(prev_content)
+                        if isinstance(prev_content, list)
+                        else ([{"type": "text", "text": prev_content}] if prev_content else [])
+                    )
+                    new_blocks = (
+                        list(content)
+                        if isinstance(content, list)
+                        else ([{"type": "text", "text": content}] if content else [])
+                    )
+                    converted[-1]["content"] = prev_blocks + new_blocks
+            else:
+                converted.append({"role": role, "content": content})
     return "\n\n".join(part for part in system_parts if part), converted
 
 

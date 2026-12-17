@@ -111,12 +111,14 @@ def test_local_mcp_is_error_records_failure_receipt_and_verifies(tmp_path, monke
 # ── L02: Image reads require content digest & durable receipt persistence ──
 
 def _png_bytes(marker: bytes) -> bytes:
-    import base64
+    from io import BytesIO
+
+    from PIL import Image
+
     assert len(marker) == 4
-    base_png = base64.b64decode(
-        "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aX1sAAAAASUVORK5CYII="
-    )
-    return base_png + marker
+    stream = BytesIO()
+    Image.frombytes("RGBA", (1, 1), marker).save(stream, format="PNG", compress_level=0)
+    return stream.getvalue()
 
 
 def test_image_read_hashes_content_and_withholds_on_receipt_failure(tmp_path, monkeypatch):

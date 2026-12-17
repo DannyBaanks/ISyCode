@@ -25,7 +25,7 @@ def test_effort_shortcuts_update_live_heading_boundaries_and_next_provider(tmp_p
                 await pilot.pause()
                 assert "GLM 5.3 / " + expected + " · NVIDIA NIM" in plain_text(app.query_one("#idea-box"))
                 assert Provider(name="nvidia", model="z-ai/glm-5.3", api_key="fixture").reasoning_effort == expected.lower()
-            await pilot.press("ctrl+b")
+            await pilot.press("left")
             await pilot.pause()
             assert app.query_one(SidePanel).display
     asyncio.run(scenario())

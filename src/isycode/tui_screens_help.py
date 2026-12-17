@@ -83,7 +83,8 @@ class QuickHelpScreen(ModalScreen[None]):
             with VerticalScroll(id="quick-help-scroll"):
                 # Navigation
                 yield Static(tr("Navigation"), classes="help-group-title")
-                yield self._row("Ctrl+B", tr("Background the live process / toggle sidebar"))
+                yield self._row("Ctrl+B", tr("Send the active process to background shells"))
+                yield self._row("← / →", tr("Open / close sidebar when composer is empty"))
                 yield self._row("Ctrl+L", tr("Move focus to chat composer"))
                 yield self._row("Ctrl+P", tr("Open semantic command palette"))
                 yield self._row("Ctrl+F", tr("Search rendered console output"))

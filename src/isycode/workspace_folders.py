@@ -14,7 +14,7 @@ import stat
 from pathlib import Path
 
 from isycode.workspace_authority import WorkspaceAuthority, WorkspaceAuthorityError
-from isycode.workspace_setup import state_root
+from isycode.workspace_setup import private_state_warning, state_root
 
 MAX_FOLDERS = 8
 MAX_CONFIG_BYTES = 32 * 1024
@@ -26,8 +26,9 @@ class WorkspaceFolders:
     def __init__(self, main: Path):
         self.main = Path(main).resolve(strict=True)
         private = state_root().resolve()
-        if self.main == private or private in self.main.parents or self.main in private.parents:
-            raise ValueError('ISyCode private state must be outside the project roots')
+        warning = private_state_warning(self.main, private)
+        if warning:
+            raise ValueError(warning)
         directory = private / 'workspace-folders'
         directory.mkdir(parents=True, exist_ok=True, mode=0o700)
         if directory.is_symlink() or not directory.is_dir():

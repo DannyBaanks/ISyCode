@@ -29,7 +29,7 @@ class AddToolDialog(QDialog):
 
     def __init__(self, parent=None):
         super().__init__(parent)
-        self.setWindowTitle("Añadir Nueva Tool — Formato JSON Schema")
+        self.setWindowTitle("Añadir herramienta — formato JSON Schema")
         self.resize(520, 440)
         layout = QVBoxLayout(self)
         layout.setContentsMargins(14, 14, 14, 14)
@@ -38,7 +38,7 @@ class AddToolDialog(QDialog):
         form = QFormLayout()
         self.name_edit = QLineEdit()
         self.name_edit.setPlaceholderText("ej. web_search")
-        form.addRow("Nombre de tool:", self.name_edit)
+        form.addRow("Nombre de la herramienta:", self.name_edit)
 
         self.desc_edit = QLineEdit()
         self.desc_edit.setPlaceholderText("Descripción de lo que hace la tool...")
@@ -64,7 +64,7 @@ class AddToolDialog(QDialog):
         cancel_btn.clicked.connect(self.reject)
         btn_row.addWidget(cancel_btn)
 
-        save_btn = QPushButton("Añadir Tool")
+        save_btn = QPushButton("Añadir herramienta")
         save_btn.setProperty("variant", "primary")
         save_btn.clicked.connect(self._validate_and_accept)
         btn_row.addWidget(save_btn)
@@ -111,6 +111,8 @@ class ToolsPanel(QWidget):
 
         self.help_button = QPushButton("?")
         self.help_button.setObjectName("helpButton")
+        self.help_button.setAccessibleName("Ayuda de herramientas")
+        self.help_button.setAccessibleDescription("Explica el historial de llamadas y la gestión de herramientas disponibles")
         self.help_button.setToolTip(
             "Tool calls: Muestra el registro en tiempo real de cada llamada a herramienta propuesta por el agente.\n"
             "Gestión: habilita herramientas implementadas por proyecto. Un JSON Schema no ejecuta una herramienta."
@@ -128,7 +130,7 @@ class ToolsPanel(QWidget):
 
         self.tree = QTreeWidget()
         self.tree.setColumnCount(4)
-        self.tree.setHeaderLabels(["Tool", "Status", "Detail", "Actor"])
+        self.tree.setHeaderLabels(["Herramienta", "Estado", "Detalle", "Responsable"])
         self.tree.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
         header = self.tree.header()
         header.setSectionResizeMode(0, QHeaderView.ResizeMode.ResizeToContents)
@@ -178,7 +180,7 @@ class ToolsPanel(QWidget):
         self.table.itemDoubleClicked.connect(self._show_schema)
         mgmt_layout.addWidget(self.table, stretch=1)
 
-        self.tabs.addTab(mgmt_widget, "Activar o desactivar")
+        self.tabs.addTab(mgmt_widget, "Activar o desactivar herramientas")
 
         # Tab 3: ISyCo & ISyMCP Ecosystem Integration
         eco_widget = QWidget()
@@ -211,7 +213,7 @@ class ToolsPanel(QWidget):
         self.mcp_preview.setMaximumHeight(130)
         self.mcp_preview.setStyleSheet("font-family: Consolas, monospace; font-size: 11px;")
         eco_layout.addWidget(self.mcp_preview)
-        self.tabs.addTab(eco_widget, "ISyCo y ISyMCP")
+        self.tabs.addTab(eco_widget, "Ecosistema ISyCo e ISyMCP")
 
         layout.addWidget(self.tabs, stretch=1)
         self._populate_tools_table()

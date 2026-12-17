@@ -67,7 +67,7 @@ def test_returned_steering_is_logged_not_appended(tmp_path, monkeypatch, capsys)
             await pilot.pause()
             assert lane.lines == before
             assert app._queued_messages == ["keep this"]
-            assert any("Steer no confirmado" in text
+            assert any("Your message is back in the queue" in text
                        for _timestamp, text in lane.operational_log)
 
     with capsys.disabled():

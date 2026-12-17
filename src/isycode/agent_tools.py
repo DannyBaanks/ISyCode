@@ -45,8 +45,11 @@ def prepare_write(owner, arguments: dict, *, edit: bool = False):
         replace_all = arguments.get('replace_all', False)
         if type(replace_all) is not bool:
             raise ValueError('replace_all must be a boolean')
+        exact = arguments.get('exact', False)
+        if type(exact) is not bool:
+            raise ValueError('exact must be a boolean')
         return owner.preview_edit(arguments.get('path'), arguments.get('old_text'),
-                                  arguments.get('new_text'), replace_all)
+                                  arguments.get('new_text'), replace_all, exact)
     return owner.preview(arguments.get('path'), arguments.get('content'))
 
 
@@ -106,7 +109,9 @@ class LocalAgentTools:
             result = json.loads(outcome.text)
         except (ValueError, TypeError):
             result = outcome.text
-        return json.dumps({'result': result, 'receipt': outcome.receipt.receipt_id}, ensure_ascii=False)
+        if not isinstance(result, dict):
+            result = {'result': result}
+        return json.dumps({**result, 'receipt': outcome.receipt.receipt_id}, ensure_ascii=False)
 
     async def dispatch(self, call: dict) -> tuple[str, str]:
         call_id = call.get('id', '') if isinstance(call, dict) else ''
@@ -132,9 +137,14 @@ class LocalAgentTools:
                     self.root, self.authority).execute, TOOL_ACTIONS[name], arguments)
                 return call_id, self._result(result)
             if name in {'git_status', 'git_diff'}:
-                owner = GitOwner(self.root, self.authority, self.approvals)
-                result = await asyncio.to_thread(owner.status if name == 'git_status' else owner.diff,
-                    *(() if name == 'git_status' else (arguments.get('path', '.'), arguments.get('staged', False))))
+                owner = GitOwner(self.root, self.authority, self.approvals, repository=arguments.get('repository'))
+                if name == 'git_status':
+                    result = await asyncio.to_thread(owner.status, arguments.get('cursor'))
+                else:
+                    path, staged = arguments.get('path', '.'), arguments.get('staged', False)
+                    if not isinstance(path, str) or not isinstance(staged, bool):
+                        raise ValueError('path must be a string and staged a boolean')
+                    result = await asyncio.to_thread(owner.diff, path, staged, arguments.get('cursor'))
                 return call_id, self._result(result)
             if name == 'git_commit':
                 owner = GitOwner(self.root, self.authority, self.approvals)

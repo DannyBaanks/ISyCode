@@ -4,6 +4,47 @@ This reference describes the local source accompanying the product README.
 See [verification](verification.md) for the distinction between implemented
 behavior, fixtures and live service evidence.
 
+## When the workspace overlaps private storage
+
+An empty `.isyroot` in a parent folder can make several projects share a root.
+If that root contains ISyCode's private storage (or is inside it), file tools
+refuse the overlap. Open a separate project outside private storage, create an
+empty `.isyroot` in the project itself and restart there. This does not copy
+permissions or move sessions. You do not need to delete the parent marker.
+
+## Windows startup from the user profile
+
+When you run `isycode` without arguments from your Windows home directory
+and it contains private ISyCode state, the launcher opens
+`%USERPROFILE%\ISyCode-Trabajo`. On first use it creates the folder and an
+empty `.isyroot`. An existing folder needs its own valid empty marker.
+If the destination is unsuitable, open a separate project folder instead.
+
+The launcher leaves the profile marker and project permissions unchanged.
+To work on another project, start in that folder with its own `.isyroot`.
+Explicit commands such as `isycode tui` keep the current directory.
+
+## Local feedback and optional GitHub review
+
+Use `/feedback` after an error or `/feedback short description` for other
+problems. Without a recent error, a form asks what happened. The explicit
+`/feedback ultimo` command reads only the header of the latest crash on this
+machine within 24 hours, which can belong to a different project.
+
+ISyMem must be installed. A failure entry in the local `isycode` project
+includes timing, system, version, mode, a diagnostic category and any text
+you supply. Review it from another terminal with `isymem isycode --fails`.
+Do not include credentials or personal data. Filters are not exhaustive.
+On Windows the Python installation next to the ISyMem batch launcher is
+used directly so report text never passes through a command shell.
+
+In Flow with GitHub CLI installed, keeping the report local is the default.
+An optional model draft shares the displayed report with the selected
+provider, without chat history or tools. The separate final confirmation
+publishes the displayed title and body to the public nodannybaanks/ISyCode
+repository through the authenticated GitHub CLI account. Esc cancels.
+If publication is uncertain, check GitHub before trying again.
+
 ## Interface
 
 The idle landscape and cat give way to chat as work begins. The header shows

@@ -8,6 +8,8 @@ import os
 import re
 import stat
 import time
+from collections import deque
+from collections.abc import Iterator
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -56,7 +58,6 @@ class _SealedPrefix:
     decisions_count: int
     receipts_count: int
     unverifiable: int
-    count: int
     recent: tuple[dict[str, Any], ...]
     last_sha: str
     last_count: int
@@ -375,6 +376,37 @@ class ActionAuditJournal:
             return ActionAuditReport("JOURNAL_INVALID", 0, 0, 0, 0, (),
                                      f"journal lock is unsafe or unavailable ({type(exc).__name__})")
 
+    def _verification_lines(
+        self, files: list[Path], sealed_count: int, prefix: _SealedPrefix | None,
+        active_raw: bytes | None,
+    ) -> Iterator[tuple[str, tuple[int, str, int] | None, tuple[str, int] | None]]:
+        """Yield one record, its required anchor and any end-of-prefix marker.
+
+        Keep only one segment in memory. A cached prefix supplies the anchor
+        for the active file, just like the last segment of a cold scan.
+        """
+        anchor = (sealed_count, prefix.last_sha, prefix.last_count) if prefix else None
+        for index, path in enumerate(files, 1):
+            sealed = path != self.path
+            raw = (active_raw if not sealed and active_raw is not None
+                   else self._read_private_file(path))
+            if sealed and not raw:
+                raise ValueError("sealed journal segment is empty")
+            offset = count = 0
+            while offset < len(raw):
+                end = raw.find(b"\n", offset)
+                if end < 0 or end - offset > self.MAX_RECORD_BYTES:
+                    raise ValueError("incomplete or oversized journal record")
+                line = raw[offset:end].decode("utf-8")
+                count += 1
+                offset = end + 1
+                tail = None
+                if sealed and offset == len(raw):
+                    tail = (hashlib.sha256(raw).hexdigest(), count)
+                yield line, anchor, tail if index == sealed_count else None
+                anchor = (index, *tail) if tail else None
+            del raw
+
     def _verify_locked(self, *, recent_limit: int = 80,
                        active_raw: bytes | None = None) -> ActionAuditReport:
         """Verify the journal without repairing, rewriting, or following links."""
@@ -415,37 +447,7 @@ class ActionAuditJournal:
             prefix = None
         read_files = [path for path in files if path == self.path] if prefix is not None else files
         try:
-            raws = [
-                active_raw if active_raw is not None and path == self.path
-                else self._read_private_file(path)
-                for path in read_files
-            ]
-        except (OSError, ValueError):
-            return ActionAuditReport("JOURNAL_INVALID", 0, 0, 0, 0, (),
-                                     "journal file is unsafe or exceeds its size limit")
-        try:
-            lines: list[str] = []
-            # line number -> (sealed index, sha256 of the file before, its record count)
-            boundaries: dict[int, tuple[int, str, int]] = {}
-            sealed_lines = 0
-            last_sealed: tuple[str, int] | None = None
-            if prefix is not None:
-                if raws:
-                    boundaries[1] = (len(sealed), prefix.last_sha, prefix.last_count)
-                    lines.extend(self._split_lf_records(raws[0]))
-            else:
-                prev_count = 0
-                for index, raw in enumerate(raws):
-                    if index:
-                        # The first line of each later file must anchor the file before it.
-                        boundaries[len(lines) + 1] = (index, hashlib.sha256(raws[index - 1]).hexdigest(),
-                                                      prev_count)
-                    seg_lines = self._split_lf_records(raw)
-                    prev_count = len(seg_lines)
-                    lines.extend(seg_lines)
-                    if index == len(sealed) - 1:
-                        sealed_lines = len(lines)
-                        last_sealed = (hashlib.sha256(raw).hexdigest(), prev_count)
+            lines = self._verification_lines(read_files, len(sealed), prefix, active_raw)
             previous = prefix.previous if prefix is not None else "0" * 64
             # Decisions and receipt ids from the sealed prefix are read-only;
             # this run only adds to its own dict/set.
@@ -454,15 +456,14 @@ class ActionAuditJournal:
             base_receipts: set[str] = prefix.receipt_ids if prefix is not None else set()
             decisions_by_digest: dict[str, list[tuple[str, str, bool]]] = {}
             receipt_ids: set[str] = set()
-            records: list[dict[str, Any]] = list(prefix.recent) if prefix is not None else []
-            dropped = prefix.count - len(prefix.recent) if prefix is not None else 0
+            # Only decisions and receipt IDs bind later records. The detailed
+            # report needs at most RECENT entries, even for a cold scan.
+            records = deque(prefix.recent if prefix else (), maxlen=_SealedPrefix.RECENT)
             decisions = prefix.decisions_count if prefix is not None else 0
             receipts = prefix.receipts_count if prefix is not None else 0
             unverifiable = prefix.unverifiable if prefix is not None else 0
             new_prefix: _SealedPrefix | None = None
-            for line_number, line in enumerate(lines, 1):
-                if len(line.encode("utf-8")) > self.MAX_RECORD_BYTES:
-                    raise ValueError(f"record {line_number} exceeds the record limit")
+            for line_number, (line, boundary, last_sealed) in enumerate(lines, 1):
                 record = json.loads(line)
                 if not isinstance(record, dict):
                     raise ValueError(f"record {line_number} is not an object")
@@ -478,7 +479,6 @@ class ActionAuditJournal:
                 if not hmac.compare_digest(digest, expected):
                     raise ValueError(f"record {line_number} digest mismatch")
                 kind = body.get("kind")
-                boundary = boundaries.get(line_number)
                 if kind == "segment" or boundary is not None:
                     if (kind != "segment" or boundary is None
                             or body.get("sealed_index") != boundary[0]
@@ -562,16 +562,13 @@ class ActionAuditJournal:
                         unverifiable += 1
                 records.append(body)
                 previous = digest
-                if line_number == sealed_lines and last_sealed is not None:
-                    keep = records[-_SealedPrefix.RECENT:]
+                if last_sealed is not None:
                     new_prefix = _SealedPrefix(
                         seals, self.root_id, previous, decisions_by_digest, receipt_ids,
-                        decisions, receipts, unverifiable, dropped + len(records),
-                        tuple(keep), last_sealed[0], last_sealed[1])
+                        decisions, receipts, unverifiable,
+                        tuple(records), last_sealed[0], last_sealed[1])
                     base_decisions, base_receipts = decisions_by_digest, receipt_ids
                     decisions_by_digest, receipt_ids = {}, set()
-                    dropped += len(records) - len(keep)
-                    records = list(keep)
             safe_recent = tuple({
                 "kind": item["kind"], "time": item["time"], "action": item["action"],
                 "owner": item["owner"], "request_digest": item["request_digest"],
@@ -583,11 +580,11 @@ class ActionAuditJournal:
                 "receipt_id": item.get("receipt_id"),
                 "result_digest": item.get("result_digest"),
                 "outcome": item.get("outcome", "SUCCESS") if item["kind"] == "receipt" else None,
-            } for item in records[-recent_limit:] if recent_limit)
+            } for item in list(records)[-recent_limit:]) if recent_limit else ()
             status = "NOT_VERIFIABLE" if unverifiable else "PASS"
             if new_prefix is not None:
                 self._PREFIXES[str(self.path)] = new_prefix
-            return ActionAuditReport(status, dropped + len(records), decisions, receipts,
+            return ActionAuditReport(status, decisions + receipts, decisions, receipts,
                                      unverifiable, safe_recent)
         except (OSError, UnicodeError, json.JSONDecodeError, TypeError, ValueError) as exc:
             return ActionAuditReport("JOURNAL_INVALID", 0, 0, 0, 0, (),

@@ -81,6 +81,14 @@ from rich.console import Console
 from textual.widgets import Collapsible as TextualCollapsible
 
 
+def workspace_chip_style(mode: str) -> str:
+    """Flow runs host commands without a sandbox or per-action prompts, so its
+    chip never looks as quiet as Security: it takes the warning color."""
+    if mode == "Flow":
+        return f"bold {YELLOW}"
+    return CYAN if mode == "Classic" else MUTED
+
+
 class IdentityDialog(Dialog):
     """The full workspace identity, one key press away from the one-line rail."""
 
@@ -832,10 +840,6 @@ class RailMixin:
                     f"Workspace read failed closed ({type(exc).__name__}).")
 
     def action_toggle_sidebar(self) -> None:
-        # Ctrl+B is contextual: a live foreground command goes to ShellBox;
-        # otherwise it keeps its usual sidebar meaning.
-        if self._detach_foreground_shell_job():
-            return
         self._rail_visible = not self._rail_visible
         self._rail_visibility_override = self._rail_visible
         self._rail_auto_hidden = False
@@ -1328,8 +1332,9 @@ class RailMixin:
         chat_h = chat.content_size.height
         if chat_h <= 0:
             return 16
-        notices = sum(child.outer_size.height for child in chat.children
-                      if child.display and getattr(child, "id", None) != "idle-board")
+        # The flexible tail consumes leftover space, not the landscape budget.
+        notices = sum(1 if child is chat._tail else child.outer_size.height
+                      for child in chat.children if child.display and child.id != "idle-board")
         return max(0, min(MAX_SCENE_ROWS, chat_h - self._idle_status_rows() - notices))
 
     def _idle_shows_landscape(self, width: int, max_rows: int | None) -> bool:
@@ -1386,7 +1391,7 @@ class RailMixin:
                 if query.strip().casefold() in card.output.casefold() and not card.expanded:
                     card.action_toggle_output()
             for widget in chat.query(Static):
-                if not widget.display:
+                if not widget.display and not widget.has_class("work-folded"):
                     continue
                 text = self._render_searchable_text(widget)
                 self._console_search_hits.extend(
@@ -1424,6 +1429,7 @@ class RailMixin:
             widget.add_class("console-search-current")
             chat = self.query_one(ChatArea)
             chat.pause_tail()
+            chat.reveal_work(widget)
             for parent in widget.ancestors:
                 if isinstance(parent, TextualCollapsible):
                     parent.collapsed = False
@@ -1462,8 +1468,9 @@ class RailMixin:
             return
         header.paint()
         mode = workspace_mode_name(self)
-        button.label = Text(workspace_mode_chip(self), style=CYAN if mode == "Classic" else MUTED)
-        button.tooltip = tr("Workspace mode · click to switch between Classic, Flow and Security")
+        button.label = Text(workspace_mode_chip(self), style=workspace_chip_style(mode))
+        flow_tip = tr("Flow: host commands run without a sandbox and without asking each time · click to switch between Classic, Flow and Security")
+        button.tooltip = flow_tip if mode == "Flow" else tr("Workspace mode · click to switch between Classic, Flow and Security")
         try:
             gus = self.query_one("#gus-button", Button)
         except (NoMatches, NoScreen):

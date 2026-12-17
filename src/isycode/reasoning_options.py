@@ -27,6 +27,7 @@ KIMI_K2_EFFORTS: tuple[str, ...] = ("low", "medium", "high")
 NEMOTRON_ULTRA_EFFORTS: tuple[str, ...] = ("off", "on")
 GPT_OSS_EFFORTS: tuple[str, ...] = ("low", "medium", "high")
 QWEN_EFFORTS: tuple[str, ...] = ("low", "medium", "high", "max")
+ADAPTION_QWEN38_EFFORTS: tuple[str, ...] = ("none", "low", "medium", "xhigh")
 OPENAI_EFFORTS: tuple[str, ...] = ("none", "low", "medium", "high", "xhigh", "max")
 MINIMAX_EFFORTS: tuple[str, ...] = ("low", "medium", "high")
 GEMINI_EFFORTS: tuple[str, ...] = ("low", "medium", "high")
@@ -123,6 +124,9 @@ def reasoning_levels(provider: str, model: str) -> tuple[str, ...]:
 
     if "gpt-oss" in m:
         return GPT_OSS_EFFORTS
+
+    if provider == "adaption" and "qwen3.8" in m:
+        return ADAPTION_QWEN38_EFFORTS
 
     if any(k in m for k in ("qwq", "qwen3", "qwen2.5-max")):
         return QWEN_EFFORTS

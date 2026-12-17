@@ -99,9 +99,15 @@ CHAT_WORKSPACE_TOOLS = [
         }, "additionalProperties": False},
     }},
     {"type": "function", "function": {
-        "name": "workspace_read", "description": "Read one authorized UTF-8 text file up to 128 KiB.",
+        "name": "workspace_read", "description": (
+            "Read one authorized UTF-8 text file. Up to 128 KiB is returned whole; a larger file "
+            "is read in byte windows with offset and limit (default window 16 KiB)."),
         "parameters": {"type": "object", "properties": {
             "path": {"type": "string", "description": "Workspace-relative file path."},
+            "offset": {"type": "integer", "minimum": 0,
+                       "description": "Byte offset to start at (optional; use it to page through a big file)."},
+            "limit": {"type": "integer", "minimum": 1, "maximum": 131072,
+                      "description": "Max bytes to return (optional, default 16384). Keep <= 24576 to fit one answer."},
         }, "required": ["path"], "additionalProperties": False},
     }},
     {"type": "function", "function": {
@@ -204,6 +210,7 @@ def _is_skipped_scan_directory(name: str) -> bool:
             or folded.startswith((".venv-", ".venv_", "venv-", "venv_"))
             or folded.endswith(".egg-info"))
 MAX_FILE_BYTES = 128 * 1024
+READ_WINDOW_BYTES = 16 * 1024   # default byte window when paging through a big file
 # A hard link is one inode under several names, and only one name has to be in
 # the workspace: the other may be any file the user can read. The path checks
 # cannot see the other names, so chat reads refuse a file that has more than one.
@@ -1108,7 +1115,7 @@ class LocalMCPSystembility:
             if ((set(params) - {"wake"}) != MCP_START_KEYS
                     or params.get("wake", True) is not True
                     or not command_argv_valid(params.get("argv"))
-                    or not isinstance(executable, str) or not executable.startswith("/")
+                    or not isinstance(executable, str) or not Path(executable).is_absolute()
                     or params.get("cwd") != str(request.workspace_root)
                     or not isinstance(env_keys, tuple)
                     or not all(isinstance(key, str) and MCP_ENV_NAME_RE.match(key)
@@ -1453,7 +1460,7 @@ class WorkspaceMemorySystembility:
                                   "show_memoir", "search_memoir"},
         "workspace.memory.write": {"store", "update", "consolidate", "create_memoir",
                                    "add_concept", "link_concepts"},
-        "workspace.memory.forget": {"forget"},
+        "workspace.memory.forget": {"forget", "forget_memoir"},
     }
 
     def evaluate(self, request: ActionRequest,
@@ -2918,6 +2925,8 @@ class ProviderNetworkOwner:
     action identity; neither prompt nor response contents enter the journal.
     """
 
+    DESTINATION_TIMEOUT_S = 5.0
+
     def __init__(self, root: Path, authority: WorkspaceAuthority):
         self.root = root.resolve(strict=True)
         self.authority = authority
@@ -2959,7 +2968,13 @@ class ProviderNetworkOwner:
                                        reason or authority.reason)
         from isycode import egress
         try:
-            egress.review_destination(url)
+            # DNS can block for tens of seconds. Keep the UI responsive and
+            # never invoke send() if the destination could not be reviewed.
+            await asyncio.wait_for(asyncio.to_thread(egress.review_destination, url),
+                                   self.DESTINATION_TIMEOUT_S)
+        except asyncio.TimeoutError:
+            return None, ActionOutcome("Provider request denied.", "DENY", None,
+                                       "provider host did not resolve")
         except egress.EgressDenied as exc:
             return None, ActionOutcome("Provider request denied.", "DENY", None, str(exc))
         response = await send()
@@ -3000,10 +3015,10 @@ class LocalWorkspaceReadOwner:
             return ActionOutcome("Pack read unavailable.", "DENY", None,
                                  "pack reads require a bounded workspace-relative path")
         return self._execute("workspace.files.read", {"path": path},
-                             output_limit=MAX_PACK_READ_OUTPUT_CHARS)
+                             output_limit=MAX_PACK_READ_OUTPUT_CHARS, pack=True)
 
     def _execute(self, action_id: str, arguments: dict[str, Any], *,
-                 output_limit: int) -> ActionOutcome:
+                 output_limit: int, pack: bool = False) -> ActionOutcome:
         allowed = READ_ACTIONS if self.owner_id == "workspace_read" else (
             CONFIG_READ_ACTIONS if self.owner_id == CONFIG_OWNER_ID else frozenset())
         if action_id not in allowed:
@@ -3058,13 +3073,27 @@ class LocalWorkspaceReadOwner:
                              else CONFIG_COMMAND_MAX_BYTES if relative.startswith(".isycode/commands/")
                              else CONFIG_MAX_BYTES)
                     result = self._read(target, max_bytes=limit, flow_mode=False)
+                elif pack:
+                    result = self._read(target, flow_mode=flow_mode, pack=True)
                 else:
-                    result = self._read(target, flow_mode=flow_mode)
+                    offset = arguments.get("offset", 0)
+                    limit = arguments.get("limit")
+                    if type(offset) is not int or not 0 <= offset <= 1 << 30:
+                        raise ValueError("offset must be a non-negative integer")
+                    if limit is not None and (type(limit) is not int
+                                              or not 1 <= limit <= MAX_FILE_BYTES):
+                        raise ValueError(f"limit must be between 1 and {MAX_FILE_BYTES} bytes")
+                    result = self._read(target, flow_mode=flow_mode, offset=offset, limit=limit,
+                                        windowed=("offset" in arguments or "limit" in arguments))
             else:
                 query = arguments.get("query", "")
                 if not isinstance(query, str) or not query.strip() or len(query) > 256:
                     raise ValueError("search query must contain 1–256 characters")
                 result = self._search(query.strip(), Path(target), flow_mode=flow_mode)
+        except FileNotFoundError:
+            display = self._display_path(Path(target))
+            return ActionOutcome("Read action failed; file not found.",
+                                 "ERROR", None, f"No such file or directory: {display}")
         except (OSError, ValueError) as exc:
             return ActionOutcome("Read action failed; no content was returned.",
                                  "ERROR", None, str(exc)[:300])
@@ -3202,17 +3231,28 @@ class LocalWorkspaceReadOwner:
             data = stream.read(max_bytes + 1)
         if len(data) > max_bytes:
             raise ValueError("image grew past the 8 MiB read limit")
-        if data.startswith(b"\x89PNG\r\n\x1a\n") and len(data) >= 24 and data[12:16] == b"IHDR":
-            mime = "image/png"
-        elif (data.startswith(b"\xff\xd8\xff") and len(data) >= 4
-              and (data.endswith(b"\xff\xd9") or any(m in data for m in (b"\xff\xc0", b"\xff\xc2", b"\xff\xda")))):
-            mime = "image/jpeg"
-        elif data.startswith((b"GIF87a", b"GIF89a")) and len(data) >= 14:
-            mime = "image/gif"
-        elif data.startswith(b"RIFF") and len(data) >= 16 and data[8:12] == b"WEBP":
-            mime = "image/webp"
-        else:
-            raise ValueError("unsupported or invalid image format (expected PNG, JPEG, GIF, or WebP)")
+        # PNG verification checks CRCs that a pixel-only load can silently ignore.
+        from io import BytesIO
+
+        from PIL import Image
+
+        formats = ("PNG", "JPEG", "GIF", "WEBP")
+        try:
+            with Image.open(BytesIO(data), formats=formats) as image:
+                # Pillow stops at the IEND type and accepts a missing final CRC.
+                if image.format == "PNG" and not data.endswith(
+                        b"\x00\x00\x00\x00IEND\xae\x42\x60\x82"):
+                    raise ValueError("missing PNG terminator")
+                if image.format == "GIF" and not data.endswith(b";"):
+                    raise ValueError("missing GIF trailer")
+                mime = Image.MIME[image.format]
+                image.verify()
+            with Image.open(BytesIO(data), formats=formats) as image:
+                image.load()
+        except (OSError, ValueError, SyntaxError, EOFError, OverflowError,
+                Image.DecompressionBombError) as exc:
+            raise ValueError(
+                "invalid image: expected a decodable PNG, JPEG, GIF, or WebP") from exc
         return self._display_path(path), mime, data
 
     def execute_image_read(self, path_value: str) -> tuple[ActionOutcome, str | None, bytes | None]:
@@ -3237,6 +3277,10 @@ class LocalWorkspaceReadOwner:
             return ActionOutcome("ISySentinel denied this action.", "DENY", None, reason), None, None
         try:
             shown_path, mime, data = self._read_image_bytes(target, flow_mode=flow_mode)
+        except FileNotFoundError:
+            display = self._display_path(Path(target))
+            return ActionOutcome("Read action failed; file not found.",
+                                 "ERROR", None, f"No such file or directory: {display}"), None, None
         except (OSError, ValueError) as exc:
             return ActionOutcome("Read action failed; no content was returned.",
                                  "ERROR", None, str(exc)[:300]), None, None
@@ -3257,7 +3301,9 @@ class LocalWorkspaceReadOwner:
                                  "durable action journal is unavailable"), None, None
         return ActionOutcome(payload, "ALLOW", receipt, ""), mime, data
 
-    def _read(self, target: str, *, max_bytes: int = MAX_FILE_BYTES, flow_mode: bool = False) -> str:
+    def _read(self, target: str, *, max_bytes: int = MAX_FILE_BYTES,
+              flow_mode: bool = False, pack: bool = False, offset: int = 0,
+              limit: int | None = None, windowed: bool = False) -> str:
         path = Path(target)
         descriptor = self._open_file(path, flow_mode=flow_mode)
         with os.fdopen(descriptor, "rb") as stream:
@@ -3266,15 +3312,47 @@ class LocalWorkspaceReadOwner:
                 raise ValueError("selected path is not a regular file")
             if info.st_nlink > 1:
                 raise ValueError(HARDLINK_READ_REASON)
+            if windowed:
+                # Byte window: a big file is paged, never refused for its size.
+                size = info.st_size
+                if offset > size:
+                    raise ValueError("offset is past the end of the file")
+                window = min(limit if limit is not None else READ_WINDOW_BYTES, max_bytes)
+                stream.seek(offset)
+                data = stream.read(window)
+                # End a byte page before a split codepoint. Callers advance by
+                # the returned byte count, so contiguous pages are lossless.
+                try:
+                    text = data.decode("utf-8")
+                except UnicodeDecodeError as exc:
+                    if exc.reason != "unexpected end of data" or offset + len(data) >= size:
+                        raise ValueError("invalid UTF-8 or offset inside a character") from exc
+                    if not exc.start:
+                        raise ValueError("increase limit to fit a UTF-8 character") from exc
+                    data = data[:exc.start]
+                    text = data.decode("utf-8")
+                if "\0" in text:
+                    raise ValueError("binary files are not returned to chat")
+                return json.dumps({"path": self._display_path(path), "text": text,
+                                   "offset": offset, "bytes": len(data), "size": size,
+                                   "truncated": offset + len(data) < size},
+                                  ensure_ascii=False)
             if info.st_size > max_bytes:
-                raise ValueError(f"file exceeds the {max_bytes // 1024} KiB read limit")
+                raise ValueError(f"file exceeds the {max_bytes // 1024} KiB read limit; "
+                                 f"use offset/limit to page through it")
             data = stream.read(max_bytes + 1)
         if len(data) > max_bytes:
             raise ValueError(f"file grew past the {max_bytes // 1024} KiB read limit")
         try:
             text = data.decode("utf-8")
         except UnicodeDecodeError as exc:
-            raise ValueError("binary or non-UTF-8 files are not returned to chat") from exc
+            if not pack:
+                raise ValueError("binary or non-UTF-8 files are not returned to chat") from exc
+            text = None
+        if pack and (text is None or "\0" in text):
+            # Return metadata through the normal verified receipt path.
+            return json.dumps({"path": self._display_path(path), "bytes": len(data),
+                               "skipped": "binary or non-UTF-8"}, ensure_ascii=False)
         return json.dumps({"path": self._display_path(path), "text": text},
                           ensure_ascii=False)
 

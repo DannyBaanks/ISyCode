@@ -318,3 +318,59 @@ def test_delete_confirmation_removes_only_selected_session_without_recurring_gra
             assert WorkspaceAuthority(root).policy() == policy
             assert confirmations == ['Delete me', 'Delete me']
     asyncio.run(scenario())
+
+
+def test_opening_an_older_session_to_view_keeps_newest_to_oldest_order(tmp_path, monkeypatch):
+    configure(tmp_path, monkeypatch)
+    UserDefaultsStore().update(new_workspace='recurring')
+
+    async def scenario():
+        app = TUIApp()
+        async with app.run_test(size=(150, 45)) as pilot:
+            await app.wait_for_ready()
+            await pilot.pause()
+            owner = app._chat_session_owner
+            _, oldest = owner.record(None, 'user', 'Oldest topic')
+            _, middle = owner.record(None, 'user', 'Middle topic')
+            _, newest = owner.record(None, 'user', 'Newest topic')
+            for sid, stamp in ((oldest, 100.0), (middle, 200.0), (newest, 300.0)):
+                path = owner.store._path(sid)
+                payload = json.loads(path.read_text(encoding='utf-8'))
+                payload['updated_at'] = stamp
+                path.write_text(json.dumps(payload), encoding='utf-8')
+            index_path = owner.store.root / '.summary-index'
+            if index_path.exists():
+                index_path.unlink()
+
+            def listed_ids():
+                return [
+                    opt.id for opt in app.query_one('#work-conversations')._options
+                    if opt.id in {oldest, middle, newest}
+                ]
+
+            await app._show_chat_sessions()
+            await pilot.pause()
+            assert listed_ids() == [newest, middle, oldest]
+
+            # Opening an older session to read it must not trigger a draft save or bump it up.
+            await app._resume_chat_session(oldest)
+            await pilot.pause(1.15)
+            assert app._draft_timer is None
+            assert owner.store.load(oldest).updated_at == 100.0
+
+            # Switching away from it (and even typing an unsent draft) preserves chronological order.
+            await app._resume_chat_session(middle)
+            await pilot.pause()
+            await app._show_chat_sessions()
+            await pilot.pause()
+            assert listed_ids() == [newest, middle, oldest]
+
+            await app._resume_chat_session(oldest)
+            app.query_one('#prompt-input').load_text('unsent note')
+            await pilot.pause(1.15)
+            await app._resume_chat_session(middle)
+            await app._show_chat_sessions()
+            await pilot.pause()
+            assert listed_ids() == [newest, middle, oldest]
+
+    asyncio.run(scenario())

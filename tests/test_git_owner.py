@@ -66,6 +66,31 @@ def test_status_and_diff_hide_sensitive_files(repo):
     assert ActionAuditJournal(root).verify().receipts == 2
 
 
+def test_status_pagination_is_bounded_complete_and_rejects_stale_cursors(repo):
+    owner, authority, _, root = repo
+    _grant(authority, "git.status")
+    paths = {f"{i:04}-{'á' * 90}.txt" for i in range(1200)}
+    for path in paths:
+        (root / path).touch()
+    cursor, seen = None, []
+    while True:
+        result = owner.status(cursor)
+        assert result.decision == "ALLOW", result.reason
+        assert len(result.text.encode()) <= 8192
+        page = json.loads(result.text)
+        assert page["total_changes"] == len(paths) and not page["clean"]
+        assert 0 < len(page["changes"]) <= 80
+        seen.extend(entry["path"] for entry in page["changes"])
+        if not page["next_cursor"]:
+            break
+        assert len(seen) < len(paths)
+        cursor = page["next_cursor"]
+    assert len(seen) == len(paths) and set(seen) == paths
+    (root / "another.txt").touch()
+    assert "stale" in owner.status(cursor).reason
+    assert owner.status(1).decision == "ERROR"
+
+
 def test_is_path_tracked_is_bound_to_git_status_and_only_checks_isycode(repo):
     owner, authority, _, root = repo
     assert owner.is_path_tracked(".isycode").decision == "DENY"
@@ -292,3 +317,114 @@ def test_multi_repository_parent_workspace_lists_sorted_children_over_128(tmp_pa
     outcome = GitOwner(workspace, authority).status()
     assert outcome.decision == "DENY"
     assert "multiple repositories found: repo_000, repo_001" in outcome.reason
+
+
+def test_diff_pages_fit_json_and_reassemble_without_losing_long_lines(repo):
+    owner, authority, _, root = repo
+    _grant(authority, "git.diff")
+    target = root / "app.py"
+    # Bytes, not write_text: Windows would encode with cp1252 and write CRLF.
+    target.write_bytes(((('a = "😀"\t\n' * 900) + "長" * 6000 + "\n")).encode("utf-8"))
+    first = owner.diff("app.py")
+    assert len(first.text.encode()) <= 8192
+    page = json.loads(first.text)
+    cursor = page["next_cursor"]
+    assert cursor and page["truncated"] and not page["source_truncated"]
+    parts = [page["diff"]]
+    while page["next_cursor"]:
+        result = owner.diff("app.py", cursor=page["next_cursor"])
+        assert len(result.text.encode()) <= 8192
+        page = json.loads(result.text)
+        assert page["diff"].startswith("diff --git a/app.py b/app.py\n@@ continuation ")
+        parts.append(page["diff"][page["prefix_chars"]:])
+        assert parts[-1]
+    assert not page["truncated"]
+    assert "".join(parts) == json.loads(owner.diff("app.py", paginate=False).text)["diff"]
+    assert owner.diff(".", cursor=cursor).decision == "ERROR"
+    assert owner.diff("app.py", staged=True, cursor=cursor).decision == "ERROR"
+    assert owner.diff("app.py", cursor=1).decision == "ERROR"
+    target.write_text("changed\n")
+    assert "stale" in owner.diff("app.py", cursor=cursor).reason
+
+
+@pytest.mark.parametrize("setting,expected", [("1", 1), ("60", 60), ("120", 120),
+                                              ("121", 10), ("0", 10), ("bad", 10)])
+def test_status_timeout_is_bounded_and_local(monkeypatch, setting, expected):
+    from isycode.git_owner import _status_timeout
+    monkeypatch.setenv("ISYCODE_GIT_STATUS_TIMEOUT_S", setting)
+    assert _status_timeout() == expected
+
+
+def test_source_truncation_is_distinct_from_paging(repo, monkeypatch):
+    owner, authority, _, root = repo
+    _grant(authority, "git.diff")
+    monkeypatch.setattr("isycode.git_owner.MAX_GIT_OUTPUT", 12000)
+    (root / "app.py").write_bytes(b"abc\n" * 12000)  # LF on every platform
+    page = json.loads(owner.diff().text)
+    assert page["source_truncated"] and page["next_cursor"]
+    last = json.loads(owner.diff(cursor=page["next_cursor"]).text)
+    assert last["source_truncated"] and last["truncated"] and last["next_cursor"] is None
+
+
+def test_slow_status_respects_config_and_reports_partial_staged_data(repo, monkeypatch):
+    from isycode.tool_results import model_result
+
+    owner, authority, _, root = repo
+    _grant(authority, "git.status")
+    (root / "app.py").write_text("x = 2\n")
+    _git(root, "add", "app.py")
+    (root / "untracked.py").write_text("extra\n")
+    monkeypatch.setenv("ISYCODE_GIT_STATUS_TIMEOUT_S", "17")
+    original = subprocess.run
+    timeouts = []
+
+    def slow_status(argv, **kwargs):
+        if "--untracked-files=normal" in argv:
+            timeouts.append(kwargs["timeout"])
+            raise subprocess.TimeoutExpired(argv, kwargs["timeout"])
+        return original(argv, **kwargs)
+
+    monkeypatch.setattr(subprocess, "run", slow_status)
+    outcome = owner.status()
+    assert timeouts == [17]
+    assert outcome.decision == "ALLOW" and outcome.receipt
+    result = json.loads(model_result("git_status", outcome.text))
+    assert result["status"] == "partial" and result["ok"] and result["error"] is None
+    assert result["data"]["clean"] is None and result["data"]["scope"] == "staged_only"
+    assert result["data"]["changes"] == [{"path": "app.py", "status": "M "}]
+
+
+def test_diff_pages_preserve_small_hunks_and_file_boundaries(repo):
+    owner, authority, _, root = repo
+    _grant(authority, "git.diff")
+    lines = [f"{i:04} " + "z" * 110 + "\n" for i in range(200)]
+    for name in ("app.py", "other.py"):
+        (root / name).write_text("".join(lines))
+    _git(root, "add", "app.py", "other.py")
+    for name in ("app.py", "other.py"):
+        (root / name).write_text("".join("changed\n" if i % 12 == 0 else s
+                                         for i, s in enumerate(lines)))
+    cursor, parts = None, []
+    while True:
+        result = owner.diff(cursor=cursor)
+        assert len(result.text.encode()) <= 8192
+        page = json.loads(result.text)
+        assert page["diff"].startswith("diff --git ")
+        assert "@@ continuation" not in page["diff"]
+        assert "\n--- a/" in page["diff"] and "\n+++ b/" in page["diff"]
+        raw = page["diff"][page["prefix_chars"]:]
+        assert raw.startswith(("diff --git ", "@@ -"))
+        parts.append(raw)
+        cursor = page["next_cursor"]
+        if not cursor:
+            break
+    assert len(parts) > 2
+    assert "".join(parts) == json.loads(owner.diff(paginate=False).text)["diff"]
+
+
+def test_diff_continuation_tracks_both_sides_and_long_line_columns():
+    from isycode.git_owner import _diff_prefix
+
+    text = "diff --git a/app b/app\n@@ -8,3 +9,2 @@\n one\n-two\n-three\n+replacement\n"
+    assert "old=10 new=10 column=1" in _diff_prefix(text, text.index("-three"))
+    assert "old=11 new=10 column=4" in _diff_prefix(text, text.index("+replacement") + 3)

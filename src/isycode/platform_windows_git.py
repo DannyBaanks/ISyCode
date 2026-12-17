@@ -57,7 +57,8 @@ class WindowsGit:
                         0x40 | 0x10000 | 0x40000 | 0x80000 | 0x10000000 | 0x40000000) for parent in base.parents):
                     continue
                 # Invoke the native binary directly, not cmd/git.exe's shim.
-                for architecture in ('mingw64', 'mingw32'):
+                # Git for Windows 2.56+ ships it under ucrt64 instead of mingw64.
+                for architecture in ('mingw64', 'ucrt64', 'mingw32'):
                     native = base / architecture / 'bin'
                     path = native / 'git.exe'
                     if not path.is_file() or not self._trusted(path):

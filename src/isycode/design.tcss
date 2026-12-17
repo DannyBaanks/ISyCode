@@ -114,12 +114,53 @@ Tree > .tree--cursor, Tree:focus > .tree--cursor { background: $isy-selected-sur
     background: $isy-surface !important; color: $isy-text;
 }
 /* Keep component-specific frame shapes and separators from isycode.tcss. */
-#prompt-input, #shell-box, .user-turn, .external-review, CommandOutputCard { border: round $isy-border; }
-#queued-box { border: solid $isy-border; }
-#prompt-input:focus, #shell-box:focus { border: round $isy-focus; }
-#idea-box { border: round $isy-border; border-bottom: none; }
-#idea-box:focus { border: round $isy-focus; border-bottom: none; }
-ThoughtBlock:focus-within, CommandOutputCard:focus-within { border: round $isy-focus; }
+#shell-box, #queued-box, .external-review, CommandOutputCard { border: round $isy-border; }
+#shell-box:focus { border: round $isy-focus; }
+#prompt-input { border: round $isy-border !important; padding: 0 1; }
+#prompt-input:focus { border: round $isy-focus !important; }
+#prompt-input > .text-area--placeholder { color: $isy-muted; }
+#idea-box { border: none; border-top: solid $isy-separator; border-title-color: $isy-muted; }
+#idea-box:focus { border-top: round $isy-focus; border-title-color: $isy-focus; }
+#agent-tasks { border-top: solid $isy-separator; }
+#agent-tasks:focus { border-top: solid $isy-focus; }
+#composer-hint { color: $isy-muted; }
+#command-bar Button { text-style: none; }
+#command-bar #model-button { color: $isy-focus; }
+
+/* A single edge identifies a user message. Reserve a receipt line only while pending. */
+.user-turn {
+    border: none; border-left: thick $isy-focus;
+    background: $isy-selected-surface !important;
+}
+.user-turn.pending { border-bottom: round $isy-border; border-subtitle-color: $isy-warning; }
+ExpandableBox { border-bottom: solid $isy-separator; }
+ThoughtBlock, .tool-activity {
+    border: none; border-left: solid $isy-separator; margin: 0 2; padding: 0 1;
+}
+ThoughtBlock > CollapsibleTitle { color: $isy-muted !important; }
+ThoughtBlock:focus-within, .tool-activity:focus-within {
+    border-left: thick $isy-focus; border-bottom: round $isy-focus;
+}
+/* A focus change on mouse-down must not move a row before mouse-up. */
+ChatArea .tool-activity:focus-within, ChatArea ThoughtBlock:focus-within {
+    border-bottom: none; background: $isy-selected-surface !important;
+}
+ChatArea .tool-activity-leaf:focus-within { border: none; }
+ChatArea .tool-activity > CollapsibleTitle {
+    height: 1; text-wrap: nowrap; text-overflow: ellipsis;
+}
+ChatArea .tool-activity-body { height: auto; max-height: 18; overflow-y: auto; }
+ChatArea .tool-activity CommandOutputCard { margin: 0; }
+ChatArea .saved-calls, ChatArea .saved-calls > Contents { margin: 0; padding: 0; border: none; }
+ChatArea .work-command.-summary {
+    height: 1; margin: 0 2; border: none; border-left: solid $isy-separator;
+}
+ChatArea .work-command.-summary:focus-within { border-left: thick $isy-focus; }
+ChatArea .work-command.-summary .command-output-body,
+ChatArea .work-command.-expanded .command-line { display: none; }
+ChatArea .command-line { height: 1; text-wrap: nowrap; text-overflow: ellipsis; }
+CommandOutputCard { border: round $isy-separator; margin: 1 2; width: 1fr; }
+CommandOutputCard:focus-within { border: round $isy-focus; }
 CollapsibleTitle { text-style: none; color: $isy-text; }
 #action-card {
     background: $isy-surface !important; border: solid $isy-border !important;
@@ -159,7 +200,6 @@ OptionList, Collapsible, Collapsible > Contents, Collapsible > CollapsibleTitle 
 #queue-scroll { height: 1fr; }
 .queue-message { height: auto; }
 #write-approval-title, #command-approval-title, #tailscale-confirm-title, #models-title, #harness-title, #idea-note-heading { color: $isy-text !important; }
-ExpandableBox { border-bottom: solid $isy-separator; }
 
 ModalScreen { align: center middle; background: #000000 65%; }
 /* Selector rows stay one row each: they are choices, not action buttons. */
@@ -226,6 +266,72 @@ Dialog.dialog-actions-vertical .isy-dialog-actions Button {
     margin: 0 0 1 0;
 }
 
+/* Legacy cards with one scrolling region. Let brief content shrink the frame.
+   The input and action rows stay outside the scroll area. */
+#folder-card, #auto-edit-card, #subscription-card, #rtk-settings-card, #rtk-raw-card,
+#repair-confirm-card, #compose-card, #session-message-card, #child-card,
+#sessions-card, #session-search-card, #harness-card {
+    height: auto !important; min-height: 8; max-height: 94vh !important;
+}
+#folder-actions, #auto-edit-actions, #subscription-actions, #child-buttons { dock: none !important; }
+#folder-content, #auto-edit-content, #subscription-copy, #rtk-settings-body, #rtk-raw-body,
+#repair-confirm-scroll, #compose-scroll, #session-message-scroll {
+    height: auto !important; min-height: 2; max-height: 12;
+}
+#sessions-list, #session-search-list, #child-models, #harness-scroll {
+    height: auto !important; min-height: 3; max-height: 5;
+}
+
+/* Keep the two model panes usable at 80x24. Taller terminals can size
+   the card to the taller pane, even for a single search result. */
+ModelsScreen.-rows30, ModelsScreen.-rows40, ModelsScreen.-rows54 {
+    & #models-card, & #models-body, & #models-scroll, & #model-detail-scroll { height: auto; }
+    & #model-detail-scroll, & #models-scroll { min-height: 5; max-height: 9; }
+}
+GusProviderPickerScreen.dialog-fill, GusMemoryScreen.dialog-fill {
+    & .isy-dialog-card, & #gus-memory-body, & #gus-memory-list { height: auto; }
+    & .isy-dialog-body { height: auto; max-height: 8; }
+    & #gus-providers-list { height: auto; min-height: 2; max-height: 5; }
+}
+ReviewConsentScreen.dialog-fit .isy-dialog-body { max-height: 10; }
+
+/* Cell limits participate in the first auto-height pass. Reserve more room
+   for the controls on forms and selectors than on text-only previews. */
+ModalScreen.-short-dialog {
+    & #folder-content, & #auto-edit-content, & #subscription-copy, & #rtk-settings-body,
+    & #rtk-raw-body, & #repair-confirm-scroll, & #compose-scroll, & #session-message-scroll {
+        max-height: 7;
+    }
+    & > .isy-dialog > VerticalScroll.isy-dialog-body, &.dialog-fit .isy-dialog-body { max-height: 5; }
+    & #write-approval-body, & #mcp-arguments-metadata, & #lsp-query-metadata { max-height: 3; }
+    & #sessions-list, & #session-search-list, & #child-models, & #harness-scroll {
+        min-height: 1; max-height: 2;
+    }
+}
+ModalScreen.-rows30 {
+    & > .isy-dialog > VerticalScroll.isy-dialog-body, & #rtk-raw-body,
+    & #write-approval-body, & #lsp-query-metadata, & #mcp-arguments-metadata { max-height: 13; }
+    & #semantic-query-metadata, & #sessions-list, & #session-search-list,
+    & #child-models, & #harness-scroll, & #gus-providers-list { max-height: 9; }
+}
+ModalScreen.-rows40, ModalScreen.-rows54 {
+    & > .isy-dialog > VerticalScroll.isy-dialog-body, & #rtk-raw-body,
+    & #write-approval-body, & #lsp-query-metadata, & #mcp-arguments-metadata { max-height: 17; }
+    & #semantic-query-metadata, & #sessions-list, & #session-search-list, & #child-models,
+    & #harness-scroll, & #models-scroll, & #model-detail-scroll, & #gus-providers-list { max-height: 16; }
+}
+ModalScreen.-rows54 {
+    & #folder-content, & #auto-edit-content, & #subscription-copy, & #rtk-settings-body,
+    & #rtk-raw-body, & #repair-confirm-scroll, & #compose-scroll, & #session-message-scroll,
+    & #sessions-list, & #session-search-list, & #child-models, & #harness-scroll,
+    & #models-scroll, & #model-detail-scroll { max-height: 32; }
+}
+GusProviderPickerScreen.dialog-fill, GusMemoryScreen.dialog-fill, ReviewConsentScreen.dialog-fit {
+    &.-short-dialog .isy-dialog-body { max-height: 5; }
+    &.-rows30 .isy-dialog-body { max-height: 12; }
+    &.-rows40 .isy-dialog-body, &.-rows54 .isy-dialog-body { max-height: 20; }
+}
+
 /* Identity is one line; the dialog holds the full path and the bridge name. */
 #side-panel #rail-identity {
     height: 1 !important; min-height: 1; width: 100%;
@@ -236,3 +342,44 @@ Dialog.dialog-actions-vertical .isy-dialog-actions Button {
 #side-panel #rail-identity:hover, #side-panel #rail-identity:focus {
     color: $isy-focus; background: $isy-selected-surface !important;
 }
+
+/* GUS settings: keep the actions outside the scrolling form. */
+GusSettingsScreen .isy-dialog-card { padding: 0 2; }
+GusSettingsScreen .isy-dialog-header { height: 2; align: left middle; }
+GusSettingsScreen.gus-compact .isy-dialog-header { height: 1; }
+GusSettingsScreen.gus-compact .gus-options { margin: 0; }
+GusSettingsScreen.gus-compact .isy-dialog-hint { margin-top: 0; }
+GusSettingsScreen.gus-compact.gus-folders .gus-settings-label,
+GusSettingsScreen.gus-compact #gus-settings-body > Static:first-child { margin-top: 0; }
+GusSettingsScreen #gus-settings-body { height: auto; }
+GusSettingsScreen.gus-compact .isy-dialog-card { max-height: 100%; }
+GusSettingsScreen.gus-compact.gus-folders #gus-model-help { display: none; }
+GusSettingsScreen #gus-model-row { height: 1; margin: 0; }
+GusSettingsScreen #gus-model-value { width: 1fr; height: 1; color: $isy-focus; text-wrap: nowrap; text-overflow: ellipsis; }
+GusSettingsScreen #gus-settings-model { width: auto; min-width: 10; height: 1; min-height: 1; padding: 0 1; }
+GusSettingsScreen .gus-settings-label { height: 1; margin-top: 1; text-style: bold; }
+GusSettingsScreen .gus-help { height: auto; color: $isy-muted; }
+GusSettingsScreen #gus-target-row { height: 3; }
+GusSettingsScreen Input { overflow-x: hidden; }
+GusSettingsScreen #gus-target-input { width: 1fr; }
+GusSettingsScreen #gus-settings-running { width: auto; min-width: 13; }
+GusSettingsScreen .gus-options { height: 1; margin: 1 0; }
+GusSettingsScreen .gus-options Button {
+    height: 1; min-height: 1; min-width: 0; width: 1fr; padding: 0;
+    text-style: none; text-wrap: nowrap;
+}
+GusSettingsScreen .gus-options Button.chosen { color: $isy-focus !important; text-style: bold; }
+GusSettingsScreen .gus-options Button:focus {
+    color: $isy-surface !important; background: $isy-focus !important;
+}
+GusSettingsScreen .isy-dialog-hint { margin-top: 1; }
+GusSettingsScreen .isy-dialog-hint.gus-notice { color: $isy-warning; }
+GusSettingsScreen .isy-dialog-actions { margin-top: 0; }
+
+/* Conversation copy picker */
+ChatCopyScreen #copy-controls { height: 1; margin-bottom: 1; }
+ChatCopyScreen #copy-controls Button { height: 1; min-height: 1; width: 1fr; min-width: 0; padding: 0; }
+ChatCopyScreen #copy-controls #copy-tools { width: 2fr; }
+ChatCopyScreen #copy-list { height: 1fr; min-height: 2; text-wrap: nowrap; text-overflow: ellipsis; border: none; padding: 0; }
+ChatCopyScreen #copy-preview { height: 2; margin-top: 1; }
+ChatCopyScreen #copy-status { height: 1; }

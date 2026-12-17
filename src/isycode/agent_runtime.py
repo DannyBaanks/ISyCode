@@ -36,8 +36,17 @@ async def provider_step(owner, provider, material, send):
     return await owner.execute(provider, material, send)
 
 
-def tool_message(call_id: str, text: str) -> dict:
-    return {'role': 'tool', 'tool_call_id': call_id, 'content': text}
+def call_name(call: dict) -> str:
+    function = call.get("function")
+    name = function.get("name") if isinstance(function, dict) else None
+    return name if isinstance(name, str) else "tool"
+
+
+def tool_message(call_id: str, text: str, name: str = "tool", *, replay: bool = False) -> dict:
+    from isycode.tool_results import model_result
+    # InterruptedTurn stores the already encoded, bounded content in memory.
+    content = text if replay else model_result(name, text)
+    return {"role": "tool", "tool_call_id": call_id, "content": content}
 
 
 class ToolCallLedger:
@@ -144,7 +153,7 @@ class AgentTurn:
                             raise ValueError('Tool returned a mismatched protocol identity')
                         ledger.record(call_id, digest, result)
                         ports.emit('tool.result', {'call_id': call_id, 'result': result})
-                    messages.append(tool_message(call_id, result))
+                    messages.append(tool_message(call_id, result, call_name(call)))
                     if ports.checkpoint:
                         ports.checkpoint(messages)
         except asyncio.CancelledError:

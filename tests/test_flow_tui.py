@@ -341,3 +341,39 @@ def test_flow_undo_is_scoped_to_saved_chat_after_switch_and_restart(tmp_path, mo
             assert not (root / "b").exists()
 
     asyncio.run(scenario())
+
+
+def test_flow_chat_prefers_direct_zigrep_when_installed(tmp_path, monkeypatch):
+    import shutil
+
+    root = configure(tmp_path, monkeypatch)
+    WorkspaceAuthority(root).set_mode("flow")
+    monkeypatch.delenv("ZIGGREP_RTK", raising=False)
+    original = shutil.which
+
+    def locate(name, *args, **kwargs):
+        if name in ("ziggrep", "zigrep"):
+            return "/bin/zigrep" if name == "zigrep" else None
+        return original(name, *args, **kwargs)
+
+    monkeypatch.setattr(shutil, "which", locate)
+    sent = []
+
+    async def complete(provider, messages, **kwargs):
+        sent.append((messages, kwargs["tools"]))
+        return {"text": "Done", "tool_calls": []}
+
+    monkeypatch.setattr("isycode.tui.provider_complete", complete)
+
+    async def scenario():
+        app = TUIApp()
+        async with app.run_test():
+            await app.wait_for_ready()
+            await app._run_chat("Find a class in src")
+
+    asyncio.run(scenario())
+    messages, tools = sent[0]
+    system = " ".join(m["content"] for m in messages if m["role"] == "system")
+    assert "Prefer direct zigrep via workspace_run" in system
+    description = next(t["function"]["description"] for t in tools if t["function"]["name"] == "workspace_run")
+    assert '"argv":["zigrep","-nH"' in description and '"cwd":"src"' in description

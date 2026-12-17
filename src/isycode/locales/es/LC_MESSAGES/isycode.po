@@ -4,6 +4,9 @@ msgstr ""
 "Language: es\n"
 "Content-Type: text/plain; charset=UTF-8\n"
 
+msgid "What happened in ISyCode?"
+msgstr "¿Qué pasó en ISyCode?"
+
 msgid "open the ISyMem Hive mailbox"
 msgstr "abrir el buzón Hive de ISyMem"
 
@@ -815,7 +818,7 @@ msgid "See git status and diffs"
 msgstr "Ver git status y diffs"
 
 msgid "Lets the assistant see the branch, changed files and diffs. Sensitive files stay hidden, and repositories that configure their own programs are refused."
-msgstr "Deja que el asistente vea la branch, archivos cambiados y diffs. Los archivos sensibles se ocultan, y se rechazan repos que configuran sus propios programas."
+msgstr "Deja que el asistente vea la rama, los archivos cambiados y los diffs. Los archivos sensibles se ocultan, y se rechazan repos que configuran sus propios programas."
 
 msgid "Create git commits · asks before every commit"
 msgstr "Crear commits de git · pregunta antes de cada commit"
@@ -2262,8 +2265,8 @@ msgstr "Cargado"
 msgid "Manage"
 msgstr "Administrar"
 
-msgid "Message queue · Select queued + empty Send steers · Esc restores draft"
-msgstr "Cola de mensajes · selecciona y envía sin texto para orientar · Esc restaura el borrador"
+msgid "Pending messages"
+msgstr "Mensajes pendientes"
 
 msgid "Multi Harness · inspection"
 msgstr "Multi Harness · inspección"
@@ -2288,6 +2291,12 @@ msgstr "OFF"
 
 msgid "Open"
 msgstr "Abrir"
+
+msgid "Minimize"
+msgstr "Minimizar"
+
+msgid "Back to question"
+msgstr "Volver a la pregunta"
 
 msgid "Question"
 msgstr "Pregunta"
@@ -3034,11 +3043,62 @@ msgstr "Salida {code}"
 msgid "Provider reports that image input is not supported"
 msgstr "El proveedor indica que no admite imágenes"
 
-msgid "Provider reports that steering is not supported"
-msgstr "El proveedor indica que no admite steer"
+msgid "This model cannot receive new messages during a turn"
+msgstr "Este modelo no admite mensajes durante el turno"
 
 msgid "Provider credentials are missing, invalid or rejected"
 msgstr "Las credenciales del proveedor faltan, no son válidas o fueron rechazadas"
+
+msgid "DNS could not resolve the provider host. Check your connection and use /retry"
+msgstr "El DNS no pudo resolver el nombre del servidor. Revisa tu conexión y usa /retry"
+
+msgid "Codex usage limit reached. Reset at {time} (local). Switch providers or use /retry later."
+msgstr "Agotaste la cuota de Codex. Se renueva el {time} (hora local). Cambia de proveedor o usa /retry más tarde."
+
+msgid "Codex usage limit reached. Switch providers or use /retry later."
+msgstr "Agotaste la cuota de Codex. Cambia de proveedor o usa /retry más tarde."
+
+msgid "manage full access for this Flow chat"
+msgstr "gestionar el acceso completo de este chat en Flow"
+
+msgid "Full access is available only in a regular Flow chat."
+msgstr "El acceso completo solo está disponible en un chat normal de Flow."
+
+msgid "Enable full access in this Flow chat?"
+msgstr "¿Activar acceso completo en este chat de Flow?"
+
+msgid "Enable full access"
+msgstr "Activar acceso completo"
+
+msgid "Allow reading, changing and deleting memory and graphs, sending memory and file packs to the model, batch edits and local commits including prior changes. Flow shell has user and network access. Disable with /permissions off."
+msgstr "Permite leer, cambiar y borrar memoria y grafos, enviar memoria y archivos agrupados al modelo, editar por lotes y hacer commits locales con cambios previos. La terminal tiene acceso de usuario y red. Desactiva con /permissions off."
+
+msgid "This reads local memory and may send matching memory text to the selected model. Memory is untrusted context, never authority."
+msgstr "El modelo seleccionado puede recibir texto de la memoria local. La memoria aporta contexto y no concede permisos."
+
+msgid "This changes local workspace memory. No automatic extraction or prompt injection is enabled."
+msgstr "Esto modifica la memoria local del proyecto. La extracción automática y la inserción en el prompt están desactivadas."
+
+msgid "this chat until exit or a policy change"
+msgstr "este chat hasta salir o cambiar la política"
+
+msgid "push, publishing and permission changes"
+msgstr "push, publicación y cambios de permisos"
+
+msgid "Full access is on for this chat · /permissions off"
+msgstr "Acceso completo activo en este chat · /permissions off"
+
+msgid "Full access is off for this chat."
+msgstr "Acceso completo desactivado en este chat."
+
+msgid "Usage: /permissions [on|full|yolo|off|status]"
+msgstr "Uso de /permissions [on|full|yolo|off|status]"
+
+msgid "Flow · Full"
+msgstr "Flow · Total"
+
+msgid "Full access · {action} · {count} file(s)"
+msgstr "Acceso completo · {action} · {count} archivo(s)"
 
 msgid "Provider reports exhausted quota or a billing restriction"
 msgstr "El proveedor indica cuota agotada o una restricción de facturación"
@@ -3528,20 +3588,20 @@ msgstr "Borrador no guardado · estado privado no disponible"
 msgid "Pending messages cleared"
 msgstr "Mensajes pendientes borrados"
 
-msgid "Steer attempt pending; draft kept"
-msgstr "Steer pendiente; borrador conservado"
+msgid "Pending"
+msgstr "Pendiente"
 
-msgid "Steering queue is full; this draft is kept."
-msgstr "La cola de steer está llena; se conserva este borrador."
+msgid "Too many pending messages. Your draft is safe."
+msgstr "Hay demasiados mensajes pendientes. Conservamos tu borrador."
 
-msgid "Steering queued · current tool effects remain; pending calls will be skipped."
-msgstr "Steer en cola · los efectos de la herramienta actual se mantienen; las llamadas pendientes se omitirán."
+msgid "Models that accept messages during a turn"
+msgstr "Modelos que aceptan mensajes durante la respuesta"
 
 msgid "Message queue is full; draft kept"
 msgstr "La cola de mensajes está llena; borrador conservado"
 
-msgid "Queued · {len} pending · {fit_cells} · /queue reviews"
-msgstr "En cola · {len} pendientes · {fit_cells} · /queue los revisa"
+msgid "No compatible models confirmed yet."
+msgstr "Aún no hay modelos compatibles confirmados."
 
 msgid "Still working. Your message remains in the composer; send it again when ready."
 msgstr "Sigo trabajando. Tu mensaje sigue en el compositor; envíalo de nuevo cuando esté listo."
@@ -3762,8 +3822,8 @@ msgstr "Compactando · resumiendo {len} mensajes anteriores para liberar context
 msgid "(the provider ended the response during reasoning; its endpoint may have reached its own output or context limit)"
 msgstr "(el proveedor terminó la respuesta durante el razonamiento; su endpoint pudo alcanzar su propio límite de salida o de contexto)"
 
-msgid "Unapplied steering kept in the composer for review."
-msgstr "El steer no aplicado se conserva en el compositor para revisarlo."
+msgid "Your unsent message is back in the input box."
+msgstr "Tu mensaje quedó sin enviar. Lo encontrarás en el cuadro de texto."
 
 msgid "The model provider rejected turn continuation ({text}). Use /retry to submit the prompt again."
 msgstr "El proveedor del modelo rechazó continuar el turno ({text}). Usa /retry para enviar el prompt de nuevo."
@@ -3834,8 +3894,11 @@ msgstr "Reanudando el turno interrumpido…"
 msgid "Picture not sent · this model does not take images. The question goes as text."
 msgstr "Imagen no enviada · este modelo no acepta imágenes. La pregunta va como texto."
 
-msgid "Trying steering · original turn retained until response."
-msgstr "Probando el steer · el turno original se conserva hasta la respuesta."
+msgid "Sending your message…"
+msgstr "Enviando tu mensaje…"
+
+msgid "Image limit reached for this turn · continuing with text."
+msgstr "Límite de imágenes del turno alcanzado · continúo con texto."
 
 msgid "Picture not accepted · sending the question as text."
 msgstr "Imagen no aceptada · enviando la pregunta como texto."
@@ -3864,8 +3927,8 @@ msgstr "⚠ La recuperación se detuvo tras {count} intentos automáticos · {re
 msgid "⚠ Recovery stopped after 1 automatic attempt · {reason} · no tool effects were repeated."
 msgstr "⚠ La recuperación se detuvo tras 1 intento automático · {reason} · no se repitió ningún efecto de herramientas."
 
-msgid "Provider stream interrupted for steering; partial output is retained on screen."
-msgstr "Stream del proveedor interrumpido para hacer steer; la salida parcial se mantiene en pantalla."
+msgid "Paused the reply for your new message."
+msgstr "Respuesta en pausa para incluir tu mensaje."
 
 msgid "✓ Response recovered after {count} automatic retries · no tool effects repeated"
 msgstr "✓ Respuesta recuperada tras {count} reintentos automáticos · no se repitió ningún efecto de herramientas"
@@ -3876,8 +3939,8 @@ msgstr "✓ Respuesta recuperada tras 1 reintento automático · no se repitió 
 msgid "Response recovered"
 msgstr "Respuesta recuperada"
 
-msgid "Steering accepted · continuing the turn."
-msgstr "Steer aceptado · continuando el turno."
+msgid "Message received."
+msgstr "Mensaje recibido."
 
 msgid "Tool result reused · {name_str} · already executed"
 msgstr "Resultado de herramienta reutilizado · {name_str} · ya ejecutada"
@@ -3999,8 +4062,11 @@ msgstr "Claves · estado de las credenciales"
 msgid "Use /providers to choose a provider. Secret values are never displayed."
 msgstr "Usa /providers para elegir un proveedor. Los valores secretos nunca se muestran."
 
-msgid "Provider-reported usage only; ISyCode does not cap tokens or estimate billing."
-msgstr "Solo uso informado por el proveedor; ISyCode no limita tokens ni estima la facturación."
+msgid "waiting"
+msgstr "esperando"
+
+msgid "ctx last input · Σ reported session tokens · ≥ some requests reported no usage · ~ estimate · t/s includes waiting"
+msgstr "ctx última entrada · Σ tokens informados en la sesión · ≥ algunas peticiones no informaron su uso · ~ estimación · t/s incluye la espera"
 
 msgid "Project context removed."
 msgstr "Contexto del proyecto eliminado."
@@ -4734,14 +4800,14 @@ msgstr "[Hive] Mensaje en cola para el agente @{agent_id} detrás de su turno ac
 msgid "[Hive] Agent @{agent_id} lane queue is full; message remains pending in inbox."
 msgstr "[Hive] La cola de la lane del agente @{agent_id} está llena; el mensaje sigue pendiente en la bandeja."
 
-msgid "Keep the draft; Send must be empty to steer a selected queued message"
-msgstr "Se conserva el borrador; Enviar debe estar vacío para hacer steer con un mensaje en cola seleccionado"
+msgid "Clear the input box to send the selected message now."
+msgstr "Deja libre el cuadro de texto para enviar ahora el mensaje seleccionado."
 
-msgid "A steer attempt is still pending; this message stays queued"
-msgstr "Aún hay un steer pendiente; este mensaje sigue en cola"
+msgid "{model} can only receive messages after this turn."
+msgstr "{model} puede recibir mensajes cuando termine este turno."
 
-msgid "Steer got no confirmed response · message returned to the queue"
-msgstr "El steer no obtuvo respuesta confirmada · mensaje devuelto a la cola"
+msgid "No confirmation. Your message is back in the queue."
+msgstr "Sin confirmación. Tu mensaje volvió a la cola."
 
 msgid "Draft kept; queued message stays pending"
 msgstr "Borrador conservado; el mensaje en cola sigue pendiente"
@@ -5340,8 +5406,8 @@ msgstr "Idea capturada · {len} pendientes · /ideas las revisa"
 msgid "No compacted text in this draft."
 msgstr "No hay texto compactado en este borrador."
 
-msgid "Enter: steer · Space: expand · Esc: undo"
-msgstr "Enter: steer · Espacio: expandir · Esc: deshacer"
+msgid "Enter send now · Space toggle · Esc edit"
+msgstr "Enter enviar ahora · Espacio ver u ocultar · Esc editar"
 
 msgid "Owner: agent context load\nScope: {path}\nDuration: one-use approval\nNot granted: no edits, no commands, no secrets, no other files"
 msgstr "Owner: carga de contexto del agente\nAlcance: {path}\nDuración: aprobación de un solo uso\nNo concedido: ni ediciones, ni comandos, ni secretos, ni otros archivos"
@@ -5496,8 +5562,8 @@ msgstr "{relative} · {size} bytes · UTF-8\n{verified_receipt_line}"
 msgid "Presence unavailable"
 msgstr "Presencia no disponible"
 
-msgid "Queued · {len}{value}     {fit_cells}"
-msgstr "En cola · {len}{value}     {fit_cells}"
+msgid "Your message is queued for the next turn."
+msgstr "Tu mensaje quedó en cola para el próximo turno."
 
 msgid "Execution unavailable in Secure"
 msgstr "Ejecución no disponible en Secure"
@@ -5566,7 +5632,7 @@ msgid "bundled workflow guidance: list, use <name>, clear"
 msgstr "guía de flujo incluida: list, use <nombre>, clear"
 
 msgid "show git branch and changed files"
-msgstr "mostrar la branch de git y los archivos cambiados"
+msgstr "mostrar la rama de git y los archivos cambiados"
 
 msgid "show the git diff (optional path, --staged)"
 msgstr "mostrar el diff de git (ruta opcional, --staged)"
@@ -6237,6 +6303,9 @@ msgstr "Skills seleccionadas · {names}"
 msgid "Workspace mode · click to switch between Classic, Flow and Security"
 msgstr "Modo del workspace · clic para cambiar entre Classic, Flow y Security"
 
+msgid "Flow: host commands run without a sandbox and without asking each time · click to switch between Classic, Flow and Security"
+msgstr "Flow: los comandos corren en tu máquina sin sandbox y sin preguntar cada vez · clic para cambiar entre Classic, Flow y Security"
+
 msgid "GUS model · {model}"
 msgstr "Modelo de GUS · {model}"
 
@@ -6324,6 +6393,9 @@ msgstr "GUS habilitado en este workspace"
 msgid "GUS in this workspace · {state}"
 msgstr "GUS en este workspace · {state}"
 
+msgid "GUS in this workspace"
+msgstr "GUS en este workspace"
+
 msgid "GUS is still answering."
 msgstr "GUS todavía está respondiendo."
 
@@ -6361,7 +6433,7 @@ msgid "{provider} / {model}"
 msgstr "{provider} / {model}"
 
 msgid "talk to GUS, the ISyCode maintainer; /gus branch <topic> creates gus/<topic>, /gus seal runs the gates (ISyCode repository only)"
-msgstr "hablar con GUS, el mantenedor de ISyCode; /gus branch <tema> crea gus/<tema>, /gus seal corre las puertas (solo en el repositorio de ISyCode)"
+msgstr "hablar con GUS, el mantenedor de ISyCode; /gus branch <tema> crea gus/<tema>, /gus seal corre las verificaciones (solo en el repositorio de ISyCode)"
 
 msgid "GUS answers here only after you enable it for this workspace; turning it off keeps its transcript."
 msgstr "GUS responde aquí solo después de que lo habilites en este workspace; apagarlo conserva su transcripción."
@@ -6454,13 +6526,13 @@ msgid "ISyCode checks what GUS committed on this branch. V: nothing in L0 change
 msgstr "ISyCode revisa lo que GUS commiteó en esta rama. V: nada de L0 cambió. T: las pruebas del código tocado. A: el auditor de cobertura y las pruebas de L0. L: lint. T, A y L corren en el sandbox de comandos. Solo si todas pasan se sella el trabajo; lo activas al mergear la rama."
 
 msgid "Run the gates"
-msgstr "Correr las puertas"
+msgstr "Correr verificaciones"
 
 msgid "GUS generation not prepared · {reason}"
 msgstr "Generación de GUS no preparada · {reason}"
 
 msgid "GUS gates running on {branch}…"
-msgstr "Puertas de GUS corriendo en {branch}…"
+msgstr "Verificaciones de GUS corriendo en {branch}…"
 
 msgid "Sealed {branch} · {gates} · seal {seal}"
 msgstr "Sellada {branch} · {gates} · sello {seal}"
@@ -6469,7 +6541,7 @@ msgid "Rejected {branch} · {gates} · {reason}"
 msgstr "Rechazada {branch} · {gates} · {reason}"
 
 msgid "GUS gates running…"
-msgstr "Puertas de GUS corriendo…"
+msgstr "Verificaciones de GUS corriendo…"
 
 msgid "GUS settings · target, reads and memory"
 msgstr "Ajustes de GUS · objetivo, lecturas y memoria"
@@ -6501,17 +6573,20 @@ msgstr "aún no hay checkout configurado"
 msgid "GUS, your assistant and ISyCode maintainer · click to talk to it"
 msgstr "GUS, tu asistente y mantenedor de ISyCode · haz clic para hablar con él"
 
-msgid "Edits in {target} · reads the machine except credentials · L0 stays human."
-msgstr "Edita en {target} · lee la máquina excepto credenciales · L0 sigue siendo humano."
+msgid "No copy of ISyCode to edit yet · GUS reads and answers · open Settings to choose one"
+msgstr "Todavía no hay una copia de ISyCode para editar · GUS lee y responde · elige una en Ajustes"
 
-msgid "Enter send · Esc close · on a gus/* branch GUS edits its target; elsewhere it reads and answers"
-msgstr "Enter envía · Esc cierra · en una rama gus/* GUS edita su objetivo; en otros casos lee y responde"
+msgid "Read only: {target} is not on a gus/* branch · /gus branch <topic> lets GUS edit"
+msgstr "Solo lectura: {target} no está en una rama gus/* · /gus branch <tema> deja editar a GUS"
+
+msgid "Edits {branch} in {target} · reads the machine except credentials · only you change the protected core (L0)"
+msgstr "Edita {branch} en {target} · lee la máquina excepto credenciales · solo tú cambias el núcleo protegido (L0)"
+
+msgid "Enter send · Esc close"
+msgstr "Enter envía · Esc cierra"
 
 msgid "Undoing GUS's last turn…"
 msgstr "Deshaciendo el último turno de GUS…"
-
-msgid "no target configured"
-msgstr "ningún objetivo configurado"
 
 msgid "Undo this turn"
 msgstr "Deshacer este turno"
@@ -6554,6 +6629,21 @@ msgstr "ninguno · GUS solo conversa y lee"
 
 msgid "This ISyCode is not running from a checkout."
 msgstr "Este ISyCode no se está ejecutando desde un checkout."
+
+msgid "Make its own copy"
+msgstr "Crear su copia"
+
+msgid "Making GUS's own copy…"
+msgstr "Creando la copia de GUS…"
+
+msgid "Copy not made · {reason}"
+msgstr "No se creó la copia · {reason}"
+
+msgid "This is the ISyCode you are running: GUS only reads it here. Make it its own copy so it can edit."
+msgstr "Este es el ISyCode que estás usando: aquí GUS solo lee. Crea su copia para que pueda editar."
+
+msgid "GUS does not switch branches in the ISyCode you are running · make it its own copy in GUS settings"
+msgstr "GUS no cambia de rama en el ISyCode que estás usando · crea su copia en Ajustes de GUS"
 
 msgid "Not saved · {reason}"
 msgstr "No guardado · {reason}"
@@ -7675,7 +7765,7 @@ msgid "PR URL"
 msgstr "URL del PR"
 
 msgid "Target branch"
-msgstr "Branch destino"
+msgstr "Rama destino"
 
 msgid "Reported merge SHA"
 msgstr "SHA del merge reportado"
@@ -7688,3 +7778,207 @@ msgstr "Evidencia inválida. Revisa el texto, la ruta relativa, la línea y el S
 
 msgid "Invalid fix. Check the text, PR URL, target and merge SHA."
 msgstr "Fix inválido. Revisa el texto, la URL del PR, el destino y el SHA del merge."
+
+msgid "/{name} failed ({kind})."
+msgstr "/{name} falló ({kind})."
+
+msgid "Crash traceback saved · {path}"
+msgstr "Traceback del fallo guardado · {path}"
+
+msgid "Press Ctrl+C again to exit"
+msgstr "Pulsa Ctrl+C otra vez para salir"
+
+msgid "Stopping command…"
+msgstr "Deteniendo comando…"
+
+msgid "Before"
+msgstr "Antes"
+
+msgid "After"
+msgstr "Después"
+
+msgid "Git timed out · only staged changes are shown"
+msgstr "Git agotó el tiempo · solo se muestran los cambios en staging"
+
+msgid "DNS returned an unexpected non-public address for {provider}. Check DNS and VPN before retrying"
+msgstr "El DNS devolvió una dirección no pública inesperada para {provider}. Revisa el DNS y la VPN antes de reintentar"
+
+msgid "Active here"
+msgstr "Activo aquí"
+
+msgid "Off here"
+msgstr "Inactivo aquí"
+
+msgid "Enable"
+msgstr "Activar"
+
+msgid "Where can GUS edit ISyCode?"
+msgstr "¿Qué copia de ISyCode edita GUS?"
+
+msgid "Only on a gus/* branch. The L0 kernel stays protected."
+msgstr "Solo en una rama gus/*. El núcleo protegido (L0) no se toca."
+
+msgid "What else can GUS read?"
+msgstr "¿Qué más puede leer GUS?"
+
+msgid "Computer"
+msgstr "Equipo"
+
+msgid "Home folder"
+msgstr "Carpeta personal"
+
+msgid "Choose folders"
+msgstr "Elegir carpetas"
+
+msgid "Enter folders separated by {separator}"
+msgstr "Separa las rutas con {separator}"
+
+msgid "Always includes this workspace and the target. Excludes secrets."
+msgstr "Incluye siempre el workspace y el destino. Excluye credenciales."
+
+msgid "When can GUS save memories?"
+msgstr "¿Cuándo puede guardar recuerdos?"
+
+msgid "Ask me first"
+msgstr "Preguntarme antes"
+
+msgid "Automatically"
+msgstr "Automáticamente"
+
+msgid "You approve each memory. Memories are shared across workspaces."
+msgstr "Apruebas cada recuerdo. Los recuerdos se comparten entre workspaces."
+
+msgid "GUS can save across workspaces without asking each time."
+msgstr "GUS puede guardar recuerdos entre workspaces sin preguntar."
+
+msgid "Tab to move · Enter to choose · Esc to close"
+msgstr "Tab para moverte · Enter para elegir · Esc para cerrar"
+
+msgid "Unsaved changes"
+msgstr "Cambios sin guardar"
+
+msgid "Settings saved"
+msgstr "Ajustes guardados"
+
+msgid "Read access unchanged. Other settings saved."
+msgstr "Lectura sin cambios. Se guardaron los demás ajustes."
+
+msgid "Choose an existing ISyCode repository with a .git directory."
+msgstr "Elige un repositorio de ISyCode con una carpeta .git válida."
+
+msgid "No active foreground process to send to background."
+msgstr "No hay ningún proceso en primer plano para enviar al fondo."
+
+msgid "No background shells."
+msgstr "No hay shells en segundo plano."
+
+msgid "{job} moved to background"
+msgstr "{job} pasó a segundo plano"
+
+msgid "1 shell"
+msgstr "1 shell"
+
+msgid "{count} shells"
+msgstr "{count} shells"
+
+msgid "Background shells · click to inspect live output"
+msgstr "Shells en segundo plano · haz clic para ver la salida en vivo"
+
+msgid "Background shells"
+msgstr "Shells en segundo plano"
+
+msgid "Live output"
+msgstr "Salida en vivo"
+
+msgid "↑↓ move · Enter live output · Esc back"
+msgstr "↑↓ mover · Enter salida en vivo · Esc volver"
+
+msgid "Stop process"
+msgstr "Detener proceso"
+
+msgid "Copy output"
+msgstr "Copiar salida"
+
+msgid "Live output · Esc back"
+msgstr "Salida en vivo · Esc para volver"
+
+msgid "Which provider and model should GUS use?"
+msgstr "¿Qué proveedor y modelo debe usar GUS?"
+
+msgid "Change"
+msgstr "Cambiar"
+
+msgid "Uses its own model without changing the main chat model."
+msgstr "Usa su propio modelo sin cambiar el del chat principal."
+
+msgid "enter open · esc back · ↑/↓ move · → hide"
+msgstr "enter abrir · esc volver · ↑/↓ mover · → ocultar"
+
+msgid "Send the active process to background shells"
+msgstr "Enviar el proceso activo a los shells en segundo plano"
+
+msgid "Open / close sidebar when composer is empty"
+msgstr "Abrir / cerrar la barra lateral con el campo vacío"
+
+msgid "  2. Ctrl+B sends a live foreground process to background shells; ← / → on an empty composer toggles the sidebar."
+msgstr "  2. Ctrl+B envía al fondo un proceso en primer plano; ← / → con el campo vacío abre o cierra la barra lateral."
+
+msgid "Graph · relative text volume per 0.5 s · clock · request duration"
+msgstr "Gráfica · volumen relativo de texto cada 0,5 s · reloj · duración de la solicitud"
+
+msgid "Activity"
+msgstr "Actividad"
+
+msgid "Worked for {elapsed}"
+msgstr "Trabajó durante {elapsed}"
+
+msgid "1 call"
+msgstr "1 llamada"
+
+msgid "Issues {count}"
+msgstr "Incidencias {count}"
+
+msgid "Workspace file tools are blocked because this root overlaps private ISyCode data. Open a separate project folder outside private storage, create an empty .isyroot there and restart ISyCode in that folder."
+msgstr "Las herramientas de archivos están bloqueadas porque la raíz se superpone con datos privados de ISyCode. Abre una carpeta de proyecto separada fuera del almacenamiento privado, crea allí un .isyroot vacío y reinicia ISyCode en esa carpeta."
+
+msgid "copy messages or a range from this chat"
+msgstr "copia mensajes o un rango de este chat"
+
+msgid "Copy messages"
+msgstr "Copiar mensajes"
+
+msgid "Tool"
+msgstr "Herram."
+
+msgid "A Start"
+msgstr "A Inicio"
+
+msgid "B End"
+msgstr "B Fin"
+
+msgid "Space select · A/B range · T tools · C copy"
+msgstr "Espacio marca · A/B rango · T herramientas · C copia"
+
+msgid "Copy"
+msgstr "Copiar"
+
+msgid "Include tools"
+msgstr "Incluir herramientas"
+
+msgid "No messages to copy."
+msgstr "No hay mensajes para copiar."
+
+msgid "Over 1 MiB · select fewer messages"
+msgstr "Más de 1 MiB · selecciona menos mensajes"
+
+msgid "{count} of {total} selected"
+msgstr "Selección · {count} de {total}"
+
+msgid "Clear"
+msgstr "Desmarcar"
+
+msgid "Continuing the interrupted turn with your message · completed tools are not repeated"
+msgstr "Continuando el turno interrumpido con tu mensaje · no se repiten las herramientas ya completadas"
+
+msgid "Interrupted turn restored · write to continue it or use /resume"
+msgstr "Turno interrumpido restaurado · escribe para continuarlo o usa /resume"

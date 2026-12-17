@@ -148,7 +148,12 @@ def resolve_executable(argv0: str) -> str:
 
 def function_name(server: str, tool: str) -> str:
     """Provider-safe function name: only letters, digits, "_" and "-", at most 64 chars."""
-    return re.sub(r"[^A-Za-z0-9_-]", "_", f"mcp__{server}__{tool}")[:64]
+    raw = f"mcp__{server}__{tool}"
+    safe = re.sub(r"[^A-Za-z0-9_-]", "_", raw)
+    if len(raw) <= 64 and raw == safe and "__" not in server:
+        return raw
+    suffix = hashlib.sha256(json.dumps([server, tool]).encode()).hexdigest()[:12]
+    return f"{safe[:50]}__{suffix}"
 
 
 def visible_tools(config: ServerConfig, tools: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -248,7 +253,21 @@ class MCPSession:
         try:
             line = await self.process.stdout.readline()
         except (asyncio.LimitOverrunError, ValueError) as exc:
-            await self.stop()
+            # readline may leave a paused pipe. Drain concurrently with stop
+            # so asyncio can reap the child even when its output filled the pipe.
+            async def discard() -> None:
+                while await self.process.stdout.read(65536):
+                    pass
+
+            drain = asyncio.create_task(discard())
+            try:
+                await self.stop()
+                await asyncio.wait_for(drain, timeout=1)
+            except (TimeoutError, OSError):
+                pass
+            finally:
+                drain.cancel()
+                await asyncio.gather(drain, return_exceptions=True)
             raise RuntimeError("MCP server response exceeded maximum message size") from exc
         if not line:
             raise RuntimeError("MCP server closed its output")
@@ -401,8 +420,37 @@ def _bounded_result_data(result: Any, preview: CallPreview,
             parts.append(bounded_text(item))
             continue
         parts.append(omitted_content(item))
-    return {"server": preview.server, "tool": preview.tool, "text": "\n".join(parts),
-            "truncated": False, "is_error": is_error}
+    payload = {"server": preview.server, "tool": preview.tool,
+               "truncated": False, "is_error": is_error}
+    # Keep the server's data below the transport envelope. Never promote its
+    # fields to trusted flags such as browser_read, tool, or server.
+    text = "\n".join(parts)
+    structured = result.get("structuredContent") if isinstance(result, dict) else None
+    if not isinstance(structured, (dict, list)) and len(parts) == 1 and text.lstrip().startswith(("{", "[")):
+        try:
+            structured = json.loads(text)
+        except (ValueError, RecursionError):
+            pass
+    if isinstance(structured, (dict, list)):
+        try:
+            encoded = json.dumps(structured, ensure_ascii=False, allow_nan=False, separators=(",", ":"))
+            if len(encoded.encode()) > MAX_RESULT_CONTENT_BYTES:
+                raise MCPResultLimitError("MCP structured result exceeded the content limit")
+        except (ValueError, RecursionError) as exc:
+            raise MCPResultLimitError("MCP structured result is invalid") from exc
+        payload["structuredContent"] = structured if isinstance(structured, dict) else {"items": structured}
+        if isinstance(structured, dict) and (structured.get("error") or structured.get("isError") is True):
+            payload["is_error"] = True
+    elif is_error:
+        validation = re.search(r"\bvalidation errors? for\b|\bpydantic\b", text, re.I)
+        payload["structuredContent"] = {"error": {
+            "code": "invalid_arguments" if validation else "mcp_error",
+            "message": text[:1000],
+        }}
+        payload["truncated"] = len(text) > 1000
+    else:
+        payload["text"] = text
+    return payload
 
 
 class LocalMCPOwner:
@@ -498,39 +546,36 @@ class LocalMCPOwner:
 
     # ── tools ────────────────────────────────────────────────────
 
-    def chat_tools(self) -> list[dict]:
-        """Running servers' tools as function definitions (descriptions are untrusted)."""
-        tools = []
-        seen: set[str] = set()
+    def _functions(self):
+        # Resolve exactly the same live, unambiguous set that was advertised.
+        functions = {}
         for name, session in self.sessions.items():
             if session.process.returncode is not None:
                 continue
             for tool in session.tools:
                 function = function_name(name, tool["name"])
-                if function in seen:
-                    continue  # truncated names that collide are not offered
-                seen.add(function)
-                tools.append({"type": "function", "function": {
-                    "name": function,
-                    "description": (f"[MCP server {name}; untrusted description] "
-                                    + tool["description"])[:1000],
-                    "parameters": tool["inputSchema"]}})
-        return tools
+                functions[function] = None if function in functions else (name, tool)
+        return {key: value for key, value in functions.items() if value is not None}
+
+    def chat_tools(self) -> list[dict]:
+        """Running servers' tools as function definitions (descriptions are untrusted)."""
+        return [{"type": "function", "function": {
+            "name": function,
+            "description": (f"[MCP server {name}; untrusted description] " + tool["description"])[:1000],
+            "parameters": tool["inputSchema"]}}
+            for function, (name, tool) in sorted(self._functions().items())]
 
     def session_instructions(self) -> str:
         """Compact server instructions advertised during MCP initialize."""
         parts = []
-        for name, session in self.sessions.items():
+        for name, session in sorted(self.sessions.items()):
             if session.process.returncode is None and session.instructions:
                 parts.append(f"[{name}] {session.instructions}")
         return "\n".join(parts)[:6000]
 
     def resolve_function(self, function: str) -> tuple[str, str] | None:
-        for name, session in self.sessions.items():
-            for tool in session.tools:
-                if function_name(name, tool["name"]) == function:
-                    return name, tool["name"]
-        return None
+        match = self._functions().get(function)
+        return (match[0], match[1]["name"]) if match else None
 
     def prepare_call(self, server: str, tool: str, arguments: Any) -> CallPreview:
         session = self.sessions.get(server)
@@ -576,6 +621,7 @@ class LocalMCPOwner:
         except MCPResultLimitError as exc:
             await self.stop(preview.server)
             return ActionOutcome("MCP call failed.", "ERROR", None, str(exc))
+        is_error = data["is_error"]
         return self._finish(
             preview.request, data,
             f"{preview.server}.{preview.tool} returned error" if is_error

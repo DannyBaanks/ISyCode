@@ -128,6 +128,42 @@ class SelfUpdater:
             raise RuntimeError("Falló una operación Git; no se modificó el checkout.")
         return result
 
+    def _adopt_published_upstream(self, branch_name: str) -> str | None:
+        """Configure tracking for a branch already published on the one official remote."""
+        if self._git("check-ref-format", "--branch", branch_name, check=False).returncode:
+            return None
+        published = []
+        for candidate in (line.strip() for line in self._git("remote").stdout.splitlines()):
+            if not candidate:
+                continue
+            url = self._git("remote", "get-url", candidate, check=False)
+            if url.returncode or not self._remote_allowed(url.stdout.strip()):
+                continue
+            heads = self._git("ls-remote", "--heads", candidate, f"refs/heads/{branch_name}", check=False,
+                              local_file_protocol=self.allow_local_remotes)
+            if heads.returncode == 0 and any(
+                    line.split("\t", 1)[-1] == f"refs/heads/{branch_name}" for line in heads.stdout.splitlines()):
+                published.append(candidate)
+        if len(published) != 1:
+            return None
+        remote_name = published[0]
+        tracking = f"refs/remotes/{remote_name}/{branch_name}"
+        refspecs = self._git("config", "--get-all", f"remote.{remote_name}.fetch", check=False).stdout.split()
+        covered = {f"+refs/heads/*:refs/remotes/{remote_name}/*", f"refs/heads/*:refs/remotes/{remote_name}/*",
+                   f"+refs/heads/{branch_name}:{tracking}", f"refs/heads/{branch_name}:{tracking}"}
+        if not covered.intersection(refspecs):
+            # --depth installs are single-branch: add only this branch's mapping.
+            self._git("config", "--add", f"remote.{remote_name}.fetch", f"+refs/heads/{branch_name}:{tracking}")
+        fetch = self._git("fetch", "--no-tags", "--no-recurse-submodules", remote_name,
+                          f"+refs/heads/{branch_name}:{tracking}", check=False,
+                          local_file_protocol=self.allow_local_remotes)
+        if fetch.returncode:
+            return None
+        if self._git("branch", "--set-upstream-to", f"{remote_name}/{branch_name}", branch_name,
+                     check=False).returncode:
+            return None
+        return f"La rama no tenía upstream; se enlazó a {remote_name}/{branch_name}, que ya estaba publicada."
+
     def _config_keys_safe(self) -> bool:
         root = self.source_root
         if root is None:
@@ -307,10 +343,20 @@ class SelfUpdater:
                 branch_name = branch.stdout.strip()
                 upstream = self._git("rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{upstream}", check=False)
                 if upstream.returncode:
-                    return UpdateReport("blocked", (
-                        "Esta rama no tiene upstream configurado.",
-                        f"Configúralo con: git branch --set-upstream-to=origin/{shlex.quote(branch_name)} {shlex.quote(branch_name)}",
-                    ))
+                    # Every published branch must stay updatable: a branch pushed
+                    # without -u (or a --depth/single-branch install) has no
+                    # tracking config. Adopt it when exactly one official remote
+                    # publishes a branch with this very name; never guess another.
+                    adopted = self._adopt_published_upstream(branch_name)
+                    if adopted is None:
+                        return UpdateReport("blocked", (
+                            "Esta rama no tiene upstream configurado y no está publicada en el remoto oficial.",
+                            f"Publícala con: git push -u origin {shlex.quote(branch_name)}",
+                        ))
+                    detached_note = adopted
+                    upstream = self._git("rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{upstream}", check=False)
+                    if upstream.returncode:
+                        return UpdateReport("blocked", ("No se pudo configurar el upstream de esta rama.",))
                 upstream_name = upstream.stdout.strip()
                 remote_name, separator, remote_branch = upstream_name.partition("/")
                 if not separator or not remote_name or not remote_branch or remote_branch.startswith("/"):

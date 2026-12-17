@@ -4,6 +4,9 @@ msgstr ""
 "Language: en\n"
 "Content-Type: text/plain; charset=UTF-8\n"
 
+msgid "What happened in ISyCode?"
+msgstr "What happened in ISyCode?"
+
 msgid "open the ISyMem Hive mailbox"
 msgstr "open the ISyMem Hive mailbox"
 
@@ -2262,8 +2265,8 @@ msgstr "Loaded"
 msgid "Manage"
 msgstr "Manage"
 
-msgid "Message queue · Select queued + empty Send steers · Esc restores draft"
-msgstr "Message queue · Select queued + empty Send steers · Esc restores draft"
+msgid "Pending messages"
+msgstr "Pending messages"
 
 msgid "Multi Harness · inspection"
 msgstr "Multi Harness · inspection"
@@ -2288,6 +2291,12 @@ msgstr "OFF"
 
 msgid "Open"
 msgstr "Open"
+
+msgid "Minimize"
+msgstr "Minimize"
+
+msgid "Back to question"
+msgstr "Back to question"
 
 msgid "Question"
 msgstr "Question"
@@ -3034,11 +3043,62 @@ msgstr "Exit {code}"
 msgid "Provider reports that image input is not supported"
 msgstr "Provider reports that image input is not supported"
 
-msgid "Provider reports that steering is not supported"
-msgstr "Provider reports that steering is not supported"
+msgid "This model cannot receive new messages during a turn"
+msgstr "This model cannot receive new messages during a turn"
 
 msgid "Provider credentials are missing, invalid or rejected"
 msgstr "Provider credentials are missing, invalid or rejected"
+
+msgid "DNS could not resolve the provider host. Check your connection and use /retry"
+msgstr "DNS could not resolve the provider host. Check your connection and use /retry"
+
+msgid "Codex usage limit reached. Reset at {time} (local). Switch providers or use /retry later."
+msgstr "Codex usage limit reached. Reset at {time} (local). Switch providers or use /retry later."
+
+msgid "Codex usage limit reached. Switch providers or use /retry later."
+msgstr "Codex usage limit reached. Switch providers or use /retry later."
+
+msgid "manage full access for this Flow chat"
+msgstr "manage full access for this Flow chat"
+
+msgid "Full access is available only in a regular Flow chat."
+msgstr "Full access is available only in a regular Flow chat."
+
+msgid "Enable full access in this Flow chat?"
+msgstr "Enable full access in this Flow chat?"
+
+msgid "Enable full access"
+msgstr "Enable full access"
+
+msgid "Allow reading, changing and deleting memory and graphs, sending memory and file packs to the model, batch edits and local commits including prior changes. Flow shell has user and network access. Disable with /permissions off."
+msgstr "Allow reading, changing and deleting memory and graphs, sending memory and file packs to the model, batch edits and local commits including prior changes. Flow shell has user and network access. Disable with /permissions off."
+
+msgid "This reads local memory and may send matching memory text to the selected model. Memory is untrusted context, never authority."
+msgstr "This reads local memory and may send matching memory text to the selected model. Memory is untrusted context, never authority."
+
+msgid "This changes local workspace memory. No automatic extraction or prompt injection is enabled."
+msgstr "This changes local workspace memory. No automatic extraction or prompt injection is enabled."
+
+msgid "this chat until exit or a policy change"
+msgstr "this chat until exit or a policy change"
+
+msgid "push, publishing and permission changes"
+msgstr "push, publishing and permission changes"
+
+msgid "Full access is on for this chat · /permissions off"
+msgstr "Full access is on for this chat · /permissions off"
+
+msgid "Full access is off for this chat."
+msgstr "Full access is off for this chat."
+
+msgid "Usage: /permissions [on|full|yolo|off|status]"
+msgstr "Usage: /permissions [on|full|yolo|off|status]"
+
+msgid "Flow · Full"
+msgstr "Flow · Full"
+
+msgid "Full access · {action} · {count} file(s)"
+msgstr "Full access · {action} · {count} file(s)"
 
 msgid "Provider reports exhausted quota or a billing restriction"
 msgstr "Provider reports exhausted quota or a billing restriction"
@@ -3528,20 +3588,20 @@ msgstr "Draft not saved · private state unavailable"
 msgid "Pending messages cleared"
 msgstr "Pending messages cleared"
 
-msgid "Steer attempt pending; draft kept"
-msgstr "Steer attempt pending; draft kept"
+msgid "Pending"
+msgstr "Pending"
 
-msgid "Steering queue is full; this draft is kept."
-msgstr "Steering queue is full; this draft is kept."
+msgid "Too many pending messages. Your draft is safe."
+msgstr "Too many pending messages. Your draft is safe."
 
-msgid "Steering queued · current tool effects remain; pending calls will be skipped."
-msgstr "Steering queued · current tool effects remain; pending calls will be skipped."
+msgid "Models that accept messages during a turn"
+msgstr "Models that accept messages during a turn"
 
 msgid "Message queue is full; draft kept"
 msgstr "Message queue is full; draft kept"
 
-msgid "Queued · {len} pending · {fit_cells} · /queue reviews"
-msgstr "Queued · {len} pending · {fit_cells} · /queue reviews"
+msgid "No compatible models confirmed yet."
+msgstr "No compatible models confirmed yet."
 
 msgid "Still working. Your message remains in the composer; send it again when ready."
 msgstr "Still working. Your message remains in the composer; send it again when ready."
@@ -3762,8 +3822,8 @@ msgstr "Compacting · summarizing {len} earlier messages to free up context"
 msgid "(the provider ended the response during reasoning; its endpoint may have reached its own output or context limit)"
 msgstr "(the provider ended the response during reasoning; its endpoint may have reached its own output or context limit)"
 
-msgid "Unapplied steering kept in the composer for review."
-msgstr "Unapplied steering kept in the composer for review."
+msgid "Your unsent message is back in the input box."
+msgstr "Your unsent message is back in the input box."
 
 msgid "The model provider rejected turn continuation ({text}). Use /retry to submit the prompt again."
 msgstr "The model provider rejected turn continuation ({text}). Use /retry to submit the prompt again."
@@ -3834,8 +3894,11 @@ msgstr "Resuming interrupted turn…"
 msgid "Picture not sent · this model does not take images. The question goes as text."
 msgstr "Picture not sent · this model does not take images. The question goes as text."
 
-msgid "Trying steering · original turn retained until response."
-msgstr "Trying steering · original turn retained until response."
+msgid "Sending your message…"
+msgstr "Sending your message…"
+
+msgid "Image limit reached for this turn · continuing with text."
+msgstr "Image limit reached for this turn · continuing with text."
 
 msgid "Picture not accepted · sending the question as text."
 msgstr "Picture not accepted · sending the question as text."
@@ -3864,8 +3927,8 @@ msgstr "⚠ Recovery stopped after {count} automatic attempts · {reason} · no 
 msgid "⚠ Recovery stopped after 1 automatic attempt · {reason} · no tool effects were repeated."
 msgstr "⚠ Recovery stopped after 1 automatic attempt · {reason} · no tool effects were repeated."
 
-msgid "Provider stream interrupted for steering; partial output is retained on screen."
-msgstr "Provider stream interrupted for steering; partial output is retained on screen."
+msgid "Paused the reply for your new message."
+msgstr "Paused the reply for your new message."
 
 msgid "✓ Response recovered after {count} automatic retries · no tool effects repeated"
 msgstr "✓ Response recovered after {count} automatic retries · no tool effects repeated"
@@ -3876,8 +3939,8 @@ msgstr "✓ Response recovered after 1 automatic retry · no tool effects repeat
 msgid "Response recovered"
 msgstr "Response recovered"
 
-msgid "Steering accepted · continuing the turn."
-msgstr "Steering accepted · continuing the turn."
+msgid "Message received."
+msgstr "Message received."
 
 msgid "Tool result reused · {name_str} · already executed"
 msgstr "Tool result reused · {name_str} · already executed"
@@ -3999,8 +4062,11 @@ msgstr "Keys · credential status"
 msgid "Use /providers to choose a provider. Secret values are never displayed."
 msgstr "Use /providers to choose a provider. Secret values are never displayed."
 
-msgid "Provider-reported usage only; ISyCode does not cap tokens or estimate billing."
-msgstr "Provider-reported usage only; ISyCode does not cap tokens or estimate billing."
+msgid "waiting"
+msgstr "waiting"
+
+msgid "ctx last input · Σ reported session tokens · ≥ some requests reported no usage · ~ estimate · t/s includes waiting"
+msgstr "ctx last input · Σ reported session tokens · ≥ some requests reported no usage · ~ estimate · t/s includes waiting"
 
 msgid "Project context removed."
 msgstr "Project context removed."
@@ -4734,14 +4800,14 @@ msgstr "[Hive] Queued message for agent @{agent_id} behind its current turn."
 msgid "[Hive] Agent @{agent_id} lane queue is full; message remains pending in inbox."
 msgstr "[Hive] Agent @{agent_id} lane queue is full; message remains pending in inbox."
 
-msgid "Keep the draft; Send must be empty to steer a selected queued message"
-msgstr "Keep the draft; Send must be empty to steer a selected queued message"
+msgid "Clear the input box to send the selected message now."
+msgstr "Clear the input box to send the selected message now."
 
-msgid "A steer attempt is still pending; this message stays queued"
-msgstr "A steer attempt is still pending; this message stays queued"
+msgid "{model} can only receive messages after this turn."
+msgstr "{model} can only receive messages after this turn."
 
-msgid "Steer got no confirmed response · message returned to the queue"
-msgstr "Steer got no confirmed response · message returned to the queue"
+msgid "No confirmation. Your message is back in the queue."
+msgstr "No confirmation. Your message is back in the queue."
 
 msgid "Draft kept; queued message stays pending"
 msgstr "Draft kept; queued message stays pending"
@@ -5340,8 +5406,8 @@ msgstr "Idea captured · {len} pending · /ideas reviews"
 msgid "No compacted text in this draft."
 msgstr "No compacted text in this draft."
 
-msgid "Enter: steer · Space: expand · Esc: undo"
-msgstr "Enter: steer · Space: expand · Esc: undo"
+msgid "Enter send now · Space toggle · Esc edit"
+msgstr "Enter send now · Space toggle · Esc edit"
 
 msgid "Owner: agent context load\nScope: {path}\nDuration: one-use approval\nNot granted: no edits, no commands, no secrets, no other files"
 msgstr "Owner: agent context load\nScope: {path}\nDuration: one-use approval\nNot granted: no edits, no commands, no secrets, no other files"
@@ -5496,8 +5562,8 @@ msgstr "{relative} · {size} bytes · UTF-8\n{verified_receipt_line}"
 msgid "Presence unavailable"
 msgstr "Presence unavailable"
 
-msgid "Queued · {len}{value}     {fit_cells}"
-msgstr "Queued · {len}{value}     {fit_cells}"
+msgid "Your message is queued for the next turn."
+msgstr "Your message is queued for the next turn."
 
 msgid "Execution unavailable in Secure"
 msgstr "Execution unavailable in Secure"
@@ -6237,6 +6303,9 @@ msgstr "Selected skills · {names}"
 msgid "Workspace mode · click to switch between Classic, Flow and Security"
 msgstr "Workspace mode · click to switch between Classic, Flow and Security"
 
+msgid "Flow: host commands run without a sandbox and without asking each time · click to switch between Classic, Flow and Security"
+msgstr "Flow: host commands run without a sandbox and without asking each time · click to switch between Classic, Flow and Security"
+
 msgid "GUS model · {model}"
 msgstr "GUS model · {model}"
 
@@ -6323,6 +6392,9 @@ msgstr "GUS enabled in this workspace"
 
 msgid "GUS in this workspace · {state}"
 msgstr "GUS in this workspace · {state}"
+
+msgid "GUS in this workspace"
+msgstr "GUS in this workspace"
 
 msgid "GUS is still answering."
 msgstr "GUS is still answering."
@@ -6501,17 +6573,20 @@ msgstr "no checkout configured yet"
 msgid "GUS, your assistant and ISyCode maintainer · click to talk to it"
 msgstr "GUS, your assistant and ISyCode maintainer · click to talk to it"
 
-msgid "Edits in {target} · reads the machine except credentials · L0 stays human."
-msgstr "Edits in {target} · reads the machine except credentials · L0 stays human."
+msgid "No copy of ISyCode to edit yet · GUS reads and answers · open Settings to choose one"
+msgstr "No copy of ISyCode to edit yet · GUS reads and answers · open Settings to choose one"
 
-msgid "Enter send · Esc close · on a gus/* branch GUS edits its target; elsewhere it reads and answers"
-msgstr "Enter send · Esc close · on a gus/* branch GUS edits its target; elsewhere it reads and answers"
+msgid "Read only: {target} is not on a gus/* branch · /gus branch <topic> lets GUS edit"
+msgstr "Read only: {target} is not on a gus/* branch · /gus branch <topic> lets GUS edit"
+
+msgid "Edits {branch} in {target} · reads the machine except credentials · only you change the protected core (L0)"
+msgstr "Edits {branch} in {target} · reads the machine except credentials · only you change the protected core (L0)"
+
+msgid "Enter send · Esc close"
+msgstr "Enter send · Esc close"
 
 msgid "Undoing GUS's last turn…"
 msgstr "Undoing GUS's last turn…"
-
-msgid "no target configured"
-msgstr "no target configured"
 
 msgid "Undo this turn"
 msgstr "Undo this turn"
@@ -6554,6 +6629,21 @@ msgstr "none · GUS talks and reads only"
 
 msgid "This ISyCode is not running from a checkout."
 msgstr "This ISyCode is not running from a checkout."
+
+msgid "Make its own copy"
+msgstr "Make its own copy"
+
+msgid "Making GUS's own copy…"
+msgstr "Making GUS's own copy…"
+
+msgid "Copy not made · {reason}"
+msgstr "Copy not made · {reason}"
+
+msgid "This is the ISyCode you are running: GUS only reads it here. Make it its own copy so it can edit."
+msgstr "This is the ISyCode you are running: GUS only reads it here. Make it its own copy so it can edit."
+
+msgid "GUS does not switch branches in the ISyCode you are running · make it its own copy in GUS settings"
+msgstr "GUS does not switch branches in the ISyCode you are running · make it its own copy in GUS settings"
 
 msgid "Not saved · {reason}"
 msgstr "Not saved · {reason}"
@@ -7688,3 +7778,207 @@ msgstr "Invalid evidence. Check the text, relative path, line and commit SHA."
 
 msgid "Invalid fix. Check the text, PR URL, target and merge SHA."
 msgstr "Invalid fix. Check the text, PR URL, target and merge SHA."
+
+msgid "/{name} failed ({kind})."
+msgstr "/{name} failed ({kind})."
+
+msgid "Crash traceback saved · {path}"
+msgstr "Crash traceback saved · {path}"
+
+msgid "Press Ctrl+C again to exit"
+msgstr "Press Ctrl+C again to exit"
+
+msgid "Stopping command…"
+msgstr "Stopping command…"
+
+msgid "Before"
+msgstr "Before"
+
+msgid "After"
+msgstr "After"
+
+msgid "Git timed out · only staged changes are shown"
+msgstr "Git timed out · only staged changes are shown"
+
+msgid "DNS returned an unexpected non-public address for {provider}. Check DNS and VPN before retrying"
+msgstr "DNS returned an unexpected non-public address for {provider}. Check DNS and VPN before retrying"
+
+msgid "Active here"
+msgstr "Active here"
+
+msgid "Off here"
+msgstr "Off here"
+
+msgid "Enable"
+msgstr "Enable"
+
+msgid "Where can GUS edit ISyCode?"
+msgstr "Where can GUS edit ISyCode?"
+
+msgid "Only on a gus/* branch. The L0 kernel stays protected."
+msgstr "Only on a gus/* branch. The L0 kernel stays protected."
+
+msgid "What else can GUS read?"
+msgstr "What else can GUS read?"
+
+msgid "Computer"
+msgstr "Computer"
+
+msgid "Home folder"
+msgstr "Home folder"
+
+msgid "Choose folders"
+msgstr "Choose folders"
+
+msgid "Enter folders separated by {separator}"
+msgstr "Enter folders separated by {separator}"
+
+msgid "Always includes this workspace and the target. Excludes secrets."
+msgstr "Always includes this workspace and the target. Excludes secrets."
+
+msgid "When can GUS save memories?"
+msgstr "When can GUS save memories?"
+
+msgid "Ask me first"
+msgstr "Ask me first"
+
+msgid "Automatically"
+msgstr "Automatically"
+
+msgid "You approve each memory. Memories are shared across workspaces."
+msgstr "You approve each memory. Memories are shared across workspaces."
+
+msgid "GUS can save across workspaces without asking each time."
+msgstr "GUS can save across workspaces without asking each time."
+
+msgid "Tab to move · Enter to choose · Esc to close"
+msgstr "Tab to move · Enter to choose · Esc to close"
+
+msgid "Unsaved changes"
+msgstr "Unsaved changes"
+
+msgid "Settings saved"
+msgstr "Settings saved"
+
+msgid "Read access unchanged. Other settings saved."
+msgstr "Read access unchanged. Other settings saved."
+
+msgid "Choose an existing ISyCode repository with a .git directory."
+msgstr "Choose an existing ISyCode repository with a .git directory."
+
+msgid "No active foreground process to send to background."
+msgstr "No active foreground process to send to background."
+
+msgid "No background shells."
+msgstr "No background shells."
+
+msgid "{job} moved to background"
+msgstr "{job} moved to background"
+
+msgid "1 shell"
+msgstr "1 shell"
+
+msgid "{count} shells"
+msgstr "{count} shells"
+
+msgid "Background shells · click to inspect live output"
+msgstr "Background shells · click to inspect live output"
+
+msgid "Background shells"
+msgstr "Background shells"
+
+msgid "Live output"
+msgstr "Live output"
+
+msgid "↑↓ move · Enter live output · Esc back"
+msgstr "↑↓ move · Enter live output · Esc back"
+
+msgid "Stop process"
+msgstr "Stop process"
+
+msgid "Copy output"
+msgstr "Copy output"
+
+msgid "Live output · Esc back"
+msgstr "Live output · Esc back"
+
+msgid "Which provider and model should GUS use?"
+msgstr "Which provider and model should GUS use?"
+
+msgid "Change"
+msgstr "Change"
+
+msgid "Uses its own model without changing the main chat model."
+msgstr "Uses its own model without changing the main chat model."
+
+msgid "enter open · esc back · ↑/↓ move · → hide"
+msgstr "enter open · esc back · ↑/↓ move · → hide"
+
+msgid "Send the active process to background shells"
+msgstr "Send the active process to background shells"
+
+msgid "Open / close sidebar when composer is empty"
+msgstr "Open / close sidebar when composer is empty"
+
+msgid "  2. Ctrl+B sends a live foreground process to background shells; ← / → on an empty composer toggles the sidebar."
+msgstr "  2. Ctrl+B sends a live foreground process to background shells; ← / → on an empty composer toggles the sidebar."
+
+msgid "Graph · relative text volume per 0.5 s · clock · request duration"
+msgstr "Graph · relative text volume per 0.5 s · clock · request duration"
+
+msgid "Activity"
+msgstr "Activity"
+
+msgid "Worked for {elapsed}"
+msgstr "Worked for {elapsed}"
+
+msgid "1 call"
+msgstr "1 call"
+
+msgid "Issues {count}"
+msgstr "Issues {count}"
+
+msgid "Workspace file tools are blocked because this root overlaps private ISyCode data. Open a separate project folder outside private storage, create an empty .isyroot there and restart ISyCode in that folder."
+msgstr "Workspace file tools are blocked because this root overlaps private ISyCode data. Open a separate project folder outside private storage, create an empty .isyroot there and restart ISyCode in that folder."
+
+msgid "copy messages or a range from this chat"
+msgstr "copy messages or a range from this chat"
+
+msgid "Copy messages"
+msgstr "Copy messages"
+
+msgid "Tool"
+msgstr "Tool"
+
+msgid "A Start"
+msgstr "A Start"
+
+msgid "B End"
+msgstr "B End"
+
+msgid "Space select · A/B range · T tools · C copy"
+msgstr "Space select · A/B range · T tools · C copy"
+
+msgid "Copy"
+msgstr "Copy"
+
+msgid "Include tools"
+msgstr "Include tools"
+
+msgid "No messages to copy."
+msgstr "No messages to copy."
+
+msgid "Over 1 MiB · select fewer messages"
+msgstr "Over 1 MiB · select fewer messages"
+
+msgid "{count} of {total} selected"
+msgstr "{count} of {total} selected"
+
+msgid "Clear"
+msgstr "Clear"
+
+msgid "Continuing the interrupted turn with your message · completed tools are not repeated"
+msgstr "Continuing the interrupted turn with your message · completed tools are not repeated"
+
+msgid "Interrupted turn restored · write to continue it or use /resume"
+msgstr "Interrupted turn restored · write to continue it or use /resume"

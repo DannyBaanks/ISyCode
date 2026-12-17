@@ -49,6 +49,67 @@ FILE_CHANGE_GRANTS = ("workspace.files.write", "workspace.files.restore",
 class AuthorityMixin:
     """Authority menu, quiet Classic trust, and saved grants."""
 
+    def _flow_access_scope(self, lane):
+        """Bind delegation to this chat's main root and the live Flow policy."""
+        if (lane.ishyp_role or lane.workspace_root_override is not None
+                or self._lanes.get(lane.key) is not lane):
+            return None
+        try:
+            authority = WorkspaceAuthority(self._workspace_root)
+            before = authority.policy_path.stat()
+            if not authority.host_flow_enabled():
+                return None
+            after = authority.policy_path.stat()
+            if (before.st_ino, before.st_dev, before.st_mtime_ns) != (
+                    after.st_ino, after.st_dev, after.st_mtime_ns):
+                return None
+            return (authority.root, after.st_dev, after.st_ino, after.st_mtime_ns)
+        except (OSError, ValueError, WorkspaceAuthorityError):
+            return None
+
+    def _flow_full_access(self, lane=None) -> bool:
+        lane = lane or self._active_lane()
+        if getattr(lane, "full_access_scope", None) is None:
+            return False
+        if lane.full_access_scope != self._flow_access_scope(lane):
+            lane.full_access_scope = None
+            return False
+        return True
+
+    async def _flow_permissions(self, arg: str) -> None:
+        lane = self._active_lane()
+        if arg in {"on", "yolo"}:
+            arg = "full"
+        if arg not in {"", "status", "full", "off"}:
+            self._append("  " + tr("Usage: /permissions [on|full|yolo|off|status]"), YELLOW)
+            return
+        if lane is not self._foreground_lane():
+            return
+        scope = self._flow_access_scope(lane)
+        if scope is None:
+            lane.full_access_scope = None
+            self._append("  " + tr("Full access is available only in a regular Flow chat."), YELLOW)
+            self._paint_workspace_chrome()
+            return
+        enabled = self._flow_full_access(lane)
+        if arg == "off" or (not arg and enabled):
+            lane.full_access_scope = None
+        elif arg != "status" and not enabled:
+            accepted = await self._await_screen(ConfirmScreen(
+                tr("Enable full access in this Flow chat?"),
+                tr("Allow reading, changing and deleting memory and graphs, sending memory and file packs to the model, batch edits and local commits including prior changes. Flow shell has user and network access. Disable with /permissions off."),
+                tr("Enable full access"), owner="ISyCode · Flow", scope=str(self._workspace_root),
+                duration=tr("this chat until exit or a policy change"),
+                not_granted=tr("push, publishing and permission changes")))
+            if (accepted is True and lane is self._foreground_lane()
+                    and scope == self._flow_access_scope(lane)):
+                lane.full_access_scope = scope
+        enabled = self._flow_full_access(lane)
+        self._append("  " + (tr("Full access is on for this chat · /permissions off") if enabled
+                             else tr("Full access is off for this chat.")), YELLOW if enabled else MUTED)
+        self._paint_workspace_chrome()
+        self.query_one("#prompt-input").focus()
+
     def _turn_workspace_root(self):
         lane = self._active_lane()
         return getattr(lane, "workspace_root_override", None) or self._workspace_root
@@ -178,6 +239,8 @@ class AuthorityMixin:
             return False
         # Approvals issued under the old mode must never be consumable under the new one.
         cleared = self._action_approvals.clear()
+        for lane in self._lanes.values():
+            lane.full_access_scope = None
         self._session_auto_edits.clear()
         # Flow turn records belong to the mode that produced them; close the open one.
         try:

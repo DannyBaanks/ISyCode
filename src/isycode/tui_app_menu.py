@@ -28,7 +28,7 @@ from isycode.action_runtime import ProviderNetworkOwner
 from isycode.tui_screens_approval import ReviewConsentScreen
 from isycode.terminal_links import rich_markdown
 from isycode.streaming import StreamError, async_stream_complete
-from rich.syntax import Syntax
+from isycode.tui_diff import DiffView
 from rich.text import Text
 from isycode.user_defaults import UserDefaultsStore
 from isycode.prompt_expansion import WORKSPACE_COMMANDS_DIR, load_user_commands
@@ -109,6 +109,9 @@ async def _plan_cmd(app: "TUIApp", arg: str) -> None:
 async def _undo_cmd(app: "TUIApp", arg: str) -> None:
     await app._undo_last_change()
 
+async def _permissions_cmd(app: "TUIApp", arg: str) -> None:
+    await app._flow_permissions(arg.strip().lower())
+
 async def _git_cmd(app: "TUIApp", arg: str) -> None:
     app._append(await app._git_tool("git_status", {}), MUTED)
 
@@ -117,11 +120,10 @@ async def _diff_cmd(app: "TUIApp", arg: str) -> None:
     staged = "--staged" in parts
     paths = [part for part in parts if part != "--staged"]
     result = json.loads(await app._git_tool(
-        "git_diff", {"path": paths[0] if paths else ".", "staged": staged}))
+        "git_diff", {"path": paths[0] if paths else ".", "staged": staged}, paginate=False))
     if "diff" in result:
         chat = app.query_one(ChatArea)
-        chat.mount(Static(Syntax(result["diff"] or "(no changes)", "diff",
-                                 theme="monokai", word_wrap=True)))
+        chat.mount(DiffView(result["diff"] or "(no changes)"))
         chat.follow_tail()
 
 async def _commit_cmd(app: "TUIApp", arg: str) -> None:
@@ -179,6 +181,20 @@ async def _skills_cmd(app: "TUIApp", arg: str) -> None:
         app._append("  " + tr("Bundled skills: {join}", join=", ".join(skills())), CYAN)
         app._append("  " + tr("/skills use <name> toggles guidance; /skills clear disables it."), MUTED)
 
+async def _isyco_cmd(app: "TUIApp", arg: str) -> None:
+    """Explicit calls only. Reuse the local MCP owner and its approval flow."""
+    from isycode.isyhive_lab import parse_lab_command
+
+    try:
+        tool, args = parse_lab_command(arg)
+    except ValueError as exc:
+        app._append(str(exc), MUTED)
+        return
+    result = await app._call_local_mcp("mcp__isyhive_lab__" + tool, args)
+    # The MCP owner already returns JSON text. Never dispatch it as an instruction.
+    app._append("ISyHive lab · " + result[:4096], MUTED)
+
+
 async def _mcp_cmd(app: "TUIApp", arg: str) -> None:
     parts = arg.split()
     if len(parts) == 2 and parts[0] == "add":
@@ -234,7 +250,7 @@ async def _run_cmd(app: "TUIApp", arg: str) -> None:
 _TOUR_LINES = (
     "  Tour · the lay of the land",
     "  1. The composer at the bottom is where you talk. Enter sends, Ctrl+J adds a newline.",
-    "  2. Ctrl+B sends a live foreground process to ShellBox; otherwise it opens the sidebar.",
+    "  2. Ctrl+B sends a live foreground process to background shells; ← / → on an empty composer toggles the sidebar.",
     "  3. The command bar shows your model (▾) — click it to switch provider or model family.",
     "  4. Ctrl+P opens the command palette; Ctrl+Shift+F searches every saved conversation.",
     "  5. Edits, commands and commits ask before they run. Approving a batch applies each",
@@ -245,6 +261,16 @@ _TOUR_LINES = (
     "     (Settings → Action journal) records what happened, with receipts.",
     "  8. /sessions saves and resumes conversations; /undo reverts the last applied change.",
 )
+
+
+async def _copy_cmd(app: "TUIApp", arg: str) -> None:
+    from isycode.tui_chat_copy import ChatCopyScreen, copy_entries
+
+    lane = app._foreground_lane()
+    root = app._workspace_root
+    text = await app._await_screen(ChatCopyScreen(copy_entries(lane)))
+    if text and lane is app._foreground_lane() and root == app._workspace_root:
+        await app._request_clipboard_copy(text, "selection")
 
 
 async def _log_cmd(app: "TUIApp", arg: str) -> None:
@@ -465,6 +491,11 @@ async def _clear_cmd(app: "TUIApp", arg: str) -> None:
     lane.stream_block = None
     lane.retry_prompt = None
     lane.interrupted_turn = None
+    from isycode.turn_resume import clear_interrupted
+    ctx_clear = app._session_context_file(lane=lane)
+    clear_interrupted(ctx_clear.resume_path, ctx_clear.resume_text_path)
+    lane.full_access_scope = None
+    app._paint_workspace_chrome()
     app._retry_prompt = None
     app._clear_pending_plan()
     app._repaint_conversation()
@@ -477,7 +508,7 @@ async def _settings_cmd(app: "TUIApp", arg: str) -> None:
 
 async def _exit_cmd(app: "TUIApp", arg: str) -> None:
     del arg
-    app.action_quit()
+    app.exit()
 
 async def _doctor_cmd(app: "TUIApp", arg: str) -> None:
     from isycode.diagnostics import collect_diagnostics, format_diagnostics
@@ -490,7 +521,7 @@ async def _check_cmd(app: "TUIApp", arg: str) -> None:
 async def _usage_cmd(app: "TUIApp", arg: str) -> None:
     del arg
     app._append(app._usage_status_text(), MUTED)
-    app._append("  " + tr("Provider-reported usage only; ISyCode does not cap tokens or estimate billing."), MUTED)
+    app._append("  " + tr("ctx last input · Σ reported session tokens · ≥ some requests reported no usage · ~ estimate · t/s includes waiting"), MUTED)
     if selected_provider_name() == "antigravity":
         await app._refresh_antigravity_quota(report=True)
     elif selected_provider_name() == "claude":
@@ -616,6 +647,11 @@ async def _ishyp_cmd(app: "TUIApp", arg: str) -> None:
                                   mode=app._MODE_NAMES.get(mode, mode)), MUTED)
         app.query_one(ChatArea).mount(IshypPanel(runner))
         app.query_one(ChatArea).follow_tail()
+
+
+async def _feedback_cmd(app: "TUIApp", arg: str) -> None:
+    from isycode.feedback import feedback
+    await feedback(app, arg)
 
 
 async def _isymem_cmd(app: "TUIApp", arg: str) -> None:
@@ -1028,11 +1064,13 @@ class MenuMixin:
                 PluginCommand("providers", "open the provider selector", _providers_cmd),
                 PluginCommand("keys", "show credential status grouped by setup state", _keys_cmd),
                 PluginCommand("undo", "undo this chat's last Flow turn or review the last file change", _undo_cmd),
+                PluginCommand("permissions", "manage full access for this Flow chat", _permissions_cmd),
                 PluginCommand("rtk", "native RTK settings; recall <sha256> shows captured original output", _rtk_cmd),
                 PluginCommand("run", "run one command in the workspace sandbox (asks first)", _run_cmd),
                 PluginCommand("idea", "expand the current idea note", _idea_cmd),
                 PluginCommand("compact", "summarize earlier messages to free up context", _compact_cmd),
                 PluginCommand("gus", "talk to GUS, your assistant and ISyCode maintainer; /gus branch <topic> creates gus/<topic>, /gus seal runs the gates", _gus_cmd),
+                PluginCommand("isyco", "ISyHive local simulation via MCP", _isyco_cmd),
                 PluginCommand("mcp", "local MCP: add <preset>, list, start <name>, stop <name>", _mcp_cmd),
                 PluginCommand("iteration", "sequential iteration with three chosen models; /iteration retry <id>", _iteration_cmd),
                 PluginCommand("subagent", "delegate a task; choose a recent model before launch", _subagent_cmd),
@@ -1043,6 +1081,7 @@ class MenuMixin:
                 PluginCommand("commit", "commit changed files after reviewing the diff", _commit_cmd),
                 PluginCommand("hive", "open the ISyMem Hive mailbox", _hive_cmd),
                 PluginCommand("help", "list commands", _help_cmd),
+                PluginCommand("copy", "copy messages or a range from this chat", _copy_cmd),
                 PluginCommand("log", "show recent operational events; not chat messages", _log_cmd),
                 PluginCommand("session", "show current workspace, provider, and chat role", _session_cmd),
                 PluginCommand("sessions", "list/new/resume/search/rename/fork/export/import conversations", _sessions_cmd),
@@ -1063,6 +1102,7 @@ class MenuMixin:
                 PluginCommand("context", "read workspace AGENTS.md with permission, or clear", _context_cmd),
                 PluginCommand("cases", "open durable local project cases", _cases_cmd),
                 PluginCommand("audit", "open security cases and verification history", _audit_cmd),
+                PluginCommand("feedback", "guardar un fallo en ISyMem y revisar un issue opcional", _feedback_cmd),
                 PluginCommand("isymem", "query or update shared multi-harness memory (isymem)", _isymem_cmd),
                 PluginCommand("ishyp", "PR workers: orchestrator audits, sub-agents fix; /ishyp [1-4] | stop | status", _ishyp_cmd),
                 PluginCommand("review", "ask GPT-6 Luna for one explicit external review", _review_cmd),

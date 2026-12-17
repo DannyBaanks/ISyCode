@@ -100,7 +100,8 @@ class NativeRunner:
             nonlocal history
             guard()
             returned_id, result = await tools.dispatch(call)
-            history = clean(record_tool_result(history, call, result))
+            history = clean(record_tool_result(
+                history, call, result, after_message=len(session.messages) + 1))
             return returned_id, result
         async def before_step(_):
             guard()

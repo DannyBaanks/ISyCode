@@ -465,7 +465,7 @@ def test_content_flushes_latest_partial_on_failure_and_cancel(tmp_path, monkeypa
         kwargs["on_chunk"]("content", latest[:12])
         kwargs["on_chunk"]("content", latest[12:])
         from isycode.streaming import StreamError
-        raise StreamError("synthetic stream failure")
+        raise StreamError("provider connection failed")
 
     monkeypatch.setattr("isycode.tui.provider_complete", complete)
 

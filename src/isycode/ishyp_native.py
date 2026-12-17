@@ -619,9 +619,9 @@ class IshypRunner:
             # A mode toggle must never start a model turn: an idle worker gets the
             # Flow notice with its next job instead of burning a turn right now.
             lane.lines.append(("note", "Flow ACTIVADO · acceso Flow directo en tu worktree"
-                               + (" (steer en cola)" if queued else " (se aplicará en el próximo turno)"), CYAN))
+                               + (" (mensaje en cola)" if queued else " (se aplicará en el próximo turno)"), CYAN))
             self._note(f"[ISHYP] Flow activado en {worker.title}"
-                       + (" (steer en cola)" if queued else " (se aplicará en el próximo turno)"))
+                       + (" (mensaje en cola)" if queued else " (se aplicará en el próximo turno)"))
         else:
             lane.lines.append(("note", "Flow DESACTIVADO · vuelve al aislamiento estándar de sub-agente", MUTED))
             self._note(f"[ISHYP] Flow desactivado en {worker.title}")

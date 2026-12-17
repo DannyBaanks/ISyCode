@@ -103,6 +103,50 @@ def _parsed_lines(monkeypatch):
     return seen
 
 
+def test_cold_verification_consumes_each_segment_before_reading_next(journal_env, monkeypatch):
+    root, gate = journal_env
+    for n in range(12):
+        _effect(root, gate, n)
+    journal = ActionAuditJournal(root)
+    sealed = journal._sealed_segments()
+    assert len(sealed) >= 2
+    monkeypatch.setattr(ActionAuditJournal, "_PREFIXES", {})
+    seen = _parsed_lines(monkeypatch)
+    read = journal._read_private_file
+    expected = 0
+
+    def read_one(path):
+        nonlocal expected
+        assert len(seen) == expected
+        raw = read(path)
+        expected += raw.count(b"\n")
+        return raw
+
+    monkeypatch.setattr(journal, "_read_private_file", read_one)
+    report = journal.verify(recent_limit=0)
+    assert report.status == "PASS" and report.records == 24 and not report.recent
+    assert len(seen) == expected == 24 + len(sealed)
+
+
+def test_recent_window_spans_cached_and_active_records(journal_env, monkeypatch):
+    root, gate = journal_env
+    monkeypatch.setattr(ActionAuditJournal, "SEGMENT_BYTES", 32768)
+    for n in range(260):
+        _effect(root, gate, n)
+    journal = ActionAuditJournal(root)
+    monkeypatch.setattr(ActionAuditJournal, "_PREFIXES", {})
+    cold = journal.verify(recent_limit=500)
+    assert cold.status == "PASS"
+    assert (cold.records, cold.decisions, cold.receipts) == (520, 260, 260)
+    assert len(cold.recent) == 500
+    assert [record["result_digest"] for record in cold.recent if record["kind"] == "receipt"] == [
+        hashlib.sha256(str(n).encode()).hexdigest() for n in range(10, 260)
+    ]
+    assert journal.verify(recent_limit=500) == cold
+    assert journal.verify(recent_limit=17).recent == cold.recent[-17:]
+    assert journal.verify(recent_limit=0).recent == ()
+
+
 def test_sealed_segments_are_verified_once_per_process(journal_env, monkeypatch):
     root, gate = journal_env
     for n in range(40):

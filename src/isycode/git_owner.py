@@ -32,7 +32,12 @@ from isycode.workspace_authority import WorkspaceAuthority
 
 OWNER_ID = "workspace_git"
 MAX_GIT_OUTPUT = 256 * 1024
+MAX_STATUS_BYTES = 16 * 1024 * 1024
+STATUS_PAGE_BYTES = 8192
+DIFF_PAGE_BYTES = 8192
+STATUS_PAGE_SIZE = 80
 GIT_TIMEOUT_S = 30
+STATUS_TIMEOUT_S = 10
 MAX_UNTRACKED_PREVIEW = 50
 
 # Local config keys that make git run a program or reach elsewhere. Not listed:
@@ -53,25 +58,27 @@ _SAFE_OVERRIDES = (
 GIT_TOOLS = [
     {"type": "function", "function": {
         "name": "git_status",
-        "description": "Show local branch and changes. Set repository to a direct child project (for example IntentLang) when the workspace contains nested repositories.",
+        "description": "Show a page of local changes, grouping untracked directories. Use next_cursor as cursor only when more paths are needed.",
         "parameters": {"type": "object", "properties": {
+            "cursor": {"type": "string", "description": "Exact next_cursor from the last page for this repository."},
             "repository": {"type": "string", "description": "Optional direct child repository folder name; defaults to the workspace root."},
         }, "additionalProperties": False},
     }},
     {"type": "function", "function": {
         "name": "git_diff",
-        "description": "Show a local diff from the selected repository (unstaged by default, or staged).",
+        "description": "Show one local diff page. Reuse next_cursor with the same arguments for more. Strip prefix_chars from each page before concatenation. If source_truncated, narrow the path.",
         "parameters": {"type": "object", "properties": {
             "path": {"type": "string", "description": "Repository-relative file or folder; defaults to everything."},
             "staged": {"type": "boolean", "description": "Show staged changes instead of unstaged ones."},
+            "cursor": {"type": "string", "description": "Exact next_cursor from the previous git_diff page."},
             "repository": {"type": "string", "description": "Optional direct child repository folder name."},
         }, "additionalProperties": False},
     }},
 ]
 GIT_COMMIT_TOOL = {"type": "function", "function": {
     "name": "git_commit",
-    "description": ("Propose a git commit in the selected repository. The user reviews the exact diff and message and must "
-                    "approve it. Hooks do not run and nothing is pushed."),
+    "description": ("Propose a local git commit in the selected repository. Include explicit paths. "
+                    "ISyCode checks the approval policy. Hooks do not run and nothing is pushed."),
     "parameters": {"type": "object", "properties": {
         "message": {"type": "string", "description": "Commit message."},
         "paths": {"type": "array", "items": {"type": "string"},
@@ -247,6 +254,67 @@ class CommitPreview:
     ref: str = ""
 
 
+_DIFF_BOUNDARY = re.compile(r"^(?:diff --git |@@ )", re.M)
+_HUNK = re.compile(r"^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@[^\n]*\n", re.M)
+
+
+def _diff_prefix(text: str, start: int) -> str:
+    """Label continuations without counting synthetic characters in the cursor."""
+    if not start or (text[start - 1] == "\n" and text.startswith("diff --git ", start)):
+        return ""
+    file_start = text.rfind("\ndiff --git ", 0, start) + 1
+    header = text[file_start:file_start + 512].partition("\n")[0]
+    if len(header) == 512:
+        header = header[:240] + "…"
+    if text[start - 1] == "\n" and text.startswith("@@ ", start):
+        # Repeat the file metadata before a complete hunk, with bounded overhead.
+        first = text.find("\n@@ ", file_start, start + 3)
+        if first >= 0 and first - file_start < 768:
+            return text[file_start:first + 1]
+        return header + "\n"
+    # Count complete lines only. A single line can span several pages.
+    line_start = text.rfind("\n", 0, start) + 1
+    column = start - line_start + 1
+    hunk_start = text.rfind("\n@@ ", file_start, line_start) + 1
+    hunk = _HUNK.match(text, hunk_start, line_start) if hunk_start else None
+    if hunk:
+        old, new = map(int, hunk.groups())
+        for row in text[hunk.end():line_start].split("\n"):
+            old += row.startswith((" ", "-"))
+            new += row.startswith((" ", "+"))
+        position = f"old={old} new={new}"
+    else:
+        position = f"diff_line={text.count(chr(10), file_start, line_start) + 1}"
+    return f"{header}\n@@ continuation {position} column={column} @@\n"
+
+
+def _diff_page_end(text: str, start: int, end: int) -> int:
+    """Prefer a complete file or hunk. Keep a giant first hunk with its header."""
+    if end == len(text):
+        return end
+    boundary = None
+    after_file = False
+    for match in _DIFF_BOUNDARY.finditer(text, start):
+        if match.start() >= end:
+            break
+        is_file = match[0].startswith("diff ")
+        if match.start() > start and (is_file or not after_file):
+            boundary = match.start()
+        after_file = is_file
+    if boundary is not None:
+        return boundary
+    newline = text.rfind("\n", start, end)
+    return newline + 1 if newline >= start else end
+
+
+def _status_timeout() -> int:
+    """Local preference for interactive status only. Commit checks have their own limits."""
+    value = os.environ.get("ISYCODE_GIT_STATUS_TIMEOUT_S", "")
+    if re.fullmatch(r"[0-9]{1,3}", value) and 1 <= int(value) <= 120:
+        return int(value)
+    return STATUS_TIMEOUT_S
+
+
 class GitOwner:
     """The only execution owner for git.status, git.diff, git.commit and git.branch.create."""
 
@@ -271,7 +339,8 @@ class GitOwner:
         if git is None:
             return "git is not installed in a system bin folder"
         if self.repository is not None and self.repository != ".":
-            if (Path(self.repository).is_absolute() or len(Path(self.repository).parts) != 1
+            if (not isinstance(self.repository, str) or Path(self.repository).is_absolute()
+                    or len(Path(self.repository).parts) != 1
                     or self.repository.startswith(".")
                     or not command_relative_path_valid(self.repository)):
                 return "repository must be the workspace root or one visible direct child folder"
@@ -281,6 +350,8 @@ class GitOwner:
             candidates = [candidate]
         else:
             root_problem = self._check_repository_candidate(self.root, git)
+            if root_problem is not None and self.repository == ".":
+                return root_problem
             if root_problem is None:
                 self.repo_root = self.root
                 return None
@@ -340,7 +411,7 @@ class GitOwner:
         return "this workspace has no supported Git repository at the selected root or direct child"
 
     def _resolve_repository(self, repository: str | None) -> Path:
-        if repository in {None, "", "."}:
+        if not isinstance(repository, str) or repository in {"", "."}:
             return self.root
         relative = Path(repository)
         if (relative.is_absolute() or len(relative.parts) != 1 or repository.startswith(".")
@@ -403,30 +474,39 @@ class GitOwner:
             env["HOME"] = os.environ["HOME"]
         return env
 
-    def _raw(self, argv: list[str], *, index_file: Path | None = None) -> tuple[int, bytes, bool] | None:
+    def _raw(self, argv: list[str], *, index_file: Path | None = None,
+             limit: int = MAX_GIT_OUTPUT) -> tuple[int, bytes, bool] | None:
         environment = self._environment()
         if index_file is not None:
             environment["GIT_INDEX_FILE"] = str(index_file)
+        command = argv[1 + len(_SAFE_OVERRIDES):]
+        interactive_status = command[:1] == ["status"] and "--untracked-files=normal" in command
         try:
             done = subprocess.run(argv, cwd=self.repo_root, env=environment,
                                   stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
-                                  stderr=subprocess.STDOUT, timeout=GIT_TIMEOUT_S, check=False)
-        except (OSError, subprocess.TimeoutExpired):
+                                  stderr=subprocess.STDOUT,
+                                  timeout=_status_timeout() if interactive_status else GIT_TIMEOUT_S, check=False)
+        except subprocess.TimeoutExpired:
+            if interactive_status:
+                raise
+            return None
+        except OSError:
             return None
         data = done.stdout
-        return done.returncode, data[:MAX_GIT_OUTPUT], len(data) > MAX_GIT_OUTPUT
+        return done.returncode, data[:limit], len(data) > limit
 
     def _git(self, *args: str, ok_codes: tuple[int, ...] = (0,),
              index_file: Path | None = None) -> tuple[str, bool]:
         git = git_executable()
         if git is None:
             raise ValueError("git is not installed in a system bin folder")
-        result = self._raw([git, *_SAFE_OVERRIDES, *args], index_file=index_file)
+        result = self._raw([git, *_SAFE_OVERRIDES, *args], index_file=index_file,
+                           limit=MAX_STATUS_BYTES if args[0] == "status" else MAX_GIT_OUTPUT)
         if result is None:
             raise ValueError("git did not finish in time")
         code, data, truncated = result
         text = data.decode("utf-8", "replace")
-        if code not in ok_codes and not truncated:
+        if code not in ok_codes:
             raise ValueError(f"git {args[0]} failed: {text.strip()[:300]}")
         return text, truncated
 
@@ -460,9 +540,12 @@ class GitOwner:
 
     # ── read actions ─────────────────────────────────────────────
 
-    def _status_entries(self) -> tuple[str, list[dict[str, str]]]:
-        text, _ = self._git("status", "--porcelain=v1", "-z", "-b", "--untracked-files=all",
-                            "--", ".", *_sensitive_excludes())
+    def _status_entries(self, *, grouped: bool = False) -> tuple[str, list[dict[str, str]]]:
+        untracked = "--untracked-files=normal" if grouped else "--untracked-files=all"
+        text, truncated = self._git("status", "--porcelain=v1", "-z", "-b", untracked,
+                                    "--", ".", *_sensitive_excludes())
+        if truncated:
+            raise ValueError("git status exceeded the inspection limit")
         fields = text.split("\0")
         branch = ""
         entries: list[dict[str, str]] = []
@@ -484,11 +567,24 @@ class GitOwner:
             if code[0] in "RC" and index < len(fields):
                 entry["from"] = fields[index]
                 index += 1
-            if not _sensitive(path):
+            if not _sensitive(path) and not ("from" in entry and _sensitive(entry["from"])):
                 entries.append(entry)
         return branch, entries
 
-    def status(self) -> ActionOutcome:
+    def _staged_status(self) -> tuple[str, list[dict[str, str]]]:
+        branch, _ = self._git("symbolic-ref", "--quiet", "--short", "HEAD", ok_codes=(0, 1))
+        text, truncated = self._git(
+            "diff", "--cached", "--no-ext-diff", "--no-textconv", "--no-renames",
+            "--name-status", "-z", "--", ".", *_sensitive_excludes())
+        fields = text.removesuffix("\0").split("\0") if text else []
+        if truncated or len(fields) % 2 or any(code not in {"A", "M", "D", "T", "U"}
+                                               for code in fields[::2]):
+            raise ValueError("git status timed out and staged changes could not be verified")
+        entries = [{"status": code + " ", "path": path}
+                   for code, path in zip(fields[::2], fields[1::2]) if not _sensitive(path)]
+        return branch.strip() or "HEAD", entries
+
+    def status(self, cursor: str | None = None) -> ActionOutcome:
         try:
             request = self._request("git.status")
         except (TypeError, ValueError):
@@ -496,12 +592,43 @@ class GitOwner:
         reason = self._authorize(request)
         if reason:
             return ActionOutcome("Git status denied.", "DENY", None, reason)
+        partial = False
         try:
-            branch, entries = self._status_entries()
+            try:
+                branch, entries = self._status_entries(grouped=True)
+            except subprocess.TimeoutExpired:
+                # Inspect only the index. Never feed partial status to commit/undo.
+                partial = True
+                branch, entries = self._staged_status()
         except ValueError as exc:
             return ActionOutcome("Git status failed.", "ERROR", None, str(exc)[:300])
-        return self._finish(request, {"repository": str(self.repo_root), "branch": branch, "changes": entries,
-                                      "clean": not entries})
+        # Page the inspected data only. Commit attribution still needs the complete list.
+        snapshot = hashlib.sha256(json.dumps(
+            [str(self.repo_root), branch, partial, entries], ensure_ascii=False).encode()).hexdigest()[:20]
+        start = 0
+        if cursor is not None:
+            match = re.fullmatch(r"([0-9a-f]{20}):([1-9][0-9]{0,7})", cursor) if isinstance(cursor, str) else None
+            if not match or match[1] != snapshot or int(match[2]) >= len(entries):
+                return ActionOutcome("Git status failed.", "ERROR", None,
+                                     "Invalid or stale git_status cursor. Restart without cursor.")
+            start = int(match[2])
+        result = {"repository": str(self.repo_root), "branch": branch, "changes": [],
+                  "total_changes": len(entries), "clean": not entries, "next_cursor": None}
+        if partial:
+            result.update(clean=None, partial=True, scope="staged_only",
+                          warning="git status timed out. Staged changes only. Unstaged and untracked files are unknown.")
+        size = len(json.dumps(result, ensure_ascii=False).encode()) + 32
+        for entry in entries[start:start + STATUS_PAGE_SIZE]:
+            size += len(json.dumps(entry, ensure_ascii=False).encode()) + 2
+            if size > STATUS_PAGE_BYTES:
+                if not result["changes"]:
+                    return ActionOutcome("Git status failed.", "ERROR", None, "Git path exceeds page size")
+                break
+            result["changes"].append(entry)
+        end = start + len(result["changes"])
+        if end < len(entries):
+            result["next_cursor"] = f"{snapshot}:{end}"
+        return self._finish(request, result)
 
     def worktree_state(self) -> tuple[str, str]:
         """``clean``, ``changed`` or ``unavailable``, plus the reason when not clean."""
@@ -603,7 +730,8 @@ class GitOwner:
         except (OSError, ValueError):
             return False
 
-    def diff(self, path: str = ".", staged: bool = False) -> ActionOutcome:
+    def diff(self, path: str = ".", staged: bool = False, cursor: str | None = None,
+             *, paginate: bool = True) -> ActionOutcome:
         path = (path or ".").removeprefix("./").rstrip("/") or "."
         try:
             request = self._request("git.diff", staged=bool(staged), path=path)
@@ -618,8 +746,39 @@ class GitOwner:
                 *(["--cached"] if staged else []), "--", path, *_sensitive_excludes())
         except ValueError as exc:
             return ActionOutcome("Git diff failed.", "ERROR", None, str(exc)[:300])
-        return self._finish(request, {"path": path, "staged": bool(staged), "diff": text,
-                                      "truncated": truncated})
+        result = {"path": path, "staged": bool(staged), "diff": text, "truncated": truncated}
+        if not paginate:
+            return self._finish(request, result)
+        # Bind the cursor to the inspected bytes, repository and exact query. Each
+        # page runs through the same authorization checks as the initial read.
+        snapshot = hashlib.sha256(json.dumps(
+            [str(self.repo_root), path, bool(staged), truncated, text],
+            ensure_ascii=False).encode()).hexdigest()[:20]
+        start = 0
+        if cursor is not None:
+            match = re.fullmatch(r"([0-9a-f]{20}):([1-9][0-9]{0,7})", cursor) if isinstance(cursor, str) else None
+            if not match or match[1] != snapshot or int(match[2]) >= len(text):
+                return ActionOutcome("Git diff failed.", "ERROR", None,
+                                     "Invalid or stale git_diff cursor. Restart without cursor.")
+            start = int(match[2])
+        prefix = _diff_prefix(text, start)
+        result.update(diff=prefix, prefix_chars=len(prefix), next_cursor=None, source_truncated=truncated)
+        # Reserve the longest cursor and the receipt added by native agents.
+        available = DIFF_PAGE_BYTES - len(json.dumps(result, ensure_ascii=False).encode()) - 72
+        end, high = start, min(len(text), start + available)
+        while end < high:
+            mid = (end + high + 1) // 2
+            if len(json.dumps(text[start:mid], ensure_ascii=False).encode()) - 2 <= available:
+                end = mid
+            else:
+                high = mid - 1
+        if available < 0 or (end == start and text):
+            return ActionOutcome("Git diff failed.", "ERROR", None, "Git path exceeds page size")
+        if end < len(text):
+            end = _diff_page_end(text, start, end)
+            result.update(next_cursor=f"{snapshot}:{end}", truncated=True)
+        result["diff"] = prefix + text[start:end]
+        return self._finish(request, result)
 
     # ── commit ───────────────────────────────────────────────────
 

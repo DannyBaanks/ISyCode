@@ -30,7 +30,7 @@ JOURNAL_VERSION = 1
 MAX_OPERATIONS = 500
 MAX_JOURNAL_BYTES = 8 * 1024 * 1024
 MAX_OPERATION_PATHS = MAX_PATHS_PER_OPERATION
-_RETRYABLE = (ConnectionRefusedError, ConnectionAbortedError, TimeoutError, asyncio.TimeoutError, OSError)
+_RETRYABLE = (ConnectionError, TimeoutError, asyncio.TimeoutError)
 _RECORD_FIELDS = {"phase", "kind", "result", "applied", "refused", "reason"}
 
 

@@ -131,3 +131,14 @@ def test_click_and_ctrl_t_toggle_the_panel():
             return states
 
     assert asyncio.run(scenario()) == [False, True, False]
+
+
+def test_plan_fits_wide_titles_and_shows_steps_in_execution_order():
+    tasks = [{"title": "pending", "status": "pending"}, {"title": "done", "status": "completed"},
+             {"title": "資料" * 80, "status": "in_progress"}]
+    for width in (36, 60, 80, 121):
+        folded = render_tasks(tasks, collapsed=True, width=width)
+        assert folded.cell_len <= width and "Ctrl+T" in folded.plain
+        if width >= 80:
+            assert "○─●─◆" in folded.plain
+            assert ".-+-*" in render_tasks(tasks, collapsed=True, width=width, ascii_only=True).plain

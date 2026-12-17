@@ -6,10 +6,12 @@ from __future__ import annotations
 
 import os
 import asyncio
+from datetime import datetime
 import json
+import re
 import time
 from pathlib import Path
-from typing import Any, TYPE_CHECKING
+from typing import Any, Literal, TYPE_CHECKING
 
 if TYPE_CHECKING:
     from isycode.tui import TUIApp
@@ -69,6 +71,7 @@ from isycode.idea_box import (
 )
 from isycode.authority_view import displayed_on
 from isycode.security import ActionRequest
+from textual.app import ScreenStackError
 from textual.css.query import NoMatches
 from textual.dom import NoScreen
 from textual.widgets import (
@@ -93,15 +96,18 @@ from isycode.tui_theme import (
     YELLOW,
     CYAN,
     _fit_cells,
+    _elapsed_label,
 )
 from isycode.conversation_lane import (
     ConversationLane,
+    TurnFollowup,
     conversation_lane_context,
     lane_property,
     LANE_FIELDS,
     open_lane,
     rekey_lane,
 )
+from isycode.tui_diff import applied_diff_card
 from isycode.tui_widgets import (
     Collapsible,
     ChatArea,
@@ -167,7 +173,8 @@ def _restored_sello_notes(tool_history: list) -> dict:
 
 def _tool_note_line(index: int, event: dict) -> str:
     """One semantic line per earlier tool; raw JSON never renders."""
-    name = str(event.get("name", "tool"))
+    from isycode.integration_tools import canonical_integration_name
+    name = canonical_integration_name(str(event.get("name", "tool")))
     target = ""
     try:
         arguments = json.loads(str(event.get("arguments", "") or "{}"))
@@ -208,23 +215,348 @@ def _tool_note_line(index: int, event: dict) -> str:
     return f"{head} · {target} · {summary}" if target else f"{head} · {summary}"
 
 
+def _saved_call_detail(event: dict) -> str:
+    """The same bounded, already redacted session note for display and copy."""
+    result = str(event.get("result") or "")
+    try:
+        decoded = json.loads(result)
+    except (ValueError, RecursionError):
+        decoded = None
+    if isinstance(decoded, dict):
+        for key in ("output", "text", "error"):
+            if isinstance(decoded.get(key), str) and decoded[key]:
+                result = decoded[key]
+                break
+    return _bounded_note(result, 8192) or tr("No output.")
+
+
+def _saved_call(index: int, event: dict) -> Collapsible:
+    detail = _saved_call_detail(event)
+    return Collapsible(SelectableText(detail, classes="tool-activity-body"),
+                       title=_tool_note_line(index, event), collapsed=True, classes="tool-activity")
+
+
+def _restored_tool_line_entries(bucket: list[tuple[int, dict]], restored: dict) -> list[tuple]:
+    """Turn one ordered slice of saved tool notes into timeline entries in sequence."""
+    out: list[tuple] = []
+    pending_generic: list[tuple[int, dict]] = []
+    for index, event in bucket:
+        if index in restored:
+            if pending_generic:
+                out.append(("restored_tools", "", {"events": pending_generic}))
+                pending_generic = []
+            out.append(("restored_sello", "", {"restored_call": restored[index]}))
+        else:
+            pending_generic.append((index, event))
+    if pending_generic:
+        out.append(("restored_tools", "", {"events": pending_generic}))
+    return out
+
+
+_CTX_TURN_RE = re.compile(r"^## Turn — (\d{4}-\d{2}-\d{2}T[^\s]+) \[user\]")
+_CTX_TOOL_RE = re.compile(r"^### Tool `([^`]+)` \((\d{4}-\d{2}-\d{2}T[^)]+)\)$")
+_CTX_ASST_RE = re.compile(r"^### Assistant \((\d{4}-\d{2}-\d{2}T[^)]+)\)")
+_CTX_INTR_RE = re.compile(r"^### Interrupted \((\d{4}-\d{2}-\d{2}T[^\s)]+)")
+_CTX_HEADER_MARKER = "<!-- isycode-session-turns -->"
+_UNVERIFIED_TOOL_PREFIX = "Tool attempt started; completion unverified."
+_MAX_LEGACY_CONTEXT_BYTES = 4 * 1024 * 1024
+
+
+def _parse_iso_ts(value: object) -> float | None:
+    if not isinstance(value, str) or not value:
+        return None
+    try:
+        return datetime.fromisoformat(value).timestamp()
+    except ValueError:
+        return None
+
+
+def _infer_legacy_anchors_from_context(
+    messages: list[dict],
+    tool_history: list,
+    context_markdown: str,
+) -> dict[int, int]:
+    """Infer 1-based ``after_message`` anchors for legacy tool notes from SessionContextFile.
+
+    Display only: returns ``{}`` whenever the on-disk session context does not
+    strictly match the unanchored tool sequence, so nothing is ever guessed.
+    """
+    if not tool_history or not context_markdown:
+        return {}
+    unanchored = [
+        (idx, ev)
+        for idx, ev in enumerate(tool_history, start=1)
+        if not (isinstance(ev, dict) and type(ev.get("after_message")) is int and ev["after_message"] >= 0)
+    ]
+    if not unanchored:
+        return {}
+    body = context_markdown
+    if _CTX_HEADER_MARKER in body:
+        _, _, body = body.partition(_CTX_HEADER_MARKER)
+    blocks: list[dict[str, Any]] = []
+    cur: dict[str, Any] | None = None
+    want_preview = False
+    for line in body.splitlines():
+        match = _CTX_TURN_RE.match(line)
+        if match:
+            ts = _parse_iso_ts(match.group(1))
+            if ts is None:
+                return {}
+            cur = {"user_ts": ts, "preview": "", "tools": [], "end": None}
+            blocks.append(cur)
+            want_preview = True
+            continue
+        match = _CTX_TOOL_RE.match(line)
+        if match:
+            if cur is not None:
+                cur["tools"].append(match.group(1))
+            want_preview = False
+            continue
+        if _CTX_ASST_RE.match(line):
+            if cur is not None:
+                cur["end"] = "assistant"
+            want_preview = False
+            continue
+        if _CTX_INTR_RE.match(line):
+            if cur is not None:
+                cur["end"] = "interrupted"
+            want_preview = False
+            continue
+        if want_preview and cur is not None:
+            stripped = line.strip()
+            if stripped:
+                cur["preview"] = stripped[:80]
+                want_preview = False
+    if not blocks:
+        return {}
+    msg_ts = [_parse_iso_ts(m.get("sent_at")) if isinstance(m, dict) else None for m in messages]
+    last_persisted = 0
+    md_tools: list[tuple[str, int]] = []
+    for block in blocks:
+        bts = block["user_ts"]
+        preview = block["preview"]
+        is_completed = block["end"] == "assistant"
+        matched_user: int | None = None
+        for idx in range(last_persisted, len(messages)):
+            msg = messages[idx]
+            if not isinstance(msg, dict) or msg.get("role") != "user":
+                continue
+            content_head = str(msg.get("content") or "").strip()[:80]
+            preview_match = (
+                bool(preview) and bool(content_head)
+                and (content_head.startswith(preview[:40]) or preview.startswith(content_head[:40]))
+            )
+            mts = msg_ts[idx]
+            if mts is not None:
+                delta = bts - mts
+                if is_completed:
+                    if -2.0 <= delta <= 15.0 or (preview_match and -2.0 <= delta <= 60.0):
+                        matched_user = idx + 1
+                        break
+                elif abs(delta) <= 2.0 and preview_match:
+                    matched_user = idx + 1
+                    break
+            elif is_completed and preview_match:
+                matched_user = idx + 1
+                break
+        if matched_user is not None:
+            anchor = matched_user
+            last_persisted = matched_user
+            if is_completed:
+                while (last_persisted < len(messages)
+                       and isinstance(messages[last_persisted], dict)
+                       and messages[last_persisted].get("role") == "user"):
+                    last_persisted += 1
+                if (last_persisted < len(messages)
+                        and isinstance(messages[last_persisted], dict)
+                        and messages[last_persisted].get("role") == "assistant"):
+                    last_persisted += 1
+        else:
+            while (last_persisted < len(messages)
+                   and msg_ts[last_persisted] is not None
+                   and msg_ts[last_persisted] <= bts - 2.0):
+                last_persisted += 1
+            anchor = last_persisted
+        for tool_name in block["tools"]:
+            md_tools.append((tool_name, anchor))
+    if not md_tools:
+        return {}
+    if (len(md_tools) >= len(unanchored)
+            and all(isinstance(ev, dict) and md_tools[k][0] == ev.get("name")
+                    for k, (_, ev) in enumerate(unanchored))):
+        return {unanchored[k][0]: md_tools[k][1] for k in range(len(unanchored))}
+    inferred: dict[int, int] = {}
+    m_pos = 0
+    for note_idx, ev in unanchored:
+        if not isinstance(ev, dict):
+            return {}
+        if m_pos < len(md_tools) and md_tools[m_pos][0] == ev.get("name"):
+            inferred[note_idx] = md_tools[m_pos][1]
+            m_pos += 1
+        elif str(ev.get("result") or "").startswith(_UNVERIFIED_TOOL_PREFIX):
+            fallback = md_tools[m_pos][1] if m_pos < len(md_tools) else md_tools[-1][1]
+            inferred[note_idx] = fallback
+        else:
+            return {}
+    return inferred
+
+
+def _weave_restored_tools(
+    lines: list,
+    tool_history: list,
+    *,
+    inferred_anchors: dict[int, int] | None = None,
+    interrupted=None,
+) -> list:
+    """Place saved tool notes in their chronological turn slots instead of at the bottom.
+
+    Notes carrying ``after_message`` (or inferred from ``SessionContextFile``)
+    appear right after that message (after the triggering user prompt, before
+    the assistant reply). Legacy notes without any anchor stay collapsed in a
+    single header at the top when messages exist, so reopening a conversation
+    never floods the bottom below the latest answer.
+
+    ``interrupted`` is the saved turn that stopped before its answer. When its
+    prompt was saved early it is already in ``lines`` and is not drawn again;
+    otherwise it is shown after the saved messages, followed by the tools that
+    turn ran.
+    """
+    if any(entry[0] in {"tool", "restored_sello", "restored_tools", "restored_legacy_tools"}
+           for entry in lines):
+        return lines
+    open_prompts: list[str] = []
+    turn_start = None
+    if interrupted is not None:
+        raw_prompts = [item for item in (interrupted.prompt, *(interrupted.followups or ()))
+                       if isinstance(item, str) and item]
+        # A prompt saved early (before the turn stopped) is already in `lines`;
+        # don't draw it a second time from the resume snapshot.
+        saved_user = {entry[1] for entry in lines if entry[0] in {"user", "pending_user"}}
+        open_prompts = [p for p in raw_prompts if p not in saved_user]
+        start = interrupted.tool_history_start
+        if raw_prompts and type(start) is int and 0 <= start <= len(tool_history):
+            turn_start = start
+    tail = [("interrupted_user", prompt, None) for prompt in open_prompts]
+    if not tool_history:
+        return [*lines, *tail]
+    restored = _restored_sello_notes(tool_history)
+    turn_tools: list[tuple[int, dict]] = []
+    total_messages = sum(1 for entry in lines if entry[0] in {"user", "assistant"})
+    anchored: dict[int, list[tuple[int, dict]]] = {}
+    unanchored: list[tuple[int, dict]] = []
+    for index, event in enumerate(tool_history, start=1):
+        if turn_start is not None and index > turn_start:
+            turn_tools.append((index, event))
+            continue
+        pos = event.get("after_message") if isinstance(event, dict) else None
+        if not (type(pos) is int and pos >= 0) and inferred_anchors:
+            pos = inferred_anchors.get(index)
+        if type(pos) is int and pos >= 0:
+            anchored.setdefault(min(pos, total_messages), []).append((index, event))
+        else:
+            unanchored.append((index, event))
+    woven: list = []
+    if unanchored:
+        if total_messages > 0:
+            woven.append(("restored_legacy_tools", "", {"entries": unanchored, "restored": restored}))
+        else:
+            woven.extend(_restored_tool_line_entries(unanchored, restored))
+    if 0 in anchored:
+        woven.extend(_restored_tool_line_entries(anchored[0], restored))
+    msg_idx = 0
+    for entry in lines:
+        woven.append(entry)
+        if entry[0] in {"user", "assistant"}:
+            msg_idx += 1
+            if msg_idx in anchored:
+                woven.extend(_restored_tool_line_entries(anchored[msg_idx], restored))
+    woven.extend(tail)
+    if turn_tools:
+        woven.extend(_restored_tool_line_entries(turn_tools, restored))
+    return woven
+
+
 class SessionMixin:
     """Chat sessions, the queue, the idea box, and harness import."""
 
+    @staticmethod
+    def _user_card(text, pending=None):
+        card = SelectableText(Text(text, style=TEXT), selection_text=text, classes="user-turn")
+        if pending is not None:
+            pending["card"] = card
+            if not pending.get("responding"):
+                card.add_class("pending")
+                card.border_subtitle = tr("Pending")
+        return card
+
+    def _update_followups(self, instructions, *, status: Literal["responding", "accepted", "returned"]):
+        """Show receipt immediately, retaining rollback state until the step succeeds."""
+        lines = self._active_lane().lines
+        remaining = list(instructions)
+        removed = []
+        for index, line in enumerate(lines):
+            if not remaining:
+                break
+            if line[0] != "pending_user" or line[1] not in remaining:
+                continue
+            _, text, state = line
+            remaining.remove(text)
+            card = state.get("card")
+            if status == "returned":
+                removed.append(index)
+                if card is not None and card.is_attached:
+                    card.remove()
+                continue
+            if status == "accepted":
+                lines[index] = ("user", text, None)
+            else:
+                state["responding"] = True
+            if card is not None and card.has_class("pending"):
+                card.border_subtitle = ""
+                card.remove_class("pending")
+        for index in reversed(removed):
+            lines.pop(index)
+
+    def _take_turn_followups(self) -> bool:
+        """Move typed messages into the current request in FIFO order at a safe boundary."""
+        queue = self._queued_messages
+        if not queue or not isinstance(queue[0], TurnFollowup):
+            return False
+        from isycode.reasoning_options import steering_support
+        if steering_support(*self._steering_target()) is False:
+            return False
+        taken = 0
+        while queue and isinstance(queue[0], TurnFollowup) and len(self._pending_steering) < 8:
+            text = str(queue.pop(0))
+            self._steering_restore_positions.setdefault(text, []).append(0)
+            self._pending_steering.append(text)
+            self._mount_user_turn(text, pending=True)
+            taken += 1
+        if taken:
+            self._steering_try_active = True
+            self._paint_queued_messages()
+        return bool(taken)
+
     def _paint_queued_messages(self):
-        if not self._lane_on_screen() or not self.is_mounted:
+        if (not self._lane_on_screen() or not self.is_mounted
+                or not self.screen_stack or getattr(self, "_shutting_down", False)):
             return
         if self._selected_queued_message not in self._queued_messages:
             self._selected_queued_message = None
-        base = self.screen_stack[0]
-        base.query_one("#queued-row").display = bool(self._queued_messages)
-        box = base.query_one("#queued-box", QueuedBox)
-        selected = self._selected_queued_message
-        preview = selected or (self._queued_messages[0] if self._queued_messages else "")
-        box.title = tr("Queued · {len}{value}     {fit_cells}", len=len(self._queued_messages), value=" · selected" if selected else "", fit_cells=_fit_cells(" ".join(preview.split()), max(8, box.content_size.width - 25)))
-        listing = base.query_one("#queued-options", OptionList)
-        listing.clear_options()
-        listing.add_options([Option(_fit_cells(" ".join(text.split()), 80), id=str(index)) for index, text in enumerate(self._queued_messages)])
+        try:
+            base = self.screen_stack[0]
+            base.query_one("#queued-row").display = bool(self._queued_messages)
+            box = base.query_one("#queued-box", QueuedBox)
+            selected = self._selected_queued_message
+            preview = selected or (self._queued_messages[0] if self._queued_messages else "")
+            if not self._queued_messages:
+                base.query_one("#queue-notice").display = False
+            box.set_queue_preview(len(self._queued_messages), preview)
+            listing = base.query_one("#queued-options", OptionList)
+            listing.clear_options()
+            listing.add_options([Option(_fit_cells(" ".join(text.split()), 80), id=str(index)) for index, text in enumerate(self._queued_messages)])
+        except (NoMatches, NoScreen, ScreenStackError, IndexError):
+            return
 
     def _select_queued_message(self, index):
         if 0 <= index < len(self._queued_messages):
@@ -237,23 +569,32 @@ class SessionMixin:
         provider = selected_provider_name()
         return provider, resolved_chat_model(provider)
 
-    def _queue_steer_warning(self):
-        from isycode.reasoning_options import steering_support
-        provider, model = self._steering_target()
-        support = steering_support(provider, model)
-        label = self._model_display_label(provider, model)
-        message = label + (" no permite steer" if support is False else " · soporte steer sin confirmar")
-        self.screen_stack[0].query_one("#queue-warning", Static).update(Text(message, style=YELLOW))
-        self.screen_stack[0].query_one("#queue-notice").display = True
+    def _queue_steer_warning(self, message=None):
+        if not self.is_mounted or not self.screen_stack or getattr(self, "_shutting_down", False):
+            return
+        if not message:
+            label = self._model_display_label(*self._steering_target())
+            message = tr("{model} can only receive messages after this turn.", model=label)
+        if not self._queued_messages:
+            self.notify(message, severity="warning", markup=False)
+            return
+        try:
+            base = self.screen_stack[0]
+            base.query_one("#queue-warning", Static).update(Text(message, style=YELLOW))
+            base.query_one("#queue-notice").display = True
+        except (NoMatches, NoScreen, ScreenStackError, IndexError):
+            return
 
     def _promote_queued_message(self):
+        if not self.screen_stack or getattr(self, "_shutting_down", False):
+            return
         from isycode.reasoning_options import steering_support
         selected = self._selected_queued_message
         if selected is None or selected not in self._queued_messages:
             return
         prompt = self.screen_stack[0].query_one("#prompt-input", PromptArea)
         if prompt.text.strip():
-            self.notify(tr("Keep the draft; Send must be empty to steer a selected queued message"), severity="warning")
+            self.notify(tr("Clear the input box to send the selected message now."), severity="warning")
             return
         if self._chat_turn_task is None or self._chat_turn_task.done():
             self._undo_queued_message()
@@ -269,7 +610,11 @@ class SessionMixin:
             self._steering_restore_positions.setdefault(selected, []).append(position)
             self._queued_messages.remove(selected)
             self._selected_queued_message = None
-            self.screen_stack[0].query_one("#queue-notice").display = False
+            if self.screen_stack:
+                try:
+                    self.screen_stack[0].query_one("#queue-notice").display = False
+                except (NoMatches, NoScreen, ScreenStackError, IndexError):
+                    pass
             self._paint_queued_messages()
 
     def _show_operational_log(self, arg: str = "") -> None:
@@ -293,6 +638,7 @@ class SessionMixin:
 
     def _return_steering_to_queue(self, instructions, *, unsupported=False):
         from isycode.reasoning_options import record_steering_result
+        self._update_followups(instructions, status="returned")
         for instruction in reversed(list(instructions)):
             positions = self._steering_restore_positions.get(instruction, [])
             position = positions.pop() if positions else len(self._queued_messages)
@@ -301,16 +647,16 @@ class SessionMixin:
         if unsupported:
             record_steering_result(*self._steering_target(), False)
         self._paint_queued_messages()
+        message = (tr("Your message is queued for the next turn.") if unsupported else
+                   tr("No confirmation. Your message is back in the queue."))
         if self._lane_on_screen():
-            self._queue_steer_warning()
-            if not unsupported:
-                self.screen_stack[0].query_one("#queue-warning", Static).update(Text(tr("Steer got no confirmed response · message returned to the queue"), style=YELLOW))
-        message = ("Steer no soportado por provider · mensaje devuelto a queued; continuando el turno original."
-                   if unsupported else "Steer no confirmado · devuelto a queued.")
+            self._queue_steer_warning(message)
         self._set_activity(message, YELLOW)
         self._append(message, YELLOW, log_only=True)
 
     def _undo_queued_message(self):
+        if not self.screen_stack or getattr(self, "_shutting_down", False):
+            return
         selected = self._selected_queued_message
         if selected is None or selected not in self._queued_messages:
             return
@@ -374,15 +720,19 @@ class SessionMixin:
                 or lane.operation_started_at is not None)
 
     def _paint_idea_box(self) -> None:
-        if not self._lane_on_screen() or not self.is_mounted:
+        if (not self._lane_on_screen() or not self.is_mounted
+                or not self.screen_stack or getattr(self, "_shutting_down", False)):
             return
         for screen in self.screen_stack:
             if isinstance(screen, IdeaNoteScreen) and screen.is_mounted:
-                screen.query_one("#idea-note-content", Static).update(
-                    Text(self._idea_box or tr("Capture an idea · Ctrl+Shift+Enter")))
+                try:
+                    screen.query_one("#idea-note-content", Static).update(
+                        Text(self._idea_box or tr("Capture an idea · Ctrl+Shift+Enter")))
+                except (NoMatches, NoScreen, ScreenStackError):
+                    pass
         try:
             box = self.screen_stack[0].query_one("#idea-box", Static)
-        except NoMatches:
+        except (NoMatches, NoScreen, ScreenStackError, IndexError):
             return
         body = self._idea_box or tr("Capture an idea · Ctrl+Shift+Enter")
         if not box.display:
@@ -392,21 +742,35 @@ class SessionMixin:
                 self._set_activity(tr("Idea · {idea}", idea=self._idea_box), MUTED)
             return
         is_narrow = getattr(self, "size", None) and self.size.width < 100
-        box.border_title = tr("Idea · Space") if is_narrow else tr("Idea · Space expand")
+        title = tr("Idea · Space") if is_narrow else tr("Idea · Space expand")
+        box.border_title = " " + title + " "
         lane = self._active_lane()
         busy = self._turn_busy()
-        activity = ""
+        width = box.content_size.width
+        heading = Text()
         if busy:
             now = _time.monotonic()
             started_at = lane.operation_started_at
             elapsed_s = max(0, int(now - started_at)) if started_at is not None else 0
             action = lane.operation_label or tr("Thinking…")
-            activity = action + f" {elapsed_s}s"
+            elapsed = _elapsed_label(elapsed_s)
+            total = ""
             if lane.turn_started_at is not None:
-                total_s = max(0, int(now - lane.turn_started_at))
-                activity += f" · total {total_s}s"
-        label = tr("Idea box") + (" · " + activity if activity else "")
-        heading = Text(label, style=f"bold {TEXT}")
+                total = " · total " + _elapsed_label(now - lane.turn_started_at)
+            if width and width < cell_len(total + elapsed) + 14:
+                total = ""
+            mark = "> " if self._ascii_only else "◆ "
+            if width:
+                action = _fit_cells(action, width - cell_len(mark + elapsed + total) - 1)
+            heading.append(mark, style=CYAN)
+            heading.append(action, style="bold " + TEXT)
+            heading.append(" " + elapsed, style=YELLOW)
+            heading.append(total, style=MUTED)
+            heading.append("\n")
+        # Keep model metadata off the operation clock, even during long tool runs.
+        label = tr("Idea box") if not busy else ""
+        heading.append(label, style="bold " + TEXT)
+        joiner = " · " if label else ""
         try:
             name = selected_provider_name()
             model = resolved_chat_model(name)
@@ -414,26 +778,30 @@ class SessionMixin:
             preset = PRESETS.get(name, {})
             preset_label = preset.get("label") or name
             model_name = model_display_name(model)
-            available = box.content_size.width - cell_len(label) - 3
+            available = width - cell_len(label + joiner)
             if is_narrow:
                 if box.content_size.width and available >= 7:
                     provider_budget = min(cell_len(preset_label), max(3, min(8, available // 3)))
                     compact_provider = _fit_cells(preset_label, provider_budget)
                     model_budget = max(1, available - cell_len(compact_provider) - 1)
                     compact_model = _fit_cells(model_name, model_budget)
-                    heading.append(" · " + compact_provider + "/" + compact_model, style=CYAN)
+                    heading.append(joiner + compact_provider + "/" + compact_model, style=CYAN)
             else:
                 from isycode.reasoning_options import reasoning_label
                 suffix = f" / {tr(reasoning_label(name, model, preset.get('reasoning_effort')).capitalize())} · {preset_label}"
-                if box.content_size.width and available > cell_len(suffix):
+                if width and available < cell_len(suffix) + 6:
+                    suffix = " · " + preset_label
+                if width and available < cell_len(suffix) + 6:
+                    suffix = ""
+                if width:
                     model_name = _fit_cells(model_name, available - cell_len(suffix))
-                heading.append(" · " + model_name + suffix, style=CYAN)
+                heading.append(joiner + model_name, style=CYAN)
+                heading.append(suffix, style=MUTED)
         except (ConfigurationError, ProviderError):
             pass
-        if box.content_size.width:
-            heading.truncate(box.content_size.width, overflow="ellipsis")
-        heading.append("\n")
-        heading.append(body, style=TEXT)
+        if not heading.plain.endswith("\n"):
+            heading.append("\n")
+        heading.append(body, style=TEXT if self._idea_box else MUTED)
         box.update(heading)
 
     def _mark_idea_nudge_due(self) -> None:
@@ -463,7 +831,7 @@ class SessionMixin:
         if len(self.screen_stack) > 1:
             self.set_timer(0.25, self._send_next_queued_message)
             return
-        text = self._queued_messages[0]
+        text = str(self._queued_messages[0])
         try:
             self._image_attachments.prepare([{"role": "user", "content": text}], selected_provider_name(), resolved_chat_model(selected_provider_name()))
         except ValueError as exc:
@@ -706,6 +1074,7 @@ class SessionMixin:
                 self._set_activity(tr("Transcript copy stopped · session id was not returned."), YELLOW)
                 return False
             self._active_chat_session_id = session_id
+            self._active_lane().persisted_messages += 1
 
         self._set_activity(
             tr("Copied transcript from {label} · {len} messages", label=label, len=len(transcript.messages)), GREEN)
@@ -916,6 +1285,8 @@ class SessionMixin:
         if not self.screen_stack:
             return  # the 1 s timer can still tick while the app shuts down
         self._sync_terminal_title()
+        if self._throughput.tick(_time.monotonic()):
+            self._refresh_usage()
         if self._loop_task is not None and not self._loop_task.done():
             self._paint_idea_box()
         try:
@@ -1056,15 +1427,24 @@ class SessionMixin:
     def _clear_open_conversation(self) -> None:
         """Drop the open chat. Does not create or delete a saved session."""
         lane = self._foreground_lane()
+        lane.full_access_scope = None
+        lane.interrupted_turn = None
+        self._paint_workspace_chrome()
         self.query_one("#prompt-input", PromptArea).load_text("")
         self._draft_text = ""
         self._retry_prompt = None
         self._history = []
         self._tool_history = []
+        lane.persisted_messages = 0
+        lane.turn_message_anchor = None
+        lane.open_user_prompt = None
         self._idea_box = ""
         self._idea_nudge_due = False
         self._paint_idea_box()
         self._usage = UsageLedger()
+        self._last_context_input_tokens = self._last_request_chars = None
+        self._last_usage_model = self._active_context_messages = None
+        self._last_output_tokens = 0
         self._throughput = ThroughputMeter()
         self._refresh_usage()
         self._conversation_summary = ""
@@ -1179,11 +1559,36 @@ class SessionMixin:
         self._agent_context = dict(context) if isinstance(context, dict) else None
         return True
 
+    def _legacy_context_anchors(self, lane, session) -> dict[int, int]:
+        """Recover display-only per-turn anchors from SessionContextFile for legacy notes."""
+        if not lane.tool_history:
+            return {}
+        if all(isinstance(ev, dict) and type(ev.get("after_message")) is int and ev["after_message"] >= 0
+               for ev in lane.tool_history):
+            return {}
+        ctx_file = self._session_context_file(lane=lane)
+        try:
+            stat = ctx_file.path.stat()
+            if stat.st_size <= 0 or stat.st_size > _MAX_LEGACY_CONTEXT_BYTES:
+                return {}
+            raw = ctx_file.path.read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            return {}
+        return _infer_legacy_anchors_from_context(session.messages, lane.tool_history, raw)
+
     async def _load_session_into_lane(self, lane, session) -> None:
         """Replace a lane's transcript, notes and draft with exactly this saved session."""
+        lane.full_access_scope = None
+        lane.interrupted_turn = None
         lane.divergence_prompted = False
         lane.history = [{"role": message["role"], "content": message["content"]}
                         for message in session.messages]
+        lane.persisted_messages = len(session.messages)
+        # An unanswered prompt at the tail is the message a retry or resume answers.
+        lane.open_user_prompt = (
+            session.messages[-1].get("content")
+            if session.messages and session.messages[-1].get("role") == "user" else None)
+        lane.turn_message_anchor = None
         lane.session_save_warned = False
         state = session.state if isinstance(session.state, dict) else {}
         lane.tool_history = list(state.get("tool_history", []))
@@ -1191,15 +1596,14 @@ class SessionMixin:
         lane.conversation_recent_context = ""
         lane.idea_box = state.get("idea_box", "")
         lane.usage = UsageLedger.from_state(state["usage"]) if "usage" in state else UsageLedger()
+        if "usage" not in state and session.messages:
+            lane.usage.record(None)
         try:
             previous_provider = selected_provider_name()
             previous_model = resolved_chat_model(previous_provider)
         except (ConfigurationError, ProviderError):
             previous_provider, previous_model = None, None
-        self._show_lane(lane)
         lane.throughput = ThroughputMeter()
-        if "usage" not in state and session.messages:
-            lane.usage.record(None)
         lane.retry_prompt = None
         lane.draft_text = state.get("draft", "")
         lane.partial = ""
@@ -1209,15 +1613,30 @@ class SessionMixin:
         lane.stream_block = None
         lane.session_context_key = session.session_id
         lane.session_context_initialized = True
-        lane.lines = []
+        attachments = getattr(self, "_image_attachments", None)
+        if attachments is not None:
+            attachments.reserve_labels(session.messages)
+        inferred = self._legacy_context_anchors(lane, session)
+        base_lines = []
         for message in session.messages:
             if message["role"] == "user":
-                lane.lines.append(("user", message["content"], message.get("sent_at")))
+                base_lines.append(("user", message["content"], message.get("sent_at")))
             elif message["role"] == "assistant":
-                lane.lines.append(("assistant", message["content"], message.get("sent_at")))
+                base_lines.append(("assistant", message["content"], message.get("sent_at")))
         ctx_file = self._session_context_file(lane=lane)
         ctx_file.seed_from_messages(session.messages)
         lane.session_context_digest = ctx_file.file_digest()
+        try:
+            from isycode.turn_resume import load_interrupted
+            lane.interrupted_turn = load_interrupted(
+                ctx_file.resume_path,
+                lane.persisted_messages,
+                text_path=ctx_file.resume_text_path,
+            )
+        except (OSError, ValueError, TypeError):
+            lane.interrupted_turn = None
+        lane.lines = _weave_restored_tools(base_lines, lane.tool_history, inferred_anchors=inferred,
+                                           interrupted=lane.interrupted_turn)
         self._show_lane(lane)
         if state.get("provider") and not self._provider_env_override:
             os.environ["ISYCODE_PROVIDER"] = state["provider"]
@@ -1252,7 +1671,14 @@ class SessionMixin:
                 MUTED)
         self._remember_lane_ui_state(lane)
         self._append("  " + tr("Conversation reopened · {title} · {len} messages", title=session.title, len=len(session.messages)), GREEN)
+        if lane.interrupted_turn is not None:
+            self._append(
+                "  " + tr("Interrupted turn restored · write to continue it or use /resume"),
+                CYAN,
+            )
         self._sync_terminal_title(session.title)
+        if self._foreground_lane() is lane:
+            lane.persisted_state_snapshot = json.dumps(self._session_state(), sort_keys=True)
         await self._refresh_work_list()
 
     async def _delete_chat_session(self, session_id: str, *, allow_once: bool = False) -> None:
@@ -1298,6 +1724,9 @@ class SessionMixin:
         message = tr("Conversation deletion · {decision} · {value}",
                      decision=result.decision, value=result.reason[:160])
         if result.decision == "ALLOW":
+            from isycode.turn_resume import clear_interrupted
+            ctx_del = SessionContextFile(self._workspace_root, session_id)
+            clear_interrupted(ctx_del.resume_path, ctx_del.resume_text_path)
             if self._active_chat_session_id == session_id:
                 lane = self._foreground_lane()
                 task = lane.chat_turn_task if lane.chat_turn_task is not None and not lane.chat_turn_task.done() else lane.loop_task
@@ -1345,6 +1774,31 @@ class SessionMixin:
         if result.decision == "ALLOW":
             self.run_worker(self._refresh_work_list(), group="work-list")
 
+    def _sessions_persisting(self) -> bool:
+        return bool(
+            self._chat_session_owner is not None
+            and self._sessions_enabled()
+            and not self._session_is_diverged(self._active_chat_session_id)
+        )
+
+    def _tool_history_anchor(self) -> int:
+        """Persisted message index right before the currently running tool's reply."""
+        lane = self._active_lane()
+        if lane.turn_message_anchor is not None:
+            return lane.turn_message_anchor
+        if self._sessions_persisting():
+            return lane.persisted_messages
+        return len(self._history)
+
+    def _prompt_already_saved(self, text: str) -> bool:
+        """True when this exact prompt is the saved conversation's open message.
+
+        A turn stopped before its answer already stored the prompt; resuming or
+        retrying answers that message instead of appending a duplicate.
+        """
+        lane = self._active_lane()
+        return bool(self._sessions_persisting() and lane.open_user_prompt == text)
+
     def _persist_chat_message(self, role: str, content: str, *, sent_at: str | None = None) -> None:
         """Save one message through the owner when this workspace saves conversations."""
         owner = self._chat_session_owner
@@ -1352,9 +1806,13 @@ class SessionMixin:
             return
         if self._session_is_diverged(self._active_chat_session_id):
             return  # this window keeps the turn in memory; the saved one is not touched
+        lane = self._active_lane()
         state = self._session_state()
         outcome, session_id = owner.record(
             self._active_chat_session_id, role, content, state=state, sent_at=sent_at)
+        if outcome.decision == "ALLOW":
+            lane.persisted_messages += 1
+            lane.persisted_state_snapshot = json.dumps(state, sort_keys=True)
         self._apply_persisted_message(outcome, session_id)
 
     async def _persist_chat_message_async(self, role: str, content: str, *,
@@ -1368,10 +1826,16 @@ class SessionMixin:
             return
         if self._session_is_diverged(self._active_chat_session_id):
             return
+        lane = self._active_lane()
         state = self._session_state()
+        snapshot = json.dumps(state, sort_keys=True)
         target = self._active_chat_session_id
 
         def apply(result) -> None:
+            outcome, _ = result
+            if outcome.decision == "ALLOW":
+                lane.persisted_messages += 1
+                lane.persisted_state_snapshot = snapshot
             if self._active_chat_session_id == target:  # else they switched; keep theirs
                 self._apply_persisted_message(*result)
 
@@ -1486,6 +1950,7 @@ class SessionMixin:
                 lane.divergence_prompted = False
                 return
             lane.usage = owner.saved_usage(new_id)
+            lane.persisted_messages = len(messages)
             rekey_lane(self, lane, new_id)
             if self._foreground_lane() is lane:
                 self._refresh_usage()
@@ -1640,7 +2105,14 @@ class SessionMixin:
             if getattr(self, "is_running", False):
                 self.run_worker(self._refresh_work_list(), group="work-list")
 
+    def _cancel_draft_timer(self) -> None:
+        timer = getattr(self, "_draft_timer", None)
+        if timer is not None:
+            timer.stop()
+            self._draft_timer = None
+
     def _capture_running_session(self) -> None:
+        self._cancel_draft_timer()
         self._copy_composer_draft()
         lane = self._foreground_lane()
         if lane.loop_task is not None and not lane.loop_task.done():
@@ -1648,6 +2120,7 @@ class SessionMixin:
         self._save_draft()
 
     def _show_lane(self, lane) -> None:
+        self._cancel_draft_timer()
         current = self._foreground_lane()
         if current is not lane:
             self._remember_lane_ui_state(current)
@@ -1660,6 +2133,7 @@ class SessionMixin:
         else:
             restored_ui = False
         self._show_chat_again()
+        self._paint_workspace_chrome()
         self._repaint_conversation()
         try:
             prompt = self.query_one("#prompt-input", PromptArea)
@@ -1707,22 +2181,68 @@ class SessionMixin:
         if not lane.lines and not lane.partial and not partial_reason and not lane.tool_history:
             self._mount_idle_board()
             return
-        entries = list(lane.lines)
-        has_tool_timeline = False
+        entries = _weave_restored_tools(list(lane.lines), lane.tool_history)
         index = 0
         while index < len(entries):
             kind, text, extra, *role = entries[index]
+            if kind == "restored_sello" and isinstance(extra, dict) and extra.get("restored_call") is not None:
+                restored_call = extra["restored_call"]
+                card = CommandOutputCard(restored_call.title,
+                                         identification=restored_call.identification)
+                card.add_class("sello-restored")
+                chat.mount_history(card, 1)
+                card.finish("Earlier · not run again", output=restored_call.raw,
+                            presentation=restored_call.presentation)
+                index += 1
+                continue
+            if kind == "restored_tools" and isinstance(extra, dict):
+                events = extra.get("events") or []
+                if events:
+                    box = Collapsible(
+                        *(_saved_call(idx, ev) for idx, ev in events),
+                        title=tr("Earlier tools · {len} · not run again", len=len(events)),
+                        collapsed=False, classes="tool-history saved-calls")
+                    box._title.display = False
+                    chat.mount_history(box, len(events))
+                index += 1
+                continue
+            if kind == "restored_legacy_tools" and isinstance(extra, dict):
+                legacy_entries = extra.get("entries") or []
+                restored_map = extra.get("restored") or {}
+                if legacy_entries:
+                    children = []
+                    sello_to_finish = []
+                    for idx, ev in legacy_entries:
+                        if idx in restored_map:
+                            rc = restored_map[idx]
+                            card = CommandOutputCard(rc.title, identification=rc.identification)
+                            card.add_class("sello-restored", "work-command")
+                            children.append(card)
+                            sello_to_finish.append((card, rc))
+                        else:
+                            children.append(_saved_call(idx, ev))
+                    box = Collapsible(
+                        *children,
+                        title=tr("Earlier tools · {len} · not run again", len=len(legacy_entries)),
+                        collapsed=True,
+                        classes="tool-history",
+                    )
+                    chat.mount(box)
+                    for card, rc in sello_to_finish:
+                        card.finish("Earlier · not run again", output=rc.raw,
+                                    presentation=rc.presentation)
+                index += 1
+                continue
             if kind == "tool" and isinstance(extra, dict) and extra.get("sello") is not None:
                 # Sello card of a native ISyCo call: rebuilt from the retained
                 # identity, result and parse (in memory only; never authority).
                 card = CommandOutputCard(extra["sello"].subject, identification=extra["sello"])
                 card.notes = str(extra.get("notes") or "")
                 extra["card"] = card
-                chat.mount(card)
+                chat.mount_call(card, extra)
                 if extra.get("state") != "Running":
                     card.finish(str(extra.get("state") or "Completed"), output=str(extra.get("raw") or ""),
                                 presentation=extra.get("presentation"))
-                has_tool_timeline = True
                 index += 1
                 continue
             if kind == "tool":
@@ -1736,6 +2256,8 @@ class SessionMixin:
                         break
                     run.append((next_text, next_event))
                     index += 1
+                    if chat.in_turn:
+                        break
                 cards = []
                 for base_label, event in run:
                     notes = str(event.get("notes") or "")
@@ -1745,8 +2267,21 @@ class SessionMixin:
                     running = event.get("state") == "Running"
                     base_label = str(event.get("base_label") or base_label)
                     label = base_label + " · Running" if running else str(event.get("label") or base_label)
+                    # Live, each diff is mounted at the top of the leaf, so the
+                    # newest comes first; repaint keeps that order.
+                    details = [applied_diff_card(shown)
+                               for shown in reversed(event.get("applied_diffs") or ())]
+                    old = event.get("command_card")
+                    if old is not None:
+                        output = CommandOutputCard(old.command, identification=old.identification)
+                        output.finish(old.status, output=old.output, receipt=old.receipt,
+                                      truncated=old.output_truncated, presentation=old.presentation)
+                        output._started = old._started
+                        output._duration = old._duration
+                        event["command_card"] = output
+                        details.append(output)
                     card = Collapsible(
-                        body, title=label, collapsed=True,
+                        *details, body, title=label, collapsed=True,
                         collapsed_symbol="", expanded_symbol="", classes="tool-activity-leaf")
                     cards.append((event, card, base_label, body))
                 first_card, first_label = cards[0][1:3]
@@ -1757,17 +2292,21 @@ class SessionMixin:
                     event["body"] = body
                     event["card"] = card
                     event["group"] = group
-                chat.mount(group)
+                chat.mount_call(group, extra)
                 for event, card, _, _ in cards:
                     if event.get("state") != "Running":
                         group.finish_leaf(card, str(event.get("label") or card.title))
-                has_tool_timeline = True
                 continue
             index += 1
-            if kind == "user":
-                if clock_label(extra):
+            if kind in {"user", "pending_user", "interrupted_user"}:
+                if kind == "user" and clock_label(extra):
                     chat.mount(Static(Text(clock_label(extra), style=MUTED), classes="message-clock"))
-                chat.mount(SelectableText(Text(text, style=TEXT), selection_text=text, classes="user-turn"))
+                card = self._user_card(text, extra if kind == "pending_user" else None)
+                if kind == "interrupted_user":
+                    # Asked before the turn stopped; saved once the turn finishes.
+                    card.add_class("interrupted")
+                    card.border_subtitle = tr("Interrupted")
+                chat.mount(card)
             elif kind == "assistant":
                 role_name = role[0] if role else None
                 if clock_label(extra):
@@ -1787,31 +2326,6 @@ class SessionMixin:
                 chat.mount(block)
             elif kind == "note":
                 chat.mount(SelectableText(Text(text, style=extra or TEXT), selection_text=text))
-        if lane.tool_history and not has_tool_timeline:
-            # Sello (phase F): a restored session repaints the saved notes of ISyCo
-            # integrations with their own card, rebuilt from the recorded call name
-            # and arguments only. Every other note stays in the generic history.
-            restored = _restored_sello_notes(lane.tool_history)
-            for restored_call in restored.values():
-                card = CommandOutputCard(restored_call.title,
-                                         identification=restored_call.identification)
-                card.add_class("sello-restored")
-                chat.mount(card)
-                card.finish("Earlier · not run again", output=restored_call.raw,
-                            presentation=restored_call.presentation)
-            remaining = [(index, event) for index, event in enumerate(lane.tool_history, start=1)
-                         if index not in restored]
-            if remaining:
-                history_text = (
-                    "Earlier tool notes. They may be stale. No tool was run again.\n\n"
-                    + "\n".join(_tool_note_line(index, event) for index, event in remaining)
-                )
-                chat.mount(Collapsible(
-                    Static(Text(history_text, style=MUTED)),
-                    title=tr("Earlier tools · {len} · not run again", len=len(remaining)),
-                    collapsed=True,
-                    classes="tool-history",
-                ))
         if partial_reason:
             lane.partial_reason = partial_reason
             block = ThoughtBlock()
@@ -1915,6 +2429,8 @@ class SessionMixin:
         lane.history = [{"role": message["role"], "content": message["content"]}
                         for message in session.messages
                         if message.get("role") in {"user", "assistant"}]
+        lane.persisted_messages = len(session.messages)
+        lane.turn_message_anchor = None
         state = session.state if isinstance(session.state, dict) else {}
         lane.tool_history = list(state.get("tool_history", []))
         lane.conversation_summary = state.get("conversation_summary", "") or ""
@@ -1930,12 +2446,29 @@ class SessionMixin:
         lane.partial_reason_chunks = []
         lane.stream_widget = None
         lane.stream_block = None
-        lane.lines = []
+        lane.session_context_key = session.session_id
+        try:
+            from isycode.turn_resume import load_interrupted
+            ctx_file = self._session_context_file(lane=lane)
+            lane.interrupted_turn = load_interrupted(
+                ctx_file.resume_path,
+                lane.persisted_messages,
+                text_path=ctx_file.resume_text_path,
+            )
+        except (OSError, ValueError, TypeError):
+            lane.interrupted_turn = None
+        attachments = getattr(self, "_image_attachments", None)
+        if attachments is not None:
+            attachments.reserve_labels(session.messages)
+        inferred = self._legacy_context_anchors(lane, session)
+        base_lines = []
         for message in session.messages:
             if message.get("role") == "user":
-                lane.lines.append(("user", message.get("content", ""), message.get("sent_at")))
+                base_lines.append(("user", message.get("content", ""), message.get("sent_at")))
             elif message.get("role") == "assistant":
-                lane.lines.append(("assistant", message.get("content", ""), message.get("sent_at")))
+                base_lines.append(("assistant", message.get("content", ""), message.get("sent_at")))
+        lane.lines = _weave_restored_tools(base_lines, lane.tool_history, inferred_anchors=inferred,
+                                           interrupted=lane.interrupted_turn)
         return lane
 
     def _post_user_text(self, lane, text: str) -> str:

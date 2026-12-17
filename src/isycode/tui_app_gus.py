@@ -17,7 +17,7 @@ from isycode.gus_dispatch import GusToolDispatcher
 from isycode.gus_l0 import fingerprint as l0_fingerprint
 from isycode.gus_memory import GusMemoryOwner, GusMemoryStore
 from isycode.gus_role import GusRoleError, load_gus_role
-from isycode.gus_roots import GusRoots, GusRootsError, GusSettingsStore, scope_text
+from isycode.gus_roots import GusRoots, GusRootsError, GusSettingsStore, is_running_install, scope_text
 from isycode.gus_session import GusState, GusUnavailable, gus_work
 from isycode.localization import tr
 from isycode.providers import PRESETS
@@ -118,6 +118,7 @@ class GusMixin:
             elif state == "saved" and not self._saved_key_usable(chosen):
                 if not await self._grant_key_use(chosen):
                     continue
+            self._maybe_refresh_provider_quota(chosen)
             prev_scope = getattr(self, "_models_scope", None)
             prev_target = getattr(self, "_models_target", "chat")
             self._models_scope = chosen
@@ -158,7 +159,8 @@ class GusMixin:
             roots, on_target=lambda target: self._paint_workspace_chrome(),
             on_toggle=self._toggle_gus_setting, on_scope=self._save_gus_scope,
             on_memory_mode=self._gus_memory_mode_changed,
-            on_memories=self._open_gus_memory))
+            on_memories=self._open_gus_memory,
+            model_label=self._gus_slot_label(), on_pick_model=self._pick_gus_provider_in_screen))
 
     def _gus_memory_mode_changed(self, mode: str) -> None:
         self._set_activity(tr("GUS memory mode · {mode}", mode=mode), MUTED)
@@ -314,6 +316,10 @@ class GusMixin:
         target = roots.target
         if target is None:
             self._set_activity(tr("GUS has no configured ISyCode checkout to edit."), YELLOW)
+            return None
+        if is_running_install(target):
+            self._set_activity(tr("GUS does not switch branches in the ISyCode you are running · "
+                                  "make it its own copy in GUS settings"), YELLOW)
             return None
         try:
             owner = GitOwner(target, roots.authority(), self._action_approvals)

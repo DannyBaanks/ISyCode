@@ -1,96 +1,81 @@
-# Cómo correr IsyVM
+# Cómo ejecutar ISyCode IDE
 
-## 1 minuto
+Esta es la guía vigente para el IDE Qt nativo. La documentación histórica de
+IsyVM y `isyvm.cmd` se conserva en [HOW_TO_RUN_ISYVM.md](HOW_TO_RUN_ISYVM.md).
 
-```bat
-cd C:\Development\IsyVM
-isyvm.cmd test
+## Instalar
+
+Desde la carpeta del checkout del IDE, crea un entorno virtual e instala el
+paquete en modo editable con el extra de interfaz gráfica:
+
+```bash
+python3 -m venv .venv
+.venv/bin/python -m pip install -e '.[ui]'
 ```
 
-Esperado: `69 passed, 1 skipped` (el skip corresponde a symlink en Windows sin privilegio).
+El extra `[ui]` instala PySide6 y las dependencias necesarias para la interfaz
+Qt. El proyecto requiere Python 3.11 o posterior. En Windows, usa los
+equivalentes `.venv\Scripts\python.exe` y `.venv\Scripts\isycode-ide.exe`.
 
-## Instalar `isycode`
+## Primer arranque
 
-```bat
-cd C:\Development\IsyVM
-.venv\Scripts\python.exe -m pip install -e .
-isycode --help
+Abre el proyecto que quieras trabajar pasando su ruta como argumento:
+
+```bash
+.venv/bin/isycode-ide /ruta/al/proyecto
 ```
 
-`isycode` sin argumentos abre la TUI; el entry point usa la misma arquitectura
-de `isyvm.cmd`, no una CLI paralela.
+Si `isycode-ide` está disponible en el PATH, también puedes ejecutar:
 
-### Ejecutarlo desde cualquier carpeta (global)
-
-`isycode` usa la carpeta actual como workspace, así que se puede abrir en
-cualquier proyecto:
-
-```bat
-C:\Development\IsyVM\.venv\Scripts\isycode.exe --help
+```bash
+isycode-ide /ruta/al/proyecto
 ```
 
-Para que `isycode` funcione escribiéndolo directo en cualquier terminal
-(como `opencode` o `claude`), añade el binario al PATH del usuario:
+En Windows:
 
 ```bat
-:: una sola vez
-setx PATH "%PATH%;C:\Development\IsyVM\.venv\Scripts"
+.venv\Scripts\isycode-ide.exe C:\ruta\al\proyecto
 ```
 
-Abre una terminal NUEVA y ya puedes hacer:
+Sin una ruta, el IDE abre el proyecto o carpeta de trabajo predeterminada de
+la sesión. Si aparece el mensaje de que falta PySide6, instala el extra con
+`python -m pip install -e ".[ui]"` y vuelve a ejecutar el comando.
 
-```bat
-cd C:\Development\MiProyecto
-isycode          :: abre la TUI con MiProyecto como workspace
-isycode run "x=1+2" --no-stream
-isycode provider list
+## Configurar la conexión
+
+1. Abre **Proveedor / Conexión** desde el menú o con `Ctrl+Shift+P`.
+2. Elige el proveedor (OpenAI, Anthropic, Google, un servicio compatible o uno
+   local), introduce un nombre y el endpoint, y selecciona el método de
+   autenticación.
+3. Introduce la clave si corresponde. No pegues tokens OAuth en el campo de
+   clave API.
+4. Pulsa **Descubrir modelos** para consultar el catálogo, selecciona un
+   modelo y pulsa **Guardar conexión**.
+5. Selecciona la conexión y el modelo en la barra superior y usa **Probar
+   modelo** antes de iniciar una conversación.
+
+**Descubrir modelos** usa el borrador del formulario sin guardarlo ni enviar un
+prompt. El servicio local debe estar iniciado. La consulta del catálogo no
+demuestra generación; por eso conviene ejecutar también **Probar modelo**.
+
+Las claves nuevas se guardan en el keyring o en la memoria de la sesión según
+la configuración. Si la pantalla indica memoria, tendrás que introducir la
+clave de nuevo al reiniciar. Dejar la clave vacía al editar conserva la
+existente.
+
+## Otros modos
+
+El entry point principal abre la GUI. También mantiene modos explícitos para la
+TUI y las cuentas:
+
+```bash
+isycode-ide tui chat --dir /ruta/al/proyecto
+isycode-ide accounts --help
+isycode-ide migrate
+isycode-ide migrate --project /ruta/al/proyecto
+isycode-ide --self-check
 ```
 
-La instalación es editable: cualquier cambio en el código se refleja al
-instante, sin reinstalar.
-
-## Comandos útiles
-
-| Comando | Qué hace |
-|---------|----------|
-| `isyvm.cmd whoami` | Resumen GOLDEN + límites honestos |
-| `isyvm.cmd status` | Árbol + estado piezas |
-| `isyvm.cmd test` | pytest completo (69 passed, 1 platform skip) |
-| `isyvm.cmd verify` | contract verifier (multi-contrato) |
-| `isyvm.cmd run "x=1+2"` | Python filtrado (Layer_a) |
-| `isyvm.cmd cpu "PUSH 3; PUSH 4; ADD; HALT"` | CPU Harvard |
-| `isyvm.cmd plan "goal"` | Enter PLAN mode and create JSONL plan |
-| `isyvm.cmd code` | Enter CODER mode and approve current plan |
-| `isyvm.cmd mode` | Show current mode and plan |
-| `isyvm.cmd resident query "..."` | Structural guidance |
-
-## Desde ISyCo
-
-```bat
-cd C:\Development\ISyCo
-isyco shell
-/isyvm status
-/isyvm test
-```
-
-## Primera vez (venv)
-
-Si no existe `.venv`:
-
-```bat
-cd C:\Development\IsyVM
-python -m venv .venv
-.venv\Scripts\Activate.ps1
-pip install pytest
-isyvm.cmd test
-```
-
-## Hyper-V (Layer_c) — solo Danny
-
-Layer_c_OS **no** la activa un agente. Requiere:
-
-1. Hyper-V habilitado en Windows  
-2. VM Ubuntu headless  
-3. Checkpoint verificable  
-
-Hasta entonces el boundary real de producción **no** está en Layer_a.
+La migración es aditiva y conserva los archivos antiguos; no copia tokens ni
+credenciales. El modo `tui` y los comandos de compatibilidad de IsyVM son
+secundarios: para el flujo normal del IDE usa `isycode-ide /ruta/al/proyecto`.

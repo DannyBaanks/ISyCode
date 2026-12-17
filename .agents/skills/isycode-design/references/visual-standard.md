@@ -48,11 +48,17 @@ The comparator uses DejaVu Sans Mono for symbols absent from Ubuntu, with browse
 
 ## Behavior targets
 
+Turn history (2026-12-14). Only tool calls and their details fold under one activity row at the first call of each turn. Click or Space on that row shows the chronological list. Click or Space on an individual title reveals its own detail immediately below it. Keep command output and diffs with their call. Keep all assistant messages (including interim updates), timestamps, user messages and explicit block notices visible. Thought previews remain visible and expand independently. A focus change must preserve row height. Clicking a title is distinct from selecting or copying the text inside it.
+
 Content-box expansion uses **Space only** on a focused, non-editable content box. Exception approved by Danny on 2026-12-03 for Sello ISyCo tool cards: Enter toggles expanded/collapsed, Space retains the structured/raw/collapsed cycle, and c explicitly copies the retained raw output through ClipboardOwner. These non-priority shortcuts apply only when the card or its read-only body has focus; editable fields, real controls and generic cards keep their keys. Space in an editable field inserts a space. Double-click opens the copy menu without expanding or copying immediately. Selection copy uses only the mouse-selected characters; whole-box copy is an explicit separate option. Enter continues to activate real controls and menu choices.
 
 Workspace Authority, IsySentinel, execution owners and the journal retain their contracts. A new icon, animated check or selected row must not imply a grant or successful action. Permissions UX follows the repository's existing Classic/Security roadmap gates.
 
 ## Adaptive box and modal sizing (Anti-Void & Anti-Slit)
+
+Question dialogs (2026-12-14). Give each answer four open corners (┌ ┐ └ ┘), a stable number and a left-aligned label. Wrap the full label beneath its first character. Use the cyan focus surface and a pointer so the keyboard selection also reads in monochrome. Arrow keys move between answers, Tab reaches the other controls, Enter or a click submits and Esc cancels. Keep actions outside the scrolling content. Size short dialogs to their contents and give long previews a bounded scroll area that grows with the terminal.
+
+Let the user read the chat before answering. Minimize or F3 hides the question and removes the dimming. Keep a one-line return button at the bottom. The wheel, arrows and page keys scroll the transcript. The return button, F3 or Esc restores the pending question with the same choice or draft. Only an explicit answer or cancellation resolves it.
 
 Added 2026-10-25 at Danny's request. Dialogs, cards, modal windows and expandable content boxes must dynamically adapt to their text length, respecting proportional limits:
 

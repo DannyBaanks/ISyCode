@@ -16,17 +16,8 @@ Dentro de un turno, las herramientas se ejecutan solo después de que una respue
 Cuando un paso falla con una clase recuperable, ISyCode reenvía los mismos mensajes de ese paso. Es una continuación protegida: una generación nueva y un request nuevo, que pasa por `ProviderNetworkOwner` y queda en el journal como cualquier otro.
 
 1. **El parcial se descarta.** Lo que el paso alcanzó a transmitir (texto mostrado, razonamiento y buffers) nunca se registra en el historial.
-2. **Retraso fijo por clase, sin backoff exponencial.** El retraso es el mismo antes de cada intento:
-
-   | Clase | Retraso | Intentos |
-   |---|---|---|
-   | STREAM | 0.75 s | 4 |
-   | NETWORK | 1.5 s | 3 |
-   | TIMEOUT | 2 s | 3 |
-   | PROVIDER (5xx) | 3 s | 3 |
-   | RATE_LIMIT (429) | 7 s | 3 |
-
-3. **`Retry-After`.** Se respeta si es válido y no pasa de 15 s; nunca se usa un retraso menor al de la clase. Si el provider pide más de 15 s, la recuperación se detiene y se le dice al usuario, en lugar de bloquearlo en silencio.
+2. **Revisión del 2026-12-12.** A petición de Danny, solo una conexión fallida o un stream cortado con evidencia de desconexión permite repetir el paso. Se esperan 2 segundos entre intentos y se permiten hasta 2 reintentos. Un timeout de generación o un error desconocido detiene el paso.
+3. **Respuestas del proveedor.** Un 429 o 5xx detiene el paso. Si el proveedor indica `Retry-After`, se muestra como orientación para el reintento manual.
 4. **Clases terminales, sin reintento.** Credenciales, cuota, permiso, configuración, request inválido, autoridad, imágenes y steering. También los errores deterministas sin status (URL, credencial o frame inválidos, argumentos demasiado grandes, respuesta HTTP malformada), los errores dentro del stream con código desconocido, y lo que no se reconoce.
 5. **Al agotar el presupuesto** se cierra el turno igual que antes: el prompt queda guardado y `/retry` está disponible. El aviso dice cuántos intentos se hicieron y que ningún efecto se repitió.
 6. **Esc durante la espera** cancela el turno y no hay más intentos.

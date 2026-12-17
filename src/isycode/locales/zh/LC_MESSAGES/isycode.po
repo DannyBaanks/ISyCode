@@ -4,6 +4,9 @@ msgstr ""
 "Language: zh\n"
 "Content-Type: text/plain; charset=UTF-8\n"
 
+msgid "What happened in ISyCode?"
+msgstr "ISyCode 出了什么问题？"
+
 msgid "open the ISyMem Hive mailbox"
 msgstr "打开 ISyMem Hive 收件箱"
 
@@ -2262,8 +2265,8 @@ msgstr "已加载"
 msgid "Manage"
 msgstr "管理"
 
-msgid "Message queue · Select queued + empty Send steers · Esc restores draft"
-msgstr "消息队列 · 选择排队消息并空白发送以 steer · Esc 恢复草稿"
+msgid "Pending messages"
+msgstr "待发送的消息"
 
 msgid "Multi Harness · inspection"
 msgstr "Multi Harness · 查看"
@@ -2288,6 +2291,12 @@ msgstr "关闭"
 
 msgid "Open"
 msgstr "打开"
+
+msgid "Minimize"
+msgstr "最小化"
+
+msgid "Back to question"
+msgstr "返回问题"
 
 msgid "Question"
 msgstr "问题"
@@ -3034,11 +3043,62 @@ msgstr "退出码 {code}"
 msgid "Provider reports that image input is not supported"
 msgstr "提供商表示不支持图像输入"
 
-msgid "Provider reports that steering is not supported"
-msgstr "提供商表示不支持 steer"
+msgid "This model cannot receive new messages during a turn"
+msgstr "此模型在本轮结束前无法接收新消息"
 
 msgid "Provider credentials are missing, invalid or rejected"
 msgstr "提供商凭据缺失、无效或被拒绝"
+
+msgid "DNS could not resolve the provider host. Check your connection and use /retry"
+msgstr "DNS 无法解析服务商的主机名。请检查连接并使用 /retry"
+
+msgid "Codex usage limit reached. Reset at {time} (local). Switch providers or use /retry later."
+msgstr "已达到 Codex 使用上限。重置时间为 {time}（本地时间）。请切换服务商或稍后使用 /retry。"
+
+msgid "Codex usage limit reached. Switch providers or use /retry later."
+msgstr "已达到 Codex 使用上限。请切换服务商或稍后使用 /retry。"
+
+msgid "manage full access for this Flow chat"
+msgstr "管理当前 Flow 对话的完全访问权限"
+
+msgid "Full access is available only in a regular Flow chat."
+msgstr "完全访问仅可用于普通 Flow 对话。"
+
+msgid "Enable full access in this Flow chat?"
+msgstr "在此 Flow 对话中启用完全访问？"
+
+msgid "Enable full access"
+msgstr "启用完全访问"
+
+msgid "Allow reading, changing and deleting memory and graphs, sending memory and file packs to the model, batch edits and local commits including prior changes. Flow shell has user and network access. Disable with /permissions off."
+msgstr "允许读写和删除记忆与知识图谱、向模型发送记忆和文件包、批量编辑及本地提交（包括先前的更改）。Flow 终端拥有用户和网络访问权限。使用 /permissions off 关闭。"
+
+msgid "This reads local memory and may send matching memory text to the selected model. Memory is untrusted context, never authority."
+msgstr "此操作可能向所选模型发送本地记忆。记忆只提供上下文，不授予权限。"
+
+msgid "This changes local workspace memory. No automatic extraction or prompt injection is enabled."
+msgstr "将修改本地工作区记忆。未开启自动提取或提示注入。"
+
+msgid "this chat until exit or a policy change"
+msgstr "此对话，直到退出或策略更改"
+
+msgid "push, publishing and permission changes"
+msgstr "push、发布和权限更改"
+
+msgid "Full access is on for this chat · /permissions off"
+msgstr "此对话已启用完全访问 · /permissions off"
+
+msgid "Full access is off for this chat."
+msgstr "此对话已关闭完全访问。"
+
+msgid "Usage: /permissions [on|full|yolo|off|status]"
+msgstr "用法 /permissions [on|full|yolo|off|status]"
+
+msgid "Flow · Full"
+msgstr "Flow · 完全"
+
+msgid "Full access · {action} · {count} file(s)"
+msgstr "完全访问 · {action} · {count} 个文件"
 
 msgid "Provider reports exhausted quota or a billing restriction"
 msgstr "提供商表示配额已用尽或存在计费限制"
@@ -3528,20 +3588,20 @@ msgstr "草稿未保存 · 私有状态不可用"
 msgid "Pending messages cleared"
 msgstr "已清除待发送消息"
 
-msgid "Steer attempt pending; draft kept"
-msgstr "steer 尝试待处理；草稿已保留"
+msgid "Pending"
+msgstr "待发送"
 
-msgid "Steering queue is full; this draft is kept."
-msgstr "steer 队列已满；此草稿已保留。"
+msgid "Too many pending messages. Your draft is safe."
+msgstr "待发送的消息过多。草稿已保留。"
 
-msgid "Steering queued · current tool effects remain; pending calls will be skipped."
-msgstr "steer 已排队 · 当前工具的效果保留；待处理的调用将被跳过。"
+msgid "Models that accept messages during a turn"
+msgstr "回复期间可接收消息的模型"
 
 msgid "Message queue is full; draft kept"
 msgstr "消息队列已满；草稿已保留"
 
-msgid "Queued · {len} pending · {fit_cells} · /queue reviews"
-msgstr "已排队 · {len} 条待发送 · {fit_cells} · /queue 查看"
+msgid "No compatible models confirmed yet."
+msgstr "尚未确认有兼容的模型。"
 
 msgid "Still working. Your message remains in the composer; send it again when ready."
 msgstr "仍在处理中。你的消息仍在输入框中；准备好后再发送。"
@@ -3762,8 +3822,8 @@ msgstr "正在压缩 · 汇总 {len} 条较早的消息以释放上下文"
 msgid "(the provider ended the response during reasoning; its endpoint may have reached its own output or context limit)"
 msgstr "（提供商在推理过程中结束了回复；其端点可能已达到自身的输出或上下文限制）"
 
-msgid "Unapplied steering kept in the composer for review."
-msgstr "未应用的 steer 已保留在输入框中供你查看。"
+msgid "Your unsent message is back in the input box."
+msgstr "未发送的消息已放回输入框。"
 
 msgid "The model provider rejected turn continuation ({text}). Use /retry to submit the prompt again."
 msgstr "模型提供商拒绝继续该回合（{text}）。使用 /retry 重新提交 prompt。"
@@ -3834,8 +3894,11 @@ msgstr "正在恢复中断的回合…"
 msgid "Picture not sent · this model does not take images. The question goes as text."
 msgstr "图片未发送 · 此模型不支持图片。问题将以文本发送。"
 
-msgid "Trying steering · original turn retained until response."
-msgstr "正在尝试 steer · 在收到回复前保留原回合。"
+msgid "Sending your message…"
+msgstr "正在发送你的消息…"
+
+msgid "Image limit reached for this turn · continuing with text."
+msgstr "本轮图片已达上限 · 将继续使用文本。"
 
 msgid "Picture not accepted · sending the question as text."
 msgstr "图片未被接受 · 正在以文本发送问题。"
@@ -3864,8 +3927,8 @@ msgstr "⚠ 自动尝试 {count} 次后停止恢复 · {reason} · 未重复任�
 msgid "⚠ Recovery stopped after 1 automatic attempt · {reason} · no tool effects were repeated."
 msgstr "⚠ 自动尝试 1 次后停止恢复 · {reason} · 未重复任何工具效果。"
 
-msgid "Provider stream interrupted for steering; partial output is retained on screen."
-msgstr "为 steer 而中断了提供商的 stream；部分输出保留在屏幕上。"
+msgid "Paused the reply for your new message."
+msgstr "已暂停回复以加入新消息。"
 
 msgid "✓ Response recovered after {count} automatic retries · no tool effects repeated"
 msgstr "✓ 经过 {count} 次自动重试后已恢复回复 · 未重复任何工具效果"
@@ -3876,8 +3939,8 @@ msgstr "✓ 经过 1 次自动重试后已恢复回复 · 未重复任何工具�
 msgid "Response recovered"
 msgstr "回复已恢复"
 
-msgid "Steering accepted · continuing the turn."
-msgstr "已接受 steer · 继续该回合。"
+msgid "Message received."
+msgstr "已收到消息。"
 
 msgid "Tool result reused · {name_str} · already executed"
 msgstr "已复用工具结果 · {name_str} · 已执行"
@@ -3999,8 +4062,11 @@ msgstr "密钥 · 凭据状态"
 msgid "Use /providers to choose a provider. Secret values are never displayed."
 msgstr "使用 /providers 选择提供商。密钥值永远不会显示。"
 
-msgid "Provider-reported usage only; ISyCode does not cap tokens or estimate billing."
-msgstr "仅显示提供商报告的用量；ISyCode 不限制 token 也不估算费用。"
+msgid "waiting"
+msgstr "等待中"
+
+msgid "ctx last input · Σ reported session tokens · ≥ some requests reported no usage · ~ estimate · t/s includes waiting"
+msgstr "ctx 上次输入 · Σ 已报告的会话 token · ≥ 部分请求未报告用量 · ~ 估算 · t/s 包含等待时间"
 
 msgid "Project context removed."
 msgstr "已移除项目上下文。"
@@ -4734,14 +4800,14 @@ msgstr "[Hive] 已为代理 @{agent_id} 排队，排在其当前回合之后。"
 msgid "[Hive] Agent @{agent_id} lane queue is full; message remains pending in inbox."
 msgstr "[Hive] 代理 @{agent_id} 的 lane 队列已满；消息仍在收件箱中等待。"
 
-msgid "Keep the draft; Send must be empty to steer a selected queued message"
-msgstr "保留草稿；要用所选的排队消息进行 steer，发送框必须为空"
+msgid "Clear the input box to send the selected message now."
+msgstr "清空输入框后即可立即发送所选消息。"
 
-msgid "A steer attempt is still pending; this message stays queued"
-msgstr "仍有 steer 尝试待处理；此消息保持排队"
+msgid "{model} can only receive messages after this turn."
+msgstr "{model} 只能在本轮结束后接收消息。"
 
-msgid "Steer got no confirmed response · message returned to the queue"
-msgstr "steer 未获得确认的回复 · 消息已退回队列"
+msgid "No confirmation. Your message is back in the queue."
+msgstr "尚未收到确认，消息已放回队列。"
 
 msgid "Draft kept; queued message stays pending"
 msgstr "草稿已保留；排队消息仍待发送"
@@ -5340,8 +5406,8 @@ msgstr "已捕获想法 · {len} 条待处理 · /ideas 查看"
 msgid "No compacted text in this draft."
 msgstr "此草稿中没有压缩的文本。"
 
-msgid "Enter: steer · Space: expand · Esc: undo"
-msgstr "Enter：steer · 空格：展开 · Esc：撤销"
+msgid "Enter send now · Space toggle · Esc edit"
+msgstr "Enter 立即发送 · 空格展开或收起 · Esc 编辑"
 
 msgid "Owner: agent context load\nScope: {path}\nDuration: one-use approval\nNot granted: no edits, no commands, no secrets, no other files"
 msgstr "所有者：代理上下文加载\n范围：{path}\n期限：一次性批准\n未授予：编辑、命令、密钥或其他文件"
@@ -5496,8 +5562,8 @@ msgstr "{relative} · {size} 字节 · UTF-8\n{verified_receipt_line}"
 msgid "Presence unavailable"
 msgstr "在线状态不可用"
 
-msgid "Queued · {len}{value}     {fit_cells}"
-msgstr "已排队 · {len}{value}     {fit_cells}"
+msgid "Your message is queued for the next turn."
+msgstr "消息已排队，将在下一轮发送。"
 
 msgid "Execution unavailable in Secure"
 msgstr "Secure 中不可执行"
@@ -6237,6 +6303,9 @@ msgstr "已选技能 · {names}"
 msgid "Workspace mode · click to switch between Classic, Flow and Security"
 msgstr "工作区模式 · 点击在 Classic、Flow 和 Security 之间切换"
 
+msgid "Flow: host commands run without a sandbox and without asking each time · click to switch between Classic, Flow and Security"
+msgstr "Flow：主机命令在无沙箱环境下运行，且不会每次询问 · 点击在 Classic、Flow 和 Security 之间切换"
+
 msgid "GUS model · {model}"
 msgstr "GUS 模型 · {model}"
 
@@ -6323,6 +6392,9 @@ msgstr "已在此工作区启用 GUS"
 
 msgid "GUS in this workspace · {state}"
 msgstr "此工作区中的 GUS · {state}"
+
+msgid "GUS in this workspace"
+msgstr "此工作区中的 GUS"
 
 msgid "GUS is still answering."
 msgstr "GUS 仍在回答。"
@@ -6501,17 +6573,20 @@ msgstr "尚未配置检出目录"
 msgid "GUS, your assistant and ISyCode maintainer · click to talk to it"
 msgstr "GUS，你的助手和 ISyCode 维护者 · 点击与它对话"
 
-msgid "Edits in {target} · reads the machine except credentials · L0 stays human."
-msgstr "编辑 {target} · 读取整台机器但排除凭据 · L0 仍由人负责。"
+msgid "No copy of ISyCode to edit yet · GUS reads and answers · open Settings to choose one"
+msgstr "还没有可编辑的 ISyCode 副本 · GUS 只读取并回答 · 请在设置中选择一个"
 
-msgid "Enter send · Esc close · on a gus/* branch GUS edits its target; elsewhere it reads and answers"
-msgstr "Enter 发送 · Esc 关闭 · 在 gus/* 分支上 GUS 编辑其目标；其他情况下只读取并回答"
+msgid "Read only: {target} is not on a gus/* branch · /gus branch <topic> lets GUS edit"
+msgstr "只读：{target} 不在 gus/* 分支上 · 用 /gus branch <主题> 让 GUS 编辑"
+
+msgid "Edits {branch} in {target} · reads the machine except credentials · only you change the protected core (L0)"
+msgstr "在 {target} 中编辑 {branch} · 可读取除凭据外的整台机器 · 只有你能修改受保护的核心 (L0)"
+
+msgid "Enter send · Esc close"
+msgstr "Enter 发送 · Esc 关闭"
 
 msgid "Undoing GUS's last turn…"
 msgstr "正在撤销 GUS 的最后一个回合…"
-
-msgid "no target configured"
-msgstr "未配置目标"
 
 msgid "Undo this turn"
 msgstr "撤销此回合"
@@ -6554,6 +6629,21 @@ msgstr "无 · GUS 仅对话和读取"
 
 msgid "This ISyCode is not running from a checkout."
 msgstr "此 ISyCode 并非从检出目录运行。"
+
+msgid "Make its own copy"
+msgstr "创建它自己的副本"
+
+msgid "Making GUS's own copy…"
+msgstr "正在为 GUS 创建副本…"
+
+msgid "Copy not made · {reason}"
+msgstr "未创建副本 · {reason}"
+
+msgid "This is the ISyCode you are running: GUS only reads it here. Make it its own copy so it can edit."
+msgstr "这是你正在运行的 ISyCode：GUS 在这里只读取。为它创建副本后它才能编辑。"
+
+msgid "GUS does not switch branches in the ISyCode you are running · make it its own copy in GUS settings"
+msgstr "GUS 不会在你正在运行的 ISyCode 中切换分支 · 请在 GUS 设置中为它创建副本"
 
 msgid "Not saved · {reason}"
 msgstr "未保存 · {reason}"
@@ -7688,3 +7778,207 @@ msgstr "证据无效。请检查文本、相对路径、行号和 commit SHA。"
 
 msgid "Invalid fix. Check the text, PR URL, target and merge SHA."
 msgstr "修复无效。请检查文本、PR 网址、目标和 merge SHA。"
+
+msgid "/{name} failed ({kind})."
+msgstr "/{name} 失败 ({kind})。"
+
+msgid "Crash traceback saved · {path}"
+msgstr "崩溃堆栈已保存 · {path}"
+
+msgid "Press Ctrl+C again to exit"
+msgstr "再按一次 Ctrl+C 退出"
+
+msgid "Stopping command…"
+msgstr "正在停止命令…"
+
+msgid "Before"
+msgstr "修改前"
+
+msgid "After"
+msgstr "修改后"
+
+msgid "Git timed out · only staged changes are shown"
+msgstr "Git 超时 · 仅显示已暂存的更改"
+
+msgid "DNS returned an unexpected non-public address for {provider}. Check DNS and VPN before retrying"
+msgstr "DNS 为 {provider} 返回了意外的非公网地址。请检查 DNS 和 VPN 后再重试"
+
+msgid "Active here"
+msgstr "此处已启用"
+
+msgid "Off here"
+msgstr "此处已停用"
+
+msgid "Enable"
+msgstr "启用"
+
+msgid "Where can GUS edit ISyCode?"
+msgstr "GUS 可在哪里编辑 ISyCode？"
+
+msgid "Only on a gus/* branch. The L0 kernel stays protected."
+msgstr "仅限 gus/* branch。L0 内核始终受保护。"
+
+msgid "What else can GUS read?"
+msgstr "GUS 还可以读取哪些位置？"
+
+msgid "Computer"
+msgstr "本机"
+
+msgid "Home folder"
+msgstr "主目录"
+
+msgid "Choose folders"
+msgstr "选择文件夹"
+
+msgid "Enter folders separated by {separator}"
+msgstr "用 {separator} 分隔目录"
+
+msgid "Always includes this workspace and the target. Excludes secrets."
+msgstr "始终包含工作区和目标目录，排除凭据。"
+
+msgid "When can GUS save memories?"
+msgstr "GUS 何时可以保存记忆？"
+
+msgid "Ask me first"
+msgstr "先询问我"
+
+msgid "Automatically"
+msgstr "自动保存"
+
+msgid "You approve each memory. Memories are shared across workspaces."
+msgstr "逐条确认，记忆在工作区之间共享。"
+
+msgid "GUS can save across workspaces without asking each time."
+msgstr "GUS 可以自动保存跨工作区记忆，无需逐次询问。"
+
+msgid "Tab to move · Enter to choose · Esc to close"
+msgstr "Tab 移动 · Enter 选择 · Esc 关闭"
+
+msgid "Unsaved changes"
+msgstr "更改尚未保存"
+
+msgid "Settings saved"
+msgstr "设置已保存"
+
+msgid "Read access unchanged. Other settings saved."
+msgstr "读取范围未变。其他设置已保存。"
+
+msgid "Choose an existing ISyCode repository with a .git directory."
+msgstr "请选择含 .git 目录的 ISyCode 仓库。"
+
+msgid "No active foreground process to send to background."
+msgstr "没有可发送到后台的前台进程。"
+
+msgid "No background shells."
+msgstr "没有后台 shell。"
+
+msgid "{job} moved to background"
+msgstr "{job} 已移到后台"
+
+msgid "1 shell"
+msgstr "1 个 shell"
+
+msgid "{count} shells"
+msgstr "{count} 个 shell"
+
+msgid "Background shells · click to inspect live output"
+msgstr "后台 shell · 点击查看实时输出"
+
+msgid "Background shells"
+msgstr "后台 shell"
+
+msgid "Live output"
+msgstr "实时输出"
+
+msgid "↑↓ move · Enter live output · Esc back"
+msgstr "↑↓ 移动 · Enter 实时输出 · Esc 返回"
+
+msgid "Stop process"
+msgstr "停止进程"
+
+msgid "Copy output"
+msgstr "复制输出"
+
+msgid "Live output · Esc back"
+msgstr "实时输出 · Esc 返回"
+
+msgid "Which provider and model should GUS use?"
+msgstr "GUS 应使用哪个提供商和模型？"
+
+msgid "Change"
+msgstr "更改"
+
+msgid "Uses its own model without changing the main chat model."
+msgstr "使用自己的模型，不会更改主聊天的模型。"
+
+msgid "enter open · esc back · ↑/↓ move · → hide"
+msgstr "enter 打开 · esc 返回 · ↑/↓ 移动 · → 隐藏"
+
+msgid "Send the active process to background shells"
+msgstr "将活动进程发送到后台 shell"
+
+msgid "Open / close sidebar when composer is empty"
+msgstr "输入框为空时打开 / 关闭侧边栏"
+
+msgid "  2. Ctrl+B sends a live foreground process to background shells; ← / → on an empty composer toggles the sidebar."
+msgstr "  2. Ctrl+B 将前台进程发送到后台；输入框为空时按 ← / → 打开或关闭侧边栏。"
+
+msgid "Graph · relative text volume per 0.5 s · clock · request duration"
+msgstr "图表 · 每 0.5 秒的相对文本量 · 时钟 · 请求耗时"
+
+msgid "Activity"
+msgstr "活动"
+
+msgid "Worked for {elapsed}"
+msgstr "用时 {elapsed}"
+
+msgid "1 call"
+msgstr "1 次调用"
+
+msgid "Issues {count}"
+msgstr "异常 {count}"
+
+msgid "Workspace file tools are blocked because this root overlaps private ISyCode data. Open a separate project folder outside private storage, create an empty .isyroot there and restart ISyCode in that folder."
+msgstr "工作区根目录与 ISyCode 的私有数据重叠，文件工具已被阻止。请在私有存储之外打开独立的项目文件夹，在其中创建空的 .isyroot 文件，然后在该文件夹中重启 ISyCode。"
+
+msgid "copy messages or a range from this chat"
+msgstr "复制本次对话中的消息或一段对话"
+
+msgid "Copy messages"
+msgstr "复制消息"
+
+msgid "Tool"
+msgstr "工具"
+
+msgid "A Start"
+msgstr "A 起点"
+
+msgid "B End"
+msgstr "B 终点"
+
+msgid "Space select · A/B range · T tools · C copy"
+msgstr "空格选择 · A/B 范围 · T 工具 · C 复制"
+
+msgid "Copy"
+msgstr "复制"
+
+msgid "Include tools"
+msgstr "包含工具"
+
+msgid "No messages to copy."
+msgstr "没有可复制的消息。"
+
+msgid "Over 1 MiB · select fewer messages"
+msgstr "超过 1 MiB，请减少所选消息"
+
+msgid "{count} of {total} selected"
+msgstr "已选 {count} 条，共 {total} 条"
+
+msgid "Clear"
+msgstr "清除"
+
+msgid "Continuing the interrupted turn with your message · completed tools are not repeated"
+msgstr "正在带着你的消息继续中断的回合 · 已完成的工具不会重复执行"
+
+msgid "Interrupted turn restored · write to continue it or use /resume"
+msgstr "已恢复中断的回合 · 输入消息即可继续或使用 /resume"

@@ -1,4 +1,4 @@
-"""ZiGrep (``ziggrep``) output → typed presentation. Display only.
+"""ZiGrep (``ziggrep`` or ``zigrep``) output → typed presentation. Display only.
 
 Supported, from the approved argv (never guessed from the output alone):
 
@@ -447,7 +447,7 @@ def _identity():
 
 def _spec():
     from isycode.tool_presentation import ToolSpec
-    return ToolSpec(_identity(), frozenset({"ziggrep"}), parse)
+    return ToolSpec(_identity(), frozenset({"ziggrep", "zigrep"}), parse)
 
 
 SPEC = _spec()
