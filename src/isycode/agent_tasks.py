@@ -8,6 +8,7 @@ from __future__ import annotations
 
 from typing import Any
 
+from rich.cells import cell_len
 from rich.text import Text
 
 from isycode.localization import tr
@@ -52,31 +53,51 @@ def validate_tasks(arguments: Any) -> list[dict[str, str]]:
     return clean
 
 
-def render_tasks(tasks: list[dict[str, str]], *, collapsed: bool = False) -> Text:
+def render_tasks(tasks: list[dict[str, str]], *, collapsed: bool = False,
+                 width: int = 0, ascii_only: bool = False) -> Text:
+    from isycode.tui_theme import CYAN, GREEN, MUTED, TEXT, YELLOW, _fit_cells
+
     done = sum(1 for task in tasks if task["status"] == "completed")
     if tasks and done == len(tasks):
-        # Finished plans collapse to one line so they stop taking chat space.
-        return Text(tr("Tasks · {done}/{total} done ✓", done=done, total=len(tasks)), style="bold #4ade80")
+        label = tr("Tasks · {done}/{total} done ✓", done=done, total=len(tasks))
+        return Text(label.replace("✓", "+") if ascii_only else label, style="bold " + GREEN)
+    arrow = (">" if collapsed else "v") if ascii_only else ("▸" if collapsed else "▾")
+    text = Text(arrow + " " + tr("Tasks · {done}/{total} done", done=done, total=len(tasks)),
+                style="bold " + CYAN)
     if collapsed:
         current = next((task["title"] for task in tasks if task["status"] == "in_progress"), "")
-        text = Text("▸ " + tr("Tasks · {done}/{total} done", done=done, total=len(tasks)), style="bold #bb8cff")
-        if current:
-            text.append(" · " + tr("now: {task}", task=current[:80]), style="#c0c0c4")
-        text.append("   " + tr("click or Ctrl+T to expand"), style="#6c757d")
+        hint = "   Ctrl+T"
+        # A dot per task preserves order, including plans completed out of order.
+        if 1 < len(tasks) <= 12 and width >= text.cell_len + 2 * len(tasks) + len(hint) + 30:
+            text.append("   ")
+            marks = ("+", "*", ".") if ascii_only else ("●", "◆", "○")
+            symbols = dict(completed=(marks[0], GREEN), in_progress=(marks[1], YELLOW), pending=(marks[2], MUTED))
+            for index, task in enumerate(tasks):
+                if index:
+                    text.append("-" if ascii_only else "─", style="#718291")
+                glyph, color = symbols[task["status"]]
+                text.append(glyph, style=color)
+        remaining = width - text.cell_len - len(hint) - 3
+        if current and (not width or remaining >= 8):
+            title = tr("now: {task}", task=current)
+            text.append("   " + _fit_cells(title, remaining if width else 80), style=TEXT)
+        if not width or width >= text.cell_len + cell_len(hint):
+            text.append(hint, style=MUTED)
+        if width:
+            text.truncate(width, overflow="ellipsis")
         return text
-    text = Text("▾ " + tr("Tasks · {done}/{total} done", done=done, total=len(tasks)), style="bold #bb8cff")
-    text.append("   " + tr("click or Ctrl+T to fold") + "\n", style="#6c757d")
+    text.append("   " + tr("click or Ctrl+T to fold") + "\n", style=MUTED)
     from isycode.operation_style import operation_color
     for task in tasks:
-        color = operation_color(task["title"]) or "#c0c0c4"
+        color = operation_color(task["title"]) or TEXT
         if task["status"] == "completed":
-            text.append("  ✔ ", style="#4ade80")
+            text.append("  + " if ascii_only else "  ✔ ", style=GREEN)
             text.append(task["title"] + "\n", style="strike " + color)
         elif task["status"] == "in_progress":
-            text.append("  ▶ ", style="#fbbf24")
+            text.append("  > " if ascii_only else "  ▶ ", style=YELLOW)
             text.append(task["title"] + "\n", style="bold " + color)
         else:
-            text.append("  ○ ", style="#6c757d")
+            text.append("  . " if ascii_only else "  ○ ", style=MUTED)
             text.append(task["title"] + "\n", style=color)
     text.rstrip()
     return text

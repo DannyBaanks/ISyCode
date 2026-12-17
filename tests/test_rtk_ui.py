@@ -52,6 +52,30 @@ def test_rtk_ask_does_not_inherit_quiet_classic(tmp_path):
     assert app._request_is_quiet(request) is False
 
 
+def test_rtk_ask_stays_quiet_in_host_flow_for_ziggrep(tmp_path, monkeypatch):
+    from test_daily_tui import configure
+    from isycode.tui import TUIApp
+    from isycode.security import ActionRequest
+    from isycode.workspace_authority import WorkspaceAuthority
+
+    root = configure(tmp_path, monkeypatch)
+    WorkspaceAuthority(root).set_mode('flow')
+    request = ActionRequest(
+        'workspace.command.run', root, '/usr/local/bin/ziggrep',
+        {'host_execution': True, 'rtk': {'decision': 'ask'}},
+    )
+
+    async def run():
+        app = TUIApp()
+        async with app.run_test():
+            await app.wait_for_ready()
+            assert app._request_is_quiet(request) is True
+            WorkspaceAuthority(root).set_mode('classic')
+            assert app._request_is_quiet(request) is False
+
+    asyncio.run(run())
+
+
 def test_usage_label_does_not_claim_provider_token_savings(tmp_path):
     from isycode.rtk_integration import record_stats, savings_label
     record_stats(tmp_path, {'rtk': {'captured_bytes': 4000, 'saved_bytes': 2000}})

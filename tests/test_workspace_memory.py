@@ -94,6 +94,18 @@ def test_memoir_graph_and_search_are_workspace_local(tmp_path):
     assert shown["links"] == [{
         "source_id": concept_a["id"], "target_id": concept_b["id"], "relation": "checks",
     }]
+    other = store.perform("create_memoir", {"name": "Keep"})
+    with pytest.raises(ValueError, match="identity"):
+        store.perform("forget_memoir", {"id": other["id"], "name": "Architecture"})
+    assert store.perform("show_memoir", {"name": "Architecture"}) == shown
+    assert store.perform("forget_memoir", {"id": shown["id"], "name": "Architecture"})["forgotten"]
+    assert [m["id"] for m in store.perform("list_memoirs", {})["memoirs"]] == [other["id"]]
+    with store._connection() as db:
+        for table in ("concepts", "concept_links", "concept_fts"):
+            assert not db.execute(f"SELECT 1 FROM {table}").fetchall()
+    store.perform("create_memoir", {"name": "Architecture"})
+    with pytest.raises(ValueError, match="identity"):
+        store.perform("forget_memoir", {"id": shown["id"], "name": "Architecture"})
 
 
 def test_memory_requests_are_bounded_approved_and_journaled(tmp_path, monkeypatch):
@@ -205,5 +217,44 @@ def test_tui_memory_tools_require_confirmation_and_mark_recall_untrusted(tmp_pat
         assert response["data"]["count"] == 1
         assert response["trust_notice"]
         assert reader.screens[0].sends_to_model is True
+
+    asyncio.run(run())
+
+
+def test_memory_keywords_normalize_spaces_and_report_validation_reason(tmp_path, monkeypatch):
+    import json
+
+    monkeypatch.setenv("ISYCODE_STATE_HOME", str(tmp_path / "state"))
+    from isycode.tui_app_tools import ToolMixin
+
+    workspace = tmp_path / "project"
+    workspace.mkdir()
+    store = MemoryStore(workspace, state_directory=tmp_path / "state")
+    created = store.perform("store", {
+        "topic": "flowsight",
+        "content": "FlowSight reads attached screenshots directly.",
+        "keywords": ["imagen adjunta", "imagen-adjunta", "  OCR  tool "],
+    })
+    assert created["stored"] is True
+    recalled = store.perform("recall", {"query": "FlowSight"})
+    assert recalled["results"][0]["keywords"] == ["imagen-adjunta", "ocr-tool"]
+
+    class Host(ToolMixin):
+        def __init__(self):
+            self._workspace_root = workspace
+            self._action_approvals = ActionApprovalStore()
+
+        async def _await_screen(self, screen):
+            return True
+
+        def _append(self, message, color=None):
+            pass
+
+    async def run():
+        host = Host()
+        bad = json.loads(await host._call_workspace_memory(
+            "memory_store", {"topic": "x", "content": "y", "keywords": ["bad$char!"]}))
+        assert "ValueError:" in bad["error"]
+        assert "may contain only" in bad["error"]
 
     asyncio.run(run())

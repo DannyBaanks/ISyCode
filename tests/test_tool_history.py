@@ -164,7 +164,7 @@ def test_public_historical_sanitizer_preserves_safe_json_and_redacts_secret_valu
     assert sanitize_historical_text('Read a.py') == 'Read a.py'
 
 
-def test_partial_fork_drops_continuity_from_excluded_messages_but_preserves_usage(tmp_path):
+def test_partial_fork_drops_excluded_context_and_leaves_usage_on_the_original(tmp_path):
     from isycode.usage import UsageLedger
     store = ChatSessionStore(tmp_path / 'sessions')
     session = store.create('Original')
@@ -177,6 +177,32 @@ def test_partial_fork_drops_continuity_from_excluded_messages_but_preserves_usag
     partial = store.fork(session.session_id, through_message=0)
     assert 'tool_history' not in partial.state
     assert 'conversation_summary' not in partial.state
-    assert partial.state['usage'] == session.state['usage']
+    assert partial.messages == session.messages[:1]
+    assert partial.state['usage'] == UsageLedger().to_state()
     full = store.fork(session.session_id, through_message=1)
-    assert full.state == session.state
+    assert full.messages == session.messages
+    assert full.state == {**session.state, 'usage': UsageLedger().to_state()}
+    # The one original request survives both forks and is counted exactly once.
+    original = store.load(session.session_id)
+    assert original.state == session.state
+    assert original.state['usage'] == usage.to_state()
+    for counter, expected in usage.to_state().items():
+        assert sum(s.state['usage'][counter] for s in store.list_sessions()) == expected
+
+
+def test_after_message_anchor_roundtrips_and_is_stripped_from_context(tmp_path):
+    normalize, append, context = helpers()
+    call = {"function": {"name": "workspace_read", "arguments": '{"path": "a.py"}'}}
+    anchored = append([], call, '{"text": "ok"}', after_message=3)
+    assert anchored[0]["after_message"] == 3
+    assert normalize(anchored) == anchored
+    for bad in (-1, True, "3", 100_001):
+        with pytest.raises(ChatSessionError):
+            normalize([record(after_message=bad)])
+    rendered = json.loads(context(anchored).splitlines()[1])
+    assert "after_message" not in rendered
+    store = ChatSessionStore(tmp_path / "sessions")
+    session = store.create("Anchored")
+    session.state = {"tool_history": anchored}
+    store.save(session)
+    assert store.load(session.session_id).state["tool_history"] == anchored

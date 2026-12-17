@@ -37,6 +37,8 @@ async def test_slash_commands_open_cases_and_security_view(tmp_path, monkeypatch
 @pytest.mark.asyncio
 async def test_case_source_preview_uses_existing_workspace_reader(tmp_path, monkeypatch):
     root = configure(tmp_path, monkeypatch)
+    # A real ancestor .isyroot must not redirect this fixture's file preview.
+    (root / ".isyroot").touch()
     opened = []
 
     async def preview(_, path, *, location=None):

@@ -43,7 +43,7 @@ def test_the_toolbar_keeps_only_what_is_used_constantly(window):
     """Provider and model change often; everything else does not."""
     texts = [w.text() for w in window.toolbar_buttons()]
     assert window.menu_button.text() in texts
-    assert "PLAN" in texts and "CODER" in texts
+    assert any(t.startswith("PLAN") for t in texts) and any(t.startswith("CODER") for t in texts)
     assert window.panel_bar.conversation_button.text() == "Conversación"
     assert window.panel_bar.code_button.text() == "Código + chat"
 

@@ -72,3 +72,19 @@ def test_question_and_unknown_tool_are_not_effects(tools):
     assert json.loads(reply)['text'] == 'yes'
     _, reply = asyncio.run(runner.dispatch(call('shell', {'text': 'do something'})))
     assert 'error' in json.loads(reply)
+
+
+def test_native_git_diff_returns_the_next_page_and_receipt(tools):
+    from test_git_owner import _git
+    root, authority = tools
+    _git(root, "init", "-q")
+    _git(root, "add", "file.txt")
+    (root / "file.txt").write_text("more changes\n" * 1200)
+    runner = LocalAgentTools(root, authority, ActionApprovalStore(), Review())
+    _, text = asyncio.run(runner.dispatch(call("git_diff", {})))
+    first = json.loads(text)
+    assert first["next_cursor"] and first["receipt"] and first["diff"].startswith("diff ")
+    _, text = asyncio.run(runner.dispatch(call("git_diff", {"cursor": first["next_cursor"]})))
+    second = json.loads(text)
+    assert second["diff"].startswith("diff --git ") and second["receipt"] != first["receipt"]
+    assert second["diff"][second["prefix_chars"]:].startswith("+more changes")

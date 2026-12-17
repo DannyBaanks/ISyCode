@@ -134,8 +134,11 @@
     /* IdeaBox keeps its 20/60/20 proportions in normal mode. Shell mode has
        four visible columns, so its two boxes share the space between statuses. */
     #activity-status { width: 20%; height: 3; padding: 0 1; color: #9aa3ad; background: transparent; overflow-x: hidden; overflow-y: hidden; text-overflow: clip; }
+    #idea-box-row.lofi #idea-box, #idea-box-row.lofi #shell-box { height: 5; }
+    #activity-status.lofi { height: 5; content-align: center middle; }
+    #idea-box-row.lofi #usage-status, #usage-status.tall { height: 5; }
     #usage-status {
-        width: 20%; height: 3; padding: 0 1; content-align: right top;
+        width: 20%; height: 3; padding: 0 1; content-align: right middle;
         color: #9aa3ad; text-wrap: nowrap;
         overflow-x: hidden; overflow-y: hidden; text-overflow: ellipsis;
     }
@@ -199,7 +202,7 @@
         width: auto; min-width: 0; height: 1; min-height: 1; padding: 0 1;
         border: none; background: $surface; color: #9b5de5;
     }
-    #providers-button, #role-button, #context-button, #inject-context-button { display: none; }
+    #providers-button, #role-button, #context-button, #inject-context-button, #shells-button { display: none; }
     /* Newer Textual adds a tall top border and a focus text style on hover/focus;
        in a one-row bar that border covers the label, so pin every state flat. */
     #command-bar Button:hover, #command-bar Button:focus, #command-bar Button.-active {

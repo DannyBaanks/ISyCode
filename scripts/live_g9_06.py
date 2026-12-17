@@ -50,6 +50,11 @@ from isycode.credentials import set_saved_secret_reader  # noqa: E402
 set_saved_secret_reader(None)
 
 base = Path(tempfile.mkdtemp(prefix="g9-06-"))
+# Keep the real user's integrations, saved memory and endpoint overrides out
+# of this synthetic request. Read the authorized key before switching homes.
+for variable in ("ISYCODE_BASE_URL", "ISYMOTRON_BASE_URL", "ISYMEM_DIR", "ISYCO_ROOT"):
+    os.environ.pop(variable, None)
+os.environ.update(HOME=str(base), ISYMEM_HIVE_AUTOJOIN="0", XDG_CACHE_HOME=str(base / "cache"))
 project = base / "project"
 project.mkdir()
 (project / "calc.py").write_text("def add(a, b):\n    return a - b\n")
@@ -78,7 +83,7 @@ WorkspaceTrust().decline(authority)          # untrusted folder: every change an
 import isycode.tui as tui_module  # noqa: E402
 from isycode.action_audit import ActionAuditJournal  # noqa: E402
 from isycode.chat_transport import provider_complete as real_complete  # noqa: E402
-from isycode.tui_screens_approval import ApprovalScreen  # noqa: E402
+from isycode.tui_screens_approval import CommandApprovalScreen, WriteApprovalScreen  # noqa: E402
 
 PROMPT = ("The unit test in this project fails. Read calc.py and test_calc.py, fix the bug in "
           "calc.py with workspace_edit, then run `python3 -m unittest -v` with workspace_run "
@@ -88,6 +93,9 @@ screens: list[dict] = []
 
 
 async def timed(provider, messages, **kwargs):
+    if (provider.name != args.provider or provider.model != args.model
+            or provider.base_url != PRESETS[args.provider]["base_url"]):
+        raise RuntimeError("Unexpected provider, model or endpoint")
     entry = {"n": len(requests) + 1, "model": provider.model, "messages": len(messages),
              "request_chars": len(json.dumps(messages, ensure_ascii=False)), "started": time.time()}
     if len(requests) >= 8:
@@ -101,6 +109,9 @@ async def timed(provider, messages, **kwargs):
             outer(kind, chunk)
     kwargs["on_chunk"] = first_chunk
     kwargs["max_tokens"] = 4096
+    allowed = {"workspace_read", "workspace_edit", "workspace_run"}
+    kwargs["tools"] = [tool for tool in kwargs.get("tools") or []
+                       if tool.get("function", {}).get("name") in allowed]
     try:
         result = await real_complete(provider, messages, **kwargs)
     except Exception as exc:
@@ -138,13 +149,13 @@ async def main() -> dict:
               "fixture": str(project), "cost": {"status": "NOT_AVAILABLE", "reason": "Provider reports tokens, not billed currency; no price estimate invented."}}
     app = tui_module.TUIApp()
     async with app.run_test(size=(140, 44)) as pilot:
-        await pilot.pause()
+        await app.wait_for_ready()
         started = time.time()
         turn = asyncio.create_task(app._run_chat(PROMPT))
         seen = set()
         while not turn.done() and time.time() - started < 600:
             await pilot.pause(0.1)
-            if isinstance(app.screen, ApprovalScreen) and app.screen not in seen:
+            if isinstance(app.screen, (WriteApprovalScreen, CommandApprovalScreen)) and app.screen not in seen:
                 seen.add(app.screen)
                 screens.append({"screen": type(app.screen).__name__,
                                 "t": round(time.time() - started, 3)})

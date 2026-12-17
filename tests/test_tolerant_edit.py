@@ -148,9 +148,59 @@ def test_the_chat_shows_how_the_edit_was_matched_and_tells_the_model(tmp_path, m
             assert reviewed
             assert (root / "app.py").read_text() == SOURCE.replace("return None", "return []")
             result = json.loads([m for m in seen[-1] if m["role"] == "tool"][0]["content"])
-            assert result["status"] == "written" and result["matched_ignoring"] == "indentation"
+            assert result["status"] == "written" and result["data"]["matched_ignoring"] == "indentation"
             shown = " ".join(plain_text(item) for item in app.query(Static))
             assert "matched ignoring indentation" in shown
+
+    with capsys.disabled():
+        asyncio.run(scenario())
+
+
+def test_exact_flag_refuses_tolerant_matches_and_accepts_exact(tmp_path, monkeypatch):
+    owner, approvals, root = make_owner(tmp_path, monkeypatch, SOURCE)
+    with pytest.raises(ValueError, match="exact=true"):
+        owner.preview_edit("app.py", "if not text:\n    return None",
+                           "if not text:\n    return []", exact=True)
+    preview = owner.preview_edit("app.py", "return None", "return []", exact=True)
+    assert preview.match == "exact"
+
+
+def test_indentation_match_still_prompts_when_auto_edit_is_enabled(tmp_path, monkeypatch, capsys):
+    import asyncio
+    import json
+    from test_daily_tui import configure
+    from isycode.tui import TUIApp, WriteApprovalScreen
+    root = configure(tmp_path, monkeypatch)
+    (root / "app.py").write_text(SOURCE)
+    seen = []
+
+    async def complete(provider, messages, **kwargs):
+        seen.append([dict(m) for m in messages])
+        if len(seen) == 1:
+            return {"text": "", "tool_calls": [{"id": "e2", "type": "function", "function": {
+                "name": "workspace_edit", "arguments": json.dumps({
+                    "path": "app.py", "old_text": "if not text:\n    return None",
+                    "new_text": "if not text:\n    return []"})}}]}
+        return {"text": "Done.", "tool_calls": []}
+
+    monkeypatch.setattr("isycode.tui.provider_complete", complete)
+
+    async def scenario():
+        app = TUIApp()
+        async with app.run_test(size=(120, 40)) as pilot:
+            await pilot.pause()
+            app._folder_store().set_auto_edit("main", True)
+            task = asyncio.create_task(app._run_chat("Return an empty list"))
+            reviewed = False
+            for _ in range(80):
+                await pilot.pause(0.05)
+                if isinstance(app.screen, WriteApprovalScreen) and not reviewed:
+                    reviewed = True
+                    await pilot.press("tab", "enter")
+                if task.done():
+                    break
+            await asyncio.wait_for(task, timeout=5)
+            assert reviewed, "indentation-only match must require diff review even with auto-edit"
 
     with capsys.disabled():
         asyncio.run(scenario())

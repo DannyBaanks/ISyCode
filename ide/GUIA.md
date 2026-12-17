@@ -2,6 +2,13 @@
 /home/danny/.local/bin/isycode-ide /ruta/al/proyecto
 ```
 
+## Inicio rápido (30 segundos)
+
+1. **Abrir proyecto:** inicia ISyCode IDE con `/ruta/al/proyecto`.
+2. **Configurar conexión:** abre **Proveedor / Conexión** con `Ctrl+Shift+P`.
+3. **Validar acceso:** pulsa **Descubrir modelos**, elige uno, pulsa **Guardar conexión** y después **Probar modelo**.
+4. **Empezar:** elige el modelo en la barra superior y escribe tu primer mensaje.
+
 La GUI Qt ya se abrió y capturó con proyectos de prueba en modo offscreen.
 El AppImage también arrancó y comprobó Qt y namespaces con un proyecto temporal.
 La generación con cuentas reales sigue NOT_DEMONSTRATED.
@@ -12,7 +19,7 @@ en el menú de Ubuntu. También existe el entorno editable `.venv` de este check
 
 ## Regla de oro
 
-Configurar un provider no demuestra que esté conectado. Consulta su catálogo
+Configurar un **Proveedor / Conexión** no demuestra que esté conectado. Consulta su catálogo
 y revisa el resultado. Las claves nuevas usan keyring o memoria de la sesión;
 no se guardan en un nuevo JSON sin cifrar.
 
@@ -55,20 +62,21 @@ Las capturas reales de Qt se conservan en `docs/verification/qt-release-final/` 
 `docs/verification/qt-hidpi-final/`;
 usan archivos ficticios y se distinguen de los mockups de diseño.
 
-## Configurar un provider
+## Configurar un Proveedor / Conexión
 
-1. Abre Providers desde el menú o `Ctrl+P`.
+1. Abre **Proveedor / Conexión** desde el menú o `Ctrl+Shift+P`.
 2. Elige OpenAI, Anthropic, Google, un servicio compatible o uno local.
 3. Introduce un nombre, el endpoint y el método de autenticación.
 4. Introduce la clave si corresponde. No pegues tokens OAuth en este campo.
-5. Pulsa **Consultar modelos**, o escribe el identificador manualmente.
-6. Guarda la conexión y selecciónala en la barra superior.
+5. Pulsa **Descubrir modelos**, o escribe el identificador manualmente.
+6. Pulsa **Guardar conexión** y selecciónala en la barra superior.
+7. Pulsa **Probar modelo** antes de enviar el primer mensaje.
 
 Anthropic adapta la opción de temperatura a la firma del SDK instalado. Si
 el SDK no la admite, se usa su valor por defecto. Las peticiones API no siguen
 redirecciones con la clave; configura directamente el endpoint correcto.
 
-**Consultar modelos** usa el borrador del formulario sin guardarlo ni enviar
+**Descubrir modelos** usa el borrador del formulario sin guardarlo ni enviar
 un prompt. El servicio local debe estar iniciado. La consulta no demuestra
 generación, límites de contexto ni compatibilidad con herramientas.
 
@@ -86,7 +94,7 @@ columna compacta. Los botones superiores o `Ctrl+1` / `Ctrl+2` cambian la vista
 sin crear otra sesión ni vaciar el borrador. `Ctrl+K` abre la paleta de acciones.
 En ventanas pequeñas la navegación usa iconos con tooltip.
 
-**Providers** abre su pantalla mediante `Ctrl+P`. **Sistema** agrupa estado,
+**Proveedor / Conexión** abre su pantalla mediante `Ctrl+Shift+P`. **Sistema** agrupa estado,
 políticas y memoria local. **Ajustes** configura la vista inicial, si se recuerda
 la última vista y la fuente del editor; también ofrece migración explícita.
 Los paneles siguen pudiendo abrirse en una ventana desde el menú: se mueve el
@@ -100,7 +108,7 @@ El panel **Conversaciones** permite crear otra o reabrir el historial del
 proyecto. La GUI reabre la más reciente al arrancar. La TUI incluida consume
 el mismo almacén y muestra el historial de la más reciente. `/sessions` abre
 el selector; `/resume <ID>` reabre otra; `/clear` empieza una nueva sin borrar
-las anteriores. Al reabrir se restauran el provider y modelo guardados. Si la
+las anteriores. Al reabrir se restauran el proveedor y modelo guardados. Si la
 conexión falta o cambió su protocolo, se bloquea el envío hasta elegir un
 reemplazo explícito. Elegirlo enviará el historial a esa conexión.
 
@@ -128,7 +136,7 @@ isycode-ide migrate
 isycode-ide migrate --project /ruta/al/proyecto
 ```
 
-El primero importa metadatos de providers de `~/.isyvm/config.yaml`. El segundo
+El primero importa metadatos de proveedores de `~/.isyvm/config.yaml`. El segundo
 copia modo, TODO, planes e historial técnico conocido de `.isyvm` al nuevo
 `.isycode-ide`. El residente antiguo no se transforma en una conversación.
 Cada archivo importado queda registrado con su SHA-256.
@@ -257,14 +265,14 @@ prueba y una frontera de red simulada. Cuentas/repos reales: NO PROBADOS. El dis
 
 ## Suscripciones ChatGPT, Claude y Grok
 
-1. Abre **Providers → Suscripciones** y selecciona la cuenta.
+1. Abre **Proveedor / Conexión → Suscripciones** y selecciona la cuenta.
 2. Elige el CLI oficial instalado y pulsa **Preparar conector**. Se guarda su
    ruta y SHA-256; una actualización requiere volver a prepararlo.
 3. Pulsa **Comprobar sesión** o **Iniciar sesión oficial**. ChatGPT muestra un
    botón para abrir su dirección oficial. Claude/Grok abren el navegador mediante
    su CLI. Puedes cancelar la espera.
 4. Elige un modelo del catálogo, o escribe su ID cuando no hay catálogo.
-5. Guarda la conexión y selecciónala en la barra superior.
+5. Pulsa **Guardar conexión** y selecciónala en la barra superior.
 
 Los perfiles viven bajo `~/.isycode-ide/accounts/`, separados de las carpetas
 habituales de los CLIs. Se usa el keyring propio de la carpeta Codex. No se
@@ -401,8 +409,8 @@ la recepción de texto, la recepción de argumentos de una herramienta, su
 ejecución y la espera de tu aprobación. Muestra el paso del agente y los segundos
 en la fase actual. Si pasan 15 segundos sin otro evento, lo dice explícitamente;
 ese aviso no confirma que el modelo esté pensando ni diagnostica un bloqueo.
-Solo se muestra el texto que realmente envía el provider. La actividad de
-razonamiento del provider puede actualizar el estado, pero no se presenta su
+Solo se muestra el texto que realmente envía el proveedor. La actividad de
+razonamiento del proveedor puede actualizar el estado, pero no se presenta su
 razonamiento privado como respuesta.
 
 **Detener** solicita cancelación una sola vez y cambia a **Deteniendo el agente**.
@@ -459,13 +467,13 @@ La integración optativa de RTK para salida de comandos queda pendiente.
 La comprobación E2E de esta nueva vista sigue **NOT_DEMONSTRATED**.
 
 
-## Razonamiento del provider y diagnóstico del turno
+## Razonamiento del proveedor y diagnóstico del turno
 
 Al recibir texto en `reasoning_content` o `reasoning`, el chat muestra **Razonamiento del modelo**:
 pulsa ese encabezado para desplegarlo. Se actualiza mientras llegan fragmentos y queda separado
 de la respuesta y las herramientas. **Copiar** sigue copiando solamente la respuesta.
-Si el provider no envía ese texto, el IDE mantiene el estado de actividad sin inventarlo.
-No se modifica la configuración del provider para forzar thinking ni se aumenta max_tokens.
+Si el proveedor no envía ese texto, el IDE mantiene el estado de actividad sin inventarlo.
+No se modifica la configuración del proveedor para forzar thinking ni se aumenta max_tokens.
 El campo público de streaming aparece en el [ejemplo oficial de NVIDIA](https://build.nvidia.com/nvidia/nemotron-3-ultra-550b-a55b/build).
 
 La vista conserva como máximo 32 KB UTF-8 por turno. El historial privado del proyecto conserva
@@ -523,9 +531,9 @@ Entrega: sintaxis, diff y empaquetado. **NOT_DEMONSTRATED** para la nueva presen
 con Nemotron y revisión visual. Sin nuevas pruebas automatizadas ni llamadas de inferencia.
 
 
-## Logos en Providers y barra superior
+## Logos en Proveedor / Conexión y barra superior
 
-La barra muestra el logo del provider identificado junto al nombre de la conexión.
+La barra muestra el logo del proveedor identificado junto al nombre de la conexión.
 El catálogo, **Mis conexiones**, el encabezado de conexión y el selector de
 suscripciones usan los mismos SVG. Incluye NVIDIA, OpenAI/ChatGPT, Anthropic,
 Claude, Gemini, Grok, Groq, Ollama, LM Studio, Mistral, DeepSeek y OpenRouter.
@@ -536,5 +544,27 @@ la marca; el estado de conexión se consulta por separado. Los SVG y su licencia
 MIT de Lobe Icons están incluidos en el paquete, sin descargas al abrir el IDE.
 
 Cierra y vuelve a abrir **ISyCode IDE** para cargar una versión instalada nueva.
-Los menús de conversaciones y el despliegue de las listas provider/modelo siguen
+Los menús de conversaciones y el despliegue de las listas proveedor/modelo siguen
 en el plan de interfaz; esta actualización se centra en los iconos.
+
+### Pruebas locales del IDE en Linux
+
+Desde `ide/`, instala el entorno con `python -m pip install -e '.[dev,ui]'` y
+ejecuta `QT_QPA_PLATFORM=offscreen python -m pytest -q`. Las pruebas usan un
+servidor de imágenes de prueba por entrada y salida estándar y un ejecutable
+temporal para comprobar la búsqueda en `~/.local/bin`. El runtime Linux
+requiere Bubblewrap.
+
+Para probar también las instalaciones reales, configura FlowSight y su
+intérprete, Zig en `~/.local/bin/zig` e ISyMCP Hub en el usuario activo.
+El extra `.[flowsight]` instala las bibliotecas de Python para FlowSight.
+Si el servidor usa otro intérprete, instala allí esas dependencias y comprueba
+los imports en ese mismo entorno.
+
+```bash
+python -c "import mcp, PIL, numpy, cv2, scipy"
+ISYCODE_IDE_LIVE=1 QT_QPA_PLATFORM=offscreen python -m pytest -q -rs \
+  tests/test_attachments_rag.py tests/test_isycode_motors_and_hub.py
+```
+
+Revisa las omisiones indicadas por `-rs`. Una integración omitida queda sin verificar.

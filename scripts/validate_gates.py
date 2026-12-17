@@ -9,7 +9,8 @@ A gate may be APROBADO only with an explicit reviewer acceptance block:
 and a ``revision_fecha_utc`` stamp. The reviewer accepts the document at its
 declared sha_evaluado; any later code change needs fresh evidence. Without
 that block every state above EN_REVISION is rejected, keeping the checker
-fail-closed. --require-approved additionally demands every gate be APROBADO.
+fail-closed. --require-approved checks one complete, explicitly selected
+release candidate. Historical evidence remains subject to integrity checks.
 """
 from __future__ import annotations
 
@@ -55,6 +56,8 @@ def document_from_text(text: str) -> dict:
                 raise ValueError("invalid root field")
             key, value = line.split(":", 1)
             if key == "dependencias_estado":
+                if key in document:
+                    raise ValueError(f"duplicate field {key}")
                 dependencies = {}
                 document["dependencias_estado"] = dependencies
                 continue
@@ -66,6 +69,8 @@ def document_from_text(text: str) -> dict:
             continue
         if dependencies is not None and indent == 2 and ":" in line:
             name, state = line.split(":", 1)
+            if name.strip() in dependencies:
+                raise ValueError(f"duplicate dependency {name}")
             dependencies[name.strip()] = state.strip()
             continue
         dependencies = None
@@ -140,6 +145,8 @@ def validate_document(document: dict, *, required_ids: set[str] | None = None,
             errors.append("APROBADO needs revision: aceptada (independent reviewer acceptance)")
         reviewer = str(document.get("revisor", "")).strip()
         author = str(document.get("autor", "")).strip()
+        if not author:
+            errors.append("APROBADO needs an autor identity")
         if not reviewer:
             errors.append("APROBADO needs a revisor identity")
         elif author and reviewer.casefold() == author.casefold():
@@ -147,7 +154,8 @@ def validate_document(document: dict, *, required_ids: set[str] | None = None,
         if not str(document.get("revision_fecha_utc", "")).strip():
             errors.append("APROBADO needs revision_fecha_utc")
         for name, claimed in (document.get("dependencias_estado") or {}).items():
-            if (dependency_states or {}).get(name, claimed) != "APROBADO":
+            if claimed != "APROBADO" or (dependency_states is not None
+                                         and dependency_states.get(name) != "APROBADO"):
                 errors.append(f"false dependency approval: {name}")
     return errors
 
@@ -161,7 +169,7 @@ def _artifact_errors(root: Path, folder: Path, case: dict, *, strict: bool,
     for artifact in artifacts:
         name = artifact["path"]
         relative = Path(name)
-        if relative.is_absolute() or ".." in relative.parts or "\\" in name:
+        if not relative.parts or relative.is_absolute() or ".." in relative.parts or "\\" in name:
             errors.append("artifact path escapes the repository")
             continue
         path = root / relative if relative.parts[0] in {"docs", "scripts", "tests", "src"} else folder / relative
@@ -205,6 +213,38 @@ def _artifact_errors(root: Path, folder: Path, case: dict, *, strict: bool,
     return errors
 
 
+def _release_candidate(root: Path, evidence: Path, errors: list[str]) -> str | None:
+    selector = evidence / "release-candidate.txt"
+    if selector.is_symlink() or not selector.is_file():
+        errors.append("release blocked: missing regular release-candidate.txt")
+        return None
+    try:
+        candidate = selector.read_text(encoding="ascii").strip()
+        if not SHA.fullmatch(candidate):
+            errors.append("release blocked: invalid release-candidate.txt commit")
+            return None
+        if not (root / ".git").exists():
+            errors.append("release blocked: Git checkout required")
+            return candidate
+
+        def git(*args: str) -> bytes:
+            return subprocess.run(["git", *args], cwd=root, capture_output=True,
+                                  timeout=30, check=True).stdout.strip()
+
+        if git("rev-parse", "--is-shallow-repository") != b"false":
+            errors.append("release blocked: fetch full Git history")
+        git("merge-base", "--is-ancestor", candidate, "HEAD")
+        exclude = ":(exclude)" + evidence.relative_to(root).as_posix() + "/"
+        if git("diff", "--name-only", candidate, "HEAD", "--", ".", exclude):
+            errors.append("release blocked: product changed after candidate")
+        if git("status", "--porcelain", "--untracked-files=normal"):
+            errors.append("release blocked: commit the reviewed evidence in a clean checkout")
+    except (OSError, ValueError, subprocess.SubprocessError) as exc:
+        errors.append(f"release blocked: cannot verify candidate commit and ancestry: {exc}")
+        return None
+    return candidate
+
+
 def validate_tree(root: Path, *, require_approved: bool = False) -> list[str]:
     root = root.resolve()
     evidence = root / "docs/evidence/classic-security-ux"
@@ -224,9 +264,25 @@ def validate_tree(root: Path, *, require_approved: bool = False) -> list[str]:
         state = str(document.get("estado", ""))
         if gate and dependency_states.get(gate) != "APROBADO":
             dependency_states[gate] = state
+    candidate = _release_candidate(root, evidence, errors) if require_approved else None
+    selected: dict[str, str] = {}
+    if candidate:
+        for path, document in documents:
+            if document.get("sha_evaluado") != candidate:
+                continue
+            gate = document.get("puerta", "")
+            if gate in selected:
+                errors.append(f"release blocked: duplicate candidate gate {gate}")
+            selected[gate] = document.get("estado", "")
+            if path != evidence / ("M" + gate[1:]) / candidate / "gate.yaml":
+                errors.append(f"{path}: wrong milestone for candidate gate {gate}")
+        for gate in sorted(REQUIRED_BY_GATE.keys() - selected.keys()):
+            errors.append(f"release blocked: missing candidate gate {gate}")
+
     for path, document in documents:
+        active = candidate is not None and document.get("sha_evaluado") == candidate
         found = validate_document(document, required_ids=REQUIRED_BY_GATE.get(str(document.get("puerta", ""))),
-                                  dependency_states=dependency_states)
+                                  dependency_states=selected if active else dependency_states)
         if document.get("puerta") not in REQUIRED_BY_GATE:
             found.append("unknown gate")
         if document.get("sha_evaluado") != path.parent.name:
@@ -241,12 +297,11 @@ def validate_tree(root: Path, *, require_approved: bool = False) -> list[str]:
                 found.append("evaluated commit is absent from this checkout; fetch its history")
         for case in document.get("casos", []):
             found.extend(_artifact_errors(root, path.parent, case,
-                         strict=require_approved or case.get("resultado") == "PASS",
-                         evaluated_sha=sha if not require_approved and SHA.fullmatch(sha)
+                         strict=active or case.get("resultado") == "PASS",
+                         evaluated_sha=sha if not active and SHA.fullmatch(sha)
                          and (root / ".git").exists() else None))
-        if require_approved:
-            if document.get("estado") != "APROBADO":
-                found.append(f"release blocked: gate is {document.get('estado')}, not APROBADO")
+        if active and document.get("estado") != "APROBADO":
+            found.append(f"release blocked: gate is {document.get('estado')}, not APROBADO")
         errors.extend(f"{path}: {error}" for error in found)
     return errors
 
@@ -285,14 +340,18 @@ def self_test() -> list[str]:
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--root", default=".")
-    parser.add_argument("--self-test", action="store_true")
-    parser.add_argument("--require-approved", action="store_true")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--self-test", action="store_true")
+    mode.add_argument("--require-approved", action="store_true")
     args = parser.parse_args(argv)
     errors = self_test() if args.self_test else validate_tree(Path(args.root), require_approved=args.require_approved)
     if errors:
         print("\n".join(errors), file=sys.stderr)
         return 1
-    print("gate validator self-test passed" if args.self_test else "historical gate evidence checked; no gate approved")
+    if args.require_approved:
+        print("release candidate evidence and independent approvals checked")
+    else:
+        print("gate validator self-test passed" if args.self_test else "historical gate evidence checked; no gate approved")
     return 0
 
 

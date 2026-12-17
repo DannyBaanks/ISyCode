@@ -85,7 +85,7 @@ def test_flatten_message_keeps_tool_calls_truncated_results_and_omits_base64():
     long_tool = {
         "role": "tool",
         "tool_call_id": "call_1",
-        "content": "line\n" * 600,
+        "content": "line\n" * 1000,
     }
     flat_tool = flatten_message(long_tool)
     assert flat_tool.startswith("[tool result]: ")

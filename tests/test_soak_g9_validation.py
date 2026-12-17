@@ -84,3 +84,65 @@ def test_legacy_and_corrupt_state_cannot_silently_restart(monkeypatch, tmp_path)
     mod.STATE_PATH.write_text('not json')
     with pytest.raises(ValueError):
         mod.load_state()
+
+
+def test_unmount_releases_render_cache_and_retained_stderr(tmp_path, monkeypatch):
+    import sys
+    from io import StringIO
+    from test_daily_tui import configure
+    from isycode.tui import TUIApp
+    from textual._styles_cache import StylesCache
+
+    async def scenario():
+        configure(tmp_path, monkeypatch)
+        app = TUIApp()
+        async with app.run_test() as pilot:
+            await app.wait_for_ready()
+            await pilot.pause()
+            capture = app._capture_stderr
+            assert capture.app is app
+            assert StylesCache.get_inner_outer.cache_info().currsize
+        assert StylesCache.get_inner_outer.cache_info().currsize == 0
+        assert capture.app is not app
+        output = StringIO()
+        monkeypatch.setattr(sys, "__stderr__", output)
+        capture.write("worker diagnostic")
+        capture.flush()
+        assert output.getvalue() == "worker diagnostic"
+
+    asyncio.run(scenario())
+
+
+def test_progress_is_complete_even_if_publication_fails(tmp_path, monkeypatch):
+    mod = module(monkeypatch)
+    mod.STATE_PATH = tmp_path / "run.state.json"
+    first = mod.load_state()
+    mod.save_state(first)
+    newer = dict(first, cycles=1)
+
+    def interrupt(source, target):
+        assert Path(target) == mod.STATE_PATH
+        assert mod.load_state() == first
+        assert mod.json.loads(Path(source).read_text()) == newer
+        raise OSError("simulated interrupted publish")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(mod.os, "replace", interrupt)
+        with pytest.raises(OSError, match="interrupted"):
+            mod.save_state(newer)
+    assert mod.load_state() == first
+    mod.save_state(newer)
+    assert mod.load_state() == newer
+
+
+def test_refuse_existing_final_output_or_missing_resume_state(tmp_path, monkeypatch):
+    mod = module(monkeypatch)
+    mod.STATE_PATH = tmp_path / "run.state.json"
+    mod.OUT_PATH = tmp_path / "run.json"
+    monkeypatch.setattr(mod.sys, "argv", ["soak_g9.py", str(mod.OUT_PATH), "--resume-worker"])
+    with pytest.raises(RuntimeError, match="without a saved state"):
+        mod.main()
+    mod.OUT_PATH.write_text("previous run")
+    with pytest.raises(RuntimeError, match="existing output"):
+        mod.main()
+    assert mod.OUT_PATH.read_text() == "previous run"

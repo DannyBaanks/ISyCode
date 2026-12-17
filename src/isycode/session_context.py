@@ -18,12 +18,13 @@ import uuid
 
 from isycode.workspace_setup import ensure_state_root
 
-MAX_FIELD_CHARS = 3500
-MAX_REASONING_CHARS = 1200
-MAX_TOOL_ARGS_CHARS = 300
-MAX_TOOL_RESULT_CHARS = 900
-DEFAULT_TAIL_CHARS = 12000
+MAX_FIELD_CHARS = 12000
+MAX_REASONING_CHARS = 4000
+MAX_TOOL_ARGS_CHARS = 1200
+MAX_TOOL_RESULT_CHARS = 3200
+DEFAULT_TAIL_CHARS = 36000
 _SAFE_KEY_RE = re.compile(r"[^A-Za-z0-9._-]+")
+_EXCESS_BLANK_LINES_RE = re.compile(r"(?:\r?\n[ \t]*){3,}")
 _HEADER_MARKER = "<!-- isycode-session-turns -->"
 _WRITE_LOCK = threading.Lock()
 
@@ -61,6 +62,34 @@ def _clip(text: str | None, limit: int) -> str:
     return raw[:limit].rstrip() + "\n…[truncated]"
 
 
+def _collapse_blank_lines(text: str | None) -> str:
+    raw = str(text or "").replace("\r\n", "\n").replace("\r", "\n")
+    return _EXCESS_BLANK_LINES_RE.sub("\n\n", raw).strip()
+
+
+def _clip_head_tail(text: str | None, limit: int, *, head: int) -> str:
+    raw = _collapse_blank_lines(text)
+    if len(raw) <= limit:
+        return raw
+    marker = "\n…[middle omitted]…\n"
+    head_len = max(0, min(head, limit - len(marker)))
+    tail_len = max(0, limit - head_len - len(marker))
+    if head_len == 0:
+        return _clip_tail(raw, limit)
+    if tail_len == 0:
+        return raw[:limit].rstrip() + "\n…[truncated]"
+    return f"{raw[:head_len].rstrip()}{marker}{raw[-tail_len:].lstrip()}"
+
+
+def _clip_tail(text: str | None, limit: int) -> str:
+    raw = _collapse_blank_lines(text)
+    if len(raw) <= limit:
+        return raw
+    marker = "…[earlier omitted]…\n"
+    tail_len = max(1, limit - len(marker))
+    return f"{marker}{raw[-tail_len:].lstrip()}"
+
+
 class SessionContextFile:
     """Manage one established Markdown session context file on disk."""
 
@@ -70,6 +99,21 @@ class SessionContextFile:
         self.mode = str(mode or "classic")
         self.directory = ensure_state_root() / "session-context" / workspace_context_bucket(self.workspace_root)
         self.path = self.directory / f"{self.session_key}.md"
+
+    @property
+    def resume_path(self) -> Path:
+        """Companion snapshot file for an interrupted turn in this session."""
+        return self.directory / f"{self.session_key}.resume.json"
+
+    @property
+    def resume_text_path(self) -> Path:
+        """Compact raw-text session resume file for an interrupted turn."""
+        return self.directory / f"{self.session_key}.resume.txt"
+
+    @property
+    def images_dir(self) -> Path:
+        """Persistent local directory for session images referenced by compact resumes."""
+        return self.directory / f"{self.session_key}.images"
 
     def ensure_initialized(self) -> Path:
         """Create the canonical session file with its header once if missing."""
@@ -128,15 +172,32 @@ class SessionContextFile:
             return bool(body.strip())
         return bool(raw.strip())
 
-    def append_user(self, text: str, *, provider: str = "", model: str = "", mode: str = "") -> bool:
+    def append_user(
+        self,
+        text: str,
+        *,
+        provider: str = "",
+        model: str = "",
+        mode: str = "",
+        image_paths: dict[str, str] | None = None,
+    ) -> bool:
         meta_parts = []
         if provider or model:
             meta_parts.append(f"model: {provider}/{model}".strip("/"))
         if mode or self.mode:
             meta_parts.append(f"mode: {mode or self.mode}")
         meta = f" ({' · '.join(meta_parts)})" if meta_parts else ""
+        body = _clip(text, MAX_FIELD_CHARS)
+        if image_paths:
+            img_lines = [
+                f"- {str(label).strip('[]')}: {path}"
+                for label, path in image_paths.items()
+                if isinstance(path, str) and path.strip()
+            ]
+            if img_lines:
+                body = f"{body}\n\nImages:\n" + "\n".join(img_lines)
         return self._append_block(
-            f"## Turn — {_now_iso()} [user]{meta}\n\n{_clip(text, MAX_FIELD_CHARS)}"
+            f"## Turn — {_now_iso()} [user]{meta}\n\n{body}"
         )
 
     def append_tool(self, tool_name: str, args_summary: str = "", result_summary: str = "") -> bool:
@@ -177,16 +238,19 @@ class SessionContextFile:
         partial_text: str = "",
         partial_reasoning: str = "",
         error_reason: str = "",
+        crash_log: str = "",
     ) -> bool:
         tag = f"{provider}/{model}".strip("/")
         meta = f" · model: {tag}" if tag else ""
         parts = [f"### Interrupted ({_now_iso()} · {kind}{meta})"]
         if error_reason:
             parts.append(f"- status: {_clip(error_reason, 400)}")
-        reason_clipped = _clip(partial_reasoning, MAX_REASONING_CHARS)
+        if crash_log:
+            parts.append(f"- crash_log: {_clip(crash_log, 400)}")
+        reason_clipped = _clip_tail(partial_reasoning, MAX_REASONING_CHARS)
         if reason_clipped:
             parts.append(f"Partial reasoning:\n{reason_clipped}")
-        partial_clipped = _clip(partial_text, MAX_FIELD_CHARS)
+        partial_clipped = _clip_head_tail(partial_text, MAX_FIELD_CHARS, head=800)
         if partial_clipped:
             parts.append(f"Partial answer:\n{partial_clipped}")
         elif not reason_clipped:

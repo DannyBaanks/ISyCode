@@ -427,3 +427,30 @@ def test_spanish_role_detail_and_lsp_note_stay_spanish_after_repaint(tmp_path, m
 
     with capsys.disabled():
         asyncio.run(scenario())
+
+
+def test_spanish_glossary_uses_one_word_per_idea():
+    """Spanish says "rama", never "branch", and "verificaciones", never "puertas".
+
+    Placeholders such as {branch} and commands such as /gus branch or git branch
+    stay as they are, because the person types or reads them literally.
+    """
+    import re
+
+    from isycode.localization import _load_catalog
+
+    offenders = []
+    for key, value in _load_catalog("es").items():
+        text = re.sub(r"\{[^}]*\}", "", value)
+        text = re.sub(r"(/gus|git) branch", "", text)
+        if re.search(r"\bbranch(es)?\b", text, re.IGNORECASE) or re.search(r"\bpuertas?\b", text, re.IGNORECASE):
+            offenders.append(key[1])
+    assert offenders == []
+
+
+def test_gus_settings_question_names_gus():
+    configure_locale("es")
+    try:
+        assert "GUS" in tr("Where can GUS edit ISyCode?")
+    finally:
+        configure_locale("en")

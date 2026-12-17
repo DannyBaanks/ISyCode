@@ -187,8 +187,9 @@ def test_pack_limits_and_input_validation(pack):
         owner.preview([{"path": f"f{i}.txt", "content": "x\n"} for i in range(9)])
     with pytest.raises(ValueError, match="48 KiB"):
         owner.preview([{"path": "big.txt", "content": "x" * (49 * 1024)}])
-    with pytest.raises(ValueError, match="parent folders"):
-        owner.preview([{"path": "missing/file.txt", "content": "x\n"}])
+    with pytest.raises(ValueError, match="both file and folder"):
+        owner.preview([{"path": "missing/file.txt", "content": "x\n"},
+                       {"path": "missing", "content": "y\n"}])
     with pytest.raises(ValueError, match="either content"):
         owner.preview([{"path": "a.txt", "content": "A\n", "old_text": "a", "new_text": "A"}])
 
@@ -269,3 +270,39 @@ def test_mode_divergence_during_crash_is_uncertain(pack):
     assert outcome.decision == "NOT_VERIFIABLE"
     assert (root / "a.txt").read_text() == "A\n"
     assert (root / "a.txt").stat().st_mode & 0o777 == 0o600
+
+
+def test_pack_creates_only_reviewed_parents_after_approval(pack):
+    owner, _, approvals, root = pack
+    edits = [{"path": f"nested/sub/{name}.txt", "content": name} for name in ("a", "b")]
+    preview = owner.preview(edits)
+    assert not (root / "nested").exists()
+    assert owner.apply(preview, None).decision == "DENY"
+    assert not (root / "nested").exists()
+    result = owner.apply(preview, approvals.issue(preview.request))
+    assert result.decision == "ALLOW", result.reason
+    for edit in edits:
+        assert (root / edit["path"]).read_text() == edit["content"]
+
+
+@pytest.mark.parametrize("phase", ["after-parents:0", "after-apply:0", "after-parents:1"])
+def test_pack_recovers_nested_files_without_removing_unrelated_content(pack, phase):
+    owner, authority, approvals, root = pack
+    preview = owner.preview([{"path": "new/a", "content": "first"},
+                             {"path": "new/sub/b", "content": "second"}])
+    with pytest.raises(CrashInjected):
+        owner.apply(preview, approvals.issue(preview.request), crash_at=phase)
+    (root / "new/keep").write_text("unrelated")
+    restarted = WorkspaceTransactionOwner(root, authority, ActionApprovalStore())
+    result = restarted.apply(preview, None)
+    assert result.decision == "ERROR", result.reason
+    assert not (root / "new/a").exists() and not (root / "new/sub/b").exists()
+    assert (root / "new/keep").read_text() == "unrelated"
+
+
+def test_pack_refuses_parent_replaced_by_link_after_review(pack):
+    owner, _, approvals, root = pack
+    preview = owner.preview([{"path": "new/file.txt", "content": "hello"}])
+    (root / "new").symlink_to(root.parent, target_is_directory=True)
+    assert owner.apply(preview, approvals.issue(preview.request)).decision == "DENY"
+    assert not (root.parent / "file.txt").exists()

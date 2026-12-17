@@ -42,3 +42,26 @@ def test_english_source_text_is_unchanged():
     assert _semantic_box_title("workspace_run · Exit 0 · 1s").plain == "workspace_run · Exit 0 · 1s"
     assert TUIApp._provider_failure(ProviderError("fixture", status=401), "Chat") == (
         "Chat failed · APIKEY: Provider credentials are missing, invalid or rejected · HTTP 401.")
+
+
+def test_codex_usage_limit_only_displays_fresh_exhausted_window(spanish, monkeypatch):
+    import datetime as dt
+    from isycode.codex_connector import CodexTurnError
+
+    now = dt.datetime.now(dt.timezone.utc)
+    reset = now + dt.timedelta(hours=2)
+    bucket = {"family": "primary", "reset_time": reset.isoformat(), "remaining_pct": 0}
+    snapshot = {"updated_at": now.isoformat(), "buckets": [bucket]}
+    monkeypatch.setattr("isycode.provider_quotas.get_provider_quota", lambda _: snapshot)
+    error = CodexTurnError({"codexErrorInfo": "usageLimitExceeded", "message": "SECRET"})
+    text = TUIApp._provider_failure(error, "Chat")
+    assert "Agotaste la cuota de Codex" in text and "SECRET" not in text
+    assert reset.astimezone().strftime("%Y-%m-%d %H:%M:%S") in text and "/retry" in text
+    bucket["remaining_pct"] = 70
+    assert "hora local" not in TUIApp._provider_failure(error, "Chat")
+    bucket["remaining_pct"] = 0
+    snapshot["updated_at"] = (now - dt.timedelta(hours=1)).isoformat()
+    assert "hora local" not in TUIApp._provider_failure(error, "Chat")
+    snapshot["updated_at"] = now.isoformat()
+    bucket["reset_time"] = "SECRET"
+    assert "SECRET" not in TUIApp._provider_failure(error, "Chat")

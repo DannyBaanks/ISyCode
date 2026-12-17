@@ -79,22 +79,30 @@ def test_interrupted_turn_preserves_completed_tool_context(tmp_path, monkeypatch
     monkeypatch.setattr('isycode.tui.provider_complete', complete)
     from isycode import continuity_recovery
 
+    waits = []
+
     async def no_wait(delay):
-        return None
+        waits.append(delay)
 
     monkeypatch.setattr(continuity_recovery, 'wait_fixed', no_wait)
-    retries = continuity_recovery.POLICIES['PROVIDER'].max_attempts
+
     async def scenario():
         app = TUIApp()
         async with app.run_test() as pilot:
             await pilot.pause()
             await app._run_chat('Read and explain.')
             session = app._chat_session_owner.resume(app._active_chat_session_id)[1]
-            assert session.messages == []
+            # The failed turn keeps the prompt that was persisted before the
+            # provider call, and still no answer.
+            assert [(m['role'], m['content']) for m in session.messages] == [
+                ('user', 'Read and explain.')]
             assert 'completed_tool_marker' in session.state['tool_history'][0]['result']
-            # The read ran once; the 503 step was re-sent (each attempt is a request).
-            assert len(calls) == 2 + retries
-            assert session.state['usage']['unknown_requests'] == 1 + retries
+            # Only the failed provider step repeats. Each 503 has unknown usage.
+            assert waits == continuity_recovery.POLICIES['PROVIDER'].schedule()
+            assert len(calls) == 2 + len(waits)
+            assert len(session.state['tool_history']) == 1
+            assert session.state['usage'] == dict(requests=len(calls), input_tokens=10,
+                                                  output_tokens=5, unknown_requests=1 + len(waits))
     with capsys.disabled():
         asyncio.run(scenario())
 
@@ -171,7 +179,7 @@ def test_usage_and_budget_fit_the_standard_terminal_width(tmp_path, monkeypatch,
             app._refresh_usage()
             text = plain_text(app.query_one('#usage-status', Static))
             assert len(text) <= 80
-            assert '+?' in text
+            assert 'Σ ≥0' in text and '+?' not in text
     with capsys.disabled():
         asyncio.run(scenario())
 
@@ -364,7 +372,8 @@ def test_cancel_after_applied_edit_retains_unverified_note(tmp_path, monkeypatch
             task.cancel()
             await asyncio.gather(task, return_exceptions=True)
             session = app._chat_session_owner.resume(app._active_chat_session_id)[1]
-            assert session.messages == []
+            # A cancelled turn keeps the prompt saved before the tool ran.
+            assert [(m['role'], m['content']) for m in session.messages] == [('user', 'Edit a.py.')]
             assert 'unverified' in session.state['tool_history'][0]['result'].lower()
     with capsys.disabled():
         asyncio.run(scenario())

@@ -299,3 +299,12 @@ def test_glyph_pulses_only_while_running_and_not_with_reduced_motion(unicode_gly
             assert other._spinner_timer is None
 
     asyncio.run(run())
+
+
+@pytest.mark.parametrize("name", ["ziggrep", "zigrep"])
+def test_direct_zigrep_search_gets_a_card_without_guessing_from_shell_text(name):
+    argv = (name, "-nH", "-F", "-e", "literal", ".")
+    found = identify(argv, "/usr/local/bin/" + name)
+    assert found.identity.key == "ziggrep"
+    assert present(found, "src/main.py:7:literal\n", 0) is not None
+    assert identify(("bash", "-c", " ".join(argv)), "/bin/bash") is None

@@ -13,7 +13,12 @@ if TYPE_CHECKING:
     from isycode.tui import TUIApp
 import json
 import shlex
+import time as _time
 from pathlib import Path
+from textual.app import ScreenStackError
+from textual.css.query import NoMatches
+from textual.dom import NoScreen
+from isycode.crash_log import write_crash_log
 from isycode.workspace_authority import OneShotActionAuthority, WorkspaceAuthority, WorkspaceAuthorityError
 from isycode.file_picker import ContextFilePickerOwner, FilePickerUnavailable
 from isycode.action_runtime import LocalWorkspaceReadOwner, LPSSymbolOwner
@@ -25,8 +30,10 @@ from isycode.workspace_transaction import WorkspaceTransactionOwner
 from isycode.authority_view import displayed_on
 from isycode.localization import tr
 from isycode.security import ActionRequest
-from rich.syntax import Syntax
-from textual.widgets import Button, Static
+from isycode.diff_view import change_counts
+from isycode.tui_diff import applied_diff_card
+from rich.text import Text
+from textual.widgets import Button
 from isycode.tui_widgets import Collapsible
 from isycode.tui_theme import MUTED, GREEN, YELLOW, RED, CYAN, SECURITY
 from isycode.tui_widgets import ChatArea, CommandOutputCard
@@ -35,7 +42,7 @@ from isycode.tui_screens_approval import (
     BatchApprovalScreen, ContextAccessScreen, WriteApprovalScreen,
     CommandApprovalScreen, CommitApprovalScreen,
 )
-from isycode.tui_screens_sessions import ShellProcessesScreen
+from isycode.tui_screens_sessions import ShellProcessesScreen, shell_job_active
 from isycode.catalog import ISYCODE_AGENTS, ISYCODE_SUBAGENTS, ISYCO_MOTORS
 from isycode.file_picker import SiblingFolderPickerOwner
 from isycode.folder_screens import AddWorkspaceFolderScreen, AutomaticEditsWarningScreen
@@ -335,10 +342,21 @@ class WorkspaceMixin:
             try:
                 if TurnJournal.running(self._workspace_root) is not None:
                     raise ValueError(tr("A turn is still running. Stop it before undoing."))
-                turn = await asyncio.to_thread(TurnJournal.latest, self._workspace_root)
+                lane = self._active_lane()
+                scope = lane.turn_scope
+                fresh = (len(getattr(self, "_lanes", {})) == 1
+                         and self._chat_session_owner is None and not lane.session_id
+                         and not lane.history and not lane.lines)
+                turn = await asyncio.to_thread(TurnJournal.latest, self._workspace_root,
+                                               scope=scope, recover_temporary=fresh)
                 if turn is None:
                     raise ValueError(tr("No recorded Flow turn to undo."))
                 preview = await asyncio.to_thread(owner.preview_turn_undo, turn.turn_id)
+                if (self._active_lane().turn_scope != scope or owner.root != self._workspace_root
+                        or (hasattr(self, "_foreground_lane") and self._foreground_lane().turn_scope != scope)):
+                    return
+                if fresh:
+                    lane.temporary_scope = turn.scope
                 outcome = await self._settled_file_effect(owner.apply_turn_undo, preview, None)
             except (OSError, ValueError) as exc:
                 self._append("  " + tr("Nothing undone · {reason}", reason=str(exc)[:200]), YELLOW)
@@ -389,24 +407,32 @@ class WorkspaceMixin:
         actions = ("git.commit",) if commit else ("git.status", "git.diff")
         return all(displayed_on(action, grants.get(action, {})) for action in actions)
 
-    async def _git_tool(self, name: str, arguments: dict) -> str:
+    async def _git_tool(self, name: str, arguments: dict, *, paginate: bool = True) -> str:
         """git_status / git_diff read through GitOwner; git_commit shows the diff first."""
         repository = arguments.get("repository")
         if repository is not None and not isinstance(repository, str):
-            return json.dumps({"error": "repository must be a direct child folder name"})
+            return json.dumps({"error": "repository must be a folder name or path"})
         active_lane = getattr(self, "_active_lane", None)
         lane = active_lane() if callable(active_lane) else None
         root = getattr(lane, "workspace_root_override", None) or self._workspace_root
         role = getattr(lane, "ishyp_role", None)
-        owner = GitOwner(root, WorkspaceAuthority(root, ishyp_role=role),
-                         self._action_approvals, repository=repository)
+        authority = WorkspaceAuthority(root, ishyp_role=role)
+        if (repository not in (None, ".") and not role
+                and not getattr(lane, "workspace_root_override", None) and authority.host_flow_enabled()):
+            from isycode.flow_folders import GIT, FlowFolderAuthority
+            try:
+                authority = FlowFolderAuthority(authority, repository, GIT, write=name == "git_commit")
+            except (ValueError, OSError, WorkspaceAuthorityError) as exc:
+                return json.dumps({"error": str(exc)[:180], "decision": "DENY"})
+            root, repository = authority.root, "."
+        owner = GitOwner(root, authority, self._action_approvals, repository=repository)
         if name == "git_status":
-            outcome = await asyncio.to_thread(owner.status)
+            outcome = await asyncio.to_thread(owner.status, arguments.get("cursor"))
         elif name == "git_diff":
             path, staged = arguments.get("path", "."), arguments.get("staged", False)
             if not isinstance(path, str) or not isinstance(staged, bool):
                 return json.dumps({"error": "path must be a string and staged a boolean"})
-            outcome = await asyncio.to_thread(owner.diff, path, staged)
+            outcome = await asyncio.to_thread(owner.diff, path, staged, arguments.get("cursor"), paginate=paginate)
         else:
             message, paths = arguments.get("message"), arguments.get("paths")
             try:
@@ -416,27 +442,39 @@ class WorkspaceMixin:
                 self._append("  " + tr("Commit not proposed · {reason}", reason=reason), YELLOW)
                 return json.dumps({"error": "commit cannot be proposed", "reason": reason})
             attributable = False
-            if self._workspace_mode() == "flow":
+            if self._workspace_mode() == "flow" and owner.repo_root == self._workspace_root:
                 from isycode.turn_journal import TurnJournal
                 attributable = owner.turn_attributable(
                     TurnJournal.active(self._workspace_root), preview.paths)
-            if attributable:
+            delegated = not attributable and self._flow_full_access()
+            if delegated:
+                self._append("  " + tr("Full access · {action} · {count} file(s)",
+                                       action="git.commit", count=len(preview.paths)), CYAN)
+            elif attributable:
                 self._append("  " + tr("Commit · {len} files from this turn · /undo to revert", len=len(preview.paths)), CYAN)
             else:
                 self._append("  " + tr("Commit requested · {len} files · review it", len=len(preview.paths)), CYAN)
                 if not await self._await_screen(CommitApprovalScreen(preview)):
                     self._append("  " + tr("Commit rejected · nothing was committed"), MUTED)
                     return json.dumps({"status": "rejected_by_user"})
-            approval = self._action_approvals.issue(preview.request, ttl_seconds=60)
+            approval = self._action_approvals.issue(preview.request, ttl_seconds=60,
+                                                    mode="delegated" if delegated else "user")
             outcome = await self._settled_file_effect(owner.commit, preview, approval)
         action = {"git_status": "git.status", "git_diff": "git.diff"}.get(name, "git.commit")
+        if outcome.decision == "ERROR":
+            self._append("  " + tr("Git {decision} · {action} · {value}", decision=outcome.decision, action=action, value=outcome.reason[:180]), YELLOW)
+            return json.dumps({"error": "git action failed", "reason": outcome.reason[:300]})
         if outcome.decision != "ALLOW" or outcome.receipt is None:
             self._append("  " + tr("Git {decision} · {action} · {value}", decision=outcome.decision, action=action, value=outcome.reason[:180]), SECURITY)
-            return json.dumps({"error": "ISyCode denied the git action", "reason": outcome.reason[:300]})
+            return json.dumps({"error": "ISyCode denied the git action", "decision": outcome.decision, "reason": outcome.reason[:300]})
         if action == "git.status":
             result = json.loads(outcome.text)
             changes = result["changes"]
-            self._append("  " + tr("Git · {branch} · {value}", branch=result['branch'], value=(tr("{count} changed files", count=len(changes)) if len(changes) != 1 else tr("1 changed file")) if changes else tr("clean")), GREEN)
+            total = result["total_changes"]
+            if result.get("partial"):
+                self._append("  " + tr("Git timed out · only staged changes are shown"), YELLOW)
+            else:
+                self._append("  " + tr("Git · {branch} · {value}", branch=result['branch'], value=(tr("{count} changed files", count=total) if total != 1 else tr("1 changed file")) if total else tr("clean")), GREEN)
             for entry in changes[:40]:
                 self._append(f"    {entry['status']} {entry['path']}", MUTED)
         elif action == "git.commit":
@@ -475,8 +513,27 @@ class WorkspaceMixin:
         self._paint_shell_box()
 
     def _paint_shell_box(self):
-        active = sum(job["status"] in {"queued", "running", "stopping"} for job in self._shell_jobs.values())
-        self.query_one("#shell-box", ShellBox).update(tr("ShellBox · {active} active · {len} total\nEnter / Space: processes · Ctrl+S: IdeaBox", active=active, len=len(self._shell_jobs)))
+        if not self.is_mounted or not self.screen_stack or getattr(self, "_shutting_down", False):
+            return
+        active = sum(shell_job_active(job) for job in self._shell_jobs.values())
+        try:
+            self.query_one("#shell-box", ShellBox).update(tr("ShellBox · {active} active · {len} total\nEnter / Space: processes · Ctrl+S: IdeaBox", active=active, len=len(self._shell_jobs)))
+        except (NoMatches, NoScreen, ScreenStackError):
+            return
+        background = self._background_shell_jobs()
+        try:
+            button = self.query_one("#shells-button", Button)
+        except (NoMatches, NoScreen, ScreenStackError):
+            button = None
+        if button is not None and background:
+            from isycode.tui_theme import ascii_only
+            count = len(background)
+            label = tr("1 shell") if count == 1 else tr("{count} shells", count=count)
+            prefix = "* " if ascii_only() else "● "
+            button.label = Text(prefix + label, style=CYAN)
+            button.tooltip = tr("Background shells · click to inspect live output")
+        self._update_model_button_visibility()
+        self._notify_shell_list()
 
     def _open_shell_box(self):
         self.push_screen(ShellProcessesScreen())
@@ -492,8 +549,56 @@ class WorkspaceMixin:
         job["background"] = True
         job["detached"].set()
         self._foreground_shell_job_id = None
-        self._set_activity(tr("{job} moved to background · Ctrl+S opens ShellBox", job=job_id), CYAN)
+        self._set_activity(tr("{job} moved to background", job=job_id), CYAN)
+        self._notify_shell_job(job, None)
+        self._paint_shell_box()
         return True
+
+    def action_background_process(self) -> None:
+        """Ctrl+B: send the live foreground command to the background shells."""
+        if not self._detach_foreground_shell_job():
+            self._set_activity(tr("No active foreground process to send to background."), MUTED)
+
+    def _background_shell_jobs(self) -> dict:
+        return {job_id: job for job_id, job in self._shell_jobs.items()
+                if job.get("background") and shell_job_active(job)}
+
+    def _open_background_shells(self) -> None:
+        if not self._background_shell_jobs():
+            self._set_activity(tr("No background shells."), MUTED)
+            return
+        self.push_screen(ShellProcessesScreen(background_only=True))
+
+    def _notify_shell_job(self, job: dict, chunk) -> None:
+        for listener in list(job.get("listeners") or ()):
+            try:
+                listener(chunk, job)
+            except Exception:  # noqa: BLE001 - a closing modal never disturbs the command
+                pass
+
+    def _notify_shell_list(self) -> None:
+        for callback in list(getattr(self, "_shell_list_listeners", ())):
+            try:
+                callback()
+            except Exception:  # noqa: BLE001
+                pass
+
+    def _current_tool_event(self):
+        from isycode.tui_app_tools import _tool_display_context
+        context = _tool_display_context.get()
+        if context and context[0] is self and len(context) == 4:
+            return context[3]
+        return None
+
+    def _mount_tool_detail(self, chat, widget):
+        """Attach command output and diffs to the exact call, even in parallel batches."""
+        event = self._current_tool_event()
+        if event is not None:
+            leaf = event.get("card")
+            if isinstance(leaf, Collapsible) and leaf.is_mounted and chat in leaf.ancestors:
+                leaf.query_one(leaf.Contents).mount(widget, before=0)
+                return
+        chat.mount(widget)
 
     async def _run_workspace_command(self, arguments: dict) -> str:
         """Show one exact command, run it in the sandbox only if approved, return its result."""
@@ -506,6 +611,33 @@ class WorkspaceMixin:
             self._append("  " + tr("Command denied · workspace.command.run · {reason}", reason=reason), SECURITY)
             return json.dumps({"error": "sandboxed commands are not enabled for this workspace",
                                "reason": reason})
+        if "process_id" in arguments:
+            pid = arguments.get("process_id")
+            if not isinstance(pid, str) or not pid.strip():
+                return json.dumps({"error": "process_id must be a non-empty string"})
+            job = self._shell_jobs.get(pid)
+            if job is None:
+                return json.dumps({"error": f"unknown process_id: {pid}",
+                                   "known": sorted(self._shell_jobs.keys())[-16:]})
+            out = job.get("output") or ""
+            limit = 32_768
+            payload = {
+                "process_id": pid,
+                "argv": list(job.get("argv") or []),
+                "command": job.get("command", ""),
+                "status": job.get("status", ""),
+                "done": bool(job.get("task") and job["task"].done()),
+                "exit_code": job.get("exit_code"),
+                "timed_out": bool(job.get("timed_out", False)),
+                "cancelled": bool(job.get("cancelled", False)),
+                "output": out[-limit:],
+                "output_truncated": bool(job.get("output_truncated")) or len(out) > limit,
+            }
+            if job.get("elapsed_s") is not None:
+                payload["elapsed_s"] = round(float(job["elapsed_s"]), 3)
+            elif job.get("started_at") is not None:
+                payload["elapsed_s"] = round(_time.monotonic() - float(job["started_at"]), 3)
+            return json.dumps(payload, ensure_ascii=False)
         background = arguments.get("background", False)
         if type(background) is not bool:
             return json.dumps({"error": "background must be a boolean"})
@@ -556,79 +688,134 @@ class WorkspaceMixin:
         on_screen = self._lane_on_screen() if hasattr(self, "_lane_on_screen") else True
         chat = None
         card = None
+        tool_event = self._current_tool_event()
+        if on_screen or tool_event is not None:
+            card = CommandOutputCard(shown, argv=tuple(preview.argv),
+                                     program=getattr(preview, "program", None))
+            if tool_event is not None:
+                tool_event["command_card"] = card
         if on_screen:
             self._dismiss_idle()
             chat = self.query_one(ChatArea)
-            card = CommandOutputCard(shown, argv=tuple(preview.argv),
-                                     program=getattr(preview, "program", None))
-            chat.mount(card)
+            self._mount_tool_detail(chat, card)
             chat.follow_tail()
         job_id = "process-" + str(len(self._shell_jobs) + 1)
-        job = {"command": shown, "status": "queued", "output": "", "task": None,
-               "background": background, "detached": asyncio.Event()}
+        job = {
+            "command": shown,
+            "argv": list(preview.argv),
+            "cwd": str(getattr(preview, "cwd", "")),
+            "status": "queued",
+            "display_status": "queued",
+            "exit_code": None,
+            "timed_out": False,
+            "cancelled": False,
+            "started_at": None,
+            "elapsed_s": None,
+            "output": "",
+            "output_truncated": False,
+            "task": None,
+            "background": background,
+            "detached": asyncio.Event(),
+            "listeners": [],
+        }
+
+        def current_card():
+            # Switching lanes rebuilds the visible card while this job continues.
+            return tool_event["command_card"] if tool_event is not None else card
 
         async def execute_job():
             try:
                 async with self._command_run_lock:
                     job["status"] = "running"
+                    job["display_status"] = "running"
+                    job["started_at"] = _time.monotonic()
+                    self._notify_shell_job(job, None)
                     if lane is not None:
                         lane.live_command = {"command": shown, "output": "", "status": "running"}
                     if card is not None:
-                        card.mark_started()
+                        current_card().mark_started()
                     self._paint_shell_box()
 
                     def show_output(chunk):
                         job["output"] = (job["output"] + chunk)[-262144:]
+                        self._notify_shell_job(job, chunk)
                         if lane is not None and getattr(lane, "live_command", None) is not None:
                             lane.live_command["output"] = (lane.live_command["output"] + chunk)[-8192:]
-                        if card is not None:
-                            card.append_output(chunk)
-                        if chat is not None and self._lane_on_screen():
+                        if card is not None and not getattr(self, "_shutting_down", False):
+                            current_card().append_output(chunk)
+                        if (chat is not None and self._lane_on_screen()
+                                and not getattr(self, "_shutting_down", False)):
                             chat.follow_tail()
 
                     outcome = await owner.run(preview, approval, on_output=show_output)
+                if job["started_at"] is not None:
+                    job["elapsed_s"] = round(_time.monotonic() - job["started_at"], 3)
                 if outcome.decision == "ALLOW":
                     result = json.loads(outcome.text)
-                    job["status"] = (tr("stopped after the time limit") if result["timed_out"]
-                                     else tr("exit code {code}", code=result["exit_code"]))
+                    job["exit_code"] = result.get("exit_code")
+                    job["timed_out"] = bool(result.get("timed_out"))
+                    job["status"] = "timed_out" if result["timed_out"] else "completed"
+                    job["display_status"] = (
+                        tr("stopped after the time limit") if result["timed_out"]
+                        else tr("exit code {code}", code=result["exit_code"])
+                    )
                     job["output"] = result["output"]
-                    truncated = result.get("output_truncated", False)
+                    truncated = bool(result.get("output_truncated", False))
+                    job["output_truncated"] = truncated
                     # Display only: a bounded parse for a recognised ISyCo tool, off the UI
                     # thread. The output, receipt and the agent's result stay untouched.
                     presentation = None
                     if card is not None and not result["timed_out"]:
                         try:
                             presentation = await asyncio.to_thread(
-                                card.present, result["output"], result.get("exit_code"),
+                                current_card().present, result["output"], result.get("exit_code"),
                                 truncated=truncated)
                         except Exception:  # a display bug never changes the command's outcome
                             presentation = None
-                    if card is not None:
-                        card.finish(job["status"], output=result["output"],
-                                    receipt=outcome.receipt.receipt_id if outcome.receipt else "",
-                                    truncated=truncated, presentation=presentation)
-                    if lane is not None and not on_screen:
+                    if card is not None and not getattr(self, "_shutting_down", False):
+                        current_card().finish(job["display_status"], output=result["output"],
+                                              receipt=outcome.receipt.receipt_id if outcome.receipt else "",
+                                              truncated=truncated, presentation=presentation)
+                    if lane is not None and not on_screen and tool_event is None:
                         tail_lines = [ln for ln in (result["output"] or "").splitlines() if ln.strip()][-6:]
-                        summary = f"$ {shown}\n" + ("\n".join(tail_lines) + "\n" if tail_lines else "") + f"[{job['status']}]"
+                        summary = f"$ {shown}\n" + ("\n".join(tail_lines) + "\n" if tail_lines else "") + f"[{job['display_status']}]"
                         lane.lines.append(("note", summary, MUTED))
                 else:
-                    job["status"] = outcome.decision
+                    job["status"] = str(outcome.decision).lower()
+                    job["display_status"] = outcome.decision
                     job["output"] = outcome.reason
-                    if card is not None:
-                        card.finish(outcome.decision, output=outcome.reason[:300])
-                    if lane is not None and not on_screen:
+                    if card is not None and not getattr(self, "_shutting_down", False):
+                        current_card().finish(outcome.decision, output=outcome.reason[:300])
+                    if lane is not None and not on_screen and tool_event is None:
                         lane.lines.append(("note", f"$ {shown}\n[{outcome.decision}] {outcome.reason[:200]}", SECURITY))
+                self._notify_shell_job(job, None)
                 return outcome
             except asyncio.CancelledError:
                 job["status"] = "cancelled"
-                if card is not None:
-                    card.finish("Cancelled")
+                job["display_status"] = "Cancelled"
+                job["cancelled"] = True
+                if job["started_at"] is not None:
+                    job["elapsed_s"] = round(_time.monotonic() - job["started_at"], 3)
+                cancelled_info = getattr(owner, "_last_cancelled_result", None)
+                if isinstance(cancelled_info, dict):
+                    job["exit_code"] = cancelled_info.get("exit_code")
+                    if isinstance(cancelled_info.get("output"), str):
+                        job["output"] = cancelled_info["output"]
+                    job["output_truncated"] = bool(cancelled_info.get("output_truncated", False))
+                if card is not None and not getattr(self, "_shutting_down", False):
+                    current_card().finish("Cancelled", output=job["output"])
+                self._notify_shell_job(job, None)
                 raise
             except Exception as exc:
+                crash_path = write_crash_log(exc, context=f"shell_job:{job_id}")
                 job["status"] = "failed"
-                job["output"] = type(exc).__name__
-                if card is not None:
-                    card.finish("Failed")
+                job["display_status"] = "Failed"
+                if job["started_at"] is not None:
+                    job["elapsed_s"] = round(_time.monotonic() - job["started_at"], 3)
+                job["output"] = type(exc).__name__ + (f" ({crash_path})" if crash_path else "")
+                if card is not None and not getattr(self, "_shutting_down", False):
+                    current_card().finish("Failed")
+                self._notify_shell_job(job, None)
                 raise
             finally:
                 if lane is not None and getattr(lane, "live_command", None) is not None:
@@ -641,23 +828,49 @@ class WorkspaceMixin:
         self._shell_jobs[job_id] = job
         self._paint_shell_box()
         if background:
-            return json.dumps({"process_id": job_id, "status": "queued", "background": True,
-                               "inspect": "Ctrl+S → ShellBox → Enter", "timeout_s": preview.timeout_s})
+            return json.dumps({"process_id": job_id, "argv": list(preview.argv), "status": "queued", "background": True,
+                               "inspect": "call workspace_run with process_id to read status/output, or Ctrl+S → ShellBox → Enter",
+                               "timeout_s": preview.timeout_s}, ensure_ascii=False)
         self._foreground_shell_job_id = job_id
         detach_waiter = asyncio.create_task(job["detached"].wait())
         try:
             await asyncio.wait({job["task"], detach_waiter},
                                return_when=asyncio.FIRST_COMPLETED)
             if job["detached"].is_set() and not job["task"].done():
-                return json.dumps({"process_id": job_id, "status": "running", "background": True,
-                                   "inspect": "Ctrl+S → ShellBox → Enter", "timeout_s": preview.timeout_s})
+                return json.dumps({"process_id": job_id, "argv": list(preview.argv), "status": "running", "background": True,
+                                   "inspect": "call workspace_run with process_id to read status/output, or Ctrl+S → ShellBox → Enter",
+                                   "timeout_s": preview.timeout_s}, ensure_ascii=False)
             outcome = await job["task"]
-        except asyncio.CancelledError:
+        except asyncio.CancelledError as cancel_exc:
             # Cancelling the chat turn kills a foreground command, but not one
             # the user deliberately moved to the background.
             if not job["background"]:
                 job["task"].cancel()
-            raise
+                try:
+                    await asyncio.wait_for(asyncio.shield(job["task"]), timeout=2.0)
+                except (asyncio.CancelledError, asyncio.TimeoutError, Exception):
+                    pass
+                elapsed_s = job.get("elapsed_s")
+                if elapsed_s is None and job.get("started_at") is not None:
+                    elapsed_s = round(_time.monotonic() - job["started_at"], 3)
+                out = job.get("output") or ""
+                limit = 32_768
+                self._last_cancelled_tool_result = json.dumps({
+                    "process_id": job_id,
+                    "argv": list(job.get("argv") or preview.argv),
+                    "cwd": str(job.get("cwd") or getattr(preview, "cwd", "")),
+                    "status": "cancelled",
+                    "cancelled": True,
+                    "exit_code": job.get("exit_code"),
+                    "elapsed_s": elapsed_s,
+                    "output": out[-limit:],
+                    "output_truncated": bool(job.get("output_truncated")) or len(out) > limit,
+                    "note": (
+                        "Command was cancelled by the user; completion unverified. "
+                        "Inspect workspace state before retrying; partial effects may remain."
+                    ),
+                }, ensure_ascii=False)
+            raise cancel_exc
         finally:
             detach_waiter.cancel()
         if outcome.decision != "ALLOW" or outcome.receipt is None:
@@ -738,9 +951,22 @@ class WorkspaceMixin:
             self._append("  " + tr("Tool ALLOW · {text} · receipt {receipt_id}", text=outcome.text, receipt_id=outcome.receipt.receipt_id), GREEN)
             if quiet:
                 self._show_applied_diff(preview)
-            return json.dumps({"status": "done", "approved_by_user": not quiet,
-                               "approval_mode": "quiet-profile" if quiet else "reviewed",
-                               "result": outcome.text, "receipt": outcome.receipt.receipt_id})
+            payload = {"status": "done", "approved_by_user": not quiet,
+                       "approval_mode": "quiet-profile" if quiet else "reviewed",
+                       "result": outcome.text, "receipt": outcome.receipt.receipt_id}
+            external = owner._is_external(Path(preview.request.target))
+            if name == MOVE_TOOL_NAME and preview.destination:
+                dest_raw = Path(preview.destination).expanduser()
+                dest_path = (dest_raw if dest_raw.is_absolute()
+                             else self._workspace_root / dest_raw).resolve(strict=False)
+                external = external or owner._is_external(dest_path)
+            if external:
+                payload["folder"] = "host"
+                payload["undoable"] = False
+                payload["note"] = "outside workspace; not recorded for /undo"
+            elif "undo unavailable" in (outcome.reason or ""):
+                payload["undoable"] = False
+            return json.dumps(payload)
         self._append("  " + tr("Tool {decision} · {action} · {value}", decision=outcome.decision, action=action, value=outcome.reason[:180]), SECURITY)
         return json.dumps({"error": "change was not applied", "decision": outcome.decision,
                            "reason": outcome.reason[:300]})
@@ -752,19 +978,26 @@ class WorkspaceMixin:
         if not diff.strip():
             return
         lines = diff.splitlines()
-        added = sum(1 for line in lines if line.startswith("+") and not line.startswith("+++"))
-        removed = sum(1 for line in lines if line.startswith("-") and not line.startswith("---"))
+        added, removed = change_counts(diff)
+        shown = {
+            "diff": diff,
+            "title": tr("Diff · {path} · +{added} −{removed} · applied without a review screen",
+                        path=preview.path, added=added, removed=removed),
+            "collapsed": len(lines) > 40,
+        }
+        # Kept on the call, like its command card, so switching conversations
+        # and coming back rebuilds the side-by-side view instead of raw text.
+        event = self._current_tool_event()
+        if event is not None:
+            event.setdefault("applied_diffs", []).append(shown)
         if hasattr(self, "_lane_on_screen") and not self._lane_on_screen():
             lane = self._active_lane() if hasattr(self, "_active_lane") else None
-            if lane is not None:
+            if lane is not None and event is None:
                 preview_diff = "\n".join(lines[:14])
                 lane.lines.append(("note", f"Diff · {preview.path} · +{added} -{removed}\n{preview_diff}", CYAN))
             return
         chat = self.query_one(ChatArea)
-        chat.mount(Collapsible(
-            Static(Syntax(diff, "diff", theme="monokai", word_wrap=True)),
-            title=tr("Diff · {path} · +{added} −{removed} · applied without a review screen", path=preview.path, added=added, removed=removed),
-            collapsed=len(lines) > 40, classes="applied-diff"))
+        self._mount_tool_detail(chat, applied_diff_card(shown))
         chat.follow_tail()
 
     def _session_trust_active(self, folder_alias: str) -> bool:
@@ -779,20 +1012,28 @@ class WorkspaceMixin:
 
     async def _dispatch_edit_pack(self, arguments: dict, *, root: Path | None = None,
                                   folder_alias: str = "main") -> str:
-        """Review and apply one manifest; never delegated to quiet/session trust."""
+        """Apply one bound manifest after review or explicit per-chat Flow delegation."""
         root = root or self._workspace_root
+        authority = WorkspaceAuthority(root)
+        host_folder = folder_alias != "main" and self._flow_folder_enabled()
         try:
-            binding = self._folder_store().binding(folder_alias)
-        except (OSError, ValueError) as exc:
+            if host_folder:
+                from isycode.flow_folders import EDITS, FlowFolderAuthority
+                authority = FlowFolderAuthority(WorkspaceAuthority(self._workspace_root),
+                                                folder_alias, EDITS, write=True)
+                root = authority.root
+            else:
+                binding = self._folder_store().binding(folder_alias)
+        except (OSError, ValueError, WorkspaceAuthorityError) as exc:
             return json.dumps({"error": str(exc)[:180]})
-        if not self._workspace_write_tool_enabled(root):
+        if not self._workspace_write_tool_enabled(self._workspace_root if host_folder else root):
             self._append("  " + tr("Tool denied · {action} · not enabled for this workspace",
                                    action="workspace.files.transaction"), SECURITY)
             return json.dumps({"error": "file editing is not enabled for this workspace"})
         edits = arguments.get("edits")
         if not isinstance(edits, list):
             return json.dumps({"error": "workspace_edit_pack requires an edits array"})
-        owner = WorkspaceTransactionOwner(root, WorkspaceAuthority(root), self._action_approvals)
+        owner = WorkspaceTransactionOwner(root, authority, self._action_approvals)
         try:
             preview = await asyncio.to_thread(owner.preview, edits)
         except (OSError, ValueError) as exc:
@@ -801,33 +1042,46 @@ class WorkspaceMixin:
                                    action="workspace.files.transaction", reason=reason), SECURITY)
             return json.dumps({"error": "edit pack cannot be previewed", "reason": reason})
         label = f"{len(preview.operations)} file(s)"
-        self._append("  " + tr("Tool requested · {action} · {path} · review it",
-                               action="workspace.files.transaction", path=label), CYAN)
-        # Deliberately no quiet, delegated or session-trust branch: the pack
-        # always shows its complete manifest before the one-use approval.
-        choice = await self._await_screen(
-            BatchApprovalScreen(list(preview.operations), transaction=True))
-        if choice != "all":
-            self._append("  " + tr("✗ Batch rejected · nothing was written"), MUTED)
-            return json.dumps({"status": "rejected_by_user", "approved_by_user": False,
-                               "paths": list(preview.paths)})
+        delegated = (host_folder or root == self._workspace_root) and self._flow_full_access()
+        if not delegated:
+            self._append("  " + tr("Tool requested · {action} · {path} · review it",
+                                   action="workspace.files.transaction", path=label), CYAN)
+            choice = await self._await_screen(
+                BatchApprovalScreen(list(preview.operations), transaction=True))
+            if choice != "all":
+                self._append("  " + tr("✗ Batch rejected · nothing was written"), MUTED)
+                return json.dumps({"status": "rejected_by_user", "approved_by_user": False,
+                                   "paths": list(preview.paths)})
         try:
-            current = self._folder_store().resolve(folder_alias, write=True)
-            if (current != root or self._folder_store().binding(folder_alias) != binding
-                    or not self._workspace_write_tool_enabled(root)):
-                raise ValueError("Folder or write access changed during review")
-        except (OSError, ValueError) as exc:
+            if host_folder:
+                authority.effective_policy()
+            else:
+                current = self._folder_store().resolve(folder_alias, write=True)
+                if (current != root or self._folder_store().binding(folder_alias) != binding
+                        or not self._workspace_write_tool_enabled(root)):
+                    raise ValueError("Folder or write access changed during review")
+        except (OSError, ValueError, WorkspaceAuthorityError) as exc:
             return json.dumps({"error": str(exc)[:180]})
-        self._append("  " + tr("✓ You approved · {value} {path}",
-                               value="edit pack", path=label), MUTED)
-        approval = self._action_approvals.issue(preview.request, ttl_seconds=60, mode="user")
+        if delegated:
+            self._append("  " + tr("Full access · {action} · {count} file(s)",
+                                   action="workspace_edit_pack", count=len(preview.paths)), CYAN)
+        else:
+            self._append("  " + tr("✓ You approved · {value} {path}",
+                                   value="edit pack", path=label), MUTED)
+        approval = self._action_approvals.issue(preview.request, ttl_seconds=60,
+                                                mode="delegated" if delegated else "user")
         outcome = await self._settled_file_effect(owner.apply, preview, approval)
         if outcome.decision == "ALLOW" and outcome.receipt is not None:
+            if delegated:
+                for operation in preview.operations:
+                    self._show_applied_diff(operation)
             self._append("  " + tr("Tool ALLOW · {text} · receipt {receipt_id}",
                                    text=outcome.text, receipt_id=outcome.receipt.receipt_id), GREEN)
             return json.dumps({
-                "status": "written", "approved_by_user": True, "approval_mode": "reviewed",
+                "status": "written", "approved_by_user": not delegated,
+                "approval_mode": "delegated" if delegated else "reviewed",
                 "folder": folder_alias, "paths": list(preview.paths),
+                **({"undoable": False} if host_folder and root != self._workspace_root else {}),
                 "scope_id": preview.scope_id, "manifest_sha256": preview.manifest_sha256,
                 "receipt": outcome.receipt.receipt_id,
             })
@@ -880,10 +1134,16 @@ class WorkspaceMixin:
         verb = "create" if preview.created else "replace whole file" if replaces else "edit"
         diff_reviewed = False  # set when the approval screen showed this exact diff
         quiet = self._request_is_quiet(preview.request)
+        # Ignoring indentation can change meaning (Python blocks, YAML): such a
+        # match is never applied by a standing setting; the person sees the diff.
+        needs_review = edit and preview.match == "indentation"
+        if needs_review:
+            quiet = False
         # A batch gesture applies only to the exact previewed digest; any drift
         # since the batch screen falls back to an individual review.
         batch_approved = batch_digest is not None and batch_digest == preview.request.digest
-        session_trusted = not isolated_lane and self._session_trust_active(folder_alias)
+        session_trusted = (not isolated_lane and not needs_review
+                           and self._session_trust_active(folder_alias))
         if quiet:
             self._append("  " + tr("Tool · quiet {title} · {verb} · {path}", title=self._workspace_mode().title(), verb=verb, path=preview.path), CYAN)
             delegated = False
@@ -909,7 +1169,8 @@ class WorkspaceMixin:
             self._append("  " + tr("Tool requested · {verb} · {path} · review the diff{value}", verb=verb, path=preview.path, value=" · " + tr("matched ignoring {match}", match=preview.match) if preview.match != "exact" else ""),
                          CYAN)
             try:
-                delegated = False if isolated_lane else self._folder_store().auto_edit_allowed(folder_alias)
+                delegated = (False if isolated_lane or needs_review
+                             else self._folder_store().auto_edit_allowed(folder_alias))
             except (OSError, ValueError) as exc:
                 return json.dumps({'error': f'Folder approval settings unavailable: {str(exc)[:120]}'})
             diff_reviewed = not delegated
@@ -971,13 +1232,19 @@ class WorkspaceMixin:
                 approval_mode, approved_by_user = "delegated", False
             else:
                 approval_mode, approved_by_user = "reviewed", True
+            external_target = owner._is_external(Path(preview.request.target))
             result = {"status": "written", "approved_by_user": approved_by_user,
-                      "approval_mode": approval_mode, "folder": folder_alias, "path": preview.path,
+                      "approval_mode": approval_mode,
+                      "folder": "host" if external_target else folder_alias,
+                      "path": preview.path,
                       "replaced_whole_file": replaces, "receipt": outcome.receipt.receipt_id}
+            if external_target:
+                result["undoable"] = False
+                result["note"] = "outside workspace; not recorded for /undo"
             if preview.match != "exact":
                 # The model's old_text differed from the file; say how it was located.
                 result["matched_ignoring"] = preview.match
-            internal_target = root == self._workspace_root and not owner._is_external(Path(preview.request.target))
+            internal_target = root == self._workspace_root and not external_target
             problems = await self._post_edit_diagnostics(preview.path, preview.content) if internal_target else None
             if problems is not None:
                 result["diagnostics"] = problems[:50]
@@ -1245,7 +1512,8 @@ class WorkspaceMixin:
         vendored models.dev snapshot, capped by any active session soft limit."""
         from isycode.model_card import catalog_entry
         from isycode.providers import model_context_limit
-        provider, model = selected_provider_name(), resolved_chat_model()
+        override = getattr(self._active_lane(), "model_override", None)
+        provider, model = override or (selected_provider_name(), resolved_chat_model())
         limit, source = model_context_limit(provider, model)
         if not limit:
             entry = catalog_entry(provider, model)

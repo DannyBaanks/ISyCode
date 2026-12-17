@@ -4,15 +4,20 @@ Moved verbatim from tui.py. isycode.tui re-exports these names.
 """
 from __future__ import annotations
 
+import shlex
+
 from textual.binding import Binding
 from textual.widgets import Button, Input, OptionList, Static
 from textual.app import ComposeResult
 from textual.containers import Horizontal, Vertical, VerticalScroll
 from textual.screen import ModalScreen
 from textual.widgets.option_list import Option
+from rich.box import Box
+from rich.panel import Panel
+from rich.table import Table
 from rich.text import Text
 import time as _time
-from isycode.tui_theme import _fit_cells, TEXT
+from isycode.tui_theme import CYAN, MUTED, TEXT, _fit_cells, ascii_only
 from isycode.tui_widgets import Collapsible, ChatArea, SelectableText
 from isycode.tui_screens_approval import DeleteSessionScreen
 from isycode.localization import tr
@@ -52,73 +57,313 @@ class IdeaNoteScreen(ModalScreen):
             self.dismiss()
 
 
+_ACTIVE_JOB = {"queued", "running", "stopping"}
+
+
+def shell_job_active(job: dict) -> bool:
+    return job["status"] in _ACTIVE_JOB and not job["task"].done()
+
+
+def _script_label(argv: list[str], *, inline: bool = True) -> str:
+    """Display a basename only. Never run, expand or reconstruct a shell command."""
+    def name(arg: str) -> str:
+        base = arg.replace("\\", "/").rsplit("/", 1)[-1]
+        return "".join(c if c.isprintable() else " " for c in base).strip()
+
+    if not argv:
+        return ""
+    program = name(argv[0])
+    interpreter = program.lower().removesuffix(".exe")
+    shell = interpreter in {"bash", "sh", "dash", "zsh", "ksh", "fish"}
+    python = interpreter.startswith("python") and not interpreter[6:].strip("0123456789.")
+    if not (shell or python or interpreter in {"node", "ruby", "perl", "pwsh", "powershell"}):
+        return program
+    for i, arg in enumerate(argv[1:], 1):
+        if not arg.startswith("-"):
+            return name(arg) or program
+        if arg == "--" or (python and arg == "-m") or arg.lower() == "-file":
+            return (name(argv[i + 1]) or program) if i + 1 < len(argv) else program
+        if shell and "c" in arg[1:] and not arg.startswith("--"):
+            if not inline or i + 1 >= len(argv) or len(argv[i + 1]) > 4096:
+                return program
+            try:
+                words = shlex.split(argv[i + 1])
+            except ValueError:
+                return program
+            if len(words) >= 3 and words[0] == "cd" and words[2] == "&&":
+                words = words[3:]
+            if not words or any(c in words[0] for c in "=$();|&<> "):
+                return program
+            return _script_label(words, inline=False) or program
+        # Skip only switches known to have no operand. In particular, never
+        # show source code passed to python -c, node -e or PowerShell -Command.
+        if not ((shell and arg in {"-e", "-u", "-x", "-l"}) or
+                (python and arg[1:] and not arg[1:].strip("IBuOEsSqv")) or
+                arg.lower() in {"-noprofile", "-noninteractive"}):
+            return program
+    return program
+
+
+def _can_stop(job: dict) -> bool:
+    # The final status notification runs inside the task, before task.done().
+    return job["status"] in {"queued", "running"} and not job["task"].done()
+
+
+def _job_mark(job: dict) -> str:
+    from isycode.tui_theme import ascii_only
+    ascii_mode = ascii_only()
+    if job["status"] in _ACTIVE_JOB:
+        return "*" if ascii_mode else "●"
+    if job["status"] == "completed" and job.get("exit_code") in (0, None):
+        return "-" if ascii_mode else "○"
+    return "x" if ascii_mode else "■"
+
+
 class ShellProcessesScreen(ModalScreen):
     """Inspect session-owned sandbox jobs without entering a host shell."""
     CSS = """
     ShellProcessesScreen { align: center middle; background: #000000 60%; }
     #shell-card { width: 88; max-width: 95%; height: auto; min-height: 12; max-height: 88%; border: solid #718291; padding: 1 2; background: #000000; }
-    #shell-processes { height: auto; min-height: 3; max-height: 8; border: none; }
-    #shell-output { height: auto; min-height: 4; max-height: 16; scrollbar-size-vertical: 1; border-top: solid #3f4d59; }
+    #shell-processes { height: auto; min-height: 3; max-height: 8; border: none; text-wrap: nowrap; text-overflow: ellipsis; }
+    #shell-processes:focus > .option-list--option-highlighted { color: #38e1ee; background: #03252d; }
+    #shell-output { height: auto; min-height: 4; max-height: 16; scrollbar-size-vertical: 1;
+        border-top: solid #3f4d59; border-title-color: #a9b5c2; }
     #shell-text { height: auto; }
     #shell-actions { height: 3; }
     #shell-actions Button { width: auto; height: 3; margin-right: 1; }
     """
     BINDINGS = [Binding("escape", "close", "Close", show=False)]
 
+    def __init__(self, *, background_only: bool = False) -> None:
+        super().__init__()
+        self.background_only = background_only
+
+    def _jobs(self) -> dict:
+        return self.app._background_shell_jobs() if self.background_only else self.app._shell_jobs
+
     def compose(self):
+        title = tr("Background shells") if self.background_only else tr("ShellBox · sandbox processes · session lifetime")
         with Vertical(id="shell-card", classes="isy-dialog"):
-            yield Static(tr("ShellBox · sandbox processes · session lifetime"), classes="isy-dialog-title")
-            yield OptionList(id="shell-processes", classes="isy-dialog-body")
+            yield Static(title, classes="isy-dialog-title")
+            yield OptionList(id="shell-processes", classes="isy-dialog-body", markup=False)
             with ChatArea(id="shell-output", classes="isy-dialog-body"):
                 yield Static(tr("Select a process to inspect its output."), id="shell-text", markup=False)
             with Horizontal(id="shell-actions", classes="isy-dialog-actions"):
+                yield Button(tr("Live output"), id="shell-open", variant="primary", disabled=True)
                 yield Button(tr("Stop selected"), id="shell-stop", variant="warning", disabled=True)
                 yield Button(tr("Close"), id="shell-close")
-            yield Static(tr("↑↓ move · Esc back"), classes="isy-dialog-hint")
+            yield Static(tr("↑↓ move · Enter live output · Esc back"), classes="isy-dialog-hint")
 
     def on_mount(self):
         self._selected_job = None
         self._known_jobs = ()
+        self._labels = {}
+        listeners = getattr(self.app, "_shell_list_listeners", None)
+        if listeners is None:
+            listeners = self.app._shell_list_listeners = []
+        listeners.append(self.refresh_jobs)
         self.set_interval(0.5, self.refresh_jobs)
         self.refresh_jobs()
+        self.query_one("#shell-processes", OptionList).focus()
+
+    def on_unmount(self):
+        listeners = getattr(self.app, "_shell_list_listeners", [])
+        if self.refresh_jobs in listeners:
+            listeners.remove(self.refresh_jobs)
+
+    def on_resize(self, event):
+        self._fit_job_views(event.size.height)
+
+    def _fit_job_views(self, height: int) -> None:
+        # Reserve the frame, title, actions and keyboard hint even with a
+        # long output buffer. Both the list and preview can scroll.
+        room = max(7, int(height * 0.88) - 10)
+        rows = min(8, max(3, len(self._known_jobs)), room // 2)
+        self.query_one("#shell-processes").styles.max_height = rows
+        self.query_one("#shell-output").styles.max_height = min(16, room - rows)
 
     def refresh_jobs(self):
-        jobs = self.app._shell_jobs
+        jobs = self._jobs()
         ids = tuple(jobs)
-        options = self.query_one("#shell-processes", OptionList)
+        try:
+            options = self.query_one("#shell-processes", OptionList)
+        except Exception:  # screen is closing
+            return
         if ids != self._known_jobs:
-            options.clear_options()
-            for job_id in ids:
-                options.add_option(Option(job_id, id=job_id))
+            # A finished sibling must not shift Stop or Enter to another job.
+            previous = options.highlighted or 0
+            if self._selected_job not in jobs:
+                if self._selected_job and self.query_one("#shell-stop").has_focus:
+                    options.focus()
+                self._selected_job = ids[min(previous, len(ids) - 1)] if ids else None
+            self._labels = {key: _script_label(job.get("argv") or []) or key
+                            for key, job in jobs.items()}
+            with options.prevent(OptionList.OptionHighlighted):
+                options.clear_options()
+                for job_id, label in self._labels.items():
+                    options.add_option(Option(label, id=job_id))
+                if self._selected_job:
+                    options.highlighted = ids.index(self._selected_job)
             self._known_jobs = ids
-        for index, job_id in enumerate(ids):
-            job = jobs[job_id]
-            options.replace_option_prompt_at_index(index, f"{job_id} · {job['status']} · {job['command']}")
+            self._fit_job_views(self.size.height)
+        if not self.background_only:
+            for index, (job_id, job) in enumerate(jobs.items()):
+                status = job.get("display_status") or job["status"]
+                prompt = f"{_job_mark(job)} {job_id} · {status} · {self._labels[job_id]}"
+                if options.get_option_at_index(index).prompt != prompt:
+                    options.replace_option_prompt_at_index(index, prompt)
+        output = self.query_one("#shell-output", ChatArea)
         if self._selected_job in jobs:
             job = jobs[self._selected_job]
-            self.query_one("#shell-text", Static).update(job["output"] or "No output yet.")
-            self.query_one("#shell-stop", Button).disabled = job["task"].done()
+            if self.background_only:
+                state = {"running": tr("Running"), "queued": tr("Queued"), "stopping": tr("Stopping command…")}
+                output.border_title = f"{self._selected_job} · {state[job['status']]}"
+            self.query_one("#shell-text", Static).update(job["output"] or tr("Waiting for output…"))
+            self.query_one("#shell-stop", Button).disabled = not _can_stop(job)
+            self.query_one("#shell-open", Button).disabled = False
         else:
+            output.border_title = ""
             self.query_one("#shell-stop", Button).disabled = True
+            self.query_one("#shell-open", Button).disabled = True
             self.query_one("#shell-text", Static).update(
-                tr("No session processes.") if not jobs else tr("Select a process to inspect its output."))
+                tr("No background shells.") if self.background_only else tr("No session processes."))
 
     def on_option_list_option_highlighted(self, event):
-        if event.option_list.id == "shell-processes":
+        if (event.option_list.id == "shell-processes" and event.option.id in self._jobs()
+                and event.option_list.highlighted == event.option_index):
             self._selected_job = event.option.id
             self.refresh_jobs()
+
+    def on_option_list_option_selected(self, event):
+        if event.option_list.id == "shell-processes" and event.option.id in self._jobs():
+            event.stop()
+            self.app.push_screen(LiveShellOutputScreen(event.option.id))
 
     def on_button_pressed(self, event):
         if event.button.id == "shell-close":
             self.dismiss()
+        elif event.button.id == "shell-open" and self._selected_job in self._jobs():
+            self.app.push_screen(LiveShellOutputScreen(self._selected_job))
         elif event.button.id == "shell-stop" and self._selected_job:
             job = self.app._shell_jobs[self._selected_job]
-            if not job["task"].done():
+            if _can_stop(job):
                 job["task"].cancel()
                 job["status"] = "stopping"
+                job["display_status"] = "stopping"
+                self.app._notify_shell_job(job, None)
+                self.app._paint_shell_box()
 
     def action_close(self):
         self.dismiss()
+
+
+class LiveShellOutputScreen(Dialog):
+    """Real-time output of one shell: new chunks arrive as the process writes them."""
+
+    dialog_width = "wide"
+    dialog_height = "fill"
+    dialog_tone = "plain"
+    dialog_cancel_result = None
+    DEFAULT_CSS = """
+    LiveShellOutputScreen #live-shell-status { height: auto; margin-bottom: 1; color: #a9b5c2; }
+    LiveShellOutputScreen #live-shell-scroll { height: 1fr; min-height: 4; border: round #414650; padding: 0 1; background: #000000; }
+    LiveShellOutputScreen #live-shell-scroll:focus { border: round #00d7ff; }
+    LiveShellOutputScreen #live-shell-output { height: auto; width: 100%; color: #ffffff; }
+    LiveShellOutputScreen .isy-dialog-body { overflow-y: hidden; }
+    """
+
+    def __init__(self, job_id: str) -> None:
+        super().__init__()
+        self.job_id = job_id
+        self._text = ""
+        self._subscribed_job = None
+
+    def _job(self):
+        return self.app._shell_jobs.get(self.job_id)
+
+    def dialog_heading(self) -> str:
+        job = self.app._shell_jobs.get(self.job_id) if self.is_attached else None
+        command = (job or {}).get("command", "")
+        return f"{self.job_id} · {command[:80]}" if command else self.job_id
+
+    def dialog_hint(self) -> str:
+        return tr("Live output · Esc back")
+
+    def compose_body(self):
+        yield Static("", id="live-shell-status", markup=False)
+        with ChatArea(id="live-shell-scroll"):
+            yield SelectableText(Text(tr("Waiting for output…"), style="#a9b5c2"),
+                                 id="live-shell-output", markup=False)
+
+    def dialog_actions(self):
+        return (DialogAction("live-shell-stop", tr("Stop process"), variant="warning"),
+                DialogAction("live-shell-copy", tr("Copy output")),
+                DialogAction("live-shell-close", tr("Back"), focused=True))
+
+    def on_mount(self) -> None:
+        job = self._job()
+        if job is None:
+            return
+        self._text = job.get("output") or ""
+        self._paint_output(follow=True)
+        self._paint_status()
+        job.setdefault("listeners", []).append(self._on_job_event)
+        self._subscribed_job = job
+        self.query_one("#live-shell-scroll").focus()
+        for title in self.query(".isy-dialog-title").results(Static):
+            title.update(self.dialog_heading())
+
+    def on_unmount(self) -> None:
+        job = self._subscribed_job
+        if job is not None and self._on_job_event in job.get("listeners", []):
+            job["listeners"].remove(self._on_job_event)
+
+    def _paint_output(self, *, follow: bool) -> None:
+        output = self.query_one("#live-shell-output", SelectableText)
+        scroll = self.query_one("#live-shell-scroll", ChatArea)
+        if self._text:
+            output.set_selectable_content(Text(self._text), self._text)
+        if follow:
+            scroll.scroll_end(animate=False)
+            self.call_after_refresh(scroll.scroll_end, animate=False)
+
+    def _paint_status(self) -> None:
+        job = self._job()
+        if job is None:
+            return
+        label = job.get("display_status") or job["status"]
+        self.query_one("#live-shell-status", Static).update(f"{_job_mark(job)} {label}")
+        self.query_one("#live-shell-stop", Button).disabled = not _can_stop(job)
+
+    def _on_job_event(self, chunk, job) -> None:
+        if not self.is_mounted or getattr(self.app, "_shutting_down", False):
+            return
+        scroll = self.query_one("#live-shell-scroll", ChatArea)
+        follow = scroll.max_scroll_y == 0 or scroll.scroll_y >= scroll.max_scroll_y - 1
+        if chunk is not None:
+            self._text = (self._text + chunk)[-262144:]
+        else:
+            final = job.get("output") or ""
+            if final and final != self._text:
+                self._text = final
+        self._paint_output(follow=follow)
+        self._paint_status()
+
+    def dismiss_action(self, action_id: str) -> None:
+        job = self._job()
+        if action_id == "live-shell-stop" and job is not None:
+            if _can_stop(job):
+                job["task"].cancel()
+                job["status"] = "stopping"
+                job["display_status"] = "stopping"
+                self.app._notify_shell_job(job, None)
+                self.app._paint_shell_box()
+            return
+        if action_id == "live-shell-copy":
+            self.app.run_worker(self.app._request_clipboard_copy(self._text, "shell_output"),
+                                group="clipboard-user")
+            return
+        self.dismiss(None)
 
 
 class PastedTextScreen(ModalScreen):
@@ -175,7 +420,7 @@ class QueuedMessagesScreen(ModalScreen):
 
     def compose(self):
         with Vertical(id="queue-card", classes="isy-dialog"):
-            yield Static(Text(tr("Message queue · Select queued + empty Send steers · Esc restores draft"), style=f"bold {TEXT}"), classes="isy-dialog-title")
+            yield Static(Text(tr("Pending messages"), style=f"bold {TEXT}"), classes="isy-dialog-title")
             with VerticalScroll(id="queue-scroll", classes="isy-dialog-body"):
                 if not self.messages:
                     yield Static(tr("No pending messages."))
@@ -238,6 +483,50 @@ class IdeaBacklogScreen(QueuedMessagesScreen):
             event.button.label = tr("Processed")
 
 
+# Only the four corners are inked. Rich measures both the frame and the
+# wrapped label in terminal cells, including full-width characters.
+_ANSWER_CORNERS = Box("┌  ┐\n    \n    \n    \n    \n    \n    \n└  ┘\n")
+_ASCII_CORNERS = Box("+  +\n    \n    \n    \n    \n    \n    \n+  +\n", ascii=True)
+
+
+class AnswerChoice(Button):
+    """A single clickable answer with a stable gutter across wrapped lines."""
+
+    def __init__(self, index: int, choice: str) -> None:
+        super().__init__(Text(choice), id=f"ask-choice-{index}")
+        self.number = index + 1
+
+    def render(self) -> Panel:
+        accent = CYAN if self.has_focus or self.mouse_hover else MUTED
+        line = Table.grid(expand=True, padding=(0, 1))
+        line.add_column(width=4)
+        line.add_column(ratio=1, overflow="fold")
+        marker = (">" if ascii_only() else "›") if self.has_focus else " "
+        line.add_row(Text(f"{marker} {self.number:02}", style="bold " + accent),
+                     Text(self.label.plain, style=TEXT, overflow="fold"))
+        return Panel(line, box=_ASCII_CORNERS if ascii_only() else _ANSWER_CORNERS,
+                     style=self.rich_style, border_style=accent, padding=(0, 1))
+
+    def on_focus(self) -> None:
+        self.call_after_refresh(self._reveal)
+
+    def on_resize(self) -> None:
+        if self.has_focus:
+            self.call_after_refresh(self._reveal)
+
+    def _reveal(self) -> None:
+        if self.has_focus:
+            self.scroll_visible(animate=False, immediate=True)
+
+    def key_down(self, event) -> None:
+        event.stop()
+        self.screen.focus_next(AnswerChoice)
+
+    def key_up(self, event) -> None:
+        event.stop()
+        self.screen.focus_previous(AnswerChoice)
+
+
 class AgentQuestionScreen(ModalScreen[dict]):
     """One selector or text answer. Escape cancels and grants nothing."""
 
@@ -245,43 +534,109 @@ class AgentQuestionScreen(ModalScreen[dict]):
 
     CSS = """
     AgentQuestionScreen { align: center middle; background: #000000 68%; }
-    #agent-question-card { width: 84; max-width: 94%; height: 94%; padding: 0 1; border: solid #718291; background: #000000; }
-    #ask-body { height: 1fr; }
+    #agent-question-card { width: 84; max-width: 94%; height: auto; min-height: 8; max-height: 90vh;
+        padding: 0 2; border: solid #718291; background: #000000; }
+    #ask-heading { height: 1; margin-bottom: 1; }
+    #ask-title { width: 1fr; height: 1; color: #38e1ee; text-style: bold; }
+    #ask-minimize { width: auto; height: 1; padding: 0 1; }
+    #ask-resume { display: none; dock: bottom; width: 100%; height: 1; }
+    AgentQuestionScreen.reading { background: transparent; }
+    AgentQuestionScreen.reading #agent-question-card { display: none; }
+    AgentQuestionScreen.reading #ask-resume { display: block; }
+    #ask-body { height: auto; min-height: 1; }
     #ask-question { height: auto; color: #edf1f5; text-style: none; margin-bottom: 1; }
-    #ask-choices { height: auto; margin-bottom: 1; }
-    #ask-choices Button { width: 100%; height: 3; margin-bottom: 0; }
-    #ask-text { margin-bottom: 1; }
-    #ask-actions { height: 3; margin-top: 0; align-horizontal: right; }
-    #ask-actions Button { margin-left: 1; }
+    #ask-body AnswerChoice { width: 100%; height: auto; padding: 0;
+        text-style: none; text-align: left; content-align: left top; }
+    #ask-actions { height: 3; margin-top: 0; align: right middle; }
+    #ask-keys { width: 1fr; height: 3; content-align: left middle; color: #a9b5c2; }
+    #ask-actions Button { width: auto; margin-left: 1; }
     """
-    BINDINGS = [Binding("escape", "cancel_question", "Cancel", show=False),
+    BINDINGS = [Binding("f3", "toggle_reading", "View chat", show=False),
+                Binding("escape", "back", "Back", show=False),
                 Binding("ctrl+c", "cancel_question", "Cancel", show=False)]
 
     def __init__(self, question: str, choices: list[str]) -> None:
         super().__init__(id="agent-question")
         self.question = question
         self.choices = choices
+        self._answer_focus = None
 
     def compose(self) -> ComposeResult:
         with Vertical(id="agent-question-card", classes="isy-dialog"):
-            yield Static(tr("Question"), classes="isy-dialog-title")
+            mark = "?" if ascii_only() else "✦"
+            with Horizontal(id="ask-heading"):
+                yield Static(f"{mark}  {tr('Question')}", id="ask-title", classes="isy-dialog-title")
+                minus = "-" if ascii_only() else "−"
+                yield Button(f"{minus}  {tr('Minimize')}  F3", id="ask-minimize")
             with VerticalScroll(id="ask-body", classes="isy-dialog-body"):
                 yield Static(self.question, id="ask-question", markup=False)
-                if self.choices:
-                    with Vertical(id="ask-choices"):
-                        for index, choice in enumerate(self.choices):
-                            yield Button(choice, id=f"ask-choice-{index}")
+                for index, choice in enumerate(self.choices):
+                    yield AnswerChoice(index, choice)
             if not self.choices:
-                yield Input(placeholder=tr("Your answer"), id="ask-text", max_length=500)
+                yield Input(placeholder=tr("Your answer"), id="ask-text", max_length=500,
+                            select_on_focus=False)
             with Horizontal(id="ask-actions", classes="isy-dialog-actions"):
-                yield Button(tr("Cancel"), id="ask-cancel")
+                if self.choices:
+                    yield Static("Tab  /  Enter" if ascii_only() else "↑ ↓   ·   Tab   ·   Enter", id="ask-keys")
+                yield Button(("Esc / " if ascii_only() else "Esc · ") + tr("Cancel"), id="ask-cancel")
                 if not self.choices:
                     yield Button(tr("Send"), id="ask-submit", variant="primary")
+        keys = "PgUp / PgDn" if ascii_only() else "↑ ↓  ·  PgUp PgDn"
+        yield Button(f"{mark}  {tr('Back to question')}  F3     {keys}", id="ask-resume")
+
+    def on_descendant_focus(self, event) -> None:
+        if isinstance(event.widget, (AnswerChoice, Input)):
+            self._answer_focus = event.widget
+
+    def action_toggle_reading(self) -> None:
+        # Keep the same pending modal and its controls. Only scrolling passes
+        # through to the transcript, never clicks or keystrokes in the composer.
+        self.toggle_class("reading")
+        if self.has_class("reading"):
+            self.query_one("#ask-resume").focus()
+        elif self._answer_focus is not None:
+            self._answer_focus.focus()
+
+    def action_back(self) -> None:
+        if self.has_class("reading"):
+            self.action_toggle_reading()
+        else:
+            self.action_cancel_question()
+
+    def _scroll_chat(self, event, direction: int, *, page: bool = False) -> None:
+        if not self.has_class("reading"):
+            return
+        event.stop()
+        event.prevent_default()
+        chat = next(iter(self.app.screen_stack[-2].query(ChatArea)), None)
+        if chat is not None and chat.max_scroll_y:
+            if direction < 0:
+                chat.pause_tail()
+            distance = max(1, chat.scrollable_content_region.height - 1) if page else 3
+            chat.scroll_relative(y=direction * distance, animate=False, immediate=True)
+
+    def on_key(self, event) -> None:
+        if event.key in ("up", "down", "pageup", "pagedown"):
+            self._scroll_chat(event, -1 if event.key.endswith("up") else 1,
+                              page=event.key.startswith("page"))
+
+    def on_mouse_scroll_up(self, event) -> None:
+        self._scroll_chat(event, -1)
+
+    def on_mouse_scroll_down(self, event) -> None:
+        self._scroll_chat(event, 1)
+
+    def on_resize(self, event) -> None:
+        # Reserve frame, heading and footer, plus the optional text field.
+        fixed = 7 if self.choices else 10
+        self.query_one("#ask-body").styles.max_height = max(1, event.size.height * 9 // 10 - fixed)
 
     def on_button_pressed(self, event: Button.Pressed) -> None:
         event.stop()
         button_id = event.button.id or ""
-        if button_id == "ask-cancel":
+        if button_id in {"ask-minimize", "ask-resume"}:
+            self.action_toggle_reading()
+        elif button_id == "ask-cancel":
             self.action_cancel_question()
         elif button_id == "ask-submit":
             self._submit_text()

@@ -83,7 +83,9 @@ def test_cancellation_keeps_completed_tool_protocol(native_root):
         asyncio.run(AgentTurn(root, authority).run(
             messages, provider=Provider(name='openai', api_key='fake'), tools=[],
             ports=TurnPorts(lambda *args: None, dispatch), transport=transport))
-    assert messages[-1] == {'role': 'tool', 'tool_call_id': 'once', 'content': 'verified result'}
+    assert messages[-1]["role"] == "tool" and messages[-1]["tool_call_id"] == "once"
+    result = json.loads(messages[-1]["content"])
+    assert result["ok"] and result["data"] == {"text": "verified result"}
 
 
 def test_turn_budget_rejects_excess_tool_batch_before_dispatch(native_root):
@@ -129,3 +131,15 @@ def test_turn_budget_stops_more_provider_round_trips(native_root):
             ports=TurnPorts(lambda *args: None, dispatch), transport=transport,
             limits=AgentLimits(max_steps=1, max_tool_calls=4)))
     assert requests == [True]
+
+
+def test_model_tool_result_has_a_utf8_budget_with_explicit_truncation():
+    from isycode.agent_runtime import tool_message
+    for fragment in ("你好🤖", '"\\\n', "word "):
+        text = json.dumps({"status": "failed", "is_error": True, "text": fragment * 20000}, ensure_ascii=False)
+        message = tool_message("one", text)
+        assert len(message["content"].encode()) <= 12288
+        data = json.loads(message["content"])
+        assert data["truncated"] and not data["ok"] and data["status"] == "failed"
+        assert data["error"]["code"] == "tool_error"
+        assert data["data"]["original_bytes"] > 12288 and data["data"]["preview"]

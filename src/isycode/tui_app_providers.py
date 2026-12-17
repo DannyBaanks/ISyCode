@@ -339,20 +339,32 @@ class ProviderMixin:
         ])
 
     async def _connect_chatgpt(self, method: str, *, logout: bool = False, slot: str | None = None) -> None:
-        from isycode.account_slots import PRIMARY_SLOT, active_slot, set_active_slot, validate_slot_name
+        from isycode.account_slots import active_slot, validate_slot_name
+        target_slot = validate_slot_name(slot) if slot is not None else active_slot('chatgpt')
+        retry = await self._chatgpt_login_attempt(method, logout=logout, target_slot=target_slot)
+        if retry == 'device' and method == 'browser' and not logout:
+            # The previous owner has closed its callback server. A new method
+            # needs its own confirmation and a fresh, method-bound approval.
+            await self._chatgpt_login_attempt('device', logout=False, target_slot=target_slot)
+
+    async def _chatgpt_login_attempt(self, method: str, *, logout: bool, target_slot: str) -> str | None:
+        from isycode.account_slots import PRIMARY_SLOT, set_active_slot
         from isycode.provider_auth import ProviderAuthOwner, AUTH_HOSTS
         from isycode.provider_auth_screens import SubscriptionLoginScreen
         owner = None
         tasks = []
-        target_slot = validate_slot_name(slot) if slot is not None else active_slot('chatgpt')
+        browser = method == 'browser' and not logout
         try:
             authority = WorkspaceAuthority(self._workspace_root)
             owner = ProviderAuthOwner(self._workspace_root, authority, self._action_approvals, slot=target_slot)
             request = owner.request('logout' if logout else 'login', method, slot=target_slot)
             identity = request.parameters['connector']
             slot_suffix = f" [{target_slot}]" if target_slot != PRIMARY_SLOT else ""
+            title = f'Disconnect ChatGPT{slot_suffix}?' if logout else f'Connect ChatGPT subscription{slot_suffix}?'
+            if method == 'device' and not logout:
+                title = tr('Connect ChatGPT{slot} with a device code (no localhost required)?', slot=slot_suffix)
             if not await self._await_screen(ConfirmScreen(
-                    f'Disconnect ChatGPT{slot_suffix}?' if logout else f'Connect ChatGPT subscription{slot_suffix}?',
+                    title,
                     tr("Runs official Codex app-server at {executable}. Account storage: {home} in the OS keyring. Contacts auth.openai.com and chatgpt.com. Connecting explicitly grants this connector and subscription requests in this workspace; file permissions stay separate. ChatGPT plan limits apply; API-key billing remains separate. Never share login codes.", executable=identity['executable'], home=identity['home']),
                     'Disconnect' if logout else 'Connect ChatGPT')):
                 return
@@ -365,6 +377,8 @@ class ProviderMixin:
             outcome, challenge = await owner.begin(request, self._action_approvals.issue(request))
             if outcome.decision != 'ALLOW':
                 self._append("  " + tr("ChatGPT sign-in blocked · {value}", value=outcome.reason[:160]), YELLOW)
+                if browser and outcome.decision == 'ERROR':
+                    return 'device'
                 return
             if logout:
                 self._append("  " + tr("ChatGPT account disconnected. API keys are unchanged."), GREEN)
@@ -377,10 +391,12 @@ class ProviderMixin:
             finished = asyncio.create_task(owner.finish()); tasks.append(finished)
             done, _ = await asyncio.wait({visible, finished}, return_when=asyncio.FIRST_COMPLETED)
             if finished not in done:
+                if browser and visible.result() == 'device':
+                    return 'device'
                 self._append("  " + tr("ChatGPT sign-in cancelled."), MUTED)
                 return
             outcome, account = await finished
-            if screen.is_mounted:
+            if screen.is_mounted and self.screen is screen:
                 screen.dismiss(None)
             await visible
             if outcome.decision == 'ALLOW' and account:
@@ -391,6 +407,8 @@ class ProviderMixin:
                 self._open_scoped_models('chatgpt')
             else:
                 self._append("  " + tr("ChatGPT sign-in not completed · {value}", value=outcome.reason[:160]), YELLOW)
+                if browser and outcome.decision == 'ERROR':
+                    return 'device'
         except (OSError, ValueError, ProviderError, WorkspaceAuthorityError) as exc:
             self._append("  " + tr("ChatGPT connection unavailable ({name}). Install official Codex CLI, unlock the OS keyring and check Authority grants.", name=type(exc).__name__), YELLOW)
         finally:
@@ -1187,6 +1205,10 @@ class ProviderMixin:
             rail = self.query_one(SidePanel)
         except NoMatches:
             return
+        try:
+            shells = self.query_one("#shells-button", Button)
+        except NoMatches:
+            shells = None
         # Predict from the rail's set width so a toggle hides buttons before the
         # next layout pass: the bar spans the main column minus its padding.
         rail_width = rail.styles.width
@@ -1198,7 +1220,15 @@ class ProviderMixin:
 
         fixed = 5 + sum(cells(button) for button in bar.query(Button)
                         if button.display and button.id not in
-                        {"model-button", "mode-button", "gus-button", "settings-button"})
+                        {"model-button", "mode-button", "gus-button", "settings-button", "shells-button"})
+        shells_cells = 0
+        if shells is not None:
+            offered = bool(self._background_shell_jobs())
+            shells_cells = cells(shells) if offered else 0
+            shells.display = offered and fixed + shells_cells <= width
+            if not shells.display:
+                shells_cells = 0
+        fixed += shells_cells
         mode_cells = cells(mode)
         mode.display = fixed + mode_cells <= width
         gus.display = (getattr(self, "_gus_offered", False) and mode.display
@@ -1354,6 +1384,14 @@ class ProviderMixin:
             ctx_file.append_model_switch(name, provider.model)
             self._session_context_initialized = True
             self._session_context_digest = ctx_file.file_digest()
+        interrupted = getattr(self._active_lane(), "interrupted_turn", None)
+        if interrupted is not None and getattr(interrupted, "compact_resume_text", ""):
+            from isycode.turn_resume import append_compact_resume_note
+            append_compact_resume_note(
+                interrupted,
+                f"[Model switched] -> {name}/{provider.model}",
+                text_path=ctx_file.resume_text_path,
+            )
         if provider.configured():
             self._append("  " + tr("Selected for this session · {model_display_label}", model_display_label=self._model_display_label(name, provider.model)), GREEN)
             self._close_menu()
@@ -1800,6 +1838,7 @@ class ProviderMixin:
         from isycode.tui_theme import set_ascii_only
         set_ascii_only(enabled)
         # The picture and the cat are Unicode drawings: repaint both for the new setting.
+        self._apply_idea_box_visibility()
         self._paint_idle()
         self._refresh_activity()
         self._open_settings_menu()

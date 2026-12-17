@@ -72,3 +72,57 @@ def test_question_screen_returns_a_choice_text_or_cancellation(tmp_path, monkeyp
 
     with capsys.disabled():
         asyncio.run(scenario())
+
+
+def test_answer_reaches_provider_after_image_falls_back_to_flowsight(tmp_path, monkeypatch):
+    from isycode import image_attachments
+    from isycode.streaming import StreamError
+    from test_flowsight_blind_bridge import PNG
+
+    configure(tmp_path, monkeypatch)
+    monkeypatch.setattr(image_attachments, "MAX_TURN_IMAGE_REQUESTS", 2)
+    monkeypatch.setattr(image_attachments, "accepts_images", lambda *_: None)
+    sent = []
+
+    async def complete(provider, messages, **kwargs):
+        user = next(m["content"] for m in messages if m["role"] == "user")
+        sent.append(user)
+        if len(sent) == 1:
+            assert isinstance(user, list)
+            raise StreamError("provider closed an incomplete completion stream")
+        assert isinstance(user, str) and "FLOWSIGHT" in user
+        if len(sent) == 2:
+            text = "La captura muestra una terminal."
+            kwargs["on_chunk"]("content", text)
+            return {"text": text, "tool_calls": [{"id": "check", "function": {
+                "name": "ask_user", "arguments": json.dumps({
+                    "question": "¿Es correcto?", "choices": ["Sí", "No"]})}}]}
+        answer = next(m for m in messages if m.get("tool_call_id") == "check")
+        assert json.loads(answer["content"])["data"] == {"status": "answered", "choice": "No"}
+        return {"text": "Gracias por corregirme.", "tool_calls": []}
+
+    monkeypatch.setattr("isycode.tui.provider_complete", complete)
+
+    async def scenario():
+        app = TUIApp()
+        async with app.run_test(size=(80, 24)) as pilot:
+            await app.wait_for_ready()
+            label = app._image_attachments.capture("image/png", PNG)
+            task = asyncio.create_task(app._run_chat(f"{label} ¿Qué ves?"))
+            async def wait_for_question():
+                while app.screen.id != "agent-question" and not task.done():
+                    await pilot.pause(0.05)
+
+            await asyncio.wait_for(wait_for_question(), 10)
+            await pilot.pause()
+            await pilot.press("down")
+            await pilot.click("#ask-minimize")
+            await pilot.pause()
+            assert not task.done() and len(sent) == 2
+            await pilot.click("#ask-resume")
+            await pilot.press("enter")
+            await asyncio.wait_for(task, 10)
+            assert len(sent) == 3
+            assert app._history[-1]["content"] == "La captura muestra una terminal.\n\nGracias por corregirme."
+
+    asyncio.run(scenario())

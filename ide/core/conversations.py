@@ -10,6 +10,8 @@ import uuid
 from contextlib import contextmanager, closing
 from pathlib import Path
 
+import psutil
+
 from core.agent.diagnostics import agent_failure
 from core.ide_state import project_state
 from core.resident.store import utc_now
@@ -64,7 +66,26 @@ class ConversationStore:
         try:
             return Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()[19]
         except (OSError, IndexError):
-            return ""
+            # Keep existing Linux start ticks comparable across upgrades.
+            try:
+                return f"epoch:{psutil.Process(pid).create_time()}"
+            except (psutil.Error, OSError):
+                return ""
+
+    def _still_running(self, turn) -> bool:
+        """Recover only a confirmed exit or PID reuse, never a failed lookup."""
+        pid, saved = turn["pid"], turn["process_start"]
+        if pid == os.getpid():
+            # An owner in this process cannot be dead unless this PID was reused.
+            exists = True
+        else:
+            exists = psutil.pid_exists(pid)
+        if not exists:
+            return False
+        current = self._process_start(pid)
+        if not saved or not current or saved.startswith("epoch:") != current.startswith("epoch:"):
+            return True
+        return saved == current
 
     def create(self, title="Nueva conversación", provider="", model="", protocol="") -> str:
         identifier, now = uuid.uuid4().hex, utc_now()
@@ -104,7 +125,7 @@ class ConversationStore:
                 raise ValueError("La conversación no existe.")
             active = db.execute("SELECT * FROM turns WHERE session=? AND status='running'", (session,)).fetchone()
             if active:
-                if active["process_start"] and self._process_start(active["pid"]) == active["process_start"]:
+                if self._still_running(active):
                     raise ValueError("Esta conversación ya tiene un turno activo.")
                 db.execute("UPDATE turns SET status='interrupted',updated=? WHERE id=?", (now, active["id"]))
             db.execute("INSERT INTO turns(id,session,status,pid,process_start,provider,model,created,updated,protocol) VALUES(?,?,'running',?,?,?,?,?,?,?)",
@@ -140,12 +161,12 @@ class ConversationStore:
             row = db.execute("SELECT status,pid,process_start FROM turns WHERE session=? ORDER BY created DESC LIMIT 1", (session,)).fetchone()
             if not row:
                 return "empty"
-            if row["status"] == "running" and self._process_start(row["pid"]) != row["process_start"]:
+            if row["status"] == "running" and not self._still_running(row):
                 return "interrupted"
             return row["status"]
 
     def append_event(self, session, turn, event):
-        if not isinstance(event, dict) or event.get("type") not in {"tool_started", "tool_finished", "proposal_prepared", "proposal_decided", "command_decided", "provider_reasoning", "agent_failed"}:
+        if not isinstance(event, dict) or event.get("type") not in {"tool_started", "tool_finished", "proposal_prepared", "proposal_decided", "command_decided", "provider_reasoning", "agent_failed", "user_attachments"}:
             raise ValueError("Evento de conversación no válido.")
         payload = json.dumps(event, ensure_ascii=False)
         if len(payload.encode()) > 65536:
@@ -172,9 +193,6 @@ class ConversationService:
         config = agent.ctx.provider_config or agent.provider_registry.get_config(agent.ctx.provider_name, agent.ctx.model or None)
         agent.ctx.provider_config = config
         turn = self.store.begin(agent.session_id, prompt, config.name, config.model, config.provider_type)
-        if attachments:  # lets a resumed conversation show the same thumbnails
-            self.store.append_event(agent.session_id, turn, {"type": "user_attachments",
-                                                             "paths": [str(path) for path in attachments][:16]})
         status = "failed"
         stream = None
         reasoning, reasoning_size, reasoning_truncated = [], 0, False
@@ -196,6 +214,9 @@ class ConversationService:
         previous_callback = agent.tool_execution.on_event
         agent.tool_execution.on_event = lambda event: self.store.append_event(agent.session_id, turn, event)
         try:
+            if attachments:  # lets a resumed conversation show the same thumbnails
+                self.store.append_event(agent.session_id, turn, {"type": "user_attachments",
+                                                                 "paths": [str(path) for path in attachments][:16]})
             agent.ctx.history = self.store.wire_history(agent.session_id, config.provider_type, exclude_turn=turn)
             stream = agent.run(prompt)
             async for chunk in stream:

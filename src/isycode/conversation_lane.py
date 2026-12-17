@@ -21,18 +21,35 @@ conversation_lane_context: ContextVar = ContextVar("isycode_conversation_lane", 
 MAX_OPERATIONAL_EVENTS = 200
 
 
+class TurnFollowup(str):
+    """Typed in the composer. Other queue sources must wait for a new turn."""
+
+
 class ConversationLane:
     """Transcript, queue, and live turn for one conversation."""
 
+    @property
+    def turn_scope(self) -> str:
+        return f"chat-{self.session_id}" if self.session_id else self.temporary_scope
+
     def __init__(self, key: str):
         self.key = key
+        # Human-only, in-memory delegation. Never copy this into saved state.
+        self.full_access_scope = None
         self.session_id = None if str(key).startswith("memory") else key
         self.history: list = []
         self.tool_history: list = []
+        self.persisted_messages: int = 0
+        self.turn_message_anchor: int | None = None
         self.conversation_summary = ""
+        self.open_user_prompt: str | None = None
         self.conversation_recent_context = ""
         self.usage = UsageLedger()
         self.last_context_input_tokens = None
+        self.last_request_chars = None
+        self.last_output_tokens = 0
+        self.last_usage_model = None
+        self.active_context_messages = None
         self.throughput = ThroughputMeter()
         self.queued_messages: list = []
         self.pending_steering: list = []
@@ -43,6 +60,7 @@ class ConversationLane:
         self.interrupted_turn = None
         self.idea_box = ""
         self.draft_text = ""
+        self.persisted_state_snapshot: str | None = None
         self.steering_try_active = False
         self.pending_user_sent_at = None
         self.session_save_warned = False
@@ -53,7 +71,7 @@ class ConversationLane:
         self.session_context_key = self.session_id or fresh_session_context_key()
         self.session_context_initialized = False
         self.session_context_digest = ""
-        self.turn_scope = f"lane-{uuid.uuid4().hex[:12]}"
+        self.temporary_scope = f"lane-{uuid.uuid4().hex}"
         self.steering_restore_positions: dict = {}
         self.selected_queued_message = None
         self.idea_nudge_due = False
@@ -63,6 +81,8 @@ class ConversationLane:
         self.operation_started_at = None
         self.operation_label = ""
         self.operation_kind = ""
+        # Presentation only. Never save arguments or replay a tool for the animation.
+        self.cat_cue: tuple[str, float] | None = None
         # ("user"|"note"|"assistant", text, sent_at or color); answers add their role name
         self.lines: list = []
         # Operational events stay out of the transcript; /log shows them on demand.
@@ -96,6 +116,10 @@ LANE_FIELDS = (
     ("_conversation_recent_context", "conversation_recent_context"),
     ("_usage", "usage"),
     ("_last_context_input_tokens", "last_context_input_tokens"),
+    ("_last_request_chars", "last_request_chars"),
+    ("_last_output_tokens", "last_output_tokens"),
+    ("_last_usage_model", "last_usage_model"),
+    ("_active_context_messages", "active_context_messages"),
     ("_throughput", "throughput"),
     ("_queued_messages", "queued_messages"),
     ("_pending_steering", "pending_steering"),
@@ -149,6 +173,8 @@ def rekey_lane(app, lane: ConversationLane, new_id) -> None:
     if new_id == lane.session_id and (new_id is None or lane.key == new_id):
         lane.session_id = new_id
         return
+    if lane.session_id or not new_id:
+        lane.full_access_scope = None
     if not new_id:
         lane.session_id = None
         if str(lane.key).startswith("memory"):

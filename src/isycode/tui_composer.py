@@ -9,7 +9,7 @@ from textual.message import Message
 from textual.widgets import OptionList, Static, TextArea
 from rich.text import Text
 from isycode.tui_widgets import BoxTitle, ExpandableBox
-from isycode.tui_theme import MUTED
+from isycode.tui_theme import MUTED, _fit_cells
 from isycode.tui_screens_sessions import PastedTextScreen
 from isycode.localization import tr
 from isycode.tui_copy import open_copy_menu, remember_copy_selection
@@ -22,6 +22,16 @@ class IdeaBox(Static, inherit_bindings=False):
 
     def on_mount(self):
         self.border_title = tr("Space expand / collapse · double-click copy")
+
+    def on_resize(self) -> None:
+        if self.id == "idea-box" and self.display:
+            self.app._paint_idea_box()
+            # The refreshed header may wrap differently at the new width.
+            # region.height still belongs to the old text until the next layout.
+            width = self.content_size.width
+            if width:
+                rows = self.get_content_height(self.parent.size, self.app.size, width)
+                self.parent.query_one("#usage-status").set_class(rows + self.styles.gutter.height >= 5, "tall")
 
     def on_mouse_down(self, event):
         remember_copy_selection(self)
@@ -45,7 +55,7 @@ class ShellBox(IdeaBox):
 
 class QueuedTitle(BoxTitle):
     BINDINGS = [Binding("space", "toggle_collapsible", "Expand", show=False),
-                Binding("enter", "send_queued", "Steer", show=False),
+                Binding("enter", "send_queued", "Send now", show=False),
                 Binding("escape", "undo_queued", "Undo queue", show=False, priority=True)]
 
     async def _on_click(self, event):
@@ -62,11 +72,13 @@ class QueuedTitle(BoxTitle):
 
 class QueuedBox(ExpandableBox):
     BINDINGS = [Binding("space", "toggle_box", "Expand", show=False),
-                Binding("enter", "send_queued", "Steer", show=False),
+                Binding("enter", "send_queued", "Send now", show=False),
                 Binding("escape", "undo_queued", "Undo queue", show=False, priority=True)]
 
     def __init__(self, **kwargs):
-        super().__init__(OptionList(id="queued-options"), title=tr("Queued"), collapsed=True, **kwargs)
+        self._queue_preview = ""
+        self._queue_count = 0
+        super().__init__(OptionList(id="queued-options", markup=False), title=tr("Queued"), collapsed=True, **kwargs)
         self._title = QueuedTitle(label=tr("Queued"), collapsed_symbol="▶", expanded_symbol="▼", collapsed=True)
 
     def on_click(self, event):
@@ -77,8 +89,27 @@ class QueuedBox(ExpandableBox):
     def copy_text(self):
         return "\n".join(self.app._queued_messages)
 
+    def set_queue_preview(self, count: int, preview: str) -> None:
+        self._queue_count = count
+        self._queue_preview = " ".join(preview.split())
+        self._paint_preview()
+
+    def _paint_preview(self) -> None:
+        title = f"{tr('Queued')} · {self._queue_count}"
+        if self.collapsed and self._queue_preview:
+            title += "   " + _fit_cells(self._queue_preview, max(8, self.content_size.width - 18))
+        self.title = title
+
+    def on_resize(self) -> None:
+        self._paint_preview()
+
+    def _watch_collapsed(self, collapsed: bool) -> None:
+        super()._watch_collapsed(collapsed)
+        if self.is_mounted:
+            self._paint_preview()
+
     def _paint_expand_hint(self):
-        self.border_subtitle = Text(tr("Enter: steer · Space: expand · Esc: undo"), style=MUTED) if self.has_focus or self.has_focus_within else ""
+        self.border_subtitle = Text(tr("Enter send now · Space toggle · Esc edit"), style=MUTED) if self.has_focus or self.has_focus_within else ""
 
     def action_send_queued(self):
         self.app._promote_queued_message()
@@ -101,6 +132,9 @@ class PromptArea(TextArea):
         Binding("up", "slash_up", show=False, priority=True),
         Binding("down", "slash_down", show=False, priority=True),
         Binding("tab", "slash_complete", show=False, priority=True),
+        # Codex-style: on an empty composer the arrows open and close the sidebar.
+        Binding("left", "cursor_left_or_open_sidebar", show=False, priority=True),
+        Binding("right", "cursor_right_or_close_sidebar", show=False, priority=True),
         Binding("ctrl+v", "paste_clipboard", "Paste clipboard", show=False, priority=True),
         # ctrl+p belongs to the app-wide command palette (see APP_SHORTCUTS
         # and the composer hint). A focused composer must not shadow it.
@@ -221,6 +255,20 @@ class PromptArea(TextArea):
                 return
         self.action_cursor_down()
 
+    def action_cursor_left_or_open_sidebar(self) -> None:
+        if not self.text:
+            if not getattr(self.app, "_rail_visible", False):
+                self.app.action_toggle_sidebar()
+            return
+        self.action_cursor_left()
+
+    def action_cursor_right_or_close_sidebar(self) -> None:
+        if not self.text:
+            if getattr(self.app, "_rail_visible", False):
+                self.app.action_toggle_sidebar()
+            return
+        self.action_cursor_right()
+
     def action_slash_complete(self) -> None:
         if not self.app._complete_slash(): self.screen.focus_next()
 
@@ -262,6 +310,10 @@ class TasksPanel(Static):
 
     can_focus = True
     BINDINGS = [Binding("enter,space", "toggle_tasks", "Expand tasks", show=False)]
+
+    def on_resize(self) -> None:
+        if self.display and self.app._agent_tasks and self.app._tasks_collapsed:
+            self.app._show_agent_tasks(self.app._agent_tasks)
 
     def action_toggle_tasks(self) -> None:
         self.app.action_toggle_tasks()

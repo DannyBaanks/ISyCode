@@ -57,3 +57,54 @@ def test_blind_guidance_includes_flowsight_ask_user_and_private_failure_corpus()
         assert "flowsight_log_failure" in body
     finally:
         images.cleanup()
+
+
+def test_text_guidance_never_spends_another_image_request():
+    images = ImageAttachments()
+    try:
+        labels = [images.capture("image/png", PNG)]
+        guidance = build_blind_image_guidance(images.stage_for_labels(labels))
+        messages = images.without_images(
+            [{"role": "user", "content": images.content(labels[0] + " Check this")}],
+            blind_guidance=guidance,
+        )
+        assert labels_in_messages(messages) == []
+        assert images.account_turn_request(
+            messages, requests_sent=4, payload_bytes_sent=100
+        ) == (4, 100)
+    finally:
+        images.cleanup()
+
+
+def test_native_vision_receives_both_image_and_exact_local_flowsight_path(tmp_path):
+    from isycode.flowsight_bridge import build_image_guidance
+
+    images = ImageAttachments()
+    try:
+        label = images.capture("image/png", PNG)
+        meta = images.image_metadata_for_labels([label], directory=tmp_path / "imgs")
+        assert len(meta) == 1
+        saved = Path(str(meta[0]["path"]))
+        assert saved.is_file() and saved.parent == tmp_path / "imgs"
+
+        guidance = build_image_guidance(meta, mcp_running=True, mcp_configured=True, native_vision=True)
+        assert "[LOCAL IMAGE PATHS & FLOWSIGHT]" in guidance
+        assert str(saved) in guidance
+        assert "mcp__flowsight__flowsight_screen_run" in guidance
+
+        prepared = images.prepare(
+            [{"role": "user", "content": f"{label} usa vision nativa y luego flowsight"}],
+            "nvidia",
+            "qwen4.35b",
+            image_guidance=guidance,
+        )
+        parts = prepared[0]["content"]
+        assert isinstance(parts, list)
+        assert any(p.get("type") == "image_url" for p in parts)
+        assert any(p.get("type") == "text" and str(saved) in p.get("text", "") for p in parts)
+
+        retired = images.delivered_as_text(prepared)
+        assert isinstance(retired[0]["content"], str)
+        assert str(saved) in retired[0]["content"]
+    finally:
+        images.cleanup()

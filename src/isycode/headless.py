@@ -9,7 +9,7 @@ Edits, commands, commits and anything else stay unavailable.
 """
 from __future__ import annotations
 
-from isycode.agent_runtime import ToolCallLedger, provider_step, tool_message
+from isycode.agent_runtime import ToolCallLedger, call_name, provider_step, tool_message
 from isycode.agent_loop import AgentBudget, AgentLimitError
 
 import asyncio
@@ -40,6 +40,7 @@ from isycode.terminal_safety import strip_controls, strip_terminal_controls
 from isycode.workspace_authority import WorkspaceAuthority, WorkspaceAuthorityError
 
 MAX_WORKSPACE_INSTRUCTIONS_CHARS = 16_384
+MAX_STDIN_CHARS = 256 * 1024
 
 EXIT_OK = 0
 EXIT_FAILED = 1
@@ -71,10 +72,15 @@ def available_tools(root: Path, authority: WorkspaceAuthority, *, flow: bool = F
             *workspace_tools_for_mode("flow"),
             *write_tools_for_mode("flow"),
             command_tool("flow"),
-            *(GIT_TOOLS if git_executable() and git_repository_available(root) else ()),
+            *(GIT_TOOLS if git_executable() and (authority.host_flow_enabled() or git_repository_available(root)) else ()),
         ]
         if resolve_isymem_dir(root) is not None:
             tools.append(ISYMEM_TOOL)
+        if authority.host_flow_enabled():
+            from copy import deepcopy
+            from isycode.flow_folders import describe_folders
+            tools = deepcopy(tools)
+            describe_folders(tools)
         return tools
     grants = _grants(authority)
     reads = all(displayed_on(action, grants.get(action, {}),
@@ -157,18 +163,20 @@ def _dispatch(root: Path, authority: WorkspaceAuthority, call: dict, log: TextIO
     if name in TOOL_ACTIONS:
         outcome = LocalWorkspaceReadOwner(root, authority).execute(TOOL_ACTIONS[name], arguments)
     elif name == "git_status":
-        outcome = GitOwner(root, authority).status()
+        outcome = GitOwner(root, authority, repository=arguments.get("repository")).status(arguments.get("cursor"))
     elif name == "git_diff":
         path, staged = arguments.get("path", "."), arguments.get("staged", False)
         if not isinstance(path, str) or not isinstance(staged, bool):
             return call_id, json.dumps({"error": "path must be a string and staged a boolean"})
-        outcome = GitOwner(root, authority).diff(path, staged)
+        outcome = GitOwner(root, authority, repository=arguments.get("repository")).diff(
+            path, staged, arguments.get("cursor"))
     else:
         _terminal(log, f"isycode: tool {name!r} is not available without a person to approve it")
         return call_id, json.dumps({"error": "this tool is not available in non-interactive mode"})
     if outcome.decision != "ALLOW" or outcome.receipt is None:
         _terminal(log, f"isycode: {name} {outcome.decision} · {outcome.reason[:200]}")
-        return call_id, json.dumps({"error": "ISyCode denied the action", "reason": outcome.reason[:300]})
+        err = "read failed" if outcome.decision == "ERROR" else "ISyCode denied the action"
+        return call_id, json.dumps({"error": err, "decision": outcome.decision, "reason": outcome.reason[:300]})
     _terminal(log, f"isycode: {name} ALLOW · receipt {outcome.receipt.receipt_id}")
     return call_id, outcome.text
 
@@ -198,6 +206,18 @@ async def _dispatch_async(
             DELETE_TOOL_NAME, EDIT_TOOL_NAME, MOVE_TOOL_NAME, WRITE_TOOL_NAME,
             WorkspaceWriteOwner,
         )
+        if authority.host_flow_enabled() and isinstance(name, str):
+            from isycode.flow_folders import FILES, GIT, FlowFolderAuthority, resolve_file_arguments
+            try:
+                if name in FILES and "folder" in arguments:
+                    resolve_file_arguments(root, name, arguments)
+                elif name in {"git_diff", "git_status"} and "repository" in arguments:
+                    authority = FlowFolderAuthority(authority, arguments["repository"], GIT)
+                    root = authority.root
+                    arguments["repository"] = "."
+                call = {**call, "function": {**function, "arguments": json.dumps(arguments)}}
+            except (OSError, ValueError, RuntimeError) as exc:
+                return call_id, json.dumps({"error": str(exc)[:180]})
         if name == ISYMEM_TOOL_NAME:
             return call_id, await asyncio.to_thread(execute_isymem_tool, arguments, workspace_root=root)
         if name == COMMAND_TOOL_NAME:
@@ -214,7 +234,7 @@ async def _dispatch_async(
             outcome = await runner.run(preview, None)
             if outcome.decision != "ALLOW" or outcome.receipt is None:
                 _terminal(log, f"isycode: {name} {outcome.decision} · {outcome.reason[:200]}")
-                return call_id, json.dumps({"error": "ISyCode denied the action", "reason": outcome.reason[:300]})
+                return call_id, json.dumps({"error": "action failed", "decision": outcome.decision, "reason": outcome.reason[:300]})
             _terminal(log, f"isycode: {name} ALLOW · receipt {outcome.receipt.receipt_id}")
             return call_id, outcome.text
         if name in {WRITE_TOOL_NAME, EDIT_TOOL_NAME, DELETE_TOOL_NAME, MOVE_TOOL_NAME}:
@@ -229,6 +249,7 @@ async def _dispatch_async(
                         arguments.get("old_text"),
                         arguments.get("new_text"),
                         replace_all=bool(arguments.get("replace_all", False)),
+                        exact=bool(arguments.get("exact", False)),
                     )
                 elif name == DELETE_TOOL_NAME:
                     preview = await asyncio.to_thread(writer.preview_delete, arguments.get("path"))
@@ -243,7 +264,7 @@ async def _dispatch_async(
             outcome = await asyncio.to_thread(writer.apply, preview, None)
             if outcome.decision != "ALLOW" or outcome.receipt is None:
                 _terminal(log, f"isycode: {name} {outcome.decision} · {outcome.reason[:200]}")
-                return call_id, json.dumps({"error": "ISyCode denied the action", "reason": outcome.reason[:300]})
+                return call_id, json.dumps({"error": "action failed", "decision": outcome.decision, "reason": outcome.reason[:300]})
             _terminal(log, f"isycode: {name} ALLOW · receipt {outcome.receipt.receipt_id}")
             return call_id, outcome.text
     return await asyncio.to_thread(_dispatch, root, authority, call, log)
@@ -298,6 +319,9 @@ async def run_headless(prompt: str, *, root: Path | None = None, out: TextIO = s
                if tools else "No workspace tools are enabled; answer from the prompt alone. ")
             + "Never claim to have inspected or changed anything you did not. Answer concisely."
         )
+    if tools:
+        from isycode.tool_results import GUIDANCE
+        system_prompt += GUIDANCE
     messages: list[dict] = [{"role": "system", "content": system_prompt}]
     if tool_profile != "none":
         workspace_instructions = load_workspace_instructions(root, authority)
@@ -387,7 +411,7 @@ async def run_headless(prompt: str, *, root: Path | None = None, out: TextIO = s
                     ledger.record(call_id, digest, result)
                     tool_calls += 1
                     events.emit("tool.result", {"tool_call_id": call_id})
-                messages.append(tool_message(call_id, result))
+                messages.append(tool_message(call_id, result, call_name(call)))
             if not json_output and streamed:
                 out.write("\n")
     except (AgentLimitError, ProviderError, StreamError, OSError) as exc:
@@ -466,7 +490,11 @@ def main(arguments: list[str], stdin: TextIO = sys.stdin) -> int:
         return EXIT_USAGE
     prompt = " ".join(prompt_parts).strip()
     if not prompt or prompt == "-":
-        prompt = stdin.read(256 * 1024).strip()
+        data = stdin.read(MAX_STDIN_CHARS + 1)
+        if len(data) > MAX_STDIN_CHARS:
+            _terminal(sys.stderr, f"isycode: stdin exceeds {MAX_STDIN_CHARS} characters; nothing sent")
+            return EXIT_USAGE
+        prompt = data.strip()
     if not prompt:
         _terminal(sys.stderr, "isycode: empty prompt")
         return EXIT_USAGE

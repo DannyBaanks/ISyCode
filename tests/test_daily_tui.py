@@ -51,7 +51,7 @@ def configure(tmp_path, monkeypatch):
     return project
 
 
-@pytest.mark.parametrize('partial, status', [(False, 429), (False, 503), (True, None)])
+@pytest.mark.parametrize('partial, status', [(False, 401), (False, 402), (True, None)])
 def test_failed_turn_recovers_original_prompt_without_replaying(tmp_path, monkeypatch, capsys, partial, status):
     configure(tmp_path, monkeypatch)
     calls = []
@@ -60,12 +60,11 @@ def test_failed_turn_recovers_original_prompt_without_replaying(tmp_path, monkey
         calls.append(kwargs['messages'] if 'messages' in kwargs else args[1])
         if partial:
             kwargs['on_chunk']('content', 'partial answer')
-            raise StreamError('interrupted')
+            raise StreamError('provider connection failed')
         raise ProviderError('private raw response', status=status)
 
     monkeypatch.setattr('isycode.tui.provider_complete', fail)
-    # ADR 0008: the failed step is re-sent automatically with a fixed delay per
-    # failure class and a small budget; after that the prompt is kept as before.
+    # Only the disconnect qualifies. Terminal HTTP responses (401/402) stop immediately.
     from isycode import continuity_recovery
     waits = []
 
@@ -73,8 +72,9 @@ def test_failed_turn_recovers_original_prompt_without_replaying(tmp_path, monkey
         waits.append(delay)
 
     monkeypatch.setattr(continuity_recovery, 'wait_fixed', no_wait)
-    expected = continuity_recovery.POLICIES[
-        'NETWORK' if partial else 'RATE_LIMIT' if status == 429 else 'PROVIDER']
+    expected = continuity_recovery.POLICIES['NETWORK']
+    expected_waits = expected.schedule() if partial else []
+    retries = len(expected_waits)
 
     async def scenario():
         app = TUIApp()
@@ -86,8 +86,8 @@ def test_failed_turn_recovers_original_prompt_without_replaying(tmp_path, monkey
             app.query_one(PromptArea).load_text('my newer draft')
             app._prepare_retry()
             assert app.query_one(PromptArea).text == 'my newer draft'
-            assert len(calls) == 1 + expected.max_attempts
-            assert waits == [expected.delay_s] * expected.max_attempts  # fixed, never growing
+            assert len(calls) == 1 + retries
+            assert waits == expected_waits
     with capsys.disabled():
         asyncio.run(scenario())
 
@@ -215,14 +215,17 @@ def test_full_chat_read_edit_and_policy_gated_git_diff_uses_real_owners(tmp_path
             task = asyncio.create_task(app._run_chat('Change value to 2 and show the diff.'))
             approved_screens = set()
             try:
-                for _ in range(60):
+                # Keep servicing approvals while the owners flush the journal.
+                # Disk contention can outlast a fixed number of UI frames.
+                loop = asyncio.get_running_loop()
+                deadline = loop.time() + 60
+                while not task.done() and loop.time() < deadline:
                     await pilot.pause(0.05)
                     if isinstance(app.screen, (WriteApprovalScreen, CommandApprovalScreen)) and id(app.screen) not in approved_screens:
                         approved_screens.add(id(app.screen))
                         await pilot.press('tab', 'enter')
-                    if task.done():
-                        break
-                await asyncio.wait_for(task, timeout=5)
+                assert task.done(), f"chat did not finish, provider calls={len(seen)}"
+                await task
             finally:
                 if not task.done():
                     task.cancel()
@@ -237,8 +240,8 @@ def test_full_chat_read_edit_and_policy_gated_git_diff_uses_real_owners(tmp_path
             if trusted_git:
                 assert '+value = 2' in json.dumps(tool_results[-1])
             if real_command:
-                assert tool_results[2]['exit_code'] == 0
-                assert 'Ran 1 test' in tool_results[2]['output']
+                assert tool_results[2]['data']['exit_code'] == 0
+                assert 'Ran 1 test' in tool_results[2]['data']['output']
             assert ActionAuditJournal(root).verify().status == 'PASS'
             assert app._retry_prompt is None
     with capsys.disabled():
@@ -309,7 +312,8 @@ def test_draft_resume_context_and_delete_confirmation(tmp_path, monkeypatch, cap
         nonlocal session_id
         app = TUIApp()
         async with app.run_test() as pilot:
-            await pilot.pause()
+            await app.wait_for_ready()
+            assert app._sessions_enabled()
             assert await app._load_project_context()
             app.query_one(PromptArea).load_text('draft after restart')
             await pilot.pause()
@@ -318,7 +322,7 @@ def test_draft_resume_context_and_delete_confirmation(tmp_path, monkeypatch, cap
             assert session_id
         resumed = TUIApp()
         async with resumed.run_test() as pilot:
-            await pilot.pause()
+            await resumed.wait_for_ready()
             await resumed._resume_chat_session(session_id)
             assert resumed.query_one(PromptArea).text == 'draft after restart'
             assert resumed._agent_context['text'] == 'Run unittest.'
@@ -381,22 +385,18 @@ def test_long_draft_saves_in_full_and_claims_no_cap(tmp_path, monkeypatch, capsy
         nonlocal session_id
         app = TUIApp()
         async with app.run_test() as pilot:
-            await pilot.pause()
+            await app.wait_for_ready()
+            assert app._sessions_enabled()
             app.query_one(PromptArea).load_text(draft)
             await pilot.pause()
-            # The chat-session owner is created during startup; a single
-            # immediate save can lose that race on a slow runner. Retry until
-            # the draft is actually saved so the CI cannot flake on timing.
-            for _ in range(100):
-                app._save_draft()
-                if app._active_chat_session_id:
-                    break
-                await pilot.pause(0.05)
+            assert app._draft_text == draft
+            app._save_draft()
             session_id = app._active_chat_session_id
-            assert session_id
+            assert session_id, notices
             assert not any('16,000' in notice for notice in notices), notices
         resumed = TUIApp()
         async with resumed.run_test() as pilot:
+            await resumed.wait_for_ready()
             await pilot.pause()
             await resumed._resume_chat_session(session_id)
             assert resumed.query_one(PromptArea).text == draft
@@ -487,3 +487,35 @@ def test_per_turn_project_context_refresh_is_quiet_until_the_file_changes(tmp_pa
             assert any('Context not loaded' in note for note in notes)
     with capsys.disabled():
         asyncio.run(scenario())
+
+
+@pytest.mark.parametrize("mode", ["classic", "flow"])
+def test_terminal_startup_finishes_without_workspace_error(tmp_path, monkeypatch, capsys, mode):
+    """Use the actual run path. Textual's run_test sets a task that run omits."""
+    root = configure(tmp_path, monkeypatch)
+    (root / ".isyroot").touch()
+    WorkspaceAuthority(root).set_mode(mode)
+    app = TUIApp()
+    notices = []
+    append = app._append_startup
+
+    def record(message, *args, **kwargs):
+        notices.append(message)
+        return append(message, *args, **kwargs)
+
+    async def no_local_servers():
+        pass
+
+    monkeypatch.setattr(app, "_append_startup", record)
+    monkeypatch.setattr(app, "_ensure_flow_local_mcps", no_local_servers)
+
+    async def inspect_startup(pilot):
+        await app.wait_for_ready(timeout=20)
+        assert app._workspace == root
+        assert app._workspace_mode() == mode
+        assert app._chat_session_owner is not None
+        app.exit()
+
+    with capsys.disabled():
+        app.run(headless=True, size=(190, 41), auto_pilot=inspect_startup)
+    assert not [line for line in notices if "Workspace startup failed" in line]

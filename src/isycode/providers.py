@@ -115,6 +115,12 @@ PRESETS: dict[str, dict[str, Any]] = {
     "spur": {"base_url": "https://ai.spuric.com/v1", "key_env": "SPUR_API_KEY",
              "label": "SPUR Compute", "default_model": "spur-glm-5-3",
              "supports_tools": True},
+    "adaption": {"base_url": "https://api.prod.adaptionlabs.ai/api/v1",
+                 "key_env": "ADAPTION_API_KEY", "label": "Adaption",
+                 "default_model": "deepseek-v4-flash",
+                 "default_max_tokens": 16384,
+                 "merge_system_messages": True,
+                 "supports_tools": True},
 }
 
 
@@ -145,6 +151,7 @@ KEY_PAGES: dict[str, str] = {
     "scaleway": "https://console.scaleway.com/iam/api-keys",
     "deepinfra": "https://deepinfra.com/dash/api_keys",
     "spur": "https://ai.spuric.com/account#api",
+    "adaption": "https://docs.adaptionlabs.ai",
 }
 
 # One extra line for providers whose key page or key type needs a word.
@@ -159,6 +166,7 @@ KEY_NOTES: dict[str, str] = {
     "vercel": "Create the key under AI Gateway → API Keys in your Vercel dashboard.",
     "alibaba": "Open API-KEY management in Model Studio and create a pay-as-you-go key.",
     "spur": "Create an API key under API & Usage in SPUR Compute Console. Keys start with sk-spur-.",
+    "adaption": "Create an API key in the Adaption Labs console.",
 }
 
 
@@ -192,6 +200,7 @@ PROVIDER_SCREEN: tuple[tuple[str, str, str, str], ...] = (
     ("providers", "scaleway", "Scaleway", "Scaleway Generative APIs"),
     ("providers", "nebius", "Nebius Token Factory", "Token Factory, OpenAI-compatible"),
     ("providers", "spur", "SPUR Compute", "GLM-5.3 & open models, OpenAI-compatible"),
+    ("providers", "adaption", "Adaption", "DeepSeek V4 Flash, GLM-5.3 Flash & Qwen, OpenAI-compatible"),
     ("providers", "ollama", "Ollama", "Local server"),
     ("providers", "lmstudio", "LM Studio", "Local server on 127.0.0.1:1234"),
     ("providers", "llamacpp", "llama.cpp", "Local server on 127.0.0.1:8080"),
@@ -305,7 +314,7 @@ def model_context_limit(provider: str, model: str) -> tuple[int | None, str]:
 def _extract_catalog_context(entry: dict[str, Any]) -> int | None:
     """Prefer concrete runtime caps (max_model_len / n_ctx) over optimistic advertised context_length."""
     candidates = []
-    for key in ("max_model_len", "n_ctx", "context_length", "contextWindow", "context_window"):
+    for key in ("max_model_len", "n_ctx", "context_length", "contextWindow", "context_window", "max_input_tokens"):
         raw = entry.get(key)
         if type(raw) is int and 0 < raw <= 10**9:
             candidates.append(raw)

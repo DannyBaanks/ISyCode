@@ -184,3 +184,96 @@ def test_subscription_login_disables_unapproved_browser_destinations(tmp_path, m
 
     with capsys.disabled():
         asyncio.run(run())
+
+
+@pytest.mark.parametrize('scenario', ['switch', 'expired', 'start_failed', 'cancel'])
+def test_browser_recovery_closes_old_login_and_requires_new_consent(tmp_path, monkeypatch, capsys, scenario):
+    from isycode.localization import configure_locale
+    from isycode.provider_auth_screens import SubscriptionLoginScreen
+    from isycode.tui import ConfirmScreen
+
+    configure(tmp_path, monkeypatch)
+    executable = tmp_path / 'codex'
+    executable.write_text('#!/bin/sh\nexit 0\n')
+    executable.chmod(0o700)
+    monkeypatch.setenv('ISYCODE_CODEX_EXECUTABLE', str(executable))
+    events = []
+
+    class Peer:
+        def __init__(self, *args, **kwargs):
+            self.method = None
+
+        async def __aenter__(self):
+            return self
+
+        async def start_login(self, method):
+            self.method = method
+            events.append(('start', method))
+            if method == 'browser' and scenario == 'start_failed':
+                raise OSError()
+            return {'method': method, 'login_id': 'private-id', 'url': 'https://auth.openai.com/device'}
+
+        async def wait_login(self, login_id):
+            if self.method == 'browser' and scenario == 'expired':
+                raise TimeoutError()
+            await asyncio.Event().wait()
+
+        async def close(self):
+            events.append(('close', self.method))
+
+    monkeypatch.setattr('isycode.codex_connector.CodexConnector', Peer)
+
+    async def run():
+        app = TUIApp()
+        async with app.run_test(size=(80, 24)) as pilot:
+            await app.wait_for_ready(timeout=30)
+            configure_locale('es')
+
+            async def wait_screen(cls, previous=None):
+                for _ in range(200):
+                    await pilot.pause(.02)
+                    if isinstance(app.screen, cls) and app.screen is not previous:
+                        return app.screen
+                raise AssertionError(type(app.screen).__name__)
+
+            task = asyncio.create_task(app._connect_chatgpt('browser', slot='pro2'))
+            initial = await wait_screen(ConfirmScreen)
+            await pilot.press('y')
+            if scenario in ('switch', 'cancel'):
+                browser = await wait_screen(SubscriptionLoginScreen)
+                await asyncio.wait_for(browser.ready.wait(), 10)  # mounted, not only pushed
+                assert browser.slot == 'pro2'
+                assert browser.query_one('#subscription-cancel').region.right <= 80
+                if scenario == 'cancel':
+                    await pilot.press('escape')
+                    await asyncio.wait_for(task, 10)
+                    assert events == [('start', 'browser'), ('close', 'browser')]
+                    return
+                # Mount precedes layout. Wait until the device button has a
+                # real hit target before Pilot computes its click coordinates.
+                button = browser.query_one('#subscription-device')
+                for _ in range(100):
+                    await pilot.pause(.02)
+                    if button.region and app.get_widget_at(*button.region.offset)[0] is button:
+                        break
+                else:
+                    raise AssertionError(f'Device button not clickable: {button.region}')
+                assert await pilot.click(button)
+            await wait_screen(ConfirmScreen, initial)
+            assert events == [('start', 'browser'), ('close', 'browser')]
+            if scenario == 'expired':
+                await pilot.press('escape')
+                await asyncio.wait_for(task, 10)
+                assert len(events) == 2
+                return
+            await pilot.press('y')
+            device = await wait_screen(SubscriptionLoginScreen)
+            await asyncio.wait_for(device.ready.wait(), 10)
+            assert device.slot == 'pro2' and device.challenge['method'] == 'device'
+            assert not device.query('#subscription-device')
+            await pilot.press('escape')
+            await asyncio.wait_for(task, 10)
+            assert events[2:] == [('start', 'device'), ('close', 'device')]
+
+    with capsys.disabled():
+        asyncio.run(run())

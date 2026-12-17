@@ -180,3 +180,42 @@ def test_workspace_pack_confirmation_screen_is_cancel_by_default():
     asyncio.run(run(lambda pilot: pilot.press("escape")))
     asyncio.run(run(lambda pilot: pilot.click("#workspace-pack-approve")))
     assert results == [False, True]
+
+
+@pytest.mark.parametrize("mixed", [True, False])
+def test_pack_skips_binary_and_non_utf8_with_receipts(tmp_path, mixed):
+    root = tmp_path / "project"
+    root.mkdir()
+    (root / "a.png").write_bytes(b"\x89PNG\r\n\x1a\n")
+    (root / "b.bin").write_bytes(b"abc\x00secret")
+    (root / "c.dat").write_bytes(b"\xfe")
+    if mixed:
+        (root / "doc.txt").write_bytes("café".encode())
+    owner = WorkspacePackOwner(root, _authority(root, tmp_path / "authority"))
+    binary = owner.reader.execute_pack_read("a.png")
+    assert binary.decision == "ALLOW" and binary.receipt
+    assert "text" not in json.loads(binary.text)
+    assert owner.reader.execute("workspace.files.read", {"path": "a.png"}).decision == "ERROR"
+    result = owner.execute(owner.prepare({"paths": ["."], "token_budget": 1000}))
+    assert result["files"] == (["doc.txt"] if mixed else [])
+    assert result["bytes"] == (5 if mixed else 0)
+    assert ("café" in result["content"]) == mixed
+    assert "secret" not in result["content"]
+    assert "skipped" in result["content"]
+    assert [item["path"] for item in result["skipped"]] == ["a.png", "b.bin", "c.dat"]
+    for item in result["skipped"]:
+        assert item["path"] in result["content"] and item["reason"] in result["content"]
+    assert result["estimated_tokens"] == (len(result["content"].encode()) + 1) // 2
+
+def test_pack_never_skips_a_missing_receipt_or_denial(tmp_path, monkeypatch):
+    from isycode.action_runtime import ActionOutcome
+    root = tmp_path / "project"
+    root.mkdir()
+    (root / "image").write_bytes(b"\x89PNG")
+    owner = WorkspacePackOwner(root, _authority(root, tmp_path / "authority"))
+    preview = owner.prepare({"paths": ["."], "token_budget": 1000})
+    for status in ("ALLOW", "DENY", "NOT_VERIFIABLE"):
+        outcome = ActionOutcome("{}", status, None, "binary or non-UTF-8")
+        monkeypatch.setattr(owner.reader, "execute_pack_read", lambda path, value=outcome: value)
+        with pytest.raises(RuntimeError, match="read denied"):
+            owner.execute(preview)

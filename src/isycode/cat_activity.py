@@ -3,7 +3,7 @@ from rich.cells import cell_len
 from rich.text import Text
 
 
-_CAT = "#f6a34a"
+_CAT = "#c6c8cd"
 _TRACK = "#9aa3ad"
 # Original hand-drawn kitten: round head, two ears, short back, four paws
 # and an upright curled tail. Sparse outlines keep the 2×4 subcell dots clear.

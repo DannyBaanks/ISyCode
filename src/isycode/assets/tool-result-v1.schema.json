@@ -1,0 +1,43 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "ISyCode model tool result v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["v", "tool", "ok", "status", "error", "data", "receipt", "untrusted", "truncated", "next_cursor"],
+  "properties": {
+    "v": {"const": "isycode.tool.v1"},
+    "tool": {"type": "string", "maxLength": 128},
+    "ok": {"type": "boolean"},
+    "status": {"type": "string", "minLength": 1, "maxLength": 96},
+    "error": {
+      "oneOf": [
+        {"type": "null"},
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["code", "message"],
+          "properties": {
+            "code": {"type": "string", "pattern": "^[a-zA-Z0-9_.-]{1,64}$"},
+            "message": {"type": "string", "maxLength": 480}
+          }
+        }
+      ]
+    },
+    "data": {},
+    "receipt": {"type": ["string", "null"], "maxLength": 160},
+    "untrusted": {"const": true},
+    "truncated": {"type": "boolean"},
+    "next_cursor": {"type": ["string", "null"], "maxLength": 256}
+  },
+  "allOf": [
+    {
+      "if": {"properties": {"ok": {"const": true}}},
+      "then": {"properties": {"error": {"type": "null"}}},
+      "else": {"properties": {"error": {"type": "object"}}}
+    },
+    {
+      "if": {"properties": {"next_cursor": {"type": "string"}}},
+      "then": {"properties": {"truncated": {"const": true}}}
+    }
+  ]
+}

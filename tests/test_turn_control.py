@@ -597,6 +597,15 @@ def test_g6_05_backoff_is_bounded_cancellable_and_does_not_change_authority(tmp_
             await TransportRetry(max_attempts=3, sleeper=sleeper).attempt(rejected)
         assert attempts["n"] == 1
 
+        async def denied():
+            attempts["n"] += 1
+            raise PermissionError("not allowed")
+
+        attempts["n"] = 0
+        with pytest.raises(PermissionError):
+            await TransportRetry(max_attempts=3, sleeper=sleeper).attempt(denied)
+        assert attempts["n"] == 1
+
     asyncio.run(bounds())
 
     _isolate(monkeypatch, tmp_path)

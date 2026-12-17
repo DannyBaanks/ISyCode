@@ -47,7 +47,10 @@ from isycode.git_owner import GIT_TOOL_NAMES
 from isycode.command_runner import COMMAND_TOOL_NAME
 from isycode.workspace_write import DELETE_TOOL_NAME, EDIT_TOOL, EDIT_TOOL_NAME, MOVE_TOOL_NAME, WRITE_TOOL, WRITE_TOOL_NAME
 from isycode.workspace_transaction import EDIT_PACK_TOOL_NAME
-from textual.widgets import Static, Collapsible
+from textual.app import ScreenStackError
+from textual.css.query import NoMatches
+from textual.dom import NoScreen
+from textual.widgets import Static
 from rich.text import Text
 from isycode.terminal_links import rich_markdown
 from isycode.providers import PRESETS, Provider, ProviderError, load_provider_key, selected_provider_name
@@ -55,17 +58,18 @@ from isycode.streaming import StreamError
 import time as _time
 from isycode.bridge_tools import BRIDGE_TOOL_NAMES, BridgeSendScreen
 from isycode.integration_tools import (
-    GATEWAY_TOOL_PREFIX, INTEGRATION_TOOL_NAMES, gateway_tool_target,
+    GATEWAY_TOOL_PREFIX, INTEGRATION_TOOL_NAMES, ISYCODE_CATALOG_TOOL_NAME,
+    canonical_integration_name, gateway_tool_target,
 )
 from isycode.tui_screens_sessions import BridgePresenceScreen
 from isycode.tui_theme import TEXT, MUTED, GREEN, YELLOW, RED, CYAN, SECURITY, _elapsed_label
-from isycode.tui_widgets import ToolActivityGroup, ChatArea, CommandOutputCard, SelectableText
+from isycode.tui_widgets import Collapsible, ToolActivityGroup, ChatArea, CommandOutputCard, SelectableText
 from isycode.tui_composer import PromptArea
 from isycode.tui_screens_approval import (
     ConfirmScreen, LocalMCPConfirmScreen, WorkspacePackConfirmScreen,
     MemoryConfirmScreen, BrowserReadPreviewScreen,
 )
-from isycode.workspace_memory import MEMORY_TOOL_OPERATIONS, WorkspaceMemoryOwner
+from isycode.workspace_memory import FORGET_OPERATIONS, MEMORY_TOOL_OPERATIONS, READ_OPERATIONS, WorkspaceMemoryOwner
 from isycode.gateway_client import GatewayClient
 from isycode.decision_view import verified_receipt_line
 from isycode.security import ActionRequest
@@ -92,6 +96,8 @@ class ToolMixin:
         """Dispatch one tool and report its full duration, including approval time."""
         function = call.get("function") if isinstance(call, dict) else None
         name = function.get("name") if isinstance(function, dict) else None
+        if isinstance(name, str):
+            name = canonical_integration_name(name)
         if name == IDEA_BOX_TOOL_NAME:
             return await self._dispatch_chat_tool_impl(call)
         label = name if isinstance(name, str) and name else "unknown tool"
@@ -104,10 +110,15 @@ class ToolMixin:
             arguments = {}
         if isinstance(arguments, dict):
             detail = " · ".join(sanitize_historical_text(str(arguments[key]))[:80] for key in ("path", "query", "pattern", "url") if isinstance(arguments.get(key), str))
+            if name == COMMAND_TOOL_NAME and isinstance(arguments.get("argv"), list):
+                argv = [str(arg) for arg in arguments["argv"]]
+                detail = " ".join(sanitize_historical_text(" ".join(argv)).split())[:80]
             if detail:
                 label += " · " + detail
-        self._begin_lane_operation(label, kind="tool")
+        from isycode.lofi_cat import tool_clip
+        lane = self._begin_lane_operation(label, kind="tool")
         started_at = _time.monotonic()
+        lane.cat_cue = (tool_clip(name if isinstance(name, str) else ""), started_at)
         notes = Text()
         body = SelectableText(Text(""), selection_text="", classes="tool-activity-body")
         # Sello ISyCo (display only): a call to a registered ISyCo integration gets
@@ -141,18 +152,19 @@ class ToolMixin:
         if self._lane_on_screen():
             self._dismiss_idle()
             chat = self.query_one(ChatArea)
-            preceding = [child for child in chat.children if child is not chat._tail
-                         and not child.has_class("tool-receipt")]
-            previous = preceding[-1] if preceding else None
+            previous = None
+            if not chat.in_turn:
+                previous = next((child for child in reversed(chat.children)
+                                 if child is not chat._tail and not child.has_class("tool-receipt")), None)
             if sello is not None:
-                await chat.mount(card)
+                await chat.mount_call(card, event)
                 card.mark_started()
             elif isinstance(previous, ToolActivityGroup) and previous.operation == name:
                 group = previous
                 await group.add_leaf(card, label + " · Running")
             else:
                 group = ToolActivityGroup(name, card, label)
-                await chat.mount(group)
+                await chat.mount_call(group, event)
             event["group"] = group
             chat.follow_tail()
         token = _tool_display_context.set((self, body, notes, event))
@@ -182,10 +194,15 @@ class ToolMixin:
                     # is released below.
                     if self._is_tool_denial(material):
                         blocked_reason = self._tool_denial_reason(name, material)
+                elif material.get("is_error") is True or material.get("isError") is True:
+                    state = "Error"
                 elif material.get("timed_out"):
                     state = "Timed out"
                 elif material.get("exit_code") is not None:
                     state = f"Exit {material['exit_code']}"
+            if state == "Completed" and sello is not None:
+                outcome = getattr(event.get("presentation"), "outcome", None)
+                state = {"error": "Error", "timed_out": "Timed out", "denied": "DENY"}.get(outcome, state)
             return result
         except asyncio.CancelledError:
             state = "Cancelled"
@@ -194,25 +211,38 @@ class ToolMixin:
             elapsed = _elapsed_label(_time.monotonic() - started_at)
             event["state"] = state
             event["label"] = f"{label} · {state} · {elapsed}"
-            self._begin_lane_operation(tr("Processing tool result"), kind="tool_result")
-            self._append(tr("Tool duration · {label} · {elapsed}", label=label, elapsed=elapsed), MUTED)
-            _tool_display_context.reset(token)
-            if blocked_reason is not None:
-                # Outside the tool display context: a line in the transcript, not
-                # a note hidden inside the collapsed card.
-                self._append("  " + tr("Tool blocked · {name} · {reason} · nothing was executed", name=name, reason=blocked_reason), SECURITY)
-            current_group = event.get("group")
-            current_card = event.get("card")
-            if (sello is not None and isinstance(current_card, CommandOutputCard)
-                    and current_card.is_mounted and self._lane_on_screen()):
-                current_card.notes = str(event.get("notes") or "")
-                current_card.finish(state, output=event.get("raw") or "",
-                                    presentation=event.get("presentation"))
-                self.query_one(ChatArea).follow_tail()
-            elif (current_group is not None and current_card is not None
-                    and current_card.is_mounted and self._lane_on_screen()):
-                current_group.finish_leaf(current_card, event["label"])
-                self.query_one(ChatArea).follow_tail()
+            shutting_down = bool(getattr(self, "_shutting_down", False))
+            try:
+                if state != "Cancelled" and not shutting_down:
+                    self._begin_lane_operation(tr("Processing tool result"), kind="tool_result")
+                if not shutting_down and not event.get("command_card"):
+                    self._append(tr("Tool duration · {label} · {elapsed}", label=label, elapsed=elapsed), MUTED)
+            finally:
+                _tool_display_context.reset(token)
+            if not shutting_down:
+                if blocked_reason is not None:
+                    # Outside the tool display context: a line in the transcript, not
+                    # a note hidden inside the collapsed card.
+                    self._append("  " + tr("Tool blocked · {name} · {reason} · nothing was executed", name=name, reason=blocked_reason), SECURITY)
+                current_group = event.get("group")
+                current_card = event.get("card")
+                try:
+                    if self._lane_on_screen():
+                        activity = self.query_one(ChatArea).activity
+                        if activity is not None:
+                            activity.paint_summary()
+                    if (sello is not None and isinstance(current_card, CommandOutputCard)
+                            and current_card.is_mounted and self._lane_on_screen()):
+                        current_card.notes = str(event.get("notes") or "")
+                        current_card.finish(state, output=event.get("raw") or "",
+                                            presentation=event.get("presentation"))
+                        self.query_one(ChatArea).follow_tail()
+                    elif (current_group is not None and current_card is not None
+                            and current_card.is_mounted and self._lane_on_screen()):
+                        current_group.finish_leaf(current_card, event["label"])
+                        self.query_one(ChatArea).follow_tail()
+                except (NoMatches, NoScreen, ScreenStackError, IndexError):
+                    pass
 
     # Errors returned before anything ran: the registry refused the call or its
     # arguments, or the owner denied it. Any other ``error`` (an exception
@@ -231,7 +261,8 @@ class ToolMixin:
         """Whether an error payload means the call was refused before it ran."""
         return (str(material.get("decision") or "").upper() == "DENY"
                 or material.get("status") == "denied"
-                or material.get("error") in cls._PRE_EXECUTION_ERRORS)
+                or (isinstance(material.get("error"), str)
+                    and material["error"] in cls._PRE_EXECUTION_ERRORS))
 
     def _tool_denial_reason(self, name, material: dict) -> str:
         """One short reason for a denied or unknown tool, from its error payload."""
@@ -388,10 +419,20 @@ class ToolMixin:
 
     async def _call_integration_read_tool(self, name: str) -> str:
         """Read-only integration state: what exists, never what it can do."""
-        if name == "openisy_catalog":
+        if name == ISYCODE_CATALOG_TOOL_NAME:
+            local = getattr(self, "_mcp_local", None)
+            sessions = getattr(local, "sessions", {})
+            active = {key: len(session.tools) for key, session in sessions.items()
+                      if session.process.returncode is None}
+            discover = [item["function"]["name"] for item in local.chat_tools()
+                        if item["function"]["name"].endswith("__hub_discover")] if active else []
             payload = {
                 "openisy": self._catalog_state(getattr(self, "_openisy_provider_snapshot", None)),
-                "mcp": self._catalog_state(getattr(self, "_mcp_snapshot", None)),
+                "mcp": {"state": "running" if active else "none_running", "items": len(active),
+                        "local_servers_by_tool_count": active,
+                        "hub_discovery_tools": discover,
+                        "hub_servers": "Call hub_discover without arguments for downstream servers." if discover else None,
+                        "openisy_snapshot": self._catalog_state(getattr(self, "_mcp_snapshot", None))},
                 "skills": self._catalog_state(getattr(self, "_skill_snapshot", None)),
                 "gateway_tools": [item.get("name") for item in
                                   (getattr(self, "_gateway_mcp_snapshot", None).items
@@ -453,10 +494,18 @@ class ToolMixin:
                 "peers": [{"name": str(row.get("name")), "state": str(row.get("status"))}
                           for row in rows]}
 
+    def _flow_folder_enabled(self) -> bool:
+        lane = getattr(self, "_active_lane", lambda: None)()
+        return (lane is not None and not getattr(lane, "ishyp_role", None)
+                and not getattr(lane, "workspace_root_override", None)
+                and self._workspace_mode() == "flow")
+
     async def _dispatch_chat_tool_impl(self, call: dict) -> tuple[str, str]:
         """Route one provider function call through the canonical local read owner."""
         function = call.get("function") if isinstance(call, dict) else None
         name = function.get("name") if isinstance(function, dict) else None
+        if isinstance(name, str):
+            name = canonical_integration_name(name)
         raw_arguments = function.get("arguments", "{}") if isinstance(function, dict) else "{}"
         tool_call_id = call.get("id") if isinstance(call, dict) else ""
         if not isinstance(tool_call_id, str) or not tool_call_id:
@@ -539,7 +588,8 @@ class ToolMixin:
                                  DELETE_TOOL_NAME, MOVE_TOOL_NAME,
                                  TASK_TOOL_NAME, CONTEXT_ACCESS_TOOL_NAME,
                                  ASK_USER_TOOL_NAME, HUMAN_SHELL_TOOL_NAME, IDEA_BOX_TOOL_NAME, "update_session_title"}):
-            outcome = {"error": "tool is not registered by ISyCode"}
+            outcome = {"error": "tool is not registered by ISyCode",
+                       "hint": "Nothing ran. Retry with one of the tools declared in this request."}
             self._append("  " + tr("Tool denied · unregistered tool name"), SECURITY)
             return tool_call_id, json.dumps(outcome)
         if not isinstance(raw_arguments, str) or len(raw_arguments) > 64 * 1024:
@@ -617,6 +667,20 @@ class ToolMixin:
             self._save_draft()
             return tool_call_id, json.dumps({"status": "shown"})
         write_tools = {WRITE_TOOL_NAME, EDIT_TOOL_NAME, EDIT_PACK_TOOL_NAME}
+        if "folder" in arguments and self._flow_folder_enabled():
+            from isycode.flow_folders import FILES, resolve_file_arguments
+            if name in GIT_TOOL_NAMES:
+                if "repository" in arguments:
+                    return tool_call_id, json.dumps({"error": "Select just one repository"})
+                arguments["repository"] = arguments.pop("folder")
+            elif name == EDIT_PACK_TOOL_NAME:
+                return tool_call_id, await self._dispatch_edit_pack(
+                    arguments, folder_alias=arguments.pop("folder"))
+            elif name in FILES:
+                try:
+                    resolve_file_arguments(self._workspace_root, name, arguments)
+                except (OSError, RuntimeError, ValueError) as exc:
+                    return tool_call_id, json.dumps({"error": str(exc)[:180]})
         if 'folder' in arguments and name not in TOOL_ACTIONS and name not in write_tools:
             return tool_call_id, json.dumps({'error': 'This tool does not support folder selection'})
         alias = arguments.pop('folder', 'main')
@@ -672,9 +736,14 @@ class ToolMixin:
             if result.decision != "ALLOW" or result.receipt is None or not mime or data is None:
                 reason = result.reason or result.decision
                 self._append(f"  ✗ {summary} · {result.decision} · {reason[:180]}", SECURITY)
-                return tool_call_id, json.dumps({"error": "ISyCode denied the action", "reason": reason[:300]})
+                err = "read failed" if result.decision == "ERROR" else "ISyCode denied the action"
+                return tool_call_id, json.dumps({"error": err, "decision": result.decision, "reason": reason[:300]})
             try:
-                label = self._image_attachments.capture(mime, data)
+                target_path = Path(target).expanduser()
+                resolved_source = (
+                    target_path.resolve() if target_path.is_absolute() else (root / target_path).resolve()
+                )
+                label = self._image_attachments.capture(mime, data, source_path=resolved_source)
             except ValueError as exc:
                 self._append("  " + tr("Tool stopped · image attachment limit reached"), SECURITY)
                 return tool_call_id, json.dumps({"error": str(exc)})
@@ -695,7 +764,8 @@ class ToolMixin:
         if result.decision != "ALLOW" or result.receipt is None:
             reason = result.reason or result.decision
             self._append(f"  ✗ {summary} · {result.decision} · {reason[:180]}", SECURITY)
-            return tool_call_id, json.dumps({"error": "ISyCode denied the action", "reason": reason[:300]})
+            err = "read failed" if result.decision == "ERROR" else "ISyCode denied the action"
+            return tool_call_id, json.dumps({"error": err, "decision": result.decision, "reason": reason[:300]})
         # The outcome and its receipt live inside the tool's own card; no
         # separate box per call.
         if action_id == "workspace.files.read" and isinstance(arguments.get("path"), str):
@@ -897,11 +967,14 @@ class ToolMixin:
                 return response
             async def dispatch(call):
                 self._append("  " + tr("Subagent tool · {name}", name=call['function']['name']), CYAN)
+                anchor = self._tool_history_anchor()
                 self._tool_history = record_tool_result(self._tool_history, call,
-                    "Child tool attempt started; completion unverified. Cancellation does not prove no effect.")
+                    "Child tool attempt started; completion unverified. Cancellation does not prove no effect.",
+                    after_message=anchor)
                 self._save_draft()
                 call_id, output = await self._dispatch_chat_tool(call)
-                self._tool_history = record_tool_result(self._tool_history[:-1], call, output)
+                self._tool_history = record_tool_result(
+                    self._tool_history[:-1], call, output, after_message=anchor)
                 self._save_draft()
                 return call_id, output
             result = await run_child(provider, task, context,
@@ -955,7 +1028,9 @@ class ToolMixin:
             return
         panel = self.query_one("#agent-tasks", Static)
         panel.display = bool(tasks)
-        panel.update(render_tasks(tasks, collapsed=self._tasks_collapsed) if tasks else "")
+        panel.update(render_tasks(tasks, collapsed=self._tasks_collapsed,
+                                  width=panel.content_size.width,
+                                  ascii_only=getattr(self, "_ascii_only", False)) if tasks else "")
 
     def action_toggle_tasks(self) -> None:
         """Fold the Tasks panel to one line, or open it back to full size."""
@@ -1137,7 +1212,7 @@ class ToolMixin:
         outcome = await mcp_owner.call(preview, approval)
         if outcome.decision != "ALLOW" or outcome.receipt is None:
             self._append("  " + tr("MCP {decision} · {value}", decision=outcome.decision, value=outcome.reason[:180]), SECURITY)
-            return json.dumps({"error": "MCP call did not run", "reason": outcome.reason[:300]})
+            return json.dumps({"error": "MCP call did not run", "decision": outcome.decision, "reason": outcome.reason[:300]})
         try:
             payload = json.loads(outcome.text)
         except (TypeError, json.JSONDecodeError):
@@ -1163,7 +1238,10 @@ class ToolMixin:
                     bool(payload.get("truncated")), processing_ms)):
                 self._append("  " + tr("Browser text discarded · it was not shared with the model."), MUTED)
                 return json.dumps({"status": "rejected_by_user", "content_shared": False})
-        self._append("  " + tr("MCP ALLOW · {server}.{tool} · receipt {receipt_id}", server=server, tool=tool, receipt_id=outcome.receipt.receipt_id), GREEN)
+        if payload.get("is_error") is True:
+            self._append(f"  {tr('Server returned an error')} · {server}.{tool} · {outcome.receipt.receipt_id}", RED)
+        else:
+            self._append("  " + tr("MCP ALLOW · {server}.{tool} · receipt {receipt_id}", server=server, tool=tool, receipt_id=outcome.receipt.receipt_id), GREEN)
         return outcome.text
 
     async def _call_workspace_pack(self, arguments) -> str:
@@ -1171,8 +1249,12 @@ class ToolMixin:
         from isycode.workspace_pack import WorkspacePackOwner
 
         try:
-            owner = WorkspacePackOwner(
-                self._workspace_root, WorkspaceAuthority(self._workspace_root))
+            authority = WorkspaceAuthority(self._workspace_root)
+            if isinstance(arguments, dict) and "folder" in arguments and self._flow_folder_enabled():
+                from isycode.flow_folders import PACK, FlowFolderAuthority
+                arguments = dict(arguments)
+                authority = FlowFolderAuthority(authority, arguments.pop("folder"), PACK)
+            owner = WorkspacePackOwner(authority.root, authority)
             preview = await asyncio.to_thread(owner.prepare, arguments)
         except (OSError, RuntimeError, TypeError, ValueError) as exc:
             return json.dumps({
@@ -1190,7 +1272,9 @@ class ToolMixin:
             f"Approved budget: {preview.arguments['token_budget']:,}\n\n"
             + "\n".join(rows)
         )
-        if not await self._await_screen(WorkspacePackConfirmScreen(details)):
+        if getattr(self, "_flow_folder_enabled", lambda: False)():
+            self._append("  Flow · workspace_pack", CYAN)
+        elif not await self._await_screen(WorkspacePackConfirmScreen(details)):
             self._append("  " + tr("Workspace pack cancelled · no file contents were read"), MUTED)
             return json.dumps({"status": "cancelled", "files_read": 0})
         try:
@@ -1199,12 +1283,12 @@ class ToolMixin:
             self._append("  " + tr("Workspace pack failed · {value}", value=str(exc)[:180]), YELLOW)
             return json.dumps({"error": f"workspace pack failed: {str(exc)[:240]}"})
         self._append(
-            "  " + tr("Workspace pack · {len} files · ~{estimated_tokens} tokens", len=len(preview.files), estimated_tokens=format(result['estimated_tokens'], ',')),
+            "  " + tr("Workspace pack · {len} files · ~{estimated_tokens} tokens", len=len(result["files"]), estimated_tokens=format(result['estimated_tokens'], ',')),
             GREEN,
         )
         return result["content"]
     async def _call_workspace_memory(self, tool_name: str, arguments) -> str:
-        """Run an explicit memory operation after reviewing it with the user."""
+        """Keep per-action checks and receipts even with live Flow delegation."""
         operation = MEMORY_TOOL_OPERATIONS.get(tool_name)
         if operation is None:
             return json.dumps({"error": "memory tool is not registered"})
@@ -1214,7 +1298,9 @@ class ToolMixin:
                                          self._action_approvals)
             preview = owner.prepare(operation, arguments)
         except (OSError, RuntimeError, TypeError, ValueError) as exc:
-            return json.dumps({"error": f"memory request invalid or unavailable ({type(exc).__name__})"})
+            detail = " ".join(str(exc).split())[:200]
+            suffix = f": {detail}" if detail else ""
+            return json.dumps({"error": f"memory request invalid or unavailable ({type(exc).__name__}{suffix})"})
         action = ACTION_BY_ID[preview.request.action_id]
         try:
             configured = authority.policy().get("grants", {}).get(action.id, {})
@@ -1224,10 +1310,12 @@ class ToolMixin:
             self._append("  " + tr("Memory action denied · explicitly revoked in workspace authority"), SECURITY)
             return json.dumps({"error": "workspace memory action was explicitly revoked",
                                "decision": "DENY"})
-        sends_to_model = operation in {
-            "recall", "list_topics", "list_memoirs", "show_memoir", "search_memoir",
-        }
-        if not await self._await_screen(MemoryConfirmScreen(
+        sends_to_model = operation in READ_OPERATIONS
+        if getattr(self, "_flow_full_access", lambda: False)():
+            self._append("  " + tr("Flow · Full") + f" · {tool_name}", CYAN)
+        elif operation not in FORGET_OPERATIONS and getattr(self, "_flow_folder_enabled", lambda: False)():
+            self._append(f"  Flow · {tool_name}", CYAN)
+        elif not await self._await_screen(MemoryConfirmScreen(
                 operation, json.dumps(preview.arguments, ensure_ascii=False, indent=2),
                 sends_to_model=sends_to_model)):
             self._append("  " + tr("Memory {operation} rejected · nothing was read or changed", operation=operation), MUTED)

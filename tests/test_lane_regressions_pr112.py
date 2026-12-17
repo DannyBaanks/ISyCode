@@ -231,10 +231,10 @@ def test_idea_box_separates_current_operation_from_total_turn(tmp_path, monkeypa
             assert task.exception() is None
             tool_view, stream_view = snapshots
             assert "workspace_read" in tool_view
-            assert "1655s" in tool_view and "total 1755s" in tool_view
+            assert "27m 35s" in tool_view and "total 29m 15s" in tool_view
             assert "Thinking…" not in tool_view
             assert "Generating response" in stream_view
-            assert "5s" in stream_view and "total 1760s" in stream_view
+            assert "5s" in stream_view and "total 29m 20s" in stream_view
 
     with capsys.disabled():
         asyncio.run(scenario())

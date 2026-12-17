@@ -275,9 +275,15 @@ def test_image_failure_retries_the_question_as_text(tmp_path, monkeypatch, capsy
         assert len(calls) == 2
         assert isinstance(calls[0], list)
         assert any(isinstance(part, dict) and part.get("type") == "image_url" for part in calls[0])
-        assert isinstance(calls[1], str) and "image_url" not in calls[1]
+        assert any(
+            isinstance(part, dict) and part.get("type") == "text"
+            and "[LOCAL IMAGE PATHS & FLOWSIGHT]" in str(part.get("text") or "")
+            and "path=" in str(part.get("text") or "")
+            for part in calls[0]
+        )
+        assert isinstance(calls[1], str) and "image_url" not in calls[1] and "path=" in calls[1]
         assert answer == "The question, as text."
-        assert "Picture not accepted" in chat
+        assert "Picture not accepted" not in chat
         assert "stream failed before an answer" not in chat
 
     with capsys.disabled():
@@ -295,9 +301,9 @@ def test_image_failure_retries_the_question_as_text(tmp_path, monkeypatch, capsy
             chat = "\n".join(plain_text(widget) for widget in app.query_one(ChatArea).query(Static))
             answer = app._history[-1]["content"]
         assert len(calls) == 1
-        assert isinstance(calls[0], str) and "image_url" not in calls[0]
+        assert isinstance(calls[0], str) and "image_url" not in calls[0] and "path=" in calls[0]
         assert answer == "The question, as text."
-        assert "Picture not sent" in chat
+        assert "Picture not sent" not in chat
 
     with capsys.disabled():
         asyncio.run(blind())

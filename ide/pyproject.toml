@@ -12,6 +12,7 @@ license = {text = "MIT"}
 dependencies = [
     "httpx>=0.27",
     "PyYAML>=6.0",
+    "psutil>=5.9",
     "anthropic>=0.40",
     "keyring>=25.0",
     "rich>=13.0",
@@ -19,6 +20,7 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
+flowsight = ["mcp>=1.26,<2", "Pillow", "numpy", "opencv-python-headless", "scipy"]
 dev = ["pytest>=8.0", "pytest-qt>=4.5"]
 ui = ["PySide6>=6.7", "pyinstaller>=6.0", "Markdown>=3.6", "Pygments>=2.18"]
 

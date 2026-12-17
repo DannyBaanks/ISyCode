@@ -263,6 +263,11 @@ def test_the_settings_form_opens_memories_and_forgetting_asks_first(tmp_path, mo
             await pilot.click("#gus-settings-memories")
             await until(pilot, memories_mounted, "memories")
             screen = app.screen
+            await until(
+                pilot,
+                lambda: any(child.id == "gus-memory-list" for child in screen.walk_children()),
+                "the memory list",
+            )
             listed = "\n".join(str(child.render())
                                for child in screen.query_one("#gus-memory-list").children)
             assert "Danny prefers Spanish replies" in listed

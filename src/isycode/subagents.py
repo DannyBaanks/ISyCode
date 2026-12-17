@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 from isycode.agent_loop import AgentBudget, AgentLimits
 from isycode.chat_transport import assistant_turn
+from isycode.tool_results import model_result
 
 DELEGATE_TOOL = {'type': 'function', 'function': {
     'name': 'delegate_task',
@@ -55,5 +56,5 @@ async def run_child(provider, task: str, context: list[dict], allowed_tools: lis
                 actual_id, output = await dispatch(call)
                 if actual_id != call_id or not isinstance(output, str):
                     raise ValueError('Child tool result does not match request')
-            messages.append({'role': 'tool', 'tool_call_id': call_id, 'content': output})
+            messages.append({'role': 'tool', 'tool_call_id': call_id, 'content': model_result(name, output)})
     return result

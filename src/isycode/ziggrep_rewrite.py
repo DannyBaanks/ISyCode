@@ -13,7 +13,30 @@ of the other TUIs). Off for one run: ZIGGREP_RTK=0.
 from __future__ import annotations
 
 import os
+import shutil
 from pathlib import Path
+
+
+def flow_search_program() -> str | None:
+    if os.environ.get("ZIGGREP_RTK") != "0":
+        return next((name for name in ("ziggrep", "zigrep") if shutil.which(name)), None)
+    return None
+
+
+def flow_search_hint() -> str:
+    """Suggest a direct search only when Flow has ZiGrep on the host PATH."""
+    name = flow_search_program()
+    if not name:
+        return ""
+    return (
+        "For source text searches prefer ZiGrep over grep/rg, even for a single file. "
+        'Call workspace_run directly, e.g. '
+        f'{{"argv":["{name}","-nH","-F","-e","literal","."],"cwd":"src"}}. '
+        "Use -E instead of -F for extended regex. Set cwd instead of cd. "
+        "Keep searches separate without shell wrappers or pipes so matches appear in the ZiGrep card. "
+        "Respect explicit user commands. "
+    )
+
 
 RECURSIVE = frozenset({'-r', '-R', '--recursive', '--dereference-recursive'})
 _GREP_NOARG = frozenset('rRniwlLcFEGvHhsoxqaI')

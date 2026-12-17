@@ -100,7 +100,7 @@ def test_a_turn_runs_tools_inside_the_boundary_and_answers(repo):
     assert dispatched == [("machine_read", True)]               # inside gus_turn, webfetch never ran
     assert not gus_turn_active(repo)                             # the model requests ran outside it
     tool_messages = [m for m in seen[-1][0] if m.get("role") == "tool"]
-    assert json.loads(tool_messages[1]["content"])["error"] == "webfetch is not one of GUS's tools"
+    assert json.loads(tool_messages[1]["content"])["error"]["message"] == "webfetch is not one of GUS's tools"
     assert {t["function"]["name"] for t in seen[0][1]["tools"]} == {t["function"]["name"] for t in gus_tools()}
     assert [e["text"] for e in GusState(repo).transcript()][-2:] == ["read the rules", "Done: I read AGENTS.md."]
 

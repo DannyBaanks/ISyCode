@@ -30,7 +30,7 @@ import asyncio
 from isycode.asyncio_compat import note_cancel_requested
 import json
 from pathlib import Path
-from typing import Any
+from typing import Any, ClassVar
 
 from isycode.config import (
     ConfigurationError, discover_workspace_identity, gateway_workspace_id,
@@ -234,6 +234,7 @@ from isycode.tui_screens_sessions import (
     PastedTextScreen as PastedTextScreen,
     SessionSearchScreen as SessionSearchScreen,
     ShellProcessesScreen as ShellProcessesScreen,
+    LiveShellOutputScreen as LiveShellOutputScreen,
 )
 from isycode.tui_composer import QueuedTitle as QueuedTitle
 from isycode.file_picker import SiblingFolderPickerOwner as SiblingFolderPickerOwner
@@ -282,11 +283,24 @@ def format_terminal_title(session_title: str | None, workspace_name: str = "") -
     return f"ISyCode | {label}"
 
 
+class UsageStatus(Static):
+    """The rail and Idea box can resize this column after a terminal resize."""
+
+    def on_resize(self) -> None:
+        self.app._refresh_usage()
+
+
 class TUIApp(SessionMixin, RailMixin, ProviderMixin, GusMixin, AuthorityMixin, RemoteMixin, WorkspaceMixin, ToolMixin, ChatMixin, MenuMixin, App):
     """ISyCode TUI — Crush-inspired, chat-first, IsyMotron as a plugin."""
 
+    # Textual measures auto-height parents before resolving vh constraints
+    # on their children. Give modal scroll regions cell budgets at each size.
+    VERTICAL_BREAKPOINTS: ClassVar[list[tuple[int, str]]] = [
+        (0, "-short-dialog"), (24, "-rows24"), (30, "-rows30"), (40, "-rows40"), (54, "-rows54"),
+    ]
     ENABLE_COMMAND_PALETTE = False
     ALLOW_SELECT = True
+    CTRL_C_QUIT_WINDOW_S = 3.0
 
     CSS_PATH = [Path(__file__).with_name("isycode.tcss"),
                 Path(__file__).with_name("design.tcss")]
@@ -329,6 +343,7 @@ class TUIApp(SessionMixin, RailMixin, ProviderMixin, GusMixin, AuthorityMixin, R
         self._idea_nudge_due = False
         self._idea_nudge_timer = None
         self._usage = UsageLedger()
+        self._unsupported_stream_usage: set[tuple[str, str, str]] = set()
         self._antigravity_quota: dict[str, Any] | None = None
         self._antigravity_quota_at: float = 0.0
         self._throughput = ThroughputMeter()
@@ -372,6 +387,8 @@ class TUIApp(SessionMixin, RailMixin, ProviderMixin, GusMixin, AuthorityMixin, R
         self._armed_context: str | None = None
         self._loop_task: asyncio.Task | None = None
         self._chat_request_task: asyncio.Task | None = None
+        self._quit_armed_until: float = 0.0
+        self._quit_arm_timer = None
         self._workspace_identity = discover_workspace_identity(Path.cwd())
         self._launch_dir = self._workspace_identity.launch_dir
         self._workspace_root = self._workspace_identity.workspace_root
@@ -479,6 +496,12 @@ class TUIApp(SessionMixin, RailMixin, ProviderMixin, GusMixin, AuthorityMixin, R
 
     # ── layout ───────────────────────────────────────────────────
 
+    @staticmethod
+    def _composer_hint() -> Text:
+        hint = Text(tr("Enter send · Ctrl+J newline · Esc back · Ctrl+P commands · F1 help"), style=MUTED)
+        hint.highlight_words(["Enter", "Ctrl+J", "Esc", "Ctrl+P", "F1"], style="bold " + CYAN)
+        return hint
+
     def compose(self) -> ComposeResult:
         with Horizontal(id="workspace-layout"):
             with Vertical(id="main"):
@@ -499,10 +522,10 @@ class TUIApp(SessionMixin, RailMixin, ProviderMixin, GusMixin, AuthorityMixin, R
                         yield ActivityStatus(tr("Chat ready"), id="activity-status")
                         yield IdeaBox(tr("Idea box\nCapture an idea · Ctrl+Shift+Enter"), id="idea-box", markup=False)
                         yield ShellBox(tr("ShellBox · no processes"), id="shell-box", markup=False)
-                        yield Static(tr(""), id="usage-status")
+                        yield UsageStatus("", id="usage-status")
                     yield OptionList(id="slash-suggestions")
                     yield PromptArea(id="prompt-input")
-                    yield Static(tr("Enter send · Ctrl+J newline · Esc back · Ctrl+P commands · F1 help"), id="composer-hint")
+                    yield Static(self._composer_hint(), id="composer-hint")
                     with Horizontal(id="command-bar"):
                         yield Button(tr("Sidebar"), id="sidebar-button")
                         yield Button(tr("Sessions"), id="sessions-button")
@@ -514,6 +537,7 @@ class TUIApp(SessionMixin, RailMixin, ProviderMixin, GusMixin, AuthorityMixin, R
                         yield Button(tr("Inject context"), id="inject-context-button")
                         yield Button(tr("Model ▾"), id="model-button")
                         yield BarSpacer(id="bar-spacer")
+                        yield Button("", id="shells-button")
                         yield Button("GUS", id="gus-button")
                         yield Button("", id="mode-button")
                         yield Button(tr("⚙"), id="settings-button")
@@ -577,19 +601,20 @@ class TUIApp(SessionMixin, RailMixin, ProviderMixin, GusMixin, AuthorityMixin, R
             self.query_one("#context-button", Button).label = self._context_button_label()
         except (NoMatches, NoScreen, ScreenStackError):
             pass
+        self._paint_shell_box()
         statics = {
-            "#composer-hint": "Enter send · Ctrl+J newline · Esc back · Ctrl+P commands · F1 help",
+            "#composer-hint": self._composer_hint(),
             "#action-hint": "↑↓ move · Enter open · Click preview · Double-click open · Esc back · Shift+Tab search",
             "#key-entry-label": "API key is stored outside this project.",
             "#file-preview": "Select a file to preview it.",
             "#sidebar-chooser-title": "Open in sidebar",
-            "#rail-footer-hint": "enter open · esc back · ↑/↓ move · ^b hide",
+            "#rail-footer-hint": "enter open · esc back · ↑/↓ move · → hide",
         }
         for widget_id, msgid in statics.items():
             try:
                 if widget_id == "#file-preview" and self._selected_file_path is not None:
                     continue
-                self.query_one(widget_id, Static).update(tr(msgid))
+                self.query_one(widget_id, Static).update(msgid if isinstance(msgid, Text) else tr(msgid))
             except (NoMatches, NoScreen, ScreenStackError):
                 continue
         if hasattr(self, "_refresh_conversation_files"):
@@ -650,6 +675,8 @@ class TUIApp(SessionMixin, RailMixin, ProviderMixin, GusMixin, AuthorityMixin, R
             self._paint_idle()
 
     def on_mount(self) -> None:
+        from isycode.option_click_guard import install as _install_option_click_guard
+        _install_option_click_guard()
         if self._high_contrast:
             self._apply_high_contrast(True)
         self._apply_sidebar_file_preview(self._sidebar_file_preview)
@@ -681,7 +708,7 @@ class TUIApp(SessionMixin, RailMixin, ProviderMixin, GusMixin, AuthorityMixin, R
         self._paint_workspace_chrome()
         self._apply_rail_width(self.size.width)
         if self.size.width < 80 or (self.size.width < 88 and self._rail_visibility_override is None):
-            self._rail_auto_hidden = True
+            self._rail_auto_hidden = self._rail_auto_hidden or self._rail_visible
             self._rail_visible = False
             self.query_one(SidePanel).display = False
         self._apply_idea_box_visibility()
@@ -705,7 +732,7 @@ class TUIApp(SessionMixin, RailMixin, ProviderMixin, GusMixin, AuthorityMixin, R
         # every start reads like an error. The reason stays available in Settings.
         if self._workspace_config_warning and "grant" not in self._workspace_config_warning:
             self._append_startup("  " + tr("Workspace preferences · {warning}", warning=self._workspace_config_warning[:200]), YELLOW)
-        self.run_worker(self._startup_workspace(), exclusive=True, group="workspace-startup",
+        self.run_worker(self._run_workspace_startup(), exclusive=True, group="workspace-startup",
                         exit_on_error=False)
         # Mobile Host and Bridge have catalog actions but no product execution owners yet.
         # A saved preference is not an Authority grant, approval, or Sentinel decision.
@@ -723,13 +750,16 @@ class TUIApp(SessionMixin, RailMixin, ProviderMixin, GusMixin, AuthorityMixin, R
                 await asyncio.wait_for(runner.stop(), timeout=15)
             except (asyncio.TimeoutError, OSError):
                 pass
-        for name in ("_draft_timer", "_activity_timer", "_idea_nudge_timer"):
+        for name in ("_draft_timer", "_activity_timer", "_idea_nudge_timer", "_quit_arm_timer"):
             timer = getattr(self, name, None)
             if timer is not None:
                 timer.stop()
                 setattr(self, name, None)
         self._save_draft()
         tasks = {job["task"] for job in self._shell_jobs.values() if not job["task"].done()}
+        for task in list(getattr(self, "_live_command_tasks", ()) or ()):
+            if task is not None and not task.done():
+                tasks.add(task)
         for lane in self._lanes.values():
             for task in (lane.loop_task, lane.chat_turn_task, lane.chat_request_task):
                 if task is not None and not task.done():
@@ -744,6 +774,7 @@ class TUIApp(SessionMixin, RailMixin, ProviderMixin, GusMixin, AuthorityMixin, R
         if self._mobile_host_owner is not None:
             await self._mobile_host_owner.shutdown()
         self._image_attachments.cleanup()
+        _release_textual_references(self)
 
     @property
     def ready(self) -> bool:
@@ -807,6 +838,10 @@ class TUIApp(SessionMixin, RailMixin, ProviderMixin, GusMixin, AuthorityMixin, R
         try:
             self.query_one("#idea-box").display = fits and not self._shell_mode
             self.query_one("#idea-box-row").set_class(not fits, "idea-collapsed")
+            viewport = size or self.size
+            lofi = fits and viewport.width >= 112 and viewport.height >= 36 and not self._ascii_only
+            self.query_one("#activity-status").set_class(lofi, "lofi")
+            self.query_one("#idea-box-row").set_class(lofi, "lofi")
         except (NoMatches, NoScreen, ScreenStackError):
             return
         if not fits:
@@ -815,21 +850,20 @@ class TUIApp(SessionMixin, RailMixin, ProviderMixin, GusMixin, AuthorityMixin, R
     def on_resize(self, event) -> None:
         if not self.is_mounted:
             return
-        # The context bar is drawn to the column's width; redraw it once the new layout lands.
-        self.call_after_refresh(self._refresh_usage)
         self._apply_idea_box_visibility(event.size)
         rail = self.query_one(SidePanel)
         self._paint_workspace_chrome()
         self._apply_rail_width(event.size.width)
         if event.size.width < 80:
-            self._rail_auto_hidden = True
+            self._rail_auto_hidden = self._rail_auto_hidden or self._rail_visible
             self._rail_visible = False
             rail.display = False
         elif self._rail_visibility_override is not None:
+            self._rail_auto_hidden = False
             self._rail_visible = self._rail_visibility_override
             rail.display = self._rail_visible
         elif event.size.width < 88:
-            self._rail_auto_hidden = True
+            self._rail_auto_hidden = self._rail_auto_hidden or self._rail_visible
             self._rail_visible = False
             rail.display = False
         elif event.size.width > 90:
@@ -933,7 +967,9 @@ class TUIApp(SessionMixin, RailMixin, ProviderMixin, GusMixin, AuthorityMixin, R
         elif button_id == "queue-steer-help":
             from isycode.reasoning_options import steering_models
             choices = steering_models()
-            body = "Providers/models with catalog-confirmed steer:\n\n" + ("\n".join(self._model_display_label(provider, model) for provider, model in choices) or "No loaded catalog confirms steer yet. Unknown metadata is not treated as support.")
+            names = (self._model_display_label(provider, model) for provider, model in choices)
+            body = tr("Models that accept messages during a turn") + "\n\n" + (
+                "\n".join(names) or tr("No compatible models confirmed yet."))
             self.push_screen(SessionMessageScreen(body))
         elif button_id == "work-bridge":
             self.run_worker(self._show_bridge_presence(), exclusive=True, group="bridge-presence")
@@ -945,6 +981,8 @@ class TUIApp(SessionMixin, RailMixin, ProviderMixin, GusMixin, AuthorityMixin, R
             self._open_role_menu()
         elif button_id == "settings-button":
             self._open_settings_menu()
+        elif button_id == "shells-button":
+            self._open_background_shells()
         elif button_id == "gus-button":
             self.run_worker(self._open_gus(), exclusive=True, group="gus")
         elif button_id == "mode-button":
@@ -1065,6 +1103,13 @@ class TUIApp(SessionMixin, RailMixin, ProviderMixin, GusMixin, AuthorityMixin, R
         """Translate provider failures without rendering URLs or response bodies."""
         from isycode.provider_errors import classify_provider_error
         detail = classify_provider_error(error)
+        if detail["error_kind"] == "QUOTA" and getattr(error, "usage_limit", False):
+            from isycode.provider_quotas import codex_usage_reset
+            reset = codex_usage_reset()
+            if reset:
+                return tr("Codex usage limit reached. Reset at {time} (local). Switch providers or use /retry later.",
+                          time=reset)
+            return tr("Codex usage limit reached. Switch providers or use /retry later.")
         suffix = f" · HTTP {detail['http_status']}" if detail["http_status"] else ""
         if detail["provider_code"]:
             suffix += " · " + detail["provider_code"]
@@ -1131,7 +1176,8 @@ class TUIApp(SessionMixin, RailMixin, ProviderMixin, GusMixin, AuthorityMixin, R
 
     def _assistant_clock(self, clock: str, role_name: str | None) -> Static:
         """The time above an answer, followed by its role so it reads without color."""
-        line = Text(clock, style=MUTED)
+        line = Text(("* " if self._ascii_only else "✦ ") + "ISyCode", style="bold " + CYAN)
+        line.append("  " + clock, style=MUTED)
         color = role_color(role_name)
         if color is not None:
             line.append("  " + self._role_mark(role_name), style=color)
@@ -1236,6 +1282,81 @@ class TUIApp(SessionMixin, RailMixin, ProviderMixin, GusMixin, AuthorityMixin, R
             "engine": role.get("engine", "ISyCode selected provider and model"),
         }
         self._set_activity(tr("Role · {name}", name=role["name"]), role_color(role["name"]) or GREEN)
+
+    def _handle_exception(self, error: Exception) -> None:
+        from isycode.crash_log import write_crash_log
+        write_crash_log(error, context="textual_app")
+        super()._handle_exception(error)
+
+    def _disarm_quit_confirm(self) -> None:
+        self._quit_armed_until = 0.0
+        timer = getattr(self, "_quit_arm_timer", None)
+        if timer is not None:
+            timer.stop()
+            self._quit_arm_timer = None
+
+    def _expire_quit_confirm(self) -> None:
+        self._quit_armed_until = 0.0
+        self._quit_arm_timer = None
+        if getattr(self, "_shutting_down", False) or not self.is_mounted or not self.screen_stack:
+            return
+        if not self._turn_busy():
+            self._set_activity(tr("Ready"), MUTED)
+
+    def _cancel_active_work_for_ctrl_c(self) -> bool:
+        if self._review_request_task and not self._review_request_task.done():
+            self._review_request_task.cancel()
+            self._set_activity(tr("Stopping external review…"), YELLOW)
+            return True
+        if self._subagent_task and not self._subagent_task.done():
+            self._subagent_task.cancel()
+            self._set_activity(tr("Stopping subagent…"), YELLOW)
+            return True
+        if self._chat_turn_task and not self._chat_turn_task.done():
+            note_cancel_requested(self._chat_turn_task)
+            self._chat_turn_task.cancel()
+            if getattr(self, "_foreground_shell_job_id", None):
+                self._set_activity(tr("Stopping command…"), YELLOW)
+            else:
+                self._set_activity(tr("Stopping response…"), YELLOW)
+            return True
+        if self._chat_request_task and not self._chat_request_task.done():
+            self._chat_request_task.cancel()
+            self._set_activity(tr("Stopping response…"), YELLOW)
+            return True
+        if self._loop_task and not self._loop_task.done():
+            note_cancel_requested(self._loop_task)
+            self._loop_task.cancel()
+            self._set_activity(tr("Stopping response…"), YELLOW)
+            return True
+        fg_id = getattr(self, "_foreground_shell_job_id", None)
+        if fg_id:
+            fg_job = self._shell_jobs.get(fg_id)
+            if fg_job is not None and fg_job.get("task") is not None and not fg_job["task"].done():
+                fg_job["task"].cancel()
+                self._set_activity(tr("Stopping command…"), YELLOW)
+                return True
+        return False
+
+    async def action_quit(self) -> None:
+        """Ctrl+C: cancel active work first; when idle, require a second Ctrl+C to exit."""
+        if self._cancel_active_work_for_ctrl_c():
+            self._disarm_quit_confirm()
+            return
+        now = _time.monotonic()
+        if now <= getattr(self, "_quit_armed_until", 0.0):
+            self._disarm_quit_confirm()
+            self.exit()
+            return
+        self._quit_armed_until = now + self.CTRL_C_QUIT_WINDOW_S
+        timer = getattr(self, "_quit_arm_timer", None)
+        if timer is not None:
+            timer.stop()
+        self._quit_arm_timer = self.set_timer(
+            self.CTRL_C_QUIT_WINDOW_S, self._expire_quit_confirm)
+        message = tr("Press Ctrl+C again to exit")
+        self._set_activity(message, YELLOW)
+        self.notify(message, severity="warning")
 
     def action_escape_to_chat(self) -> None:
         """Cancel active model output; otherwise back out and keep the draft."""
@@ -1520,7 +1641,7 @@ class TUIApp(SessionMixin, RailMixin, ProviderMixin, GusMixin, AuthorityMixin, R
             self._entry(tr("Commands & shortcuts"), "shortcuts", ""),
             self._entry(tr("Workspace files"), "files", ""),
             self._entry(tr("Workspace folders & automatic edits"), "folders_open", ""),
-            self._entry(tr("Clear selected role"), "clear_role", ""),
+            *([self._entry(tr("Clear selected role"), "clear_role", "")] if self._active_role else []),
             self._entry(tr("Integrations · MCP, LSP, Gateway & remote access"), "integrations_open", "",
                         "Optional connections and remote access. Permissions remain separate."),
         ])
@@ -1529,14 +1650,16 @@ class TUIApp(SessionMixin, RailMixin, ProviderMixin, GusMixin, AuthorityMixin, R
                 "providers_open": "Choose the provider and model used for this conversation.",
                 "models_open": "Choose the model used for this conversation.",
                 "reasoning_open": "Choose supported reasoning settings for the active provider and model.",
-                "gus_slot_open": "The model GUS uses to maintain ISyCode: another provider or a local model, 32k tokens or more.",
-                "gus_toggle": "GUS answers here only after you enable it for this workspace; turning it off keeps its transcript.",
-                "gus_open": "Open GUS's own conversation. It reads across the machine and edits only the configured ISyCode checkout.",
-                "gus_settings": "Choose what GUS may read, which ISyCode checkout it edits, and how it remembers you.",
                 "roles_open": "Choose instructions for how the agent should work.",
                 "clear_role": "Remove the selected role from this conversation.",
                 "context_menu": "Review the context available to the agent.",
                 "context_inject": "Choose a Markdown or text file to add to the conversation.",
+            }),
+            tr("GUS"): (CYAN, {
+                "gus_toggle": "GUS answers here only after you enable it for this workspace; turning it off keeps its transcript.",
+                "gus_open": "Open GUS's own conversation. It reads across the machine and edits only the configured ISyCode checkout.",
+                "gus_settings": "Choose what GUS may read, which ISyCode checkout it edits, and how it remembers you.",
+                "gus_slot_open": "The model GUS uses to maintain ISyCode: another provider or a local model, 32k tokens or more.",
             }),
             tr("Preferences"): ("#c7b8d4", {
                 "rtk_settings": "Compression by RTK · https://github.com/rtk-ai/rtk · opt-in, permissions unchanged.",
@@ -1570,7 +1693,7 @@ class TUIApp(SessionMixin, RailMixin, ProviderMixin, GusMixin, AuthorityMixin, R
             for entry in entries:
                 if entry["kind"] in descriptions:
                     entry["category"] = category
-                    entry["category_id"] = next(part for part in ("Conversation", "Preferences", "Permissions", "Connections") if tr(part) == category)
+                    entry["category_id"] = next(part for part in ("Conversation", "GUS", "Preferences", "Permissions", "Connections") if tr(part) == category)
                     entry["color"] = color
                     entry["detail"] = tr(descriptions[entry["kind"]])
                     ordered.append(entry)
@@ -1593,7 +1716,11 @@ class TUIApp(SessionMixin, RailMixin, ProviderMixin, GusMixin, AuthorityMixin, R
             "roles_open": ("Role", self._active_role["name"] if self._active_role else tr("None")),
             "context_menu": ("Context", tr("Loaded") if context else tr("None")),
             "context_inject": ("Context file", context["path"] if context else tr("None")),
-            "clear_role": ("Clear selected role", tr("Selected") if self._active_role else tr("None")),
+            "clear_role": ("Clear selected role", self._active_role["name"] if self._active_role else ""),
+            "gus_toggle": ("GUS in this workspace", tr("Active here") if self._gus_enabled_here() else tr("Off here")),
+            "gus_open": ("Talk to GUS", tr("Open")),
+            "gus_settings": ("GUS settings", self._gus_target_label()),
+            "gus_slot_open": ("GUS model", self._gus_slot_label()),
             "rtk_settings": ("RTK compression", rtk_label),
             "sounds_toggle": ("Notification sounds", on if self._notification_sounds else off),
             "motion_toggle": ("Reduced motion", on if self._reduced_motion else off),
@@ -1622,6 +1749,15 @@ class TUIApp(SessionMixin, RailMixin, ProviderMixin, GusMixin, AuthorityMixin, R
                 entry["search_value"] = model
         self._menu_stack = []
         self._render_menu("settings", tr("Settings"), ordered)
+
+    def _gus_target_label(self) -> str:
+        """The folder GUS edits, by name, for the Settings row; never a guess."""
+        try:
+            from isycode.gus_roots import GusSettingsStore, configured_target
+            target = configured_target(GusSettingsStore().read())
+        except (OSError, ValueError):
+            return tr("Open")
+        return target.name if target is not None else tr("not set")
 
     def _open_workspace_config_menu(self) -> None:
         if self._workspace_identity.workspace_root_source != "isyroot":
@@ -1720,7 +1856,15 @@ class TUIApp(SessionMixin, RailMixin, ProviderMixin, GusMixin, AuthorityMixin, R
 
     def _request_is_quiet(self, request) -> bool:
         if request.parameters.get("rtk", {}).get("decision") == "ask":
-            return False
+            if request.parameters.get("host_execution") is not True:
+                return False
+            try:
+                lane = self._active_lane() if hasattr(self, "_active_lane") else None
+                if (getattr(lane, "ishyp_role", None) is not None
+                        or self._workspace_mode(request.workspace_root) != "flow"):
+                    return False
+            except (AttributeError, OSError, ValueError):
+                return False
         # An ISHYP lane (orchestrator included) never stops production with a
         # modal: its sandboxed commands run quietly. A host command still takes
         # the normal path, and the lane guards block the ones that need a human.
@@ -1749,19 +1893,37 @@ class TUIApp(SessionMixin, RailMixin, ProviderMixin, GusMixin, AuthorityMixin, R
             self._active_context_messages = None  # never show a finished turn's request
         return self._history
 
+    def _meter_values(self):
+        """A count belongs only to its own lane, model and request."""
+        key = self._effective_lane_model()
+        meter = self._throughput
+        if meter.model is not None and meter.model != key:
+            meter = ThroughputMeter()
+        reported = meter.reported_input
+        # Avoid reserializing a long transcript on every stream repaint.
+        messages = [] if reported is not None or meter.estimated_input is not None else self._context_meter_messages()
+        return meter, messages, reported
+
     def _usage_status_text(self) -> str:
         from isycode.context_meter import compact_context_label
-        limit, _source = self._context_window()
-        reported = getattr(self, "_last_context_input_tokens", None)
+        limit, source = self._context_window()
+        meter, messages, reported = self._meter_values()
         total = self._usage.input_tokens + self._usage.output_tokens
-        context = compact_context_label(self._context_meter_messages(), provider_limit_tokens=limit,
-                                        reported_tokens=reported)
-        # #usage-status is 20% of the composer row and three cells tall: one row
-        # for the rate, one for the tokens, one for the context window. Flattening
-        # the three into a single line needs a wider column, and that width has to
-        # come from the idea box, which then stops matching the prompt and the
-        # queued box. The percentage already rides inside the context label.
-        text = self._throughput.widget_text(total, bool(self._usage.unknown_requests), context)
+        context = compact_context_label(messages, provider_limit_tokens=limit,
+                                        reported_tokens=reported, estimate=meter.estimated_input)
+        text = meter.widget_text(total, bool(self._usage.unknown_requests), context)
+        if reported is not None or meter.estimated_input is not None:
+            amount = f"{reported:,}" if reported is not None else f"~{meter.estimated_input:,}"
+            window = f"{limit:,}" if limit else "?"
+            output = f"{meter.last_tokens:,}" if meter.last_tokens is not None else "?"
+            text += f"\n{tr('Input')} {amount} / {window} ({source}) · {tr('Output')} {output}"
+            if meter.last_elapsed_s is not None:
+                text += f" · {meter.last_elapsed_s:.2f} s"
+            if meter.first_delta_s is not None:
+                text += f" · TTFT {meter.first_delta_s:.2f} s"
+            text += f"\n{tr('Session')} · {tr('Input')} {self._usage.input_tokens:,} · {tr('Output')} {self._usage.output_tokens:,}"
+            if self._usage.unknown_requests:
+                text += f" · +? × {self._usage.unknown_requests}"
         from isycode.rtk_integration import savings_label
         rtk_label = savings_label(self._workspace_root)
         if "~0 tok" not in rtk_label:
@@ -1801,27 +1963,37 @@ class TUIApp(SessionMixin, RailMixin, ProviderMixin, GusMixin, AuthorityMixin, R
             from isycode.claude_connector import format_claude_quota_line
             from isycode.provider_quotas import get_provider_quota
             quota_line = format_claude_quota_line(get_provider_quota("claude"))
-        if (total == 0 and not self._history and self._throughput.last_rate is None
+        meter, messages, reported = self._meter_values()
+        if (total == 0 and not self._history and meter.last_rate is None and not meter.measuring
                 and not self._usage.requests and not self._usage.unknown_requests
                 and not quota_line):
             # Nothing has run yet. Three rows of zeros are noise, not telemetry.
             # A recorded request keeps its panel even when the provider did not
             # report its counters, because an unknown count is real information.
             widget.update("")
+            widget.tooltip = None
             return
         try:
             collapsed = self.query_one("#idea-box-row").has_class("idea-collapsed")
         except NoMatches:
             collapsed = False
+        chart_options = {}
         if collapsed:
             # One-row status (small terminal): three rows would overflow the composer line.
             from isycode.context_meter import usage_row as usage_panel
+        else:
+            chart_options = {"height": widget.content_size.height, "elapsed_s": meter.last_elapsed_s}
         widget.update(usage_panel(
-            self._context_meter_messages(), widget.content_size.width or 18,
-            self._throughput.rate_line(total, bool(self._usage.unknown_requests)),
+            messages, widget.content_size.width or 18,
+            meter.rate_line(total, bool(self._usage.unknown_requests)),
             provider_limit_tokens=limit, limit_source=source,
-            reported_tokens=getattr(self, "_last_context_input_tokens", None),
-            quota_line=quota_line))
+            reported_tokens=reported, estimate=meter.estimated_input,
+            quota_line=quota_line, samples=() if self._reduced_motion else meter.samples,
+            ascii_only=self._ascii_only, **chart_options))
+        hint = tr("ctx last input · Σ reported session tokens · ≥ some requests reported no usage · ~ estimate · t/s includes waiting")
+        if not collapsed and meter.samples and not self._reduced_motion:
+            hint += "\n" + tr("Graph · relative text volume per 0.5 s · clock · request duration")
+        widget.tooltip = Text("/usage · " + hint)
 
     def _current_session_title(self) -> str | None:
         sid = self._active_chat_session_id
@@ -1890,33 +2062,62 @@ class TUIApp(SessionMixin, RailMixin, ProviderMixin, GusMixin, AuthorityMixin, R
         # The rate is output tokens divided by this call's own clock.
         from isycode.continuity_capsule import request_chars, update_tokens_per_char
         from isycode.providers import heal_observed_context_limit
+        from isycode.throughput import completion_tokens, prompt_tokens
 
+        key = (provider.name, provider.model)
         sent_chars = request_chars(messages, tools)
         self._active_context_messages = list(messages)
-        if getattr(self, "_last_request_chars", None) != sent_chars:
-            self._last_context_input_tokens = None
-        self._throughput.measuring = True
+        self._last_context_input_tokens = self._last_request_chars = None
+        self._last_output_tokens = 0
+        self._last_usage_model = None
+        meter = self._throughput
+        # Estimate the actual request, including tool definitions. Images
+        # contribute no base64 text; only a provider knows their token cost.
+        meter.begin(key, (sent_chars + 3) // 4)
         self._refresh_usage()
-        started = _time.monotonic()
+        started = meter.started_at = _time.monotonic()
+
+        def observe(kind, chunk):
+            repaint = meter.observe(kind, chunk, _time.monotonic() - started)
+            if on_chunk:
+                on_chunk(kind, chunk)
+            if repaint:
+                self._refresh_usage()
+
         try:
             response = await provider_complete(provider, messages, max_tokens=max_tokens,
-                                               on_chunk=on_chunk, tools=tools)
+                                               on_chunk=observe if on_chunk else None, tools=tools)
         except BaseException:
             self._usage.record(None)
-            self._throughput.measuring = False
+            meter.clear_sample()
+            self._active_context_messages = None
             self._refresh_usage()
             self._save_draft()
             raise
         elapsed = _time.monotonic() - started
         usage = response.get("usage") if isinstance(response, dict) else None
+        if not meter.output_bytes and isinstance(response, dict):
+            # Buffered responses have no observable first delta.
+            meter.output_bytes = sum(len(value.encode("utf-8", errors="replace"))
+                                     for value in (response.get("text"), response.get("reasoning"))
+                                     if isinstance(value, str))
+        if isinstance(response, dict) and completion_tokens(usage) is None:
+            # Tool-only steps may have no text deltas. Count only function
+            # names and arguments, never tool results or generated call IDs.
+            for call in response.get("tool_calls") or ():
+                function = call.get("function") if isinstance(call, dict) else None
+                if isinstance(function, dict):
+                    for field in ("name", "arguments"):
+                        value = function.get(field)
+                        if isinstance(value, str):
+                            meter.output_bytes += len(value.encode("utf-8", errors="replace"))
         if isinstance(usage, dict):
-            input_tokens = usage.get("prompt_tokens", usage.get("input_tokens"))
-            output_tokens = usage.get("completion_tokens", usage.get("output_tokens"))
+            input_tokens = prompt_tokens(usage)
+            output_tokens = completion_tokens(usage)
             if type(input_tokens) is int and 0 <= input_tokens <= 10**12:
                 self._last_context_input_tokens = input_tokens
                 self._last_request_chars = sent_chars
-                self._last_output_tokens = output_tokens if type(output_tokens) is int and output_tokens >= 0 else 0
-                key = (provider.name, provider.model)
+                self._last_output_tokens = output_tokens or 0
                 self._last_usage_model = key
                 updated = update_tokens_per_char(self._tokens_per_char_by_model.get(key), input_tokens, sent_chars)
                 if updated is not None:
@@ -1927,8 +2128,8 @@ class TUIApp(SessionMixin, RailMixin, ProviderMixin, GusMixin, AuthorityMixin, R
                         self._session_soft_context_limits.pop(key, None)
                     heal_observed_context_limit(provider.name, provider.model, input_tokens)
         self._usage.record(usage)
-        self._throughput.note(usage, elapsed)
-        self._throughput.measuring = False
+        meter.finish(usage, elapsed)
+        self._active_context_messages = None
         self._refresh_usage()
         self._save_draft()
         if (provider.name == "antigravity"
@@ -2355,10 +2556,15 @@ class TUIApp(SessionMixin, RailMixin, ProviderMixin, GusMixin, AuthorityMixin, R
         per-conversation events without turning them into assistant messages.
         """
         lane = self._active_lane()
+        if color == RED and not getattr(self, "_feedback_busy", False):
+            from isycode.feedback import capture
+            capture(self, text, startup)
         if log_only:
             lane.record_operational(text)
             return
-        on_screen = self._lane_on_screen() and not getattr(self, "_shutting_down", False)
+        on_screen = (self._lane_on_screen()
+                     and not getattr(self, "_shutting_down", False)
+                     and bool(self.screen_stack))
         if not startup and on_screen:
             self._dismiss_idle()
         context = _tool_display_context.get()
@@ -2381,9 +2587,12 @@ class TUIApp(SessionMixin, RailMixin, ProviderMixin, GusMixin, AuthorityMixin, R
             lane.lines.append(("note", text, color))
         if not on_screen:
             return
-        chat = self.query_one(ChatArea)
-        chat.mount(SelectableText(Text(text, style=color), selection_text=text))
-        chat.follow_tail()
+        try:
+            chat = self.query_one(ChatArea)
+            chat.mount(SelectableText(Text(text, style=color), selection_text=text))
+            chat.follow_tail()
+        except (NoMatches, NoScreen, ScreenStackError):
+            return
 
 
     def _idle_mounted(self) -> bool:
@@ -2399,7 +2608,7 @@ class TUIApp(SessionMixin, RailMixin, ProviderMixin, GusMixin, AuthorityMixin, R
             self._paint_idle()
             return
         chat.mount(IdleBoard(id="idle-board"))
-        self._paint_idle()
+        # Wait for layout instead of rasterizing an estimated size first.
         # The splash starts at the top, then scrolls away with chat history.
         chat.pause_tail()
         self.call_after_refresh(self._paint_idle)
@@ -2429,14 +2638,10 @@ class TUIApp(SessionMixin, RailMixin, ProviderMixin, GusMixin, AuthorityMixin, R
             return
         if board.has_class("startup-archived") != archived:
             return
-        # The paint scheduled by _mount_idle_board can run before the board's
-        # Mount event has set _is_mounted on a slow host. An unmounted board
-        # still takes the text (its refresh is deferred), and IdleBoard's
-        # Resize handler repaints it with the real cells once the layout is
-        # known, so skipping the paint here only left the splash blank until
-        # the first resize.
-        measured_width = board.content_size.width
-        width = measured_width if measured_width > 0 else self._idle_content_width()
+        width = board.content_size.width
+        if width <= 0:
+            # IdleBoard.on_resize requests the real first frame after layout.
+            return
         rows = board._painted_rows if archived else self._landscape_row_budget()
         if self._idle_shows_landscape(width, rows):
             board.styles.height = "auto"
@@ -2446,7 +2651,12 @@ class TUIApp(SessionMixin, RailMixin, ProviderMixin, GusMixin, AuthorityMixin, R
             board.styles.padding = (0, 1)
         board._painted_width = width
         board._painted_rows = rows
-        board.update(self._idle_board_text(width, rows))
+        # Resize, startup notices and tool status can all schedule the same
+        # board. Converting thousands of identical spans blocks the next key.
+        text = self._idle_board_text(width, rows)
+        if getattr(board, "_last_idle_text", None) != text:
+            board.update(text)
+            board._last_idle_text = text
 
     def _idle_content_width(self) -> int:
         chat_width = self.query_one(ChatArea).content_size.width
@@ -2566,7 +2776,7 @@ class TUIApp(SessionMixin, RailMixin, ProviderMixin, GusMixin, AuthorityMixin, R
             if foreground:
                 self.call_after_refresh(self._send_next_queued_message)
             else:
-                nxt = lane.queued_messages.pop(0)
+                nxt = str(lane.queued_messages.pop(0))
                 self._start_background_turn(lane, nxt)
                 followed = True
         if foreground:
@@ -2771,9 +2981,16 @@ class TUIApp(SessionMixin, RailMixin, ProviderMixin, GusMixin, AuthorityMixin, R
         if self._reduced_motion or not self._cat_is_busy():
             return
         from isycode.cat_activity import walking_cat
+        from isycode.lofi_cat import active_clip, room
         self._activity_frame = getattr(self, "_activity_frame", 0) + 1
         try:
             status = self.query_one("#activity-status", Static)
+            if status.has_class("lofi") and not self._ascii_only:
+                clip = active_clip(self._foreground_lane(), _time.monotonic())
+                scene = room(status.content_size.width, clip, self._activity_frame)
+                if scene is not None:
+                    status.update(scene)
+                    return
             status.update(walking_cat(status.content_size.width, self._activity_frame,
                                       ascii_only=self._ascii_only))
         except (NoMatches, NoScreen, ScreenStackError):
@@ -2805,6 +3022,12 @@ class TUIApp(SessionMixin, RailMixin, ProviderMixin, GusMixin, AuthorityMixin, R
                 if self._cat_is_busy():
                     return
                 from isycode.cat_activity import sleeping_cat
+                if status.has_class("lofi") and not self._ascii_only:
+                    from isycode.lofi_cat import room
+                    scene = room(status.content_size.width, "sleep", caption=message, colour=color)
+                    if scene is not None:
+                        status.update(scene)
+                        return
                 if self.query_one("#idea-box-row").has_class("idea-collapsed"):
                     # One-row status (small terminal): the three-row cat does not
                     # fit, so paint the caption with its sleeping mark on one row.
@@ -2982,6 +3205,16 @@ class TUIApp(SessionMixin, RailMixin, ProviderMixin, GusMixin, AuthorityMixin, R
         except (NoMatches, NoScreen, ScreenStackError):
             pass
 
+    async def _run_workspace_startup(self) -> None:
+        """Signal completion even for a minimal or failed workspace initializer."""
+        try:
+            await self._startup_workspace()
+        finally:
+            # F-01: release waiters even when startup failed partway through.
+            self._ready_event.set()
+            if self._auto_submit_prompt and self._initial_prompt.strip():
+                self.call_after_refresh(self._submit_initial_prompt)
+
     async def _startup_workspace(self) -> None:
         """Offer recurrence once, then choose persistent or temporary chat storage."""
         try:
@@ -3035,9 +3268,13 @@ class TUIApp(SessionMixin, RailMixin, ProviderMixin, GusMixin, AuthorityMixin, R
                     self._workspace_identity = discover_workspace_identity(self._launch_dir)
                     self._workspace_root = self._workspace_identity.workspace_root
                     self._update_workspace_identity_ui()
+            from isycode.workspace_setup import private_state_warning, state_root
             warning = self._shared_root_warning()
             if warning:
                 self._append_startup(f"  {warning}", YELLOW)
+            overlap = private_state_warning(self._workspace_root, state_root().resolve())
+            if overlap:
+                self._append_startup(f"  {overlap}", YELLOW)
             self._restore_startup_focus()
 
             # Transcripts are saved only through the chat_sessions owner, only for
@@ -3098,18 +3335,21 @@ class TUIApp(SessionMixin, RailMixin, ProviderMixin, GusMixin, AuthorityMixin, R
                 self._append_startup("  " + tr(
                     "This conversation stays in memory · turn on “Save conversations” in "
                     "Settings → Authority (recurring workspaces only)."), MUTED)
+            # App.run() doesn't set the message-pump task required by
+            # wait_for_refresh(). Wait for the same repaint from this worker
+            # without blocking shutdown if Textual refuses the callback.
+            painted = asyncio.Event()
+            if self.call_after_refresh(painted.set):
+                await painted.wait()
         except Exception as exc:
+            from isycode.crash_log import write_crash_log
+            write_crash_log(exc, context="startup_workspace")
             # The screen that was current during an awaited load may already be gone.
             # Reporting that must not raise, or Textual fails the worker.
             try:
                 self._append_startup(f"  Workspace startup failed ({type(exc).__name__}).", RED)
-            except (NoMatches, NoScreen):
+            except (NoMatches, NoScreen, ScreenStackError):
                 return
-        finally:
-            # F-01: release waiters even when startup failed partway through.
-            self._ready_event.set()
-            if self._auto_submit_prompt and self._initial_prompt.strip():
-                self.call_after_refresh(self._submit_initial_prompt)
 
     def _submit_initial_prompt(self) -> None:
         """Auto-submit the CLI-supplied initial prompt once startup is ready."""
@@ -3245,14 +3485,20 @@ class TUIApp(SessionMixin, RailMixin, ProviderMixin, GusMixin, AuthorityMixin, R
             return
         if self._session_is_diverged(self._active_chat_session_id):
             return  # read-only towards the saved conversation until the user chooses
+        serialized = json.dumps(self._session_state(), sort_keys=True)
+        lane = self._active_lane()
+        if (self._active_chat_session_id
+                and getattr(lane, "persisted_state_snapshot", None) == serialized):
+            return
         try:
             outcome, sid = self._chat_session_owner.manage(
-                "state", self._active_chat_session_id, json.dumps(self._session_state()))
+                "state", self._active_chat_session_id, serialized)
             if self._session_is_diverged(self._active_chat_session_id):
                 self._session_diverged_found(self._active_chat_session_id)
                 return
             if outcome.decision == "ALLOW":
                 self._active_chat_session_id = sid
+                self._active_lane().persisted_state_snapshot = serialized
             else:
                 self._set_activity(tr("Draft not saved · {value}", value=outcome.reason[:100]), YELLOW)
         except (OSError, ValueError):
@@ -3265,9 +3511,78 @@ class TUIApp(SessionMixin, RailMixin, ProviderMixin, GusMixin, AuthorityMixin, R
 
     @staticmethod
     def _view_command_handlers() -> frozenset:
-        """Built-in handlers allowed while a turn streams (they only change the view)."""
-        from isycode.tui_app_menu import _clear_cmd, _exit_cmd, _new_cmd, _settings_cmd
-        return frozenset({_new_cmd, _clear_cmd, _settings_cmd, _exit_cmd})
+        """Built-in handlers allowed while a turn streams without interrupting it."""
+        from isycode.tui_app_menu import (
+            _accounts_cmd, _audit_cmd, _cases_cmd, _check_cmd, _clear_cmd,
+            _context_cmd, _copy_cmd, _diff_cmd, _doctor_cmd, _exit_cmd, _git_cmd,
+            _gus_cmd, _harness_cmd, _help_cmd, _hive_cmd, _idea_cmd,
+            _ishyp_cmd, _isymem_cmd, _keys_cmd, _log_cmd, _mcp_cmd,
+            _models_cmd, _msg_cmd, _new_cmd, _permissions_cmd,
+            _providers_cmd, _quota_cmd, _readme_cmd, _rtk_cmd,
+            _session_cmd, _sessions_cmd, _settings_cmd, _skills_cmd,
+            _usage_cmd,
+        )
+        return frozenset({
+            _accounts_cmd, _audit_cmd, _cases_cmd, _check_cmd, _clear_cmd,
+            _context_cmd, _copy_cmd, _diff_cmd, _doctor_cmd, _exit_cmd, _git_cmd,
+            _gus_cmd, _harness_cmd, _help_cmd, _hive_cmd, _idea_cmd,
+            _ishyp_cmd, _isymem_cmd, _keys_cmd, _log_cmd, _mcp_cmd,
+            _models_cmd, _msg_cmd, _new_cmd, _permissions_cmd,
+            _providers_cmd, _quota_cmd, _readme_cmd, _rtk_cmd,
+            _session_cmd, _sessions_cmd, _settings_cmd, _skills_cmd,
+            _usage_cmd,
+        })
+
+    def _can_run_while_busy(self, cmd, arg: str) -> bool:
+        """True when a slash command can open its UI or report status mid-turn."""
+        if cmd is None or cmd.handler not in self._view_command_handlers():
+            return False
+        from isycode.tui_app_menu import _gus_cmd, _sessions_cmd
+        if cmd.handler is _gus_cmd:
+            head = arg.strip().split(maxsplit=1)[:1]
+            if head in (["branch"], ["seal"]):
+                return False
+        if cmd.handler is _sessions_cmd:
+            op = arg.strip().partition(" ")[0].casefold()
+            if op == "delete":
+                return False
+        return True
+
+    def _launch_live_slash_command(self, cmd, arg: str) -> asyncio.Task:
+        """Run a non-interrupting slash command alongside a streaming turn."""
+        lane = self._foreground_lane()
+        task = self._pin_task(cmd.handler(self, arg), lane)
+        tasks = getattr(self, "_live_command_tasks", None)
+        if tasks is None:
+            tasks = set()
+            self._live_command_tasks = tasks
+        tasks.add(task)
+
+        def _done(done_task: asyncio.Task) -> None:
+            tasks.discard(done_task)
+            try:
+                exc = done_task.exception()
+            except asyncio.CancelledError:
+                exc = None
+            if exc is not None:
+                from isycode.crash_log import write_crash_log
+                crash_path = write_crash_log(exc, context=f"slash:{cmd.name}")
+                if not getattr(self, "_shutting_down", False):
+                    self._append(
+                        "  " + tr("/{name} failed ({kind}).", name=cmd.name, kind=type(exc).__name__),
+                        RED,
+                    )
+                    if crash_path is not None:
+                        self._append(
+                            "  " + tr("Crash traceback saved · {path}", path=str(crash_path)),
+                            MUTED,
+                        )
+            if (lane is self._foreground_lane()
+                    and lane.loop_task is not None and not lane.loop_task.done()):
+                self._sync_visible_activity(lane)
+
+        task.add_done_callback(_done)
+        return task
 
     def _is_slash_command_input(self, text: str) -> bool:
         """True for slash commands, False for absolute filesystem paths like /home/user/..."""
@@ -3286,6 +3601,7 @@ class TUIApp(SessionMixin, RailMixin, ProviderMixin, GusMixin, AuthorityMixin, R
         return True
 
     def _accept_prompt(self, prompt, raw_text: str) -> None:
+        self._disarm_quit_confirm()
         if isinstance(prompt, PromptArea) and hasattr(prompt, "pasted_text"):
             raw_text = prompt.pasted_text.expand(raw_text)
         text = raw_text.strip()
@@ -3314,17 +3630,24 @@ class TUIApp(SessionMixin, RailMixin, ProviderMixin, GusMixin, AuthorityMixin, R
             prompt.load_text("") if isinstance(prompt, PromptArea) else setattr(prompt, "value", "")
             self.run_worker(self._deliver_session_message(text), group="session-message", exit_on_error=False)
             return
+        # A standalone permission command is local, even when typed as a
+        # steer. Never forward it to the model or interrupt the active request.
+        # Other steer text must not be interpreted as slash commands.
+        if text.startswith("/steer "):
+            instruction = text.removeprefix("/steer ").strip()
+            if instruction.partition(" ")[0] == "/permissions":
+                text = instruction
         # /model is the alias of /models; resolve it before anything routes it.
         first, _, rest = text.partition(" ")
         alias = self.SLASH_ALIASES.get(first.lower())
         if alias is not None:
             text = alias + (" " + rest if rest else "")
-        # Built-in commands that only change the view (/new, /clear, /settings,
-        # /exit, /quit) run even while a turn is streaming: /new leaves the
-        # running lane in the background, the rest do not touch the turn.
-        # Only those handlers: /undo, /commit, /run, /compact, /retry, a user
-        # plugin… would act on the workspace or history under the running turn,
-        # so they keep the "Still working" answer below.
+        # Built-in view, inspection, settings, modal, and permission commands
+        # run even while a turn is streaming without interrupting it: they open
+        # their screen or report status while the running lane continues in the
+        # background. Workspace/turn-mutating commands (/undo, /commit, /run,
+        # /compact, /plan, /retry, /resume, /gus seal/branch, /sessions delete)
+        # still wait so they never race the active turn.
         _plugin, cmd, arg = self._plugins.route(text)
         if (cmd is None and not self._is_slash_command_input(text)
                 and self._ishyp_dashboard_active()):
@@ -3340,12 +3663,16 @@ class TUIApp(SessionMixin, RailMixin, ProviderMixin, GusMixin, AuthorityMixin, R
                     pass
                 return
         if (self._loop_task and not self._loop_task.done()
-                and cmd is not None and cmd.handler in self._view_command_handlers()):
+                and self._can_run_while_busy(cmd, arg)):
             prompt.load_text("") if isinstance(prompt, PromptArea) else setattr(prompt, "value", "")
-            self._append("  " + tr("Running /{name} while the current turn keeps going in the background.", name=cmd.name), MUTED)
+            self._append(
+                "  " + tr("Running /{name} while the current turn keeps going in the background.", name=cmd.name),
+                MUTED,
+                log_only=True,
+            )
             # Not _start_operation: that would replace the running turn's
-            # loop_task and its lane activity with the view command's own.
-            self._pin_task(cmd.handler(self, arg))
+            # loop_task and its lane activity with the live command's own.
+            self._launch_live_slash_command(cmd, arg)
             return
         if self._loop_task and not self._loop_task.done():
             if text.startswith("/steer "):
@@ -3357,13 +3684,12 @@ class TUIApp(SessionMixin, RailMixin, ProviderMixin, GusMixin, AuthorityMixin, R
                         self._queue_steer_warning()
                         return
                     if len(self._pending_steering) >= 8:
-                        self._append(tr("Steering queue is full; this draft is kept."), YELLOW)
+                        self._append(tr("Too many pending messages. Your draft is safe."), YELLOW)
                         return
                     self._pending_steering.append(instruction)
                     self._steering_try_active = True
                     prompt.load_text("") if isinstance(prompt, PromptArea) else setattr(prompt, "value", "")
-                    self._mount_user_turn("Steer attempt · " + instruction)
-                    self._append(tr("Steering queued · current tool effects remain; pending calls will be skipped."), CYAN)
+                    self._mount_user_turn(instruction, pending=True)
                     request = self._chat_request_task
                     if request is not None and not request.done():
                         request.cancel()
@@ -3375,10 +3701,10 @@ class TUIApp(SessionMixin, RailMixin, ProviderMixin, GusMixin, AuthorityMixin, R
                 if len(self._queued_messages) >= 8:
                     self.notify(tr("Message queue is full; draft kept"), severity="warning")
                     return
-                self._queued_messages.append(text)
+                from isycode.conversation_lane import TurnFollowup
+                self._queued_messages.append(TurnFollowup(text))
                 self._paint_queued_messages()
                 prompt.load_text("") if isinstance(prompt, PromptArea) else setattr(prompt, "value", "")
-                self._append(tr("Queued · {len} pending · {fit_cells} · /queue reviews", len=len(self._queued_messages), fit_cells=_fit_cells(" ".join(text.split()), 70)), CYAN)
                 return
             self._append("  " + tr("Still working. Your message remains in the composer; send it again when ready."), YELLOW)
             return
@@ -3388,7 +3714,8 @@ class TUIApp(SessionMixin, RailMixin, ProviderMixin, GusMixin, AuthorityMixin, R
             prompt.load_text("")
         else:
             prompt.value = ""
-        if not self._prompt_history or self._prompt_history[-1] != text:
+        if (not (cmd and cmd.name == "feedback")
+                and (not self._prompt_history or self._prompt_history[-1] != text)):
             self._prompt_history.append(text)
             self._prompt_history = self._prompt_history[-200:]
         self._prompt_history_idx = -1
@@ -3419,9 +3746,10 @@ class TUIApp(SessionMixin, RailMixin, ProviderMixin, GusMixin, AuthorityMixin, R
             # The notice takes rows from the picture above it once it is laid out.
             self.call_after_refresh(self._paint_idle)
 
-    def _mount_user_turn(self, text: str, sent_at: str | None = None) -> None:
-        """Paint one user message as a rounded card and leave the idle board."""
-        self._active_lane().lines.append(("user", text, sent_at))
+    def _mount_user_turn(self, text: str, sent_at: str | None = None, *, pending=False) -> None:
+        """Keep delivery state separate from the user's words and copied text."""
+        state = {} if pending else None
+        self._active_lane().lines.append(("pending_user", text, state) if pending else ("user", text, sent_at))
         record = getattr(self, "_record_conversation_files", None)
         if callable(record):
             record(text)
@@ -3431,7 +3759,7 @@ class TUIApp(SessionMixin, RailMixin, ProviderMixin, GusMixin, AuthorityMixin, R
         chat = self.query_one(ChatArea)
         if clock_label(sent_at):
             chat.mount(Static(Text(clock_label(sent_at), style=MUTED), classes="message-clock"))
-        chat.mount(SelectableText(Text(text, style=TEXT), selection_text=text, classes="user-turn"))
+        chat.mount(self._user_card(text, state))
         chat.follow_tail()
 
     def _open_user_defaults_menu(self) -> None:
@@ -3558,6 +3886,37 @@ import isycode.tui_composer as _split_tui_composer
 import isycode.tui_screens_sessions as _split_tui_screens_sessions
 _split_tui_composer.TUIApp = TUIApp
 _split_tui_screens_sessions.TUIApp = TUIApp
+
+class _ClosedStderr:
+    """Threads created under Textual's stderr redirect may outlive the app."""
+
+    def _print(self, text: str, stderr: bool = True) -> None:
+        if sys.__stderr__ is not None:
+            sys.__stderr__.write(text)
+
+    def _flush(self, stderr: bool = True) -> None:
+        if sys.__stderr__ is not None:
+            sys.__stderr__.flush()
+
+
+def _release_textual_references(app: TUIApp) -> None:
+    # Textual 8 caches a bound method across all apps. Its keys keep each
+    # widget's line cache and rendered strips alive after the widget is gone.
+    # Only invalidate derived styles, never mutate another app's widgets.
+    try:
+        from textual._styles_cache import StylesCache
+    except ImportError:
+        pass
+    else:
+        clear = getattr(getattr(StylesCache, "get_inner_outer", None), "cache_clear", None)
+        if callable(clear):
+            clear()
+    # Python Thread stores the redirected stream at construction. Detach only
+    # this retiring capture, leaving sys.stderr and the threads themselves alone.
+    capture = getattr(app, "_capture_stderr", None)
+    if getattr(capture, "app", None) is app:
+        capture.app = _ClosedStderr()
+
 
 def main():
     app = TUIApp()

@@ -99,3 +99,23 @@ def test_plan_routes_ziggrep_output_to_rtk_grep_filter(tmp_path, monkeypatch):
     assert rtk._filter_args(value) == ('pipe', '--filter', 'grep')
     # a pattern that looks like a shell operator is never smuggled into a plan
     assert rtk.plan(('ziggrep', '-n', '|', '.'), '/home/u/.local/bin/ziggrep') is None
+
+
+@pytest.mark.parametrize("installed, preferred", [
+    ({"ziggrep", "zigrep"}, "ziggrep"), ({"zigrep"}, "zigrep"), (set(), None),
+])
+def test_flow_direct_search_example_depends_on_host_path(monkeypatch, installed, preferred):
+    from isycode.command_runner import command_tool
+
+    monkeypatch.delenv("ZIGGREP_RTK", raising=False)
+    monkeypatch.setattr("shutil.which", lambda name: "/bin/" + name if name in installed else None)
+    description = command_tool("flow")["function"]["description"]
+    if preferred:
+        assert f'"argv":["{preferred}","-nH","-F","-e","literal","."]' in description
+        assert '"cwd":"src"' in description
+    else:
+        assert "ZiGrep" not in description
+    assert "ZiGrep" not in command_tool("classic")["function"]["description"]
+    monkeypatch.setenv("ZIGGREP_RTK", "0")
+    assert "ZiGrep" not in command_tool("flow")["function"]["description"]
+    assert rewrite(("bash", "-c", "cd src && grep -n foo app.py | head")) is None
