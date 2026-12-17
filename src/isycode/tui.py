@@ -577,6 +577,7 @@ class TUIApp(SessionMixin, RailMixin, ProviderMixin, GusMixin, AuthorityMixin, R
             "#file-up": "↑ Up",
             "#file-refresh": ("Refresh", "file rail"),
             "#workspace-folders": "Folders",
+            "#workspace-onboarding-open": "Inspect / setup…",
             "#file-copy-path": "Copy path",
             "#file-open-preview": ("Open preview", "file rail"),
             "#file-open-tab": "Tab",
@@ -671,6 +672,7 @@ class TUIApp(SessionMixin, RailMixin, ProviderMixin, GusMixin, AuthorityMixin, R
         self._paint_connections_summary()
         self._refresh_model_button()
         self._paint_idea_box()
+        self._paint_workspace_onboarding_rail()
         if self.query("#idle-board"):
             self._paint_idle()
 
@@ -719,6 +721,7 @@ class TUIApp(SessionMixin, RailMixin, ProviderMixin, GusMixin, AuthorityMixin, R
         self.query_one("#workspace-launch-label", Static).update(tr("Launch Directory · {launch_dir}", launch_dir=self._launch_dir))
         self.query_one("#workspace-source-label", Static).update(self._root_source_label())
         self._paint_workspace_chrome()
+        self._paint_workspace_onboarding_rail()
         self.query_one("#workspace-authority-label", Static).update(
             tr("Filesystem Authority · loading ISyCode grants…"))
         self._paint_rail_identity()
@@ -989,6 +992,8 @@ class TUIApp(SessionMixin, RailMixin, ProviderMixin, GusMixin, AuthorityMixin, R
             self.run_worker(self._switch_mode_from_chip(), exclusive=True, group="authority-grant")
         elif button_id == "workspace-folders":
             self._open_workspace_folders_menu()
+        elif button_id == "workspace-onboarding-open":
+            self.run_worker(self._open_workspace_onboarding(), exclusive=True, group="workspace-onboarding")
         elif button_id == "context-button":
             self._open_context_menu()
         elif button_id == "inject-context-button":
@@ -1632,6 +1637,10 @@ class TUIApp(SessionMixin, RailMixin, ProviderMixin, GusMixin, AuthorityMixin, R
                             "Copies validated .isycode-commands/*.md files after diff approval; originals remain."),
             ])
         entries.extend([
+            self._entry(tr("Workspace overview · AGENTS.md & ISyMem"), "workspace_onboarding_open", "",
+                        "Inspect real state of AGENTS.md, ISyMem, .isyroot, IsySentinel and the action ledger."),
+            self._entry(tr("Workspace memory policy"), "workspace_memory_policy", "",
+                        "Configure shared ISyMem context policy for this workspace without granting permissions."),
             self._entry(tr("Workflow"), "workflow_open", ""),
             self._entry(tr("Authority & Security"), "authority_open", ""),
             self._entry(tr("Multi Harness · settings & repair Compose"), "harness_open", ""),
@@ -1667,6 +1676,7 @@ class TUIApp(SessionMixin, RailMixin, ProviderMixin, GusMixin, AuthorityMixin, R
                 "workspace_config_init": "Create workspace preferences after reviewing the proposed files.",
                 "workspace_config_preferences": "Preferences for this workspace; permissions are separate.",
                 "workspace_config_migrate": "Review and copy legacy commands; preserve their originals.",
+                "workspace_memory_policy": "Configure shared ISyMem context policy for this workspace without granting permissions.",
                 "shortcuts": "Browse commands and keyboard shortcuts.",
                 "sounds_toggle": "Distinct bell rhythms for completion, approval, questions and errors; terminal audible bell must be enabled.",
                 "contrast_toggle": "Brighten text and focused frames while keeping the shared black surfaces.",
@@ -1676,6 +1686,7 @@ class TUIApp(SessionMixin, RailMixin, ProviderMixin, GusMixin, AuthorityMixin, R
                 "locale_cycle": tr("Interface language for ISyCode. This does not change permissions or workspace files."),
             }),
             tr("Permissions"): (YELLOW, {
+                "workspace_onboarding_open": "Inspect AGENTS.md, ISyMem, .isyroot, IsySentinel and the action ledger.",
                 "workflow_open": "Choose Classic, Flow or Security for this workspace.",
                 "authority_open": "Inspect or change workspace permissions and approval settings.",
                 "named_credentials": "Manage named API credentials and their allowed uses.",
@@ -3331,6 +3342,15 @@ class TUIApp(SessionMixin, RailMixin, ProviderMixin, GusMixin, AuthorityMixin, R
             self._update_workspace_identity_ui()
             await asyncio.to_thread(self._register_saved_key_reader)
             await self._initialize_workspace()
+            try:
+                from isycode.workspace_onboarding import format_startup_line
+                onboarding_state = await asyncio.to_thread(
+                    self._inspect_workspace_onboarding, verify_ledger=False
+                )
+                self._paint_workspace_onboarding_rail(onboarding_state)
+                self._append_startup(format_startup_line(onboarding_state), MUTED)
+            except (OSError, ValueError):
+                pass
             self._refresh_lsp_status()
             self.run_worker(self._refresh_openisy(), exclusive=False, exit_on_error=False)
             if self._workspace_mode() == "flow":
@@ -3383,6 +3403,7 @@ class TUIApp(SessionMixin, RailMixin, ProviderMixin, GusMixin, AuthorityMixin, R
         self.query_one("#workspace-launch-label", Static).update(tr("Launch Directory · {launch_dir}", launch_dir=self._launch_dir))
         self.query_one("#workspace-source-label", Static).update(self._root_source_label())
         self._paint_workspace_chrome()
+        self._paint_workspace_onboarding_rail()
 
     async def _load_project_context(self, *, refresh: bool = False) -> bool:
         """Explicitly read root AGENTS.md; the file never supplies grants or tools.
@@ -3854,6 +3875,7 @@ class TUIApp(SessionMixin, RailMixin, ProviderMixin, GusMixin, AuthorityMixin, R
             self._append("  " + tr("Context not loaded · {value}", value=outcome.reason[:160]), YELLOW)
         if self._lane_on_screen():
             self.query_one("#context-button", Button).label = self._context_button_label()
+        self._paint_workspace_onboarding_rail()
         return self._agent_context is not None
 
 

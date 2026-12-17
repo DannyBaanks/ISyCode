@@ -660,6 +660,62 @@ async def _isymem_cmd(app: "TUIApp", arg: str) -> None:
     color = MUTED if rc == 0 else YELLOW
     app._append(output, color)
 
+
+async def _workspace_cmd(app: "TUIApp", arg: str) -> None:
+    from isycode.workspace_onboarding import (
+        MEMORY_POLICIES,
+        MemoryPolicyStore,
+        format_onboarding_report,
+        memory_policy_label,
+    )
+    parts = arg.strip().split()
+    sub = parts[0].casefold() if parts else ""
+    if not sub:
+        await app._open_workspace_onboarding()
+        return
+    if sub in {"status", "inspect"}:
+        state = await asyncio.to_thread(app._inspect_workspace_onboarding, verify_ledger=True)
+        app._paint_workspace_onboarding_rail(state)
+        app._append(format_onboarding_report(state), MUTED)
+        return
+    if sub == "agents":
+        if len(parts) > 1 and parts[1].casefold() == "create":
+            await app._create_workspace_agents_md()
+            return
+        state = await asyncio.to_thread(app._inspect_workspace_onboarding, verify_ledger=False)
+        if state.instructions.status == "absent":
+            await app._create_workspace_agents_md()
+        else:
+            await app._load_project_context()
+            app._paint_workspace_onboarding_rail()
+        return
+    if sub == "memory":
+        if len(parts) > 1:
+            choice = parts[1].casefold()
+            if choice not in MEMORY_POLICIES:
+                app._append("  " + tr("Usage: /workspace memory [isymem_readonly|private_only|off]"), YELLOW)
+                return
+            try:
+                await asyncio.to_thread(MemoryPolicyStore().set, app._workspace_root, choice)
+            except (OSError, ValueError) as exc:
+                app._append("  " + tr("Memory policy could not be saved · {value}", value=str(exc)[:180]), YELLOW)
+                return
+            app._append(
+                "  " + tr(
+                    "Workspace memory policy set to {policy} · permissions unchanged.",
+                    policy=memory_policy_label(choice),
+                ),
+                GREEN,
+            )
+            app._paint_workspace_onboarding_rail()
+            return
+        await app._configure_workspace_memory_policy()
+        return
+    if sub in {"permissions", "authority"}:
+        app._open_authority_menu()
+        return
+    app._append("  " + tr("Usage: /workspace [status|agents [create]|memory [isymem_readonly|private_only|off]|permissions]"), YELLOW)
+
 async def _sessions_cmd(app: "TUIApp", arg: str) -> None:
     await app._manage_sessions(arg)
 
@@ -681,6 +737,7 @@ async def _context_cmd(app: "TUIApp", arg: str) -> None:
         app._agent_context = None
         app.query_one("#context-button", Button).label = tr("Context")
         app._append("  " + tr("Project context removed."), MUTED)
+        app._paint_workspace_onboarding_rail()
     else:
         await app._load_project_context()
 
@@ -703,6 +760,9 @@ class MenuAction(str, Enum):
     WORKSPACE_CONFIG_PREFERENCES = "workspace_config_preferences"
     WORKSPACE_CONFIG_MIGRATE = "workspace_config_migrate"
     WORKSPACE_CONFIG_MIGRATE_ITEM = "workspace_config_migrate_item"
+    WORKSPACE_ONBOARDING_OPEN = "workspace_onboarding_open"
+    WORKSPACE_CREATE_AGENTS = "workspace_create_agents"
+    WORKSPACE_MEMORY_POLICY = "workspace_memory_policy"
     WORKSPACE_PREF_ROLE = "workspace_pref_role"
     WORKSPACE_PREF_ROLE_CLEAR = "workspace_pref_role_clear"
     USER_DEFAULT_MODE = "user_default_mode"
@@ -848,6 +908,9 @@ MENU_DISPATCH: dict[MenuAction, str] = {
     MenuAction.WORKSPACE_CONFIG_INIT: "_menu_workspace_config_init",
     MenuAction.WORKSPACE_CONFIG_PREFERENCES: "_menu_workspace_config_preferences",
     MenuAction.WORKSPACE_CONFIG_MIGRATE: "_menu_workspace_config_migrate",
+    MenuAction.WORKSPACE_ONBOARDING_OPEN: "_menu_workspace_onboarding_open",
+    MenuAction.WORKSPACE_CREATE_AGENTS: "_menu_workspace_create_agents",
+    MenuAction.WORKSPACE_MEMORY_POLICY: "_menu_workspace_memory_policy",
     MenuAction.WORKSPACE_CONFIG_MIGRATE_ITEM: "_menu_workspace_config_migrate_item",
     MenuAction.WORKSPACE_PREF_ROLE: "_menu_workspace_pref_role",
     MenuAction.WORKSPACE_PREF_ROLE_CLEAR: "_menu_workspace_pref_role",
@@ -1100,6 +1163,7 @@ class MenuMixin:
                 PluginCommand("quota", "show Antigravity 5h and weekly subscription quota", _quota_cmd),
                 PluginCommand("accounts", "manage multiple subscription accounts (Antigravity, ChatGPT, Grok)", _accounts_cmd),
                 PluginCommand("context", "read workspace AGENTS.md with permission, or clear", _context_cmd),
+                PluginCommand("workspace", "inspect AGENTS.md, ISyMem, .isyroot, Sentinel, ledger, and setup options", _workspace_cmd),
                 PluginCommand("cases", "open durable local project cases", _cases_cmd),
                 PluginCommand("audit", "open security cases and verification history", _audit_cmd),
                 PluginCommand("feedback", "guardar un fallo en ISyMem y revisar un issue opcional", _feedback_cmd),

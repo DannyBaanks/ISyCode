@@ -7982,3 +7982,318 @@ msgstr "Continuing the interrupted turn with your message · completed tools are
 
 msgid "Interrupted turn restored · write to continue it or use /resume"
 msgstr "Interrupted turn restored · write to continue it or use /resume"
+
+msgid " (+{count} more)"
+msgstr " (+{count} more)"
+
+msgid ".isyroot present (boundary/identity only · grants nothing)"
+msgstr ".isyroot present (boundary/identity only · grants nothing)"
+
+msgid "/workspace to inspect"
+msgstr "/workspace to inspect"
+
+msgid "/workspace to inspect or configure"
+msgstr "/workspace to inspect or configure"
+
+msgid "1. Instructions (guidance only · never grants permissions)"
+msgstr "1. Instructions (guidance only · never grants permissions)"
+
+msgid "2. Knowledge (dated context · never grants permissions)"
+msgstr "2. Knowledge (dated context · never grants permissions)"
+
+msgid "3. Authority (workspace boundary & explicit policy)"
+msgstr "3. Authority (workspace boundary & explicit policy)"
+
+msgid "4. Effective permissions (IsySentinel · deny-by-default)"
+msgstr "4. Effective permissions (IsySentinel · deny-by-default)"
+
+msgid "5. Evidence (hash-chained action ledger & receipts)"
+msgstr "5. Evidence (hash-chained action ledger & receipts)"
+
+msgid "AGENTS.md ({bytes} B, {lines} lines) · {state}"
+msgstr "AGENTS.md ({bytes} B, {lines} lines) · {state}"
+
+msgid "AGENTS.md already exists; it was left untouched."
+msgstr "AGENTS.md already exists; it was left untouched."
+
+msgid "AGENTS.md blocked (symlink)"
+msgstr "AGENTS.md blocked (symlink)"
+
+msgid "AGENTS.md could not be prepared · {value}"
+msgstr "AGENTS.md could not be prepared · {value}"
+
+msgid "AGENTS.md could not be read safely"
+msgstr "AGENTS.md could not be read safely"
+
+msgid "AGENTS.md created · receipt {receipt} · guidance only; no permissions changed."
+msgstr "AGENTS.md created · receipt {receipt} · guidance only; no permissions changed."
+
+msgid "AGENTS.md is a symlink and is refused"
+msgstr "AGENTS.md is a symlink and is refused"
+
+msgid "AGENTS.md loaded"
+msgstr "AGENTS.md loaded"
+
+msgid "AGENTS.md missing"
+msgstr "AGENTS.md missing"
+
+msgid "AGENTS.md not found in workspace root"
+msgstr "AGENTS.md not found in workspace root"
+
+msgid "AGENTS.md present"
+msgstr "AGENTS.md present"
+
+msgid "AGENTS.md unreadable"
+msgstr "AGENTS.md unreadable"
+
+msgid "AGENTS.md was not created ({reason}) · enable file edits in Settings → Authority & Security first."
+msgstr "AGENTS.md was not created ({reason}) · enable file edits in Settings → Authority & Security first."
+
+msgid "AGENTS.md was not created."
+msgstr "AGENTS.md was not created."
+
+msgid "Action ledger: {summary}"
+msgstr "Action ledger: {summary}"
+
+msgid "Active ({count}): {items}"
+msgstr "Active ({count}): {items}"
+
+msgid "Active: none (everything off until explicitly granted)"
+msgstr "Active: none (everything off until explicitly granted)"
+
+msgid "Authority policy unavailable · every action stays denied"
+msgstr "Authority policy unavailable · every action stays denied"
+
+msgid "Choosing a policy never overwrites repository files and never grants Workspace Authority permissions."
+msgstr "Choosing a policy never overwrites repository files and never grants Workspace Authority permissions."
+
+msgid "Classic"
+msgstr "Classic"
+
+msgid "Classic · trusted"
+msgstr "Classic · trusted"
+
+msgid "Configure shared ISyMem context policy for this workspace without granting permissions."
+msgstr "Configure shared ISyMem context policy for this workspace without granting permissions."
+
+msgid "Context read receipt: {receipt}"
+msgstr "Context read receipt: {receipt}"
+
+msgid "Create AGENTS.md…"
+msgstr "Create AGENTS.md…"
+
+msgid "Create workspace AGENTS.md…"
+msgstr "Create workspace AGENTS.md…"
+
+msgid "Current policy: {policy}"
+msgstr "Current policy: {policy}"
+
+msgid "Detected ({source}): {path}"
+msgstr "Detected ({source}): {path}"
+
+msgid "Evidence · Ledger {summary}"
+msgstr "Evidence · Ledger {summary}"
+
+msgid "Explicit denials: {items}"
+msgstr "Explicit denials: {items}"
+
+msgid "Flow"
+msgstr "Flow"
+
+msgid "Flow · host autonomy · Sentinel & receipts on"
+msgstr "Flow · host autonomy · Sentinel & receipts on"
+
+msgid "ISyMem CLI: available"
+msgstr "ISyMem CLI: available"
+
+msgid "ISyMem CLI: not found"
+msgstr "ISyMem CLI: not found"
+
+msgid "ISyMem absent"
+msgstr "ISyMem absent"
+
+msgid "ISyMem absent · policy unset"
+msgstr "ISyMem absent · policy unset"
+
+msgid "ISyMem bank: not detected"
+msgstr "ISyMem bank: not detected"
+
+msgid "ISyMem bank: ready ({source}) · {path}"
+msgstr "ISyMem bank: ready ({source}) · {path}"
+
+msgid "ISyMem bank: {bank}"
+msgstr "ISyMem bank: {bank}"
+
+msgid "ISyMem off by policy"
+msgstr "ISyMem off by policy"
+
+msgid "ISyMem read-only"
+msgstr "ISyMem read-only"
+
+msgid "ISyMem read-only context"
+msgstr "ISyMem read-only context"
+
+msgid "ISyMem read-only: include concise read-only ISyMem context excerpts when a verified bank exists."
+msgstr "ISyMem read-only: include concise read-only ISyMem context excerpts when a verified bank exists."
+
+msgid "ISyMem ready"
+msgstr "ISyMem ready"
+
+msgid "ISyMem ready ({source})"
+msgstr "ISyMem ready ({source})"
+
+msgid "ISyMem ready · policy unset"
+msgstr "ISyMem ready · policy unset"
+
+msgid "Inspect / setup…"
+msgstr "Inspect / setup…"
+
+msgid "Inspect AGENTS.md"
+msgstr "Inspect AGENTS.md"
+
+msgid "Inspect real state of AGENTS.md, ISyMem, .isyroot, IsySentinel and the action ledger."
+msgstr "Inspect real state of AGENTS.md, ISyMem, .isyroot, IsySentinel and the action ledger."
+
+msgid "Instructions · AGENTS.md loaded ({receipt})"
+msgstr "Instructions · AGENTS.md loaded ({receipt})"
+
+msgid "Instructions · AGENTS.md missing"
+msgstr "Instructions · AGENTS.md missing"
+
+msgid "Instructions · AGENTS.md present ({lines} lines · not loaded)"
+msgstr "Instructions · AGENTS.md present ({lines} lines · not loaded)"
+
+msgid "Instructions · AGENTS.md symlink blocked"
+msgstr "Instructions · AGENTS.md symlink blocked"
+
+msgid "Instructions · AGENTS.md unreadable"
+msgstr "Instructions · AGENTS.md unreadable"
+
+msgid "Invariants: AGENTS.md and ISyMem never grant access; .isyroot sets the boundary only; IsySentinel checks every action and records evidence in the ledger."
+msgstr "Invariants: AGENTS.md and ISyMem never grant access; .isyroot sets the boundary only; IsySentinel checks every action and records evidence in the ledger."
+
+msgid "IsySentinel on · {count} active"
+msgstr "IsySentinel on · {count} active"
+
+msgid "Knowledge · {bank} · {policy}"
+msgstr "Knowledge · {bank} · {policy}"
+
+msgid "Load AGENTS.md"
+msgstr "Load AGENTS.md"
+
+msgid "Memory auto-context off"
+msgstr "Memory auto-context off"
+
+msgid "Memory policy could not be inspected ({name})."
+msgstr "Memory policy could not be inspected ({name})."
+
+msgid "Memory policy could not be saved · {value}"
+msgstr "Memory policy could not be saved · {value}"
+
+msgid "Memory policy…"
+msgstr "Memory policy…"
+
+msgid "Mode: {mode}"
+msgstr "Mode: {mode}"
+
+msgid "No .isyroot (temporary workspace · boundary only)"
+msgstr "No .isyroot (temporary workspace · boundary only)"
+
+msgid "Not detected on disk"
+msgstr "Not detected on disk"
+
+msgid "Off: disable shared ISyMem auto-context for this workspace."
+msgstr "Off: disable shared ISyMem auto-context for this workspace."
+
+msgid "PASS · {records} records"
+msgstr "PASS · {records} records"
+
+msgid "Policy: {policy}"
+msgstr "Policy: {policy}"
+
+msgid "Prepare a starter AGENTS.md with diff review; never overwrites an existing file or grants permissions."
+msgstr "Prepare a starter AGENTS.md with diff review; never overwrites an existing file or grants permissions."
+
+msgid "Private only"
+msgstr "Private only"
+
+msgid "Private only: skip shared ISyMem auto-context; private memory follows Authority grants."
+msgstr "Private only: skip shared ISyMem auto-context; private memory follows Authority grants."
+
+msgid "Private workspace memory grants: {grants}"
+msgstr "Private workspace memory grants: {grants}"
+
+msgid "Private workspace memory only"
+msgstr "Private workspace memory only"
+
+msgid "Private workspace memory: {db} · grants: {grants}"
+msgstr "Private workspace memory: {db} · grants: {grants}"
+
+msgid "Security (default)"
+msgstr "Security (default)"
+
+msgid "Stored outside this repository · Never grants permissions."
+msgstr "Stored outside this repository · Never grants permissions."
+
+msgid "Tab move · Enter select · Esc close · No permissions change without confirmation."
+msgstr "Tab move · Enter select · Esc close · No permissions change without confirmation."
+
+msgid "Unconfigured · read-only if ISyMem bank exists"
+msgstr "Unconfigured · read-only if ISyMem bank exists"
+
+msgid "Usage: /workspace [status|agents [create]|memory [isymem_readonly|private_only|off]|permissions]"
+msgstr "Usage: /workspace [status|agents [create]|memory [isymem_readonly|private_only|off]|permissions]"
+
+msgid "Usage: /workspace memory [isymem_readonly|private_only|off]"
+msgstr "Usage: /workspace memory [isymem_readonly|private_only|off]"
+
+msgid "Warning: broad folder ({reason})"
+msgstr "Warning: broad folder ({reason})"
+
+msgid "Workspace memory policy"
+msgstr "Workspace memory policy"
+
+msgid "Workspace memory policy set to {policy} · permissions unchanged."
+msgstr "Workspace memory policy set to {policy} · permissions unchanged."
+
+msgid "Workspace memory policy…"
+msgstr "Workspace memory policy…"
+
+msgid "Workspace overview · AGENTS.md & ISyMem"
+msgstr "Workspace overview · AGENTS.md & ISyMem"
+
+msgid "Workspace overview · AGENTS.md, ISyMem & permissions"
+msgstr "Workspace overview · AGENTS.md, ISyMem & permissions"
+
+msgid "Workspace state could not be inspected ({name})."
+msgstr "Workspace state could not be inspected ({name})."
+
+msgid "Workspace · AGENTS.md, ISyMem & Sentinel"
+msgstr "Workspace · AGENTS.md, ISyMem & Sentinel"
+
+msgid "Workspace: {root}"
+msgstr "Workspace: {root}"
+
+msgid "database present"
+msgstr "database present"
+
+msgid "empty · no actions recorded yet"
+msgstr "empty · no actions recorded yet"
+
+msgid "loaded in session · receipt {receipt}"
+msgstr "loaded in session · receipt {receipt}"
+
+msgid "no database yet"
+msgstr "no database yet"
+
+msgid "not checked yet"
+msgstr "not checked yet"
+
+msgid "partial"
+msgstr "partial"
+
+msgid "present on disk · not loaded into chat yet"
+msgstr "present on disk · not loaded into chat yet"
+
+msgid "temporary"
+msgstr "temporary"

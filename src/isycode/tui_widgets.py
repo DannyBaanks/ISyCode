@@ -554,6 +554,10 @@ class SidePanel(Vertical):
                     yield Static(tr(""), id="workspace-launch-label", classes="rail-copy")
                     yield Static(tr(""), id="workspace-source-label", classes="rail-copy")
                     yield Static(tr(""), id="workspace-authority-label", classes="rail-copy")
+                    yield Static(tr(""), id="workspace-agents-label", classes="rail-copy")
+                    yield Static(tr(""), id="workspace-memory-label", classes="rail-copy")
+                    yield Static(tr(""), id="workspace-ledger-label", classes="rail-copy")
+                    yield Button(tr("Inspect / setup…"), id="workspace-onboarding-open", compact=True)
             yield Button(tr("Refresh integrations"), id="refresh-openisy")
             yield Button(tr("No plan pending"), id="review-plan", disabled=True)
         with Vertical(id="files-view"):
