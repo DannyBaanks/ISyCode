@@ -2622,6 +2622,10 @@ class TUIApp(SessionMixin, RailMixin, ProviderMixin, GusMixin, AuthorityMixin, R
         if board.is_mounted and not board.has_class("startup-archived"):
             board.add_class("startup-archived")
             self.query_one(ChatArea).resume_tail()
+            if not board._painted_width:
+                # A slow host can archive the splash before layout measured it;
+                # the queued unarchived paint is then dropped, so paint it here.
+                self.call_after_refresh(self._paint_idle, True)
 
     def _paint_idle(self, archived: bool = False) -> None:
         """Paint the welcome board for the space it has now.
@@ -2640,9 +2644,15 @@ class TUIApp(SessionMixin, RailMixin, ProviderMixin, GusMixin, AuthorityMixin, R
             return
         width = board.content_size.width
         if width <= 0:
-            # IdleBoard.on_resize requests the real first frame after layout.
-            return
-        rows = board._painted_rows if archived else self._landscape_row_budget()
+            if board._painted_width:
+                # IdleBoard.on_resize requests the real frame after layout.
+                return
+            # A slow host (Windows CI) can run this before layout has measured
+            # the board. Paint the first frame at the estimated width so the
+            # splash is never blank; on_resize repaints it at the real width.
+            width = self._idle_content_width()
+        # An archived board keeps its rows; one never painted takes the budget.
+        rows = board._painted_rows if archived and board._painted_width else self._landscape_row_budget()
         if self._idle_shows_landscape(width, rows):
             board.styles.height = "auto"
             board.styles.padding = (0, 1, 1, 1)

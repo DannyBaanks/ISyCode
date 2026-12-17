@@ -385,9 +385,22 @@ class ModelsScreen(ModalScreen):
             self.selected_model_value = entry["value"]
             for row in self.query(ModelChoice):
                 row.set_class(row is widget, "-selected")
-            self.query_one("#models-use", Button).disabled = False
+            self._arm_use_button()
             self.show_details(*entry["value"].split("|", 1))
             self._show_effort(entry["value"])
+
+    def _arm_use_button(self, attempt: int = 0) -> None:
+        """Enable "Choose model" once a model row has focus.
+
+        A row can take focus while the action bar is still mounting (first
+        compose on a slow host, or a catalog recompose), so the button may
+        not be in the tree yet; try again after the next refresh.
+        """
+        found = self.query("#models-use")
+        if found:
+            found.first(Button).disabled = self.selected_model_value is None
+        elif attempt < 3:
+            self.call_after_refresh(self._arm_use_button, attempt + 1)
 
     def _show_effort(self, value: str) -> None:
         from isycode.reasoning_options import (effective_reasoning, reasoning_levels,
