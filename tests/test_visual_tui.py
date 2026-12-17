@@ -330,6 +330,40 @@ def test_startup_splash_remains_in_chat_and_scrolls_away(tmp_path, monkeypatch, 
         asyncio.run(scenario())
 
 
+def test_splash_archived_before_its_first_measured_frame_still_paints(tmp_path, monkeypatch, capsys):
+    """A slow host (Windows CI) can run every queued paint before layout has
+    measured the board, then archive it with the first turn. The archived
+    board must still get its first frame, or it stays blank and never scrolls."""
+    configure(tmp_path, monkeypatch)
+    original = TUIApp._paint_idle
+
+    def unmeasured_until_archived(self, archived=False):
+        board = self.query_one("#idle-board")
+        if not board.has_class("startup-archived"):
+            return
+        original(self, archived)
+
+    monkeypatch.setattr(TUIApp, "_paint_idle", unmeasured_until_archived)
+
+    async def scenario():
+        app = TUIApp()
+        async with app.run_test(size=(120, 40)) as pilot:
+            await pilot.pause()
+            board = app.query_one("#idle-board")
+            assert board._painted_width == 0
+            app._mount_user_turn("hola")
+            chat = app.query_one(ChatArea)
+            for _ in range(100):
+                await pilot.pause(0.05)
+                if chat.scroll_y > 0:
+                    break
+            assert board._painted_width > 0
+            assert chat.scroll_y > 0
+
+    with capsys.disabled():
+        asyncio.run(scenario())
+
+
 def test_composer_help_is_visible_without_covering_input_or_navigation(tmp_path, monkeypatch, capsys):
     configure(tmp_path, monkeypatch)
 

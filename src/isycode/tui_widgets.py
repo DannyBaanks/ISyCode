@@ -168,7 +168,8 @@ class IdleBoard(Static):
     def on_resize(self, event) -> None:
         width = self.content_size.width
         archived = self.has_class("startup-archived")
-        rows = self._painted_rows if archived else self.app._landscape_row_budget()
+        rows = (self._painted_rows if archived and self._painted_width
+                else self.app._landscape_row_budget())
         if width and (width, rows) != (self._painted_width, self._painted_rows):
             # Painting inside the resize pass leaves the old height in the layout;
             # paint once that pass is over so the board is measured again.
