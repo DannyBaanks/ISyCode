@@ -617,16 +617,92 @@ def test_fetch_failure_preserves_head_and_reports_safe_recovery(tmp_path):
     assert any("fetch" in line.casefold() or "red" in line.casefold() for line in report.lines)
 
 
-def test_unpublished_branch_without_upstream_is_blocked_with_push_guidance(tmp_path):
+def _upstream(repo: Path) -> subprocess.CompletedProcess:
+    return subprocess.run(["git", "rev-parse", "--abbrev-ref", "@{upstream}"], cwd=repo,
+                          text=True, capture_output=True, check=False)
+
+
+def test_unpublished_local_branch_fast_forwards_from_official_default_branch(tmp_path):
+    # A local-only branch (e.g. local/pr1-pr2) must not need publishing to update.
+    remote, repo, peer = repositories(tmp_path)
+    git("switch", "-c", "local/pr1-pr2", cwd=repo)
+    push_peer_commit(peer, "incoming on main")
+
+    report = updater(repo).run()
+
+    assert report.status == "updated", report.lines
+    assert git("symbolic-ref", "--short", "HEAD", cwd=repo) == "local/pr1-pr2"
+    assert git("rev-parse", "HEAD", cwd=repo) == git("rev-parse", "main", cwd=remote)
+    assert (repo / "README.md").read_text(encoding="utf-8") == "Incoming version\n"
+    # Nothing was published and no tracking config was invented.
+    assert _upstream(repo).returncode != 0
+    assert "local/pr1-pr2" not in git("branch", "--list", cwd=remote)
+    assert any("local/pr1-pr2" in line and "origin/main" in line for line in report.lines)
+
+
+def test_unpublished_local_branch_with_own_commits_merges_and_keeps_them(tmp_path):
+    remote, repo, peer = repositories(tmp_path)
+    git("switch", "-c", "local/pr1-pr2", cwd=repo)
+    (repo / "local.txt").write_text("PR local\n", encoding="utf-8")
+    git("add", "local.txt", cwd=repo)
+    git("commit", "-m", "local PR work", cwd=repo)
+    local_commit = git("rev-parse", "HEAD", cwd=repo)
+    push_peer_commit(peer, "incoming on main")
+    questions = []
+
+    report = updater(repo, confirm=lambda question, details: questions.append(question) or True).run()
+
+    assert report.status == "updated", report.lines
+    assert questions and "merge" in questions[-1]
+    assert git("symbolic-ref", "--short", "HEAD", cwd=repo) == "local/pr1-pr2"
+    assert subprocess.run(["git", "merge-base", "--is-ancestor", local_commit, "HEAD"],
+                          cwd=repo, check=False).returncode == 0
+    assert subprocess.run(["git", "merge-base", "--is-ancestor", git("rev-parse", "main", cwd=remote), "HEAD"],
+                          cwd=repo, check=False).returncode == 0
+    assert (repo / "local.txt").read_text(encoding="utf-8") == "PR local\n"
+    assert (repo / "README.md").read_text(encoding="utf-8") == "Incoming version\n"
+    assert _upstream(repo).returncode != 0
+
+
+def test_unpublished_local_branch_merge_declined_changes_nothing(tmp_path):
+    _, repo, peer = repositories(tmp_path)
+    git("switch", "-c", "local/pr1-pr2", cwd=repo)
+    (repo / "local.txt").write_text("PR local\n", encoding="utf-8")
+    git("add", "local.txt", cwd=repo)
+    git("commit", "-m", "local PR work", cwd=repo)
+    before = git("rev-parse", "HEAD", cwd=repo)
+    push_peer_commit(peer, "incoming on main")
+
+    report = updater(repo, confirm=lambda question, details: False).run()
+
+    assert report.status == "blocked"
+    assert git("rev-parse", "HEAD", cwd=repo) == before
+
+
+def test_unpublished_local_branch_check_only_reports_available(tmp_path):
+    _, repo, peer = repositories(tmp_path)
+    git("switch", "-c", "local/pr1-pr2", cwd=repo)
+    before = git("rev-parse", "HEAD", cwd=repo)
+    push_peer_commit(peer, "incoming on main")
+
+    report = updater(repo).run(check_only=True)
+
+    assert report.status == "available", report.lines
+    assert git("rev-parse", "HEAD", cwd=repo) == before
+
+
+def test_local_branch_without_any_official_remote_explains_how_to_add_it(tmp_path):
     _, repo, _ = repositories(tmp_path)
-    git("switch", "-c", "feat/local-only", cwd=repo)
+    git("switch", "-c", "local/pr1-pr2", cwd=repo)
+    git("remote", "remove", "origin", cwd=repo)
     before = git("rev-parse", "HEAD", cwd=repo)
 
     report = updater(repo).run()
 
     assert report.status == "blocked"
     assert git("rev-parse", "HEAD", cwd=repo) == before
-    assert any("git push -u origin feat/local-only" in line for line in report.lines)
+    assert any("git remote add" in line for line in report.lines)
+    assert not any("git push" in line for line in report.lines)
 
 
 def test_published_branch_without_upstream_is_adopted_and_updated(tmp_path):
