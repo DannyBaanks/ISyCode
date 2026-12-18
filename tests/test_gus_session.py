@@ -457,6 +457,20 @@ async def test_gus_settings_choices_are_drafts_until_save(tmp_path, monkeypatch,
         configure_locale("en")
 
 
+def _model_button_laid_out(form):
+    """True once the settings form has mounted and laid out its model button.
+
+    The screen becomes current before compose finishes, so on a slow runner the
+    button may not exist yet; keep waiting instead of raising NoMatches.
+    """
+    from textual.css.query import NoMatches
+
+    try:
+        return bool(form.query_one("#gus-settings-model").region.area)
+    except NoMatches:
+        return False
+
+
 @pytest.mark.asyncio
 async def test_gus_settings_model_button_picks_gus_model_without_touching_chat(tmp_path, monkeypatch):
     from isycode.providers import resolved_chat_model, selected_provider_name
@@ -481,7 +495,7 @@ async def test_gus_settings_model_button_picks_gus_model_without_touching_chat(t
         for _ in range(30):
             await pilot.pause(0.1)
             form = app.screen
-            if isinstance(form, GusSettingsScreen) and form.query_one("#gus-settings-model").region.area:
+            if isinstance(form, GusSettingsScreen) and _model_button_laid_out(form):
                 break
         assert isinstance(form, GusSettingsScreen)
         button = form.query_one("#gus-settings-model")
@@ -520,7 +534,7 @@ async def test_gus_settings_model_button_runs_the_real_picker_flow(tmp_path, mon
         for _ in range(30):
             await pilot.pause(0.1)
             form = app.screen
-            if isinstance(form, GusSettingsScreen) and form.query_one("#gus-settings-model").region.area:
+            if isinstance(form, GusSettingsScreen) and _model_button_laid_out(form):
                 break
         assert isinstance(form, GusSettingsScreen)
         button = form.query_one("#gus-settings-model")
