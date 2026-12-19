@@ -318,7 +318,11 @@ def test_startup_splash_remains_in_chat_and_scrolls_away(tmp_path, monkeypatch, 
             await pilot.pause()
             board = app.query_one("#idle-board")
             assert app._idle_mounted()
-            app._mount_user_turn("hola")
+            # The board fills the idle chat, so how far the first turn
+            # overflows depends on how many startup notices sit beside it.
+            # A turn taller than one notice line keeps this about following
+            # the tail on every host, not about the notices' length.
+            app._mount_user_turn("hola\n" + "\n".join(f"línea {n}" for n in range(1, 7)))
             await pilot.pause()
             assert app.query_one("#idle-board") is board
             assert board.has_class("startup-archived")
