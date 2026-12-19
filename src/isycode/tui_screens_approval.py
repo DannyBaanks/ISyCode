@@ -282,16 +282,14 @@ class WriteApprovalScreen(ApprovalScreen):
             kind = tr("Replace whole file") if self.replaces_whole_file else tr("Change file")
         with Vertical(id="write-approval-card", classes="isy-dialog"):
             yield Static(kind, id="write-approval-title", classes="isy-dialog-title", markup=False)
+            # What changes comes first: the path, the counts and the exact diff
+            # are visible on 80x24 before any action. The structural fields and
+            # the folder follow below, still inside the same scrolling review.
             with VerticalScroll(id="write-approval-body", classes="isy-dialog-body"):
-                yield self._structural_summary(
-                    owner="workspace file edit", scope=self.preview.path,
-                    duration="one-use, digest-bound approval",
-                    not_granted="no other files, no commands, no secrets")
                 yield Static(self.preview.path, id="write-approval-path", markup=False)
                 if self.preview.destination:
                     yield Static(self.preview.destination, id="write-approval-destination", markup=False)
                 yield Static(
-                    tr("Folder: {root}\n", root=self.preview.request.workspace_root) +
                     (tr("+{added} / -{removed} lines. This puts the file back as it was before ISyCode's "
                         "last change; nothing changes unless you apply it.", added=added, removed=removed)
                      if self.preview.is_undo else
@@ -301,7 +299,13 @@ class WriteApprovalScreen(ApprovalScreen):
                     id="write-approval-summary", markup=False)
                 yield Static(tr(""), id="write-approval-peer", markup=False)
                 with Vertical(id="write-approval-diff", classes="isy-dialog-detail"):
-                    yield DiffView(self.preview.diff)
+                    yield DiffView(self.preview.diff, show_paths=False)
+                yield self._structural_summary(
+                    owner="workspace file edit", scope=self.preview.path,
+                    duration="one-use, digest-bound approval",
+                    not_granted="no other files, no commands, no secrets")
+                yield Static(tr("Folder: {root}\n", root=self.preview.request.workspace_root).rstrip(),
+                             id="write-approval-folder", classes="isy-dialog-structural", markup=False)
             with Vertical(id="write-approval-actions", classes="isy-dialog-actions"):
                 with Horizontal():
                     yield Button(tr("Reject"), id="write-approval-reject", classes="-refuse")
@@ -384,11 +388,6 @@ class BatchApprovalScreen(ModalScreen[str]):
                          id="batch-approval-title", classes="isy-dialog-title")
             with VerticalScroll(id="batch-approval-body", classes="isy-dialog-body"):
                 yield Static(
-                    tr("Owner: workspace edit pack\nScope: {len} files · +{added} / -{removed} lines\nDuration: one-use approval bound to the whole manifest\nNot granted: no other files, no commands, no secrets", len=len(self.previews), added=added, removed=removed)
-                    if self.transaction else
-                    tr("Owner: workspace file edit (batch)\nScope: {len} files · +{added} / -{removed} lines\nDuration: one-use, digest-bound approval per change\nNot granted: no other files, no commands, no secrets", len=len(self.previews), added=added, removed=removed),
-                    id="batch-approval-structural", markup=False)
-                yield Static(
                     tr("Total +{added} / -{removed} lines across {len} files. One approval covers this exact manifest. Every file is applied, or every applied file is rolled back. If recovery cannot be verified, the result is NOT_VERIFIABLE. Parent folders are not created.", added=added, removed=removed, len=len(self.previews))
                     if self.transaction else
                     tr("Total +{added} / -{removed} lines across {len} files. Approving here issues one single-use, digest-bound approval per change — no lasting permission is created, and a file that changes before it is applied is refused.", added=added, removed=removed, len=len(self.previews)), id="batch-approval-summary", markup=False)
@@ -396,6 +395,11 @@ class BatchApprovalScreen(ModalScreen[str]):
                     for preview in self.previews:
                         yield Static(preview.path, markup=False)
                         yield DiffView(preview.diff)
+                yield Static(
+                    tr("Owner: workspace edit pack\nScope: {len} files · +{added} / -{removed} lines\nDuration: one-use approval bound to the whole manifest\nNot granted: no other files, no commands, no secrets", len=len(self.previews), added=added, removed=removed)
+                    if self.transaction else
+                    tr("Owner: workspace file edit (batch)\nScope: {len} files · +{added} / -{removed} lines\nDuration: one-use, digest-bound approval per change\nNot granted: no other files, no commands, no secrets", len=len(self.previews), added=added, removed=removed),
+                    id="batch-approval-structural", classes="isy-dialog-structural", markup=False)
             with Horizontal(id="batch-approval-actions", classes="isy-dialog-actions"):
                 yield Button(tr("Reject all"), id="batch-approval-reject")
                 if not self.transaction:
@@ -442,11 +446,10 @@ class CommandApprovalScreen(ApprovalScreen):
         with Vertical(id="command-approval-card", classes="isy-dialog"):
             yield Static(tr("Command · review"),
                          id="command-approval-title", classes="isy-dialog-title")
+            # The exact command comes first so it is visible on 80x24 next to
+            # the actions; the structural fields and limits follow below.
+            scope = preview.scope if preview.scope != "." else tr("workspace root")
             with VerticalScroll(id="command-approval-body", classes="isy-dialog-body"):
-                yield self._structural_summary(
-                    owner="sandboxed command run", scope=preview.scope,
-                    duration=tr("one-use, stops after {seconds} s", seconds=preview.timeout_s),
-                    not_granted="network blocked, no other paths, no undo")
                 yield Static(tr("Folder: {root}\n", root=preview.request.workspace_root) +
                              tr("Run a command · {cwd}", cwd=preview.cwd if preview.cwd != "." else tr("workspace root")),
                              id="command-approval-location", markup=False)
@@ -458,8 +461,15 @@ class CommandApprovalScreen(ApprovalScreen):
                         rtk = preview.request.parameters["rtk"]
                         yield Static(Text(tr("RTK suggestion: {join}", join=shlex.join(rtk["rewrite_argv"]))))
                         yield Static(Text(tr("Executes the original once; output compression by native RTK pipe.\n{version} · SHA-256 {sha256}", version=rtk["version"], sha256=rtk["sha256"])))
-                yield Static(tr("Scope: {scope}", scope=preview.scope),
-                             id="command-approval-scope", markup=False)
+                yield Static(
+                    tr("Program: {program}\nStops after {timeout} s · network blocked · "
+                       "{hidden} sensitive paths hidden\nIt may change files in this workspace; those changes "
+                       "cannot be undone with /undo. Nothing runs unless you approve it.",
+                       program=preview.program, timeout=preview.timeout_s, hidden=hidden), markup=False)
+                yield self._structural_summary(
+                    owner="sandboxed command run", scope=scope,
+                    duration=tr("one-use, stops after {seconds} s", seconds=preview.timeout_s),
+                    not_granted="network blocked, no other paths, no undo")
                 budget = tr("Temporary input-copy budget: {mib} MiB for this command.",
                             mib=f"{preview.max_stage_bytes / (1024 * 1024):g}")
                 if preview.max_stage_bytes > COMMAND_DEFAULT_STAGE_BYTES:
@@ -468,11 +478,6 @@ class CommandApprovalScreen(ApprovalScreen):
                         "This does not grant extra permissions; sandbox and file-change limits are unchanged. "
                         "Insufficient disk space still stops the run.")
                 yield Static(budget, id="command-approval-budget", markup=False)
-                yield Static(
-                    tr("Program: {program}\nStops after {timeout} s · network blocked · "
-                       "{hidden} sensitive paths hidden\nIt may change files in this workspace; those changes "
-                       "cannot be undone with /undo. Nothing runs unless you approve it.",
-                       program=preview.program, timeout=preview.timeout_s, hidden=hidden), markup=False)
             with Horizontal(id="command-approval-actions", classes="isy-dialog-actions"):
                 yield Button(tr("Reject"), id="command-approval-reject", classes="-refuse")
                 yield Button(tr("Run command"), id="command-approval-run", variant="warning")
@@ -507,14 +512,14 @@ class CommitApprovalScreen(ApprovalScreen):
             yield Static((tr("Commit {count} files", count=len(preview.paths)) if len(preview.paths) != 1 else tr("Commit 1 file")),
                          id="commit-approval-title", classes="isy-dialog-title")
             with VerticalScroll(id="commit-approval-body", classes="isy-dialog-body"):
+                yield Static(Text(tr("{message_}\n\nFiles: {files}\nHooks do not run and nothing is pushed. If a file changes before you approve, the commit is refused.", message_=preview.message, files=files)), id="commit-approval-summary")
+                with Vertical(id="commit-approval-diff", classes="isy-dialog-detail"):
+                    yield DiffView(preview.diff or "(no content changes)")
                 yield self._structural_summary(
                     owner="git commit", scope=f"{len(preview.paths)} files",
                     duration="one-use approval",
                     not_granted="no push, no hooks, no other files")
                 yield Static(tr("Folder: {root}\n", root=preview.request.workspace_root), markup=False)
-                yield Static(Text(tr("{message_}\n\nFiles: {files}\nHooks do not run and nothing is pushed. If a file changes before you approve, the commit is refused.", message_=preview.message, files=files)), id="commit-approval-summary")
-                with Vertical(id="commit-approval-diff", classes="isy-dialog-detail"):
-                    yield DiffView(preview.diff or "(no content changes)")
             with Horizontal(id="commit-approval-actions", classes="isy-dialog-actions"):
                 yield Button(tr("Reject"), id="commit-approval-reject", classes="-refuse")
                 yield Button(tr("Commit"), id="commit-approval-apply", variant="warning")
