@@ -176,7 +176,8 @@ def test_provider_list_marks_providers_that_already_have_a_key(tmp_path, monkeyp
     configure(tmp_path, monkeypatch)
     import isycode.tui_app_providers as providers_tui
 
-    states = {"anthropic": "saved", "groq": "missing", "deepseek": "optional"}
+    states = {"anthropic": "saved", "groq": "missing", "deepseek": "optional",
+              "claude": "subscription"}
     monkeypatch.setattr(providers_tui, "provider_credential_state",
                         lambda key: states.get(key, "missing"))
 
@@ -190,5 +191,7 @@ def test_provider_list_marks_providers_that_already_have_a_key(tmp_path, monkeyp
             assert "Ready to use" not in labels["groq"]
             # No key needed is not the same as set up: it gets no mark.
             assert "Ready to use" not in labels["deepseek"]
+            # A subscription provider is only marked once a sign-in is known.
+            assert "Ready to use" not in labels["claude"]
             await pilot.press("escape")
     asyncio.run(scenario())

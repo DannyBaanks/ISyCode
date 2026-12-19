@@ -146,10 +146,11 @@ class ProviderMixin:
                 raw_state, status = self._provider_credential_status(key, state=override)
                 current = key == active or (key == "openai" and active == "chatgpt")
                 mark = "*" if current else " "
-                # Say which providers already have a key or a sign-in, so
-                # nobody has to open each one to find out.
+                # Say which providers already have a key or a confirmed sign-in,
+                # so nobody has to open each one to find out. "subscription"
+                # only names the kind of account, not that one is signed in.
                 ready = raw_state in {"environment", "saved", "stored", "legacy",
-                                      "subscription", "signed-in", "session"}
+                                      "signed-in", "session"}
                 note = (tr("  ·  Current") if current
                         else tr("  ·  Ready to use") if ready else "")
                 display_provider = "chatgpt" if key == "openai" and active == "chatgpt" else key
