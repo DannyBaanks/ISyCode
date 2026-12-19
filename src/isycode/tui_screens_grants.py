@@ -518,21 +518,35 @@ class AddCredentialScreen(ModalScreen[dict[str, str] | None]):
     CSS = DECISION_CSS + """
     AddCredentialScreen { align: center middle; background: #000000 58%; }
     #credential-form { width: 76; }
-    #credential-form Input { height: 3; margin-bottom: 1; background: #000000; }
+    #credential-form Input { height: 3; margin-bottom: 0; background: #000000; }
+    #credential-pair { height: 3; }
+    #credential-pair Input { width: 1fr; }
+    #credential-form-help { margin-bottom: 0; }
     """
     BINDINGS = [Binding("escape", "cancel", "Cancel")]
 
     def compose(self) -> ComposeResult:
+        # Every field fits the 10-row review area at once (80x24 included) and
+        # keeps its name in the border after you start typing.
         with Vertical(id="credential-form", classes="isy-dialog"):
             yield Static(tr("Add a named API key"), id="credential-form-title", classes="isy-dialog-title")
             with VerticalScroll(id="credential-body", classes="isy-dialog-body"):
-                yield Static(tr("Saved in the operating system keyring and never shown after saving. "
-                    "Use service id `isyco-gateway` to supply the Gateway MCP."),
-                    id="credential-form-help")
-                yield Input(placeholder=tr("Name shown in Settings"), id="credential-name")
-                yield Input(placeholder=tr("Service id, e.g. isyco-gateway"), id="credential-service")
-                yield Input(placeholder=tr("Purpose / where this key is used"), id="credential-purpose")
-                yield Input(placeholder=tr("Paste API key…"), password=True, id="credential-secret")
+                yield Static(tr("Saved in the system keyring and never shown again."),
+                             id="credential-form-help")
+                with Horizontal(id="credential-pair"):
+                    name = Input(placeholder=tr("Shown in Settings"), id="credential-name")
+                    name.border_title = tr("Name")
+                    yield name
+                    service = Input(placeholder=tr("e.g. isyco-gateway for the Gateway MCP"),
+                                    id="credential-service")
+                    service.border_title = tr("Service id")
+                    yield service
+                secret = Input(placeholder=tr("Paste API key…"), password=True, id="credential-secret")
+                secret.border_title = tr("API key")
+                yield secret
+                purpose = Input(placeholder=tr("Where this key is used"), id="credential-purpose")
+                purpose.border_title = tr("Purpose")
+                yield purpose
             with Horizontal(id="credential-form-actions", classes="isy-dialog-actions"):
                 yield Button(tr("Cancel"), id="credential-cancel")
                 yield Button(tr("Save key"), id="credential-save", variant="primary")

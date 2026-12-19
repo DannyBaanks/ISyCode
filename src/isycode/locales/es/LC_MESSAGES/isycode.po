@@ -8078,3 +8078,27 @@ msgstr "+{added} / -{removed} líneas · no se escribe nada hasta que lo aplique
 
 msgid "If the file changes before it is applied, the change is refused."
 msgstr "Si el archivo cambia antes de aplicarlo, se rechaza el cambio."
+
+msgid "Saved in the system keyring and never shown again."
+msgstr "Se guarda en el llavero del sistema y no se vuelve a mostrar."
+
+msgid "Shown in Settings"
+msgstr "Como se verá en Configuración"
+
+msgid "e.g. isyco-gateway for the Gateway MCP"
+msgstr "p. ej. isyco-gateway para el Gateway MCP"
+
+msgid "Where this key is used"
+msgstr "Dónde se usa esta clave"
+
+msgid "Name"
+msgstr "Nombre"
+
+msgid "Service id"
+msgstr "Id de servicio"
+
+msgid "API key"
+msgstr "Clave de API"
+
+msgid "Purpose"
+msgstr "Para qué"

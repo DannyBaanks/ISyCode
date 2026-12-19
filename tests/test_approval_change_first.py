@@ -41,3 +41,26 @@ def test_write_review_puts_the_diff_above_the_structural_fields(tmp_path: Path):
             assert diff.region.y < body.region.bottom
 
     asyncio.run(scenario())
+
+
+def test_api_key_form_shows_every_field_with_its_name_on_80x24():
+    from textual.widgets import Input
+    from isycode.tui_screens_grants import AddCredentialScreen
+
+    class Host(App):
+        async def on_mount(self):
+            await self.push_screen(AddCredentialScreen())
+
+    async def scenario():
+        app = Host()
+        async with app.run_test(size=(80, 24)) as pilot:
+            await pilot.pause()
+            body = app.screen.query_one("#credential-body")
+            for field_id in ("credential-name", "credential-service", "credential-secret",
+                             "credential-purpose"):
+                field = app.screen.query_one("#" + field_id, Input)
+                assert field.border_title
+                # The field's text row is inside the visible review area.
+                assert body.region.y <= field.region.y + 1 < body.region.bottom, field_id
+
+    asyncio.run(scenario())

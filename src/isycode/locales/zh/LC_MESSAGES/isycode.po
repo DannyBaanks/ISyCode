@@ -8078,3 +8078,27 @@ msgstr "+{added} / -{removed} 行 · 在你应用之前不会写入任何内容"
 
 msgid "If the file changes before it is applied, the change is refused."
 msgstr "如果文件在应用前发生变化，此更改将被拒绝。"
+
+msgid "Saved in the system keyring and never shown again."
+msgstr "保存在系统密钥环中，之后不会再显示。"
+
+msgid "Shown in Settings"
+msgstr "在设置中显示的名称"
+
+msgid "e.g. isyco-gateway for the Gateway MCP"
+msgstr "例如 isyco-gateway（用于 Gateway MCP）"
+
+msgid "Where this key is used"
+msgstr "此密钥的用途"
+
+msgid "Name"
+msgstr "名称"
+
+msgid "Service id"
+msgstr "服务 ID"
+
+msgid "API key"
+msgstr "API 密钥"
+
+msgid "Purpose"
+msgstr "用途"
