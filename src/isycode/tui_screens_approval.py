@@ -290,21 +290,21 @@ class WriteApprovalScreen(ApprovalScreen):
                 if self.preview.destination:
                     yield Static(self.preview.destination, id="write-approval-destination", markup=False)
                 yield Static(
-                    (tr("+{added} / -{removed} lines. This puts the file back as it was before ISyCode's "
-                        "last change; nothing changes unless you apply it.", added=added, removed=removed)
+                    (tr("+{added} / -{removed} lines · puts the file back as it was before ISyCode's last change",
+                        added=added, removed=removed)
                      if self.preview.is_undo else
-                     tr("+{added} / -{removed} lines. The assistant proposed this change; nothing is written "
-                        "unless you apply it. If the file changes before it is applied, the change is refused.",
+                     tr("+{added} / -{removed} lines · nothing is written unless you apply it",
                         added=added, removed=removed)),
                     id="write-approval-summary", markup=False)
                 yield Static(tr(""), id="write-approval-peer", markup=False)
                 with Vertical(id="write-approval-diff", classes="isy-dialog-detail"):
-                    yield DiffView(self.preview.diff, show_paths=False)
+                    yield DiffView(self.preview.diff, show_paths=False, narrow_header=False)
                 yield self._structural_summary(
                     owner="workspace file edit", scope=self.preview.path,
                     duration="one-use, digest-bound approval",
                     not_granted="no other files, no commands, no secrets")
-                yield Static(tr("Folder: {root}\n", root=self.preview.request.workspace_root).rstrip(),
+                yield Static(tr("Folder: {root}\n", root=self.preview.request.workspace_root)
+                             + tr("If the file changes before it is applied, the change is refused."),
                              id="write-approval-folder", classes="isy-dialog-structural", markup=False)
             with Vertical(id="write-approval-actions", classes="isy-dialog-actions"):
                 with Horizontal():

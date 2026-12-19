@@ -8069,3 +8069,12 @@ msgstr "File contents are unavailable. Grant workspace read access in Settings �
 
 msgid "Search is unavailable. Grant workspace read access in Settings · Authority & Security."
 msgstr "Search is unavailable. Grant workspace read access in Settings · Authority & Security."
+
+msgid "+{added} / -{removed} lines · puts the file back as it was before ISyCode's last change"
+msgstr "+{added} / -{removed} lines · puts the file back as it was before ISyCode's last change"
+
+msgid "+{added} / -{removed} lines · nothing is written unless you apply it"
+msgstr "+{added} / -{removed} lines · nothing is written unless you apply it"
+
+msgid "If the file changes before it is applied, the change is refused."
+msgstr "If the file changes before it is applied, the change is refused."

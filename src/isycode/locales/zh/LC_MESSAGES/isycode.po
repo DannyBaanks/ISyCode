@@ -8069,3 +8069,12 @@ msgstr "文件内容不可用。请在 设置 · 权限与安全 中授予工作
 
 msgid "Search is unavailable. Grant workspace read access in Settings · Authority & Security."
 msgstr "搜索不可用。请在 设置 · 权限与安全 中授予工作区读取权限。"
+
+msgid "+{added} / -{removed} lines · puts the file back as it was before ISyCode's last change"
+msgstr "+{added} / -{removed} 行 · 将文件恢复到 ISyCode 上次修改之前的状态"
+
+msgid "+{added} / -{removed} lines · nothing is written unless you apply it"
+msgstr "+{added} / -{removed} 行 · 在你应用之前不会写入任何内容"
+
+msgid "If the file changes before it is applied, the change is refused."
+msgstr "如果文件在应用前发生变化，此更改将被拒绝。"
