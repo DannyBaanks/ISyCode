@@ -14,13 +14,29 @@ class SettingRow:
     value: str
     help: str = ""
     value_style: str = TEXT
+    # Widest value in the list being shown. When set, the value column is
+    # sized to it so long names are not cut while short values (ON/OFF)
+    # leave half the row empty. Zero keeps the older even split.
+    value_cells: int = 0
 
     def __rich_console__(self, console: Console, options: ConsoleOptions) -> RenderResult:
         width = options.max_width
-        # Local help moves to the persistent preview at smaller widths.
-        help_width = max(0, width - 52) if width >= 78 else 0
-        name_width = min(26, max(12, (width - help_width - 2) // 2))
-        value_width = max(1, width - name_width - help_width - (4 if help_width else 2))
+        if self.value_cells:
+            value_width = max(1, min(self.value_cells, 24, width // 3))
+            help_width = 0
+            if width >= 78:
+                name_width = min(36, max(12, (width - value_width - 4) // 2))
+                help_width = width - name_width - value_width - 4
+            if help_width < 16:
+                # No room for help: the value follows the name and takes the rest.
+                help_width = 0
+                name_width = min(36, max(12, width - value_width - 2))
+                value_width = max(1, width - name_width - 2)
+        else:
+            # Local help moves to the persistent preview at smaller widths.
+            help_width = max(0, width - 52) if width >= 78 else 0
+            name_width = min(26, max(12, (width - help_width - 2) // 2))
+            value_width = max(1, width - name_width - help_width - (4 if help_width else 2))
         row = Table.grid(padding=(0, 1), expand=True)
         row.add_column(width=name_width, no_wrap=True, overflow="ellipsis")
         row.add_column(width=value_width, no_wrap=True, overflow="ellipsis")

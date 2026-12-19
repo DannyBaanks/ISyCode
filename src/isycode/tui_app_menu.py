@@ -29,6 +29,7 @@ from isycode.tui_screens_approval import ReviewConsentScreen
 from isycode.terminal_links import rich_markdown
 from isycode.streaming import StreamError, async_stream_complete
 from isycode.tui_diff import DiffView
+from rich.cells import cell_len
 from rich.text import Text
 from isycode.user_defaults import UserDefaultsStore
 from isycode.prompt_expansion import WORKSPACE_COMMANDS_DIR, load_user_commands
@@ -1561,11 +1562,14 @@ class MenuMixin:
                                    if entry.get("category_id", "Preferences") == self._settings_category]
         options = self.query_one("#action-list", OptionList)
         options.clear_options()
+        value_cells = max((cell_len(str(entry.get("display_value", "")))
+                           for entry in self._menu_filtered if "display_value" in entry), default=0)
         for entry in self._menu_filtered:
             if entry.get("category") or "display_value" in entry and self._menu_mode != "providers":
                 label = SettingRow(entry["label"].split(" · ", 1)[0],
                                    str(entry.get("display_value", "")), entry.get("detail", ""),
-                                   GREEN if entry.get("enabled") else MUTED if "enabled" in entry else TEXT)
+                                   GREEN if entry.get("enabled") else MUTED if "enabled" in entry else TEXT,
+                                   value_cells=value_cells)
             elif "enabled" in entry:
                 label = _authority_capability_label(entry["label"], bool(entry["enabled"]))
             elif entry.get("kind") == "section":
@@ -1590,6 +1594,16 @@ class MenuMixin:
         # are skipped, so every list starts on something Enter can open.
         highlight = next((index for index, entry in enumerate(self._menu_filtered)
                           if entry.get("kind") != "section"), None) if self._menu_filtered else None
+        # Intro text ("info") at the top is not a choice either: once the list
+        # has its real width, move to the first row Enter can act on.
+        actionable = next((index for index, entry in enumerate(self._menu_filtered)
+                           if entry.get("kind") not in ("section", "info")), None)
+        if highlight is not None and actionable is not None and actionable != highlight:
+            def _start_on_choice(options=options, rows=self._menu_filtered, index=actionable):
+                if options.is_mounted and self._menu_filtered is rows and options.highlighted == highlight:
+                    options.highlighted = index
+                    self._show_menu_detail(index)
+            self.call_after_refresh(_start_on_choice)
         options.highlighted = highlight
         self._show_menu_detail(highlight or 0)
         self._size_action_menu()
