@@ -254,6 +254,7 @@ class WriteApprovalScreen(ApprovalScreen):
     #write-approval-peer { display: none; }
     #write-approval-actions { height: auto; }
     #write-approval-actions Horizontal { height: 3; }
+    #write-approval-path { margin-bottom: 0; }
     """
     BINDINGS = [Binding("escape", "reject", "Reject"),
                 Binding("ctrl+c", "reject", "Reject", show=False),
