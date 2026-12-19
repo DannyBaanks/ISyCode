@@ -440,14 +440,14 @@ class ModelsScreen(ModalScreen):
             self.show_details(*self._detail_target)
 
     def show_details(self, provider: str, model: str) -> None:
-        from isycode.model_card import model_facts
+        from isycode.model_card import display_value, model_facts
         from isycode.provider_quotas import quota_panel_lines
         self._detail_target = (provider, model)
         card = Text()
         facts = model_facts(provider, model)
         for fact in facts:
             card.append(tr(fact.label) + ": ", style=MUTED)
-            card.append(fact.value + "\n", style=TEXT)
+            card.append(display_value(fact) + "\n", style=TEXT)
         if getattr(self.app, "_models_target", "chat") == "gus":
             from isycode.gus_slot import check_gus_model
             check = check_gus_model(provider, model)
@@ -783,8 +783,8 @@ class MultiHarnessScreen(ModalScreen[str | None]):
 
     def _section_title(self, harness_id: str) -> str:
         section = next((item for item in self.sections if item["harness_id"] == harness_id), {})
-        state = ("checking…" if section.get("checking") else
-                 "ready" if section.get("unlocked") else "folder unavailable")
+        state = (tr("checking…") if section.get("checking") else
+                 tr("ready") if section.get("unlocked") else tr("folder unavailable"))
         return f"{harness_id.upper()} · {state}"
 
     def _render_harness(self, harness_id: str) -> Text:
@@ -792,10 +792,10 @@ class MultiHarnessScreen(ModalScreen[str | None]):
         note = Text()
         note.append(harness_id.upper(), style=TEXT)
         if section is None or section.get("checking"):
-            note.append("  ·  checking…", style="#f6c77b")
+            note.append("  ·  " + tr("checking…"), style="#f6c77b")
             return note
         if not section.get("unlocked"):
-            note.append("  ·  folder unavailable", style="#9295a2")
+            note.append("  ·  " + tr("folder unavailable"), style="#9295a2")
             return note
         note.append("  ·  " + tr("ready"), style=CYAN)
         version = section.get("version_line") or "version answered"

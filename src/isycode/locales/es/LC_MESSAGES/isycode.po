@@ -368,7 +368,7 @@ msgid "Mobile host status"
 msgstr "Estado del host móvil"
 
 msgid "Bridge coordination · blocked in Secure"
-msgstr "Coordinación Bridge · bloqueada en Secure"
+msgstr "Coordinación Bridge · bloqueada en Security"
 
 msgid "Private access · Tailscale"
 msgstr "Acceso privado · Tailscale"
@@ -452,7 +452,7 @@ msgid "Copies validated .isycode-commands/*.md files after diff approval; origin
 msgstr "Copia archivos .isycode-commands/*.md validados tras aprobar el diff; los originales se quedan."
 
 msgid "Authority & Security"
-msgstr "Authority & Security"
+msgstr "Autoridad y seguridad"
 
 msgid "Multi Harness · settings & repair Compose"
 msgstr "Multi Harness · ajustes y reparar Compose"
@@ -707,7 +707,7 @@ msgid "workspace symbol search"
 msgstr "búsqueda de símbolos del workspace"
 
 msgid "Settings · Authority & Security"
-msgstr "Configuración · Authority & Security"
+msgstr "Configuración · Autoridad y seguridad"
 
 msgid "Security · Action journal (read-only)"
 msgstr "Security · Diario de acciones (solo lectura)"
@@ -932,10 +932,10 @@ msgid "Read-only local symbols; each request is reviewed before its protected pr
 msgstr "Símbolos locales de solo lectura; cada petición se revisa antes de arrancar su proceso protegido."
 
 msgid "ON · asks before each use"
-msgstr "ON · pregunta antes de cada uso"
+msgstr "activado · pregunta antes de cada uso"
 
 msgid "ON"
-msgstr "ON"
+msgstr "activado"
 
 msgid "{label} · {state}"
 msgstr "{label} · {state}"
@@ -2287,7 +2287,7 @@ msgid "None configured"
 msgstr "Sin configurar"
 
 msgid "OFF"
-msgstr "OFF"
+msgstr "desactivado"
 
 msgid "Open"
 msgstr "Abrir"
@@ -2428,7 +2428,7 @@ msgid "this model publishes no adjustable levels · provider default"
 msgstr "este modelo no publica niveles ajustables · default del provider"
 
 msgid "Provider decides · currently {level}"
-msgstr "Lo decide el provider · ahora {level}"
+msgstr "Lo decide el proveedor · ahora {level}"
 
 msgid "Provider decides the reasoning effort"
 msgstr "El provider decide el esfuerzo de razonamiento"
@@ -4144,7 +4144,7 @@ msgid "Role guidance cleared"
 msgstr "Guía de rol borrada"
 
 msgid "Not checked · Gateway host has no read grant. Configure it in Settings · Authority & Security."
-msgstr "Sin comprobar · el host del Gateway no tiene permiso de lectura. Configúralo en Configuración · Authority & Security."
+msgstr "Sin comprobar · el host del Gateway no tiene permiso de lectura. Configúralo en Configuración · Autoridad y seguridad."
 
 msgid "Checking Gateway MCP authorization…"
 msgstr "Comprobando la autorización MCP del Gateway…"
@@ -6217,7 +6217,7 @@ msgid "No additional provider auth metadata is available."
 msgstr "No hay más metadatos de autenticación del proveedor."
 
 msgid "Grant this provider host in Settings → Authority & Security."
-msgstr "Concede este host del proveedor en Configuración → Authority & Security."
+msgstr "Concede este host del proveedor en Configuración → Autoridad y seguridad."
 
 msgid "Checking"
 msgstr "Comprobando"
@@ -7304,7 +7304,7 @@ msgid "Gateway configuration error: {error}"
 msgstr "Error de configuración del Gateway: {error}"
 
 msgid "Not checked · grant Gateway MCP discovery in Settings · Authority & Security."
-msgstr "Sin comprobar · concede el descubrimiento de Gateway MCP en Configuración · Authority & Security."
+msgstr "Sin comprobar · concede el descubrimiento de Gateway MCP en Configuración · Autoridad y seguridad."
 
 msgid "Failed · {error}"
 msgstr "Falló · {error}"
@@ -7988,3 +7988,84 @@ msgstr "Carpeta temporal · este chat no se guarda · los archivos siguen el mod
 
 msgid "{root}\nClassic: asks before each edit and runs commands in a sandbox.\nFlow: works across your computer without asking. Shell commands run as you, not in a sandbox; /undo only restores workspace files.\nSecurity: everything off until you allow it.\nPush, commits outside the turn and permission changes always ask."
 msgstr "{root}\nClassic: pregunta antes de cada edición y corre los comandos en un sandbox.\nFlow: trabaja en toda tu computadora sin preguntar. Los comandos de shell corren como tu usuario, no en un sandbox; /undo solo restaura archivos del workspace.\nSecurity: todo apagado hasta que lo permitas.\nEl push, los commits ajenos al turno y los cambios de permisos siempre preguntan."
+
+msgid "Jan"
+msgstr "ene"
+
+msgid "Feb"
+msgstr "feb"
+
+msgid "Mar"
+msgstr "mar"
+
+msgid "Apr"
+msgstr "abr"
+
+msgid "May"
+msgstr "may"
+
+msgid "Jun"
+msgstr "jun"
+
+msgid "Jul"
+msgstr "jul"
+
+msgid "Aug"
+msgstr "ago"
+
+msgid "Sep"
+msgstr "sept"
+
+msgid "Oct"
+msgstr "oct"
+
+msgid "Nov"
+msgstr "nov"
+
+msgid "Dec"
+msgstr "dic"
+
+msgid "{month} {day} {time}"
+msgstr "{day} {month} {time}"
+
+msgid "Yes"
+msgstr "Sí"
+
+msgid "No"
+msgstr "No"
+
+msgid "Unknown"
+msgstr "Desconocido"
+
+msgid "Worked"
+msgstr "Funcionó"
+
+msgid "Not reported"
+msgstr "No informado"
+
+msgid "Sent by ISyCode"
+msgstr "Las envía ISyCode"
+
+msgid "Not sent by ISyCode for this provider"
+msgstr "ISyCode no las envía a este proveedor"
+
+msgid "Yes (no selectable levels)"
+msgstr "Sí (sin niveles para elegir)"
+
+msgid "folder unavailable"
+msgstr "carpeta no disponible"
+
+msgid "checking…"
+msgstr "comprobando…"
+
+msgid "grant its host in Settings · Authority & Security"
+msgstr "permite su host en Configuración · Autoridad y seguridad"
+
+msgid "This folder cannot be enumerated. Grant workspace read access in Settings · Authority & Security."
+msgstr "No se puede listar esta carpeta. Permite leer el workspace en Configuración · Autoridad y seguridad."
+
+msgid "File contents are unavailable. Grant workspace read access in Settings · Authority & Security."
+msgstr "El contenido del archivo no está disponible. Permite leer el workspace en Configuración · Autoridad y seguridad."
+
+msgid "Search is unavailable. Grant workspace read access in Settings · Authority & Security."
+msgstr "La búsqueda no está disponible. Permite leer el workspace en Configuración · Autoridad y seguridad."
