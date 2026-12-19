@@ -8105,3 +8105,6 @@ msgstr "Para qué"
 
 msgid "Not installed · {count}"
 msgstr "Sin instalar · {count}"
+
+msgid "  ·  Ready to use"
+msgstr "  ·  Listo para usar"

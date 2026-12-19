@@ -170,3 +170,25 @@ def test_model_setting_escape_returns_to_settings_and_keeps_active_model(tmp_pat
             from isycode.providers import resolved_chat_model
             assert resolved_chat_model("openai") == "gpt-6-luna"
     asyncio.run(scenario())
+
+
+def test_provider_list_marks_providers_that_already_have_a_key(tmp_path, monkeypatch):
+    configure(tmp_path, monkeypatch)
+    import isycode.tui_app_providers as providers_tui
+
+    states = {"anthropic": "saved", "groq": "missing", "deepseek": "optional"}
+    monkeypatch.setattr(providers_tui, "provider_credential_state",
+                        lambda key: states.get(key, "missing"))
+
+    async def scenario():
+        app = TUIApp()
+        async with app.run_test(size=(140, 40)) as pilot:
+            app._open_provider_menu()
+            await pilot.pause()
+            labels = {e.get("value"): e["label"] for e in app._menu_filtered if e.get("kind") == "provider"}
+            assert labels["anthropic"].endswith("Ready to use")
+            assert "Ready to use" not in labels["groq"]
+            # No key needed is not the same as set up: it gets no mark.
+            assert "Ready to use" not in labels["deepseek"]
+            await pilot.press("escape")
+    asyncio.run(scenario())

@@ -143,10 +143,15 @@ class ProviderMixin:
             if key and key in PRESETS:
                 preset = PRESETS[key]
                 override = "subscription" if (key == "openai" and active == "chatgpt") else None
-                _, status = self._provider_credential_status(key, state=override)
+                raw_state, status = self._provider_credential_status(key, state=override)
                 current = key == active or (key == "openai" and active == "chatgpt")
                 mark = "*" if current else " "
-                note = tr("  ·  Current") if current else ""
+                # Say which providers already have a key or a sign-in, so
+                # nobody has to open each one to find out.
+                ready = raw_state in {"environment", "saved", "stored", "legacy",
+                                      "subscription", "signed-in", "session"}
+                note = (tr("  ·  Current") if current
+                        else tr("  ·  Ready to use") if ready else "")
                 display_provider = "chatgpt" if key == "openai" and active == "chatgpt" else key
                 display_preset = PRESETS.get(display_provider, preset)
                 catalog_default = provider_default_model(display_provider) or display_preset.get("default_model") or DEFAULT_MODEL
