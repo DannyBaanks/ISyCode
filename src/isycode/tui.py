@@ -3337,11 +3337,13 @@ class TUIApp(SessionMixin, RailMixin, ProviderMixin, GusMixin, AuthorityMixin, R
                 self.run_worker(self._ensure_flow_local_mcps(), exclusive=False, exit_on_error=False)
             self.run_worker(self._check_gateway_async(), exclusive=False, exit_on_error=False)
             self.run_worker(self._check_model(), exclusive=False, exit_on_error=False)
+            # One short line on first start: a temporary folder never saves the
+            # chat, so the "Save conversations" hint only applies to recurring
+            # workspaces and would repeat the same news here.
             if not recurring:
                 self._append_startup("  " + tr(
-                    "Temporary workspace · this folder is the workspace; .isyroot is optional. "
-                    "File access follows the selected mode and grants. Chat history is not saved."), MUTED)
-            if not self._sessions_enabled():
+                    "Temporary folder · this chat is not saved · files follow the mode you chose."), MUTED)
+            elif not self._sessions_enabled():
                 self._append_startup("  " + tr(
                     "This conversation stays in memory · turn on “Save conversations” in "
                     "Settings → Authority (recurring workspaces only)."), MUTED)

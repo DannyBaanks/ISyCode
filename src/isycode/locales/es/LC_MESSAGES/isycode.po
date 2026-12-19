@@ -7982,3 +7982,9 @@ msgstr "Continuando el turno interrumpido con tu mensaje · no se repiten las he
 
 msgid "Interrupted turn restored · write to continue it or use /resume"
 msgstr "Turno interrumpido restaurado · escribe para continuarlo o usa /resume"
+
+msgid "Temporary folder · this chat is not saved · files follow the mode you chose."
+msgstr "Carpeta temporal · este chat no se guarda · los archivos siguen el modo que elegiste."
+
+msgid "{root}\nClassic: asks before each edit and runs commands in a sandbox.\nFlow: works across your computer without asking. Shell commands run as you, not in a sandbox; /undo only restores workspace files.\nSecurity: everything off until you allow it.\nPush, commits outside the turn and permission changes always ask."
+msgstr "{root}\nClassic: pregunta antes de cada edición y corre los comandos en un sandbox.\nFlow: trabaja en toda tu computadora sin preguntar. Los comandos de shell corren como tu usuario, no en un sandbox; /undo solo restaura archivos del workspace.\nSecurity: todo apagado hasta que lo permitas.\nEl push, los commits ajenos al turno y los cambios de permisos siempre preguntan."

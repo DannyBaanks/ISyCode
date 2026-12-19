@@ -215,12 +215,12 @@ class WorkspaceModeScreen(ModalScreen[str]):
 
     def _mode_copy(self) -> OnboardingCopy:
         return OnboardingCopy(
-            tr("{root}\nClassic (recommended): workspace-bounded review of edits and sandboxed commands, or trust this folder.\n"
-               "Flow: broad host access — reads, edits, host shell commands with network, and local MCPs run without questions. "
-               "Direct file tools still block sensitive files, but host shell commands run as your user (not a sandbox). "
-               "/undo restores captured workspace preimages (not arbitrary external or oversized host effects).\n"
+            tr("{root}\n"
+               "Classic: asks before each edit and runs commands in a sandbox.\n"
+               "Flow: works across your computer without asking. Shell commands run as you, "
+               "not in a sandbox; /undo only restores workspace files.\n"
                "Security: everything off until you allow it.\n"
-               "All modes keep Sentinel and receipts. Push, non-turn commits, and authority changes still ask.",
+               "Push, commits outside the turn and permission changes always ask.",
                root=str(self.root)),
             id="workspace-mode-copy", classes="isy-dialog-body")
 

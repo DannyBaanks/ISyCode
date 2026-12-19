@@ -7982,3 +7982,9 @@ msgstr "Continuing the interrupted turn with your message · completed tools are
 
 msgid "Interrupted turn restored · write to continue it or use /resume"
 msgstr "Interrupted turn restored · write to continue it or use /resume"
+
+msgid "Temporary folder · this chat is not saved · files follow the mode you chose."
+msgstr "Temporary folder · this chat is not saved · files follow the mode you chose."
+
+msgid "{root}\nClassic: asks before each edit and runs commands in a sandbox.\nFlow: works across your computer without asking. Shell commands run as you, not in a sandbox; /undo only restores workspace files.\nSecurity: everything off until you allow it.\nPush, commits outside the turn and permission changes always ask."
+msgstr "{root}\nClassic: asks before each edit and runs commands in a sandbox.\nFlow: works across your computer without asking. Shell commands run as you, not in a sandbox; /undo only restores workspace files.\nSecurity: everything off until you allow it.\nPush, commits outside the turn and permission changes always ask."

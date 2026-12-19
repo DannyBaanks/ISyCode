@@ -436,20 +436,23 @@ def test_panoramic_header_fills_chat_and_leaves_composer_visible(tmp_path, monke
                 board = app.query_one('#idle-board')
                 if height <= 28:
                     composer = app.query_one('#composer')
+                    chat = app.query_one(ChatArea)
                     # The resize and the app's post-layout repaint are separate
                     # refreshes on some Textual/platform combinations. Assert
-                    # only after the current layout has the compact board.
+                    # only after the current layout settles: either the compact
+                    # board, or (since the startup notice is one short line) a
+                    # whole picture that still leaves nothing to scroll.
+                    def settled():
+                        lines = plain_text(board).splitlines()
+                        compact = len(lines) <= 2 and "ISYCODE" in plain_text(board)
+                        whole = (any(_art_cells(line) for line in lines)
+                                 and chat.max_scroll_y == 0)
+                        return composer.region.bottom <= height and (compact or whole)
                     for _ in range(100):
                         await pilot.pause(0.05)
-                        board_lines = plain_text(board).splitlines()
-                        if (composer.region.bottom <= height
-                                and len(board_lines) <= 2
-                                and "ISYCODE" in plain_text(board)):
+                        if settled():
                             break
-                    board_lines = plain_text(board).splitlines()
-                    assert composer.region.bottom <= height
-                    assert len(board_lines) <= 2
-                    assert "ISYCODE" in plain_text(board)
+                    assert settled()
                     continue
                 # Resize dispatch and the app's post-layout repaint are separate
                 # refreshes on some Textual/platform combinations. Assert only
@@ -598,10 +601,10 @@ def test_landscape_follows_the_chat_and_leaves_when_it_cannot_be_read(tmp_path, 
                     assert len(lines) <= 2 and "ISYCODE" in lines[0]
             assert shown[(160, 45)] and shown[(100, 30)] and shown[(60, 36)]
             # 200x24 shows the whole picture since the Idea panel yields its
-            # rows on small terminals (finding 7); the others still cannot fit
-            # it beside the startup notices.
+            # rows on small terminals (finding 7). With the single short startup
+            # notice, mid-size windows may fit it too; a 40x12 window never does.
             assert shown[(200, 24)]
-            assert not (shown[(60, 24)] or shown[(50, 40)] or shown[(40, 12)])
+            assert not shown[(40, 12)]
 
     with capsys.disabled():
         asyncio.run(scenario())
