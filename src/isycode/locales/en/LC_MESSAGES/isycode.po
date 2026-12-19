@@ -8102,3 +8102,6 @@ msgstr "API key"
 
 msgid "Purpose"
 msgstr "Purpose"
+
+msgid "Not installed · {count}"
+msgstr "Not installed · {count}"

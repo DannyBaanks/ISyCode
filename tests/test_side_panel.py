@@ -256,7 +256,12 @@ def test_install_commands_are_shown_and_nothing_is_launched(tmp_path, monkeypatc
             assert note.content_size.width > 0
             assert all(len(note.render_line(i).text) <= note.content_size.width
                        for i in range(note.content_size.height))
-            assert "ON" not in plain_text(app.query_one("#lsp-status"))
+            status = plain_text(app.query_one("#lsp-status"))
+            assert "ON" not in status
+            # Optional servers that are absent share one quiet line, and an
+            # installed server this machine cannot sandbox is not an error mark.
+            assert "Not Installed · 1" in status and "gopls" in status
+            assert "✗" not in status
 
     with capsys.disabled():
         asyncio.run(scenario())
