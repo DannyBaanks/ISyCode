@@ -313,3 +313,28 @@ def test_connections_title_follows_probe_results_and_button_opens_integrations(t
 
     with capsys.disabled():
         asyncio.run(scenario())
+
+
+def test_disabled_rail_buttons_stay_readable(tmp_path, monkeypatch, capsys):
+    """A disabled action such as "No plan pending" keeps about 7:1 contrast on black."""
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("ISYCODE_STATE_HOME", str(tmp_path / "state"))
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "xdg"))
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "config"))
+    UserDefaultsStore().update(new_workspace="temporary", new_workspace_mode="security", locale="en")
+
+    async def scenario():
+        app = TUIApp()
+        async with app.run_test(size=(140, 40)) as pilot:
+            await app.wait_for_ready()
+            await pilot.pause()
+            app.action_toggle_sidebar()
+            await pilot.pause()
+            button = app.query_one("#review-plan")
+            assert button.disabled
+            assert button.styles.opacity == 1.0
+            assert button.styles.text_opacity == 1.0
+            assert button.styles.color.hex.lower() == "#8b96a1"
+
+    with capsys.disabled():
+        asyncio.run(scenario())
