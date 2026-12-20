@@ -112,6 +112,7 @@ from textual.containers import Horizontal, Vertical
 from textual.screen import ModalScreen
 from textual.css.query import NoMatches
 from textual.dom import NoScreen
+from textual.geometry import Size
 from textual.events import Key, Resize
 from textual.widget import Widget
 from textual.widgets import (
@@ -2845,8 +2846,8 @@ class TUIApp(SessionMixin, RailMixin, ProviderMixin, GusMixin, AuthorityMixin, R
 
         Modal screens center their card on the whole terminal, so a wide rail
         used to be painted over and its labels were clipped mid-word. Reserve
-        the visible rail width as right padding: the card stays legible and the
-        rail keeps its content behind the overlay.
+        the visible rail width beside the card: the card stays legible and the
+        rail keeps its content, dimmed, behind the overlay.
         """
         if isinstance(screen, ModalScreen):
             self._reserve_rail_for_modal(screen)
@@ -2891,28 +2892,83 @@ class TUIApp(SessionMixin, RailMixin, ProviderMixin, GusMixin, AuthorityMixin, R
             board.remove_class("modal-covered")
 
     def _reserve_rail_for_modal(self, screen: ModalScreen) -> None:
-        """Pad a modal screen on the right by the visible rail width."""
+        """Keep a modal's card over the chat column, clear of the visible rail.
+
+        The space is reserved on the card, never on the screen. Textual draws
+        the dimmed base screen only inside a ModalScreen's content region, so
+        right padding on the screen painted the rail columns solid black instead
+        of showing the rail behind the overlay. The children are composed after
+        ``push_screen`` returns, so the margin is applied once they exist.
+        """
+        width = self._modal_rail_reserve()
+        if screen.children:
+            self._apply_rail_reserve(screen, width)
+        else:
+            screen.call_later(self._apply_rail_reserve, screen, width)
+
+    def _modal_rail_reserve(self) -> int:
+        """Columns a modal should leave free on the right for the visible rail."""
         if not getattr(self, "_rail_visible", False):
-            return
+            return 0
         try:
             rail = self.query_one(SidePanel)
             main = self.query_one("#main", Widget)
         except Exception:
-            return
+            return 0
         if not rail.display or not main.display:
-            return
+            return 0
         width = int(rail.outer_size.width or 0)
         if width <= 0:
             width = int(getattr(self, "_rail_width", 0) or 0)
         if width <= 0:
-            return
+            return 0
         # Keep the dialog readable: a card squeezed into a narrow column wraps
         # the copy into more lines than it can show. The rail is only reserved
         # when the main column still has room for a normal-width dialog.
         available = int(self.size.width or 0) - width
         if available < 60:
+            return 0
+        return width
+
+    def _apply_rail_reserve(self, screen: ModalScreen, width: int) -> None:
+        """Add ``width`` columns of right margin to each top-level child of ``screen``.
+
+        A centered card then sits in the columns left of the rail, exactly where
+        the old screen padding put it. Its maximum width is capped to those
+        columns too, so a percentage width cannot stretch it back over the rail.
+        Earlier reservations on the same screen are undone first, so a screen
+        pushed again after the rail was hidden goes back to its own geometry.
+        """
+        saved: dict[Widget, tuple[Any, Any]] = getattr(screen, "_isy_rail_saved", {})
+        for child, (margin, max_width) in saved.items():
+            for rule, value in (("margin", margin), ("max_width", max_width)):
+                if value is None:
+                    child.styles.inline.clear_rule(rule)
+                else:
+                    child.styles.inline.set_rule(rule, value)
+            child.refresh(layout=True)
+        saved = {}
+        screen._isy_rail_saved = saved
+        if width <= 0:
             return
-        screen.styles.padding = (0, width, 0, 0)
+        size = screen.size if screen.size.width else self.size
+        available = max(1, int(size.width) - width)
+        for child in list(screen.children):
+            if not isinstance(child, Widget) or not child.display:
+                continue
+            inline = child.styles.inline
+            saved[child] = (inline.get_rule("margin"), inline.get_rule("max_width"))
+            top, right, bottom, left = child.styles.margin
+            cap = available - left - right
+            max_width = child.styles.max_width
+            if max_width is not None:
+                try:
+                    cap = min(cap, int(max_width.resolve(Size(available, size.height), size)))
+                except Exception:
+                    pass
+            child.styles.margin = (top, right + width, bottom, left)
+            child.styles.max_width = max(1, cap)
+            child.refresh(layout=True)
 
     async def _await_screen(self, screen: Any) -> Any:
         """Show a modal screen and wait for its result from a worker or a plain task.

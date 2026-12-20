@@ -6,8 +6,10 @@ the bottom of the card, cutting the sentence that explains what the choice
 does. These tests pin the geometry that fixed both.
 """
 import asyncio
+import io
 
 import pytest
+from rich.console import Console
 from textual.widgets import Button, OptionList
 
 from isycode.tui import SidePanel, TUIApp
@@ -18,6 +20,70 @@ from test_daily_tui import configure
 def _overlap(first, second) -> int:
     """Columns shared by two regions."""
     return max(0, min(first.right, second.right) - max(first.x, second.x))
+
+
+def _visible_text(app) -> list[str]:
+    """What the terminal shows: the active screen over its dimmed base screens."""
+    width, height = app.size
+    console = Console(width=width, height=height, file=io.StringIO(), force_terminal=True,
+                      color_system="truecolor", record=True, legacy_windows=False, safe_box=False)
+    console.print(app.screen._compositor.render_update(
+        full=True, screen_stack=app._background_screens))
+    return console.export_text(styles=False).splitlines()
+
+
+def _rail_text(app, rail) -> str:
+    lines = _visible_text(app)[rail.region.y:rail.region.bottom]
+    return "\n".join(line[rail.region.x:rail.region.right] for line in lines)
+
+
+@pytest.mark.parametrize("screen_name", ["mode", "quick", "confirm"])
+def test_modal_keeps_the_rail_visible_behind_the_overlay(tmp_path, monkeypatch, screen_name):
+    """The rail stays on screen, dimmed, while a dialog sits over the chat.
+
+    Reserving the rail as right padding on the ModalScreen made Textual paint
+    those columns solid black: it only draws the dimmed base screen inside the
+    modal screen's content region. The rail's own text must still be there.
+    """
+    from isycode.tui_screens_approval import ConfirmScreen
+
+    configure(tmp_path, monkeypatch)
+
+    async def scenario():
+        app = TUIApp()
+        async with app.run_test(size=(140, 40)) as pilot:
+            await pilot.pause()
+            if not app.query_one(SidePanel).display:
+                app.action_toggle_sidebar()
+                await pilot.pause()
+            rail = app.query_one(SidePanel)
+            assert rail.display, "the rail must be visible for this geometry"
+            before = _rail_text(app, rail)
+            assert "Overvie" in before, before
+            if screen_name == "quick":
+                screen = QuickStartScreen(tmp_path, provider_ready=False)
+            elif screen_name == "mode":
+                screen = WorkspaceModeScreen(tmp_path)
+            else:
+                screen = ConfirmScreen("Trust this folder?", "Body", "Trust this folder")
+            app.push_screen(screen)
+            await pilot.pause()
+            await pilot.pause()
+            behind = _rail_text(app, rail)
+            # The rail is still drawn, only tinted by the overlay: nothing is
+            # blacked out. Its status rows may update meanwhile (the LSP check
+            # finishes in the background), so compare structure, not every word.
+            for label in ("Overvie", "Files", "Sentinel", "Workspace"):
+                assert label in behind, behind
+            drawn_before = [bool(line.strip("│ ")) for line in before.splitlines()]
+            drawn_behind = [bool(line.strip("│ ")) for line in behind.splitlines()]
+            assert drawn_behind == drawn_before, behind
+            card = app.screen.query_one(".isy-dialog")
+            assert _overlap(card.region, rail.region) == 0, (card.region, rail.region)
+            app.pop_screen()
+            await pilot.pause()
+
+    asyncio.run(scenario())
 
 
 @pytest.mark.parametrize("screen_name", ["mode", "quick"])
