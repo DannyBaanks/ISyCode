@@ -8297,3 +8297,130 @@ msgstr "磁盘存在 · 尚未加载到对话"
 
 msgid "temporary"
 msgstr "临时"
+
+msgid "Temporary folder · this chat is not saved · files follow the mode you chose."
+msgstr "临时文件夹 · 此对话不会保存 · 文件访问遵循你选择的模式。"
+
+msgid "{root}\nClassic: asks before each edit and runs commands in a sandbox.\nFlow: works across your computer without asking. Shell commands run as you, not in a sandbox; /undo only restores workspace files.\nSecurity: everything off until you allow it.\nPush, commits outside the turn and permission changes always ask."
+msgstr "{root}\nClassic：每次编辑前询问，命令在沙箱中运行。\nFlow：无需询问即可在整台电脑上工作。Shell 命令以你的用户身份运行，不在沙箱中；/undo 只恢复工作区文件。\nSecurity：在你允许之前全部关闭。\n推送、轮次之外的提交和权限变更始终会询问。"
+
+msgid "Jan"
+msgstr "1月"
+
+msgid "Feb"
+msgstr "2月"
+
+msgid "Mar"
+msgstr "3月"
+
+msgid "Apr"
+msgstr "4月"
+
+msgid "May"
+msgstr "5月"
+
+msgid "Jun"
+msgstr "6月"
+
+msgid "Jul"
+msgstr "7月"
+
+msgid "Aug"
+msgstr "8月"
+
+msgid "Sep"
+msgstr "9月"
+
+msgid "Oct"
+msgstr "10月"
+
+msgid "Nov"
+msgstr "11月"
+
+msgid "Dec"
+msgstr "12月"
+
+msgid "{month} {day} {time}"
+msgstr "{month}{day}日 {time}"
+
+msgid "Yes"
+msgstr "是"
+
+msgid "No"
+msgstr "否"
+
+msgid "Unknown"
+msgstr "未知"
+
+msgid "Worked"
+msgstr "成功"
+
+msgid "Not reported"
+msgstr "未公布"
+
+msgid "Sent by ISyCode"
+msgstr "由 ISyCode 发送"
+
+msgid "Not sent by ISyCode for this provider"
+msgstr "ISyCode 不会为此提供商发送"
+
+msgid "Yes (no selectable levels)"
+msgstr "是（无可选级别）"
+
+msgid "folder unavailable"
+msgstr "文件夹不可用"
+
+msgid "checking…"
+msgstr "检查中…"
+
+msgid "grant its host in Settings · Authority & Security"
+msgstr "在 设置 · 权限与安全 中授权其主机"
+
+msgid "This folder cannot be enumerated. Grant workspace read access in Settings · Authority & Security."
+msgstr "无法列出此文件夹。请在 设置 · 权限与安全 中授予工作区读取权限。"
+
+msgid "File contents are unavailable. Grant workspace read access in Settings · Authority & Security."
+msgstr "文件内容不可用。请在 设置 · 权限与安全 中授予工作区读取权限。"
+
+msgid "Search is unavailable. Grant workspace read access in Settings · Authority & Security."
+msgstr "搜索不可用。请在 设置 · 权限与安全 中授予工作区读取权限。"
+
+msgid "+{added} / -{removed} lines · puts the file back as it was before ISyCode's last change"
+msgstr "+{added} / -{removed} 行 · 将文件恢复到 ISyCode 上次修改之前的状态"
+
+msgid "+{added} / -{removed} lines · nothing is written unless you apply it"
+msgstr "+{added} / -{removed} 行 · 在你应用之前不会写入任何内容"
+
+msgid "If the file changes before it is applied, the change is refused."
+msgstr "如果文件在应用前发生变化，此更改将被拒绝。"
+
+msgid "Saved in the system keyring and never shown again."
+msgstr "保存在系统密钥环中，之后不会再显示。"
+
+msgid "Shown in Settings"
+msgstr "在设置中显示的名称"
+
+msgid "e.g. isyco-gateway for the Gateway MCP"
+msgstr "例如 isyco-gateway（用于 Gateway MCP）"
+
+msgid "Where this key is used"
+msgstr "此密钥的用途"
+
+msgid "Name"
+msgstr "名称"
+
+msgid "Service id"
+msgstr "服务 ID"
+
+msgid "API key"
+msgstr "API 密钥"
+
+msgid "Purpose"
+msgstr "用途"
+
+msgid "Not installed · {count}"
+msgstr "未安装 · {count}"
+
+msgid "  ·  Ready to use"
+msgstr "  ·  可直接使用"
+

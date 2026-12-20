@@ -10,7 +10,7 @@ Edits, commands, commits and anything else stay unavailable.
 from __future__ import annotations
 
 from isycode.agent_runtime import ToolCallLedger, call_name, provider_step, tool_message
-from isycode.agent_loop import AgentBudget, AgentLimitError
+from isycode.agent_loop import AgentBudget, AgentLimitError, AgentLimits
 
 import asyncio
 import json
@@ -270,14 +270,38 @@ async def _dispatch_async(
     return await asyncio.to_thread(_dispatch, root, authority, call, log)
 
 
+def _headless_limits(max_steps: int | None) -> AgentLimits:
+    """The turn budget for ``isycode -p``: the flag, else the saved preference."""
+    if max_steps is not None:
+        return AgentLimits(max_steps=max_steps)
+    try:
+        from isycode.user_defaults import UserDefaultsStore
+        return AgentLimits.from_defaults(UserDefaultsStore().load())
+    except (OSError, TypeError, ValueError):
+        return AgentLimits()
+
+
+def _parse_max_steps(value: str) -> int | None:
+    text = value.strip()
+    if not text.isdigit():
+        return None
+    return int(text)
+
+
 async def run_headless(prompt: str, *, root: Path | None = None, out: TextIO = sys.stdout,
                        log: TextIO = sys.stderr, json_output: bool = False,
                        transport: Transport | None = None,
                        tool_profile: str = "read-only",
                        mode: str | None = None,
                        provider_name: str | None = None,
-                       model_name: str | None = None) -> int:
-    """Answer one prompt. Returns a process exit code."""
+                       model_name: str | None = None,
+                       max_steps: int | None = None) -> int:
+    """Answer one prompt. Returns a process exit code.
+
+    ``max_steps`` caps provider requests for this turn; 0 means no limit.
+    When it is None the saved ``agent_steps`` preference applies, which is
+    unlimited unless the user chose a cap.
+    """
     if tool_profile not in {"read-only", "flow", "none"}:
         _terminal(log, "isycode: unknown tool profile")
         return EXIT_USAGE
@@ -356,7 +380,7 @@ async def run_headless(prompt: str, *, root: Path | None = None, out: TextIO = s
     receipts: list[str] = []
     tool_calls = 0
     answer = ""
-    budget = AgentBudget()
+    budget = AgentBudget(_headless_limits(max_steps))
     from isycode.turn_journal import TurnJournal
     flow_turn = TurnJournal.begin(root, scope=f"headless-{os.getpid()}") if is_flow else None
     flow_pin = flow_turn.pin() if flow_turn is not None else None
@@ -441,7 +465,7 @@ async def run_headless(prompt: str, *, root: Path | None = None, out: TextIO = s
 
 
 def main(arguments: list[str], stdin: TextIO = sys.stdin) -> int:
-    """``isycode [--mode flow] [--provider P] [--model M] -p [PROMPT|-] [--json]``."""
+    """``isycode [--mode flow] [--provider P] [--model M] [--max-steps N] -p [PROMPT|-] [--json]``."""
     json_output = False
     offline = False
     no_tools = False
@@ -449,6 +473,8 @@ def main(arguments: list[str], stdin: TextIO = sys.stdin) -> int:
     provider_name: str | None = None
     model_name: str | None = None
     prompt_parts: list[str] = []
+    max_steps: int | None = None
+    bad_max_steps = False
     saw_print = False
     idx = 0
     while idx < len(arguments):
@@ -474,6 +500,13 @@ def main(arguments: list[str], stdin: TextIO = sys.stdin) -> int:
             idx += 1
         elif arg.startswith("--model="):
             model_name = arg.split("=", 1)[1].strip()
+        elif arg == "--max-steps" and idx + 1 < len(arguments):
+            max_steps = _parse_max_steps(arguments[idx + 1])
+            bad_max_steps = bad_max_steps or max_steps is None
+            idx += 1
+        elif arg.startswith("--max-steps="):
+            max_steps = _parse_max_steps(arg.split("=", 1)[1])
+            bad_max_steps = bad_max_steps or max_steps is None
         elif arg in {"-p", "--print"} and not saw_print:
             saw_print = True
         else:
@@ -485,8 +518,12 @@ def main(arguments: list[str], stdin: TextIO = sys.stdin) -> int:
     if mode is not None and mode not in {"classic", "flow", "security"}:
         _terminal(sys.stderr, f"isycode: unknown mode {mode!r}")
         return EXIT_USAGE
+    if bad_max_steps:
+        _terminal(sys.stderr, "isycode: --max-steps needs a whole number (0 means no limit)")
+        return EXIT_USAGE
     if not saw_print:
-        _terminal(sys.stderr, "usage: isycode [--mode flow] [--provider P] [--model M] -p [PROMPT|-] [--json]")
+        _terminal(sys.stderr, "usage: isycode [--mode flow] [--provider P] [--model M] "
+                              "[--max-steps N] -p [PROMPT|-] [--json]")
         return EXIT_USAGE
     prompt = " ".join(prompt_parts).strip()
     if not prompt or prompt == "-":
@@ -506,6 +543,7 @@ def main(arguments: list[str], stdin: TextIO = sys.stdin) -> int:
         mode=mode,
         provider_name=provider_name,
         model_name=model_name,
+        max_steps=max_steps,
     ))
 
 

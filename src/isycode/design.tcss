@@ -48,7 +48,8 @@ ModalScreen Button:hover, ModalScreen Button:focus {
 ModalScreen Button.-primary { color: $isy-focus !important; }
 ModalScreen Button.-warning { color: $isy-warning !important; }
 ModalScreen Button.-error { color: $isy-error !important; }
-ModalScreen Button:disabled { color: $isy-muted !important; text-style: dim; }
+/* Off but readable (about 6:1 on black): dim plus the default 70% opacity of disabled controls fell near 3:1. */
+ModalScreen Button:disabled { color: #7d8893 !important; text-style: none !important; text-opacity: 100% !important; opacity: 100% !important; }
 
 /* F-07: security-policy DENY toast — orange, distinct from error red. */
 Toast.-security-denied { border-left: outer $isy-security; }

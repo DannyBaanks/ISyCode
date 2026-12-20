@@ -54,9 +54,11 @@
     }
     #side-panel Button:hover { background: #35363a; color: #f0f0f2; }
     #side-panel Button:focus { background: #2d2440; color: #e6d3ff; }
+    /* Readable when off (about 7:1 on black): Textual's default 60% text
+       and 70% opacity on top of a grey made "No plan pending" nearly invisible. */
     #side-panel Button:disabled {
-        background: transparent; color: #6c757d; border: none;
-        border-top: none; border-bottom: none; text-style: none;
+        background: transparent; color: #8b96a1; border: none;
+        border-top: none; border-bottom: none; text-style: none; text-opacity: 100%; opacity: 100% !important;
     }
     #side-panel Button.rail-lit {
         color: #f4f1ea; text-style: bold; background: transparent;

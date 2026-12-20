@@ -10,15 +10,15 @@ import json
 from dataclasses import dataclass
 from typing import Any
 
-# 0 remains an explicit opt-in for an unbounded turn. The default is finite so
-# a provider cannot keep a turn alive indefinitely by returning more tool work.
-# Every tool call is still decided by Workspace Authority and IsySentinel.
+# 0 means no limit, and it is the default: a turn keeps going until the model
+# answers without asking for more tools, or until the user stops it. A finite
+# cap is still available (saved setting, workspace config, or ``--max-steps``
+# for ``isycode -p``). Every tool call is still decided by Workspace Authority
+# and IsySentinel, and a single provider response stays capped below.
 AGENT_STEP_CHOICES = (0, 10, 25, 50, 100)
 ANSWER_TOKEN_CHOICES = (2048, 4096, 8192, 16384, 32768)
-# Keep the finite default above the longest existing transient-recovery plan
-# (30 requests) so that recovery remains available within one turn.
-DEFAULT_AGENT_STEPS = 100
-DEFAULT_AGENT_TOOL_CALLS = 256
+DEFAULT_AGENT_STEPS = 0
+DEFAULT_AGENT_TOOL_CALLS = 0
 MAX_TOOL_CALLS_PER_RESPONSE = 64
 DEFAULT_ANSWER_TOKENS = None
 # Legacy values retained for compatibility with callers; normal chat does not
@@ -66,7 +66,7 @@ class AgentLimits:
 
 
 class AgentLimitError(RuntimeError):
-    """A provider exhausted the finite work budget for one agent turn."""
+    """A provider exhausted a finite work budget that was set for one agent turn."""
 
 
 class AgentBudget:

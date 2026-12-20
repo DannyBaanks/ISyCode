@@ -164,6 +164,36 @@ class SelfUpdater:
             return None
         return f"La rama no tenía upstream; se enlazó a {remote_name}/{branch_name}, que ya estaba publicada."
 
+    def _official_default_branch(self, context: str) -> tuple[str, str] | UpdateReport:
+        """Resolve the single official remote and the branch its HEAD advertises.
+
+        Used when the checkout gives no tracking branch to follow (detached HEAD
+        or a local-only branch). Never guesses main/master and never creates,
+        moves or publishes a branch.
+        """
+        remotes = [line.strip() for line in self._git("remote").stdout.splitlines() if line.strip()]
+        allowed = []
+        for candidate in remotes:
+            candidate_url = self._git("remote", "get-url", candidate, check=False)
+            if candidate_url.returncode == 0 and self._remote_allowed(candidate_url.stdout.strip()):
+                allowed.append(candidate)
+        if len(allowed) != 1:
+            return UpdateReport("blocked", (
+                f"{context} y no hay un único remoto oficial para determinar qué actualizar.",
+                f"Agrega el remoto oficial con: git remote add isycode {self.official_repository}",
+            ) if not allowed else (
+                f"{context} y hay varios remotos oficiales; no se adivinó cuál usar.",
+            ))
+        remote_name = allowed[0]
+        advertised = self._git("ls-remote", "--symref", remote_name, "HEAD", check=False,
+                               local_file_protocol=self.allow_local_remotes)
+        match = re.search(r"^ref:\s+refs/heads/(\S+)\s+HEAD$", advertised.stdout, re.MULTILINE)
+        if advertised.returncode or not match:
+            return UpdateReport("blocked", (
+                f"{context} y no se pudo identificar la rama predeterminada del remoto oficial.",
+            ))
+        return remote_name, match.group(1)
+
     def _config_keys_safe(self) -> bool:
         root = self.source_root
         if root is None:
@@ -316,25 +346,10 @@ class SelfUpdater:
                 # Managed installs may intentionally pin a release commit in a
                 # detached checkout. Resolve only the official remote's default
                 # branch; never guess main/master or create/move a branch.
-                remotes = [line.strip() for line in self._git("remote").stdout.splitlines() if line.strip()]
-                allowed = []
-                for candidate in remotes:
-                    candidate_url = self._git("remote", "get-url", candidate, check=False)
-                    if candidate_url.returncode == 0 and self._remote_allowed(candidate_url.stdout.strip()):
-                        allowed.append(candidate)
-                if len(allowed) != 1:
-                    return UpdateReport("blocked", (
-                        "HEAD está separado y no hay un único remoto oficial para determinar qué actualizar.",
-                    ))
-                remote_name = allowed[0]
-                advertised = self._git("ls-remote", "--symref", remote_name, "HEAD", check=False,
-                                       local_file_protocol=self.allow_local_remotes)
-                match = re.search(r"^ref:\s+refs/heads/(\S+)\s+HEAD$", advertised.stdout, re.MULTILINE)
-                if advertised.returncode or not match:
-                    return UpdateReport("blocked", (
-                        "HEAD está separado y no se pudo identificar la rama predeterminada del remoto oficial.",
-                    ))
-                remote_branch = match.group(1)
+                resolved = self._official_default_branch("HEAD está separado")
+                if isinstance(resolved, UpdateReport):
+                    return resolved
+                remote_name, remote_branch = resolved
                 detached_note = (
                     f"Checkout detached: se consultó la rama predeterminada {remote_branch}; "
                     "la actualización conservará HEAD separado."
@@ -349,18 +364,31 @@ class SelfUpdater:
                     # publishes a branch with this very name; never guess another.
                     adopted = self._adopt_published_upstream(branch_name)
                     if adopted is None:
-                        return UpdateReport("blocked", (
-                            "Esta rama no tiene upstream configurado y no está publicada en el remoto oficial.",
-                            f"Publícala con: git push -u origin {shlex.quote(branch_name)}",
-                        ))
-                    detached_note = adopted
-                    upstream = self._git("rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{upstream}", check=False)
-                    if upstream.returncode:
-                        return UpdateReport("blocked", ("No se pudo configurar el upstream de esta rama.",))
-                upstream_name = upstream.stdout.strip()
-                remote_name, separator, remote_branch = upstream_name.partition("/")
-                if not separator or not remote_name or not remote_branch or remote_branch.startswith("/"):
-                    return UpdateReport("blocked", ("La referencia upstream no es válida.",))
+                        # A purely local branch (for example one that combines
+                        # several PRs to try them) is still an ISyCode install:
+                        # integrate the official default branch into it, exactly
+                        # like a detached checkout, keeping every local commit.
+                        # Tracking config is left untouched; nothing is pushed.
+                        resolved = self._official_default_branch("Esta rama local no tiene upstream")
+                        if isinstance(resolved, UpdateReport):
+                            return resolved
+                        remote_name, remote_branch = resolved
+                        upstream = None
+                        detached_note = (
+                            f"La rama local {branch_name} no tiene upstream; se actualizó desde "
+                            f"{remote_name}/{remote_branch} sin publicarla ni cambiar su configuración."
+                        )
+                    else:
+                        detached_note = adopted
+                        upstream = self._git("rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{upstream}",
+                                             check=False)
+                        if upstream.returncode:
+                            return UpdateReport("blocked", ("No se pudo configurar el upstream de esta rama.",))
+                if upstream is not None:
+                    upstream_name = upstream.stdout.strip()
+                    remote_name, separator, remote_branch = upstream_name.partition("/")
+                    if not separator or not remote_name or not remote_branch or remote_branch.startswith("/"):
+                        return UpdateReport("blocked", ("La referencia upstream no es válida.",))
             remote = self._git("remote", "get-url", remote_name, check=False)
             if remote.returncode or not self._remote_allowed(remote.stdout.strip()):
                 return UpdateReport("blocked", ("El remoto configurado no es un repositorio ISyCode de GitHub permitido.",))
