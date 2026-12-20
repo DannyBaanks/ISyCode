@@ -62,6 +62,8 @@ def test_blind_guidance_includes_flowsight_ask_user_and_private_failure_corpus()
         for action in ("recall", "teach", "reject", "history", "verify", "forget"):
             assert f"visual_{action}" in body
         assert "zona confirmada" in body and "propose_only=true" in body
+        assert "locator=baseline" in body and "atención aprendida" in body
+        assert "validación antes de enseñar" in body
         assert "visual_teach" not in build_blind_image_guidance(staged, mcp_running=False)
         assert 'query="relations"' not in build_blind_image_guidance(staged, mcp_running=False)
         assert 'query="region", exact=true' in body
