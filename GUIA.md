@@ -20,6 +20,31 @@ se alcanza el límite, la consulta del índice.
 al aplicar los archivos. Si la operación falla y se confirma la reversión,
 los archivos vuelven a su estado anterior. Pueden quedar directorios vacíos.
 
+## Revisar el workspace
+
+Escribe `/workspace` para ver las instrucciones del proyecto, la política de
+memoria, los permisos efectivos y la evidencia de acciones. Con
+`/workspace status` puedes leer el informe en el chat y verificar el registro.
+
+![Estado de un proyecto de ejemplo en modo Classic](docs/screenshots/workspace-onboarding.png)
+
+- `/workspace agents` permite cargar las instrucciones. Si falta `AGENTS.md`,
+  puedes revisar una propuesta antes de autorizar la creación del archivo.
+- `/workspace memory` abre la selección de memoria. Elige `isymem_readonly`
+  para consultar ISyMem, `private_only` para usar solo memoria privada o
+  `off` para desactivar el contexto automático compartido. La elección se
+  guarda fuera del repositorio.
+- `/workspace permissions` abre los permisos de Workspace Authority. Leer
+  instrucciones o elegir una política de memoria no concede permisos.
+
+## Consultar imágenes con FlowSight
+
+Con el servidor MCP FlowSight activo, los modelos de texto reciben indicaciones
+para empezar con una vista general y verificar detalles en la imagen original.
+Pide, por ejemplo, «Compara la posición de los objetos y señala qué partes
+has podido verificar». Las consultas disponibles dependen del servidor.
+Para enseñar una corrección, confirma la etiqueta y la zona de la imagen.
+
 ## Retomar una respuesta interrumpida
 
 Escribe **`/resume`** en la conversación que se cortó. Si necesitas corregir el

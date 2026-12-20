@@ -8423,4 +8423,3 @@ msgstr "未安装 · {count}"
 
 msgid "  ·  Ready to use"
 msgstr "  ·  可直接使用"
-
