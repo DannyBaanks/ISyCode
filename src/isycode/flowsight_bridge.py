@@ -93,7 +93,16 @@ def build_image_guidance(
 
     if mcp_running:
         lines.append(
-            "1. Inspecciona la imagen con el servidor MCP FlowSight ya activo: usa "
+            "1. Inspecciona la imagen con el servidor MCP FlowSight ya activo. "
+            "Para fotos, ilustraciones o escenas complejas usa primero "
+            "`mcp__flowsight__flowsight_inspect_lossless` con image_path igual a la ruta indicada, "
+            'mode="pixels", query="focus", max_chars=2048 si el servidor ofrece focus. '
+            "FSA1 es aproximado. Lee la paleta RGBA, luego las filas de izquierda a derecha "
+            "y de arriba abajo. Cada + corresponde a una línea final de nueve símbolos "
+            "que forman un parche 3×3, en el mismo orden de lectura. "
+            'Verifica detalles en el original con query="point" o query="region", exact=true. '
+            'Si falta focus, usa query="summary" en modo pixels cuando esté disponible. '
+            "Para capturas, texto o controles usa "
             "`mcp__flowsight__flowsight_screen_run` (por ejemplo `vf=\"theme,layout,controls,text_bands,ocr,ui_map=48:20\"`), "
             "`mcp__flowsight__flowsight_screen_query`, `mcp__flowsight__flowsight_map_blocks` "
             "(o `crop=x:y:w:h,vlm_probe=...` solo si el usuario habilitó `vlm_probe`)."
