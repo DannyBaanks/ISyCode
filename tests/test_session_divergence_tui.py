@@ -60,12 +60,17 @@ def _run(tui_env, choice, check):
             finally:
                 peer.close()
             other_window = owner.store._read_bytes(sid)
-            app.run_worker(app._run_chat('A: agrega tests'))
+            turn = app.run_worker(app._run_chat('A: agrega tests'))
             # Pushed is not mounted: wait for the dialog's buttons before clicking one.
             assert await _until(pilot, lambda: isinstance(app.screen, SessionDivergedScreen)
                                 and bool(app.screen.query('#diverged-reload')))
             assert owner.store._read_bytes(sid) == other_window  # nothing merged
             if choice == 'reload':
+                # Reload is refused while this window's own turn still runs ("stop
+                # it (Esc) before opening the saved version"). On a slow runner
+                # (Windows CI) the dialog is up before that turn ends, so choose
+                # once it has finished, as a person reading the answer would.
+                assert await _until(pilot, lambda: turn.is_finished)
                 await _click(pilot, '#diverged-reload')
                 assert await _until(pilot, lambda: not isinstance(app.screen, SessionDivergedScreen))
                 await pilot.press('y')  # confirm discarding what exists only here
@@ -96,7 +101,20 @@ def test_fork_keeps_the_other_window_and_saves_mine_apart(tui_env, capsys):
         _run(tui_env, 'fork', check)
 
 
-def test_reload_shows_exactly_the_saved_version(tui_env, capsys):
+@pytest.fixture(params=['fast', 'slow'])
+def turn_speed(request, monkeypatch):
+    """A slow answer keeps this window's turn running while the dialog is up,
+    the timing Windows CI hit; the reload test must hold on every runner."""
+    if request.param == 'slow':
+        async def complete(provider, messages, **kwargs):
+            await asyncio.sleep(0.5)
+            return {'text': 'ok', 'tool_calls': [], 'usage': {'prompt_tokens': 10, 'completion_tokens': 2}}
+
+        monkeypatch.setattr('isycode.tui.provider_complete', complete)
+    return request.param
+
+
+def test_reload_shows_exactly_the_saved_version(tui_env, turn_speed, capsys):
     def check(app, owner, sid, other_window):
         # Re-based on the saved version, this window may save on top of it again
         # (draft, usage); what the other window wrote must still be exactly there.

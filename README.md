@@ -12,7 +12,7 @@ en cada proyecto.
 [Documentación](docs/reference/README.md) · [Roadmap](docs/ROADMAP.md) ·
 [Reportar un problema](https://github.com/DannyBaanks/ISyCode/issues)
 
-![ISyCode en la terminal: una pregunta, la lectura de un archivo con su recibo y la respuesta, con el panel lateral del proyecto](docs/screenshots/2026-10-24-readme/01-chat.png)
+![ISyCode en la terminal: una pregunta, el resumen del trabajo con su llamada a herramienta y la respuesta, con el panel lateral del proyecto](docs/screenshots/2026-12-20-readme/01-chat.png)
 
 </div>
 
@@ -96,7 +96,7 @@ Cambia de modo con el chip `◇ Classic` de la barra de abajo:
 
 En **Classic** y **Security**, push, secretos, integraciones y cambios de autoridad siguen pidiendo aprobación o bloqueados; en **Flow**, los owners directos bloquean archivos sensibles pero la shell corre con tus permisos reales de usuario, mientras push, commits de archivos ajenos al turno y cambios de autoridad siguen preguntando. [Permisos, aprobaciones e integraciones](docs/reference/authority-and-integrations.md).
 
-![Selector de modo de ISyCode con Classic, Flow y Security](docs/screenshots/2026-10-24-readme/02-modes.png)
+![Selector de modo de ISyCode con Classic, Flow y Security](docs/screenshots/2026-12-20-readme/02-modes.png)
 
 ## GUS, el mantenedor de ISyCode
 
@@ -111,7 +111,7 @@ propio proveedor o un modelo local que mantiene y repara ISyCode. Ábrelo con
 - `/undo` deshace su turno. `/gus seal` comprueba su trabajo y lo sella.
 - Tú activas su trabajo al mergear su rama.
 
-![Ventana de GUS con un cambio terminado en su rama](docs/screenshots/2026-10-24-readme/03-gus.png)
+![Ventana de GUS con un cambio terminado en su rama](docs/screenshots/2026-12-20-readme/03-gus.png)
 
 [Roadmap de GUS](docs/roadmap-gus.md) · [ADR 0013](docs/decisions/0013-gus-l1-l0.md)
 
@@ -128,7 +128,7 @@ propio proveedor o un modelo local que mantiene y repara ISyCode. Ábrelo con
 | Opciones de copia de una caja | Doble clic |
 | Copiar el texto marcado | Selección con el ratón + `Ctrl+C` |
 
-![Configuración de ISyCode por categorías](docs/screenshots/2026-10-24-readme/04-settings.png)
+![Configuración de ISyCode por categorías](docs/screenshots/2026-12-20-readme/04-settings.png)
 
 [Flujos, proveedores y todos los atajos](docs/reference/workflows.md).
 
@@ -140,7 +140,7 @@ diffs aprobables, terminal PTY integrada, panel de **ISyMCP Hub**, integración
 con **GitHub**, adjuntos universales con visión en 1 paso (`FlowSight`),
 selector **PLAN / CODER** y recibos de evidencia estructurados.
 
-![ISyCode IDE: conversación con tarjetas de aprobación de diff y comando junto al editor de código](docs/screenshots/2026-11-27-ide/01-ide-chat.png)
+![ISyCode IDE: conversación con tarjetas de aprobación de diff y comando junto al editor de código](docs/screenshots/2026-12-20-readme/05-ide.png)
 
 ### Descargar binarios (Windows, Linux y macOS)
 
