@@ -94,6 +94,8 @@ def render(feed: SentinelFeed, policy: Mapping[str, Any] | None, *,
     mode = (policy or {}).get("mode") if isinstance(policy, Mapping) else None
     if mode == "classic":
         mode_text = tr("Classic · trusted folder") if trusted else tr("Classic · asks before each change")
+    elif mode == "flow":
+        mode_text = tr("Flow · host autonomy · Sentinel & receipts on")
     elif mode == "security":
         mode_text = tr("Security · everything off until granted")
     else:

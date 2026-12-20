@@ -7983,6 +7983,321 @@ msgstr "正在带着你的消息继续中断的回合 · 已完成的工具不�
 msgid "Interrupted turn restored · write to continue it or use /resume"
 msgstr "已恢复中断的回合 · 输入消息即可继续或使用 /resume"
 
+msgid " (+{count} more)"
+msgstr "（另有 {count} 项）"
+
+msgid ".isyroot present (boundary/identity only · grants nothing)"
+msgstr ".isyroot 存在（仅边界/标识 · 不授予权限）"
+
+msgid "/workspace to inspect"
+msgstr "/workspace 查看状态"
+
+msgid "/workspace to inspect or configure"
+msgstr "/workspace 查看或配置"
+
+msgid "1. Instructions (guidance only · never grants permissions)"
+msgstr "1. 指令（仅作参考 · 从不授予权限）"
+
+msgid "2. Knowledge (dated context · never grants permissions)"
+msgstr "2. 知识（带日期的上下文 · 从不授予权限）"
+
+msgid "3. Authority (workspace boundary & explicit policy)"
+msgstr "3. 权限边界（工作区边界与显式策略）"
+
+msgid "4. Effective permissions (IsySentinel · deny-by-default)"
+msgstr "4. 生效权限（IsySentinel · 默认拒绝）"
+
+msgid "5. Evidence (hash-chained action ledger & receipts)"
+msgstr "5. 证据（哈希链操作账本与收据）"
+
+msgid "AGENTS.md ({bytes} B, {lines} lines) · {state}"
+msgstr "AGENTS.md（{bytes} B，{lines} 行）· {state}"
+
+msgid "AGENTS.md already exists; it was left untouched."
+msgstr "AGENTS.md 已存在，未做修改。"
+
+msgid "AGENTS.md blocked (symlink)"
+msgstr "AGENTS.md 已阻止（符号链接）"
+
+msgid "AGENTS.md could not be prepared · {value}"
+msgstr "无法准备 AGENTS.md · {value}"
+
+msgid "AGENTS.md could not be read safely"
+msgstr "无法安全读取 AGENTS.md"
+
+msgid "AGENTS.md created · receipt {receipt} · guidance only; no permissions changed."
+msgstr "已创建 AGENTS.md · 收据 {receipt} · 仅作参考，未更改权限。"
+
+msgid "AGENTS.md is a symlink and is refused"
+msgstr "AGENTS.md 是符号链接，已拒绝"
+
+msgid "AGENTS.md loaded"
+msgstr "AGENTS.md 已加载"
+
+msgid "AGENTS.md missing"
+msgstr "缺少 AGENTS.md"
+
+msgid "AGENTS.md not found in workspace root"
+msgstr "工作区根目录未找到 AGENTS.md"
+
+msgid "AGENTS.md present"
+msgstr "AGENTS.md 存在"
+
+msgid "AGENTS.md unreadable"
+msgstr "AGENTS.md 不可读"
+
+msgid "AGENTS.md was not created ({reason}) · enable file edits in Settings → Authority & Security first."
+msgstr "未创建 AGENTS.md（{reason}）· 请先在设置 → Authority & Security 中开启文件编辑权限。"
+
+msgid "AGENTS.md was not created."
+msgstr "未创建 AGENTS.md。"
+
+msgid "Action ledger: {summary}"
+msgstr "操作账本：{summary}"
+
+msgid "Active ({count}): {items}"
+msgstr "已生效（{count}）：{items}"
+
+msgid "Active: none (everything off until explicitly granted)"
+msgstr "已生效：无（默认全部关闭，需显式授权）"
+
+msgid "Authority policy unavailable · every action stays denied"
+msgstr "Workspace Authority 策略不可用 · 所有操作保持拒绝"
+
+msgid "Choosing a policy never overwrites repository files and never grants Workspace Authority permissions."
+msgstr "选择策略绝不会覆盖仓库文件，也不会自动授予 Workspace Authority 权限。"
+
+msgid "Classic"
+msgstr "Classic"
+
+msgid "Classic · trusted"
+msgstr "Classic · 已信任"
+
+msgid "Configure shared ISyMem context policy for this workspace without granting permissions."
+msgstr "为此工作区配置共享 ISyMem 上下文策略，不授予权限。"
+
+msgid "Context read receipt: {receipt}"
+msgstr "上下文读取收据：{receipt}"
+
+msgid "Create AGENTS.md…"
+msgstr "创建 AGENTS.md…"
+
+msgid "Create workspace AGENTS.md…"
+msgstr "创建工作区 AGENTS.md…"
+
+msgid "Current policy: {policy}"
+msgstr "当前策略：{policy}"
+
+msgid "Detected ({source}): {path}"
+msgstr "已检测（{source}）：{path}"
+
+msgid "Evidence · Ledger {summary}"
+msgstr "证据 · 账本 {summary}"
+
+msgid "Explicit denials: {items}"
+msgstr "显式拒绝：{items}"
+
+msgid "Flow"
+msgstr "Flow"
+
+msgid "Flow · host autonomy · Sentinel & receipts on"
+msgstr "Flow · 本地自主模式 · IsySentinel 与收据开启"
+
+msgid "ISyMem CLI: available"
+msgstr "ISyMem CLI：可用"
+
+msgid "ISyMem CLI: not found"
+msgstr "ISyMem CLI：未找到"
+
+msgid "ISyMem absent"
+msgstr "未找到 ISyMem"
+
+msgid "ISyMem absent · policy unset"
+msgstr "未找到 ISyMem · 策略未配置"
+
+msgid "ISyMem bank: not detected"
+msgstr "ISyMem 记忆库：未检测到"
+
+msgid "ISyMem bank: ready ({source}) · {path}"
+msgstr "ISyMem 记忆库：就绪（{source}）· {path}"
+
+msgid "ISyMem bank: {bank}"
+msgstr "ISyMem 记忆库：{bank}"
+
+msgid "ISyMem off by policy"
+msgstr "策略已关闭 ISyMem"
+
+msgid "ISyMem read-only"
+msgstr "ISyMem 只读"
+
+msgid "ISyMem read-only context"
+msgstr "ISyMem 只读上下文"
+
+msgid "ISyMem read-only: include concise read-only ISyMem context excerpts when a verified bank exists."
+msgstr "ISyMem 只读：存在已验证记忆库时，附带精简的只读 ISyMem 上下文摘要。"
+
+msgid "ISyMem ready"
+msgstr "ISyMem 就绪"
+
+msgid "ISyMem ready ({source})"
+msgstr "ISyMem 就绪（{source}）"
+
+msgid "ISyMem ready · policy unset"
+msgstr "ISyMem 就绪 · 策略未配置"
+
+msgid "Inspect / setup…"
+msgstr "检查 / 配置…"
+
+msgid "Inspect AGENTS.md"
+msgstr "查看 AGENTS.md"
+
+msgid "Inspect real state of AGENTS.md, ISyMem, .isyroot, IsySentinel and the action ledger."
+msgstr "检查 AGENTS.md、ISyMem、.isyroot、IsySentinel 与操作账本的真实状态。"
+
+msgid "Instructions · AGENTS.md loaded ({receipt})"
+msgstr "指令 · AGENTS.md 已加载（{receipt}）"
+
+msgid "Instructions · AGENTS.md missing"
+msgstr "指令 · 缺少 AGENTS.md"
+
+msgid "Instructions · AGENTS.md present ({lines} lines · not loaded)"
+msgstr "指令 · AGENTS.md 存在（{lines} 行 · 未加载）"
+
+msgid "Instructions · AGENTS.md symlink blocked"
+msgstr "指令 · AGENTS.md 符号链接已阻止"
+
+msgid "Instructions · AGENTS.md unreadable"
+msgstr "指令 · AGENTS.md 不可读"
+
+msgid "Invariants: AGENTS.md and ISyMem never grant access; .isyroot sets the boundary only; IsySentinel checks every action and records evidence in the ledger."
+msgstr "不变量：AGENTS.md 与 ISyMem 从不授予访问权；.isyroot 仅界定边界；IsySentinel 校验每次操作并在账本中记录证据。"
+
+msgid "IsySentinel on · {count} active"
+msgstr "IsySentinel 开启 · {count} 项生效"
+
+msgid "Knowledge · {bank} · {policy}"
+msgstr "知识 · {bank} · {policy}"
+
+msgid "Load AGENTS.md"
+msgstr "加载 AGENTS.md"
+
+msgid "Memory auto-context off"
+msgstr "自动记忆上下文关闭"
+
+msgid "Memory policy could not be inspected ({name})."
+msgstr "无法检查记忆策略（{name}）。"
+
+msgid "Memory policy could not be saved · {value}"
+msgstr "无法保存记忆策略 · {value}"
+
+msgid "Memory policy…"
+msgstr "记忆策略…"
+
+msgid "Mode: {mode}"
+msgstr "模式：{mode}"
+
+msgid "No .isyroot (temporary workspace · boundary only)"
+msgstr "无 .isyroot（临时工作区 · 仅边界）"
+
+msgid "Not detected on disk"
+msgstr "磁盘未检测到"
+
+msgid "Off: disable shared ISyMem auto-context for this workspace."
+msgstr "关闭：在此工作区禁用共享 ISyMem 自动上下文。"
+
+msgid "PASS · {records} records"
+msgstr "PASS · {records} 条记录"
+
+msgid "Policy: {policy}"
+msgstr "策略：{policy}"
+
+msgid "Prepare a starter AGENTS.md with diff review; never overwrites an existing file or grants permissions."
+msgstr "通过 diff 审核准备初始 AGENTS.md；绝不覆盖已有文件或授予权限。"
+
+msgid "Private only"
+msgstr "仅私有"
+
+msgid "Private only: skip shared ISyMem auto-context; private memory follows Authority grants."
+msgstr "仅私有：跳过共享 ISyMem 自动上下文；私有记忆遵循 Workspace Authority 授权。"
+
+msgid "Private workspace memory grants: {grants}"
+msgstr "工作区私有记忆授权：{grants}"
+
+msgid "Private workspace memory only"
+msgstr "仅工作区私有记忆"
+
+msgid "Private workspace memory: {db} · grants: {grants}"
+msgstr "工作区私有记忆：{db} · 授权：{grants}"
+
+msgid "Security (default)"
+msgstr "Security（默认）"
+
+msgid "Stored outside this repository · Never grants permissions."
+msgstr "保存在仓库之外 · 从不授予权限。"
+
+msgid "Tab move · Enter select · Esc close · No permissions change without confirmation."
+msgstr "Tab 移动 · Enter 选择 · Esc 关闭 · 未经确认不会更改权限。"
+
+msgid "Unconfigured · read-only if ISyMem bank exists"
+msgstr "未配置 · 若存在 ISyMem 库则只读"
+
+msgid "Usage: /workspace [status|agents [create]|memory [isymem_readonly|private_only|off]|permissions]"
+msgstr "用法：/workspace [status|agents [create]|memory [isymem_readonly|private_only|off]|permissions]"
+
+msgid "Usage: /workspace memory [isymem_readonly|private_only|off]"
+msgstr "用法：/workspace memory [isymem_readonly|private_only|off]"
+
+msgid "Warning: broad folder ({reason})"
+msgstr "警告：目录范围过广（{reason}）"
+
+msgid "Workspace memory policy"
+msgstr "工作区记忆策略"
+
+msgid "Workspace memory policy set to {policy} · permissions unchanged."
+msgstr "工作区记忆策略已设为 {policy} · 权限未变更。"
+
+msgid "Workspace memory policy…"
+msgstr "工作区记忆策略…"
+
+msgid "Workspace overview · AGENTS.md & ISyMem"
+msgstr "工作区概览 · AGENTS.md 与 ISyMem"
+
+msgid "Workspace overview · AGENTS.md, ISyMem & permissions"
+msgstr "工作区概览 · AGENTS.md、ISyMem 与权限"
+
+msgid "Workspace state could not be inspected ({name})."
+msgstr "无法检查工作区状态（{name}）。"
+
+msgid "Workspace · AGENTS.md, ISyMem & Sentinel"
+msgstr "工作区 · AGENTS.md、ISyMem 与 IsySentinel"
+
+msgid "Workspace: {root}"
+msgstr "工作区：{root}"
+
+msgid "database present"
+msgstr "数据库存在"
+
+msgid "empty · no actions recorded yet"
+msgstr "空 · 尚无操作记录"
+
+msgid "loaded in session · receipt {receipt}"
+msgstr "会话已加载 · 收据 {receipt}"
+
+msgid "no database yet"
+msgstr "尚无数据库"
+
+msgid "not checked yet"
+msgstr "尚未检查"
+
+msgid "partial"
+msgstr "部分"
+
+msgid "present on disk · not loaded into chat yet"
+msgstr "磁盘存在 · 尚未加载到对话"
+
+msgid "temporary"
+msgstr "临时"
+
 msgid "Temporary folder · this chat is not saved · files follow the mode you chose."
 msgstr "临时文件夹 · 此对话不会保存 · 文件访问遵循你选择的模式。"
 

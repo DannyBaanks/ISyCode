@@ -273,8 +273,16 @@ def load_isymem_context(
     query: str = "",
     max_chars: int = MAX_TOTAL_CHARS,
     authority: Any = None,
+    respect_policy: bool = True,
 ) -> str:
     """Load concise shared ``isymem`` index + matching hubs for an ISyCode session."""
+    if respect_policy and workspace_root is not None:
+        try:
+            from isycode.workspace_onboarding import MemoryPolicyStore
+            if not MemoryPolicyStore().isymem_context_allowed(Path(workspace_root)):
+                return ""
+        except (OSError, ValueError):
+            return ""
     source = _resolve_isymem_source(workspace_root)
     if source is None:
         return ""

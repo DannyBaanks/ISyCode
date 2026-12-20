@@ -33,7 +33,7 @@ from isycode.security import ActionRequest
 from isycode.diff_view import change_counts
 from isycode.tui_diff import applied_diff_card
 from rich.text import Text
-from textual.widgets import Button
+from textual.widgets import Button, Static
 from isycode.tui_widgets import Collapsible
 from isycode.tui_theme import MUTED, GREEN, YELLOW, RED, CYAN, SECURITY
 from isycode.tui_widgets import ChatArea, CommandOutputCard
@@ -164,7 +164,20 @@ class WorkspaceMixin:
         entries = [self._entry("Load workspace AGENTS.md", "context_project", "",
                                "Reads only this workspace's AGENTS.md through its read permission."),
                    self._entry("Choose context file (.md / .txt)", "context_inject", "",
-                               "Choose a document here or in a sibling project; external files ask for explicit permission.")]
+                               "Choose a document here or in a sibling project; external files ask for explicit permission."),
+                   self._entry("Workspace overview · AGENTS.md, ISyMem & permissions",
+                               "workspace_onboarding_open", "",
+                               "Inspect real state of AGENTS.md, ISyMem, .isyroot, IsySentinel and the action ledger."),
+                   self._entry("Workspace memory policy…", "workspace_memory_policy", "",
+                               "Configure shared ISyMem context policy for this workspace without granting permissions.")]
+        try:
+            agents_absent = not (self._workspace_root / "AGENTS.md").exists()
+        except OSError:
+            agents_absent = False
+        if agents_absent:
+            entries.insert(1, self._entry(
+                "Create workspace AGENTS.md…", "workspace_create_agents", "",
+                "Prepare a starter AGENTS.md with diff review; never overwrites an existing file or grants permissions."))
         if self._agent_context:
             entries.insert(0, self._entry(
                 tr("Injected · {path}", path=self._agent_context['path']), "context_info", "",
@@ -172,6 +185,127 @@ class WorkspaceMixin:
             entries.append(self._entry("Remove injected context", "context_clear", ""))
         self._menu_stack = []
         self._render_menu("context_menu", tr("Context · workspace documents"), entries)
+
+    def _inspect_workspace_onboarding(self, *, verify_ledger: bool = False):
+        from isycode.workspace_onboarding import inspect_workspace_onboarding
+        journal_summary = "" if verify_ledger else getattr(getattr(self, "_sentinel_feed", None), "journal", "")
+        return inspect_workspace_onboarding(
+            self._workspace_root,
+            launch_dir=self._launch_dir,
+            root_source=self._workspace_identity.workspace_root_source,
+            agent_context=self._agent_context,
+            ledger_summary=journal_summary,
+            verify_ledger=verify_ledger,
+        )
+
+    def _paint_workspace_onboarding_rail(self, state=None):
+        if not self.is_mounted or not self.screen_stack:
+            return state
+        from isycode.workspace_onboarding import format_rail_summary
+        try:
+            current = state if state is not None else self._inspect_workspace_onboarding(verify_ledger=False)
+        except (OSError, ValueError):
+            return None
+        agents_line, mem_line, ledger_line = format_rail_summary(current)
+        root_screen = self.screen_stack[0]
+        for widget_id, text_line in (
+            ("#workspace-agents-label", agents_line),
+            ("#workspace-memory-label", mem_line),
+            ("#workspace-ledger-label", ledger_line),
+        ):
+            try:
+                root_screen.query_one(widget_id, Static).update(text_line)
+            except (NoMatches, NoScreen, ScreenStackError):
+                continue
+        return current
+
+    async def _open_workspace_onboarding(self) -> None:
+        from isycode.tui_screens_onboarding import WorkspaceOnboardingDialog
+        try:
+            state = await asyncio.to_thread(self._inspect_workspace_onboarding, verify_ledger=True)
+        except (OSError, ValueError) as exc:
+            self._append("  " + tr("Workspace state could not be inspected ({name}).", name=type(exc).__name__), YELLOW)
+            return
+        self._paint_workspace_onboarding_rail(state)
+        action = await self._await_screen(WorkspaceOnboardingDialog(state))
+        if action == "create_agents":
+            await self._create_workspace_agents_md()
+        elif action == "load_agents":
+            if state.instructions.loaded and self._agent_context and self._agent_context.get("text"):
+                from isycode.file_preview import FilePreviewScreen
+                self.push_screen(FilePreviewScreen("AGENTS.md", self._agent_context["text"]))
+            else:
+                await self._load_project_context()
+                self._paint_workspace_onboarding_rail()
+        elif action == "memory_policy":
+            await self._configure_workspace_memory_policy()
+        elif action == "permissions":
+            self._open_authority_menu()
+
+    async def _create_workspace_agents_md(self) -> bool:
+        from isycode.workspace_onboarding import prepare_agents_md_creation
+        try:
+            owner, preview = await asyncio.to_thread(
+                prepare_agents_md_creation,
+                self._workspace_root,
+                WorkspaceAuthority(self._workspace_root),
+                self._action_approvals,
+            )
+        except FileExistsError:
+            self._append("  " + tr("AGENTS.md already exists; it was left untouched."), YELLOW)
+            return False
+        except (OSError, ValueError, WorkspaceAuthorityError) as exc:
+            self._append("  " + tr("AGENTS.md could not be prepared · {value}", value=str(exc)[:180]), YELLOW)
+            return False
+        if not await self._await_screen(WriteApprovalScreen(preview)):
+            self._append("  " + tr("AGENTS.md was not created."), MUTED)
+            return False
+        approval = self._action_approvals.issue(preview.request, ttl_seconds=60)
+        outcome = await self._settled_file_effect(owner.apply, preview, approval)
+        if outcome.decision == "ALLOW" and outcome.receipt is not None:
+            self._append(
+                "  " + tr(
+                    "AGENTS.md created · receipt {receipt} · guidance only; no permissions changed.",
+                    receipt=outcome.receipt.receipt_id,
+                ),
+                GREEN,
+            )
+            self._paint_workspace_onboarding_rail()
+            return True
+        self._append(
+            "  " + tr(
+                "AGENTS.md was not created ({reason}) · enable file edits in Settings → Authority & Security first.",
+                reason=outcome.reason[:180],
+            ),
+            YELLOW,
+        )
+        return False
+
+    async def _configure_workspace_memory_policy(self) -> str | None:
+        from isycode.tui_screens_onboarding import MemoryPolicyDialog
+        from isycode.workspace_onboarding import MemoryPolicyStore, memory_policy_label
+        try:
+            state = await asyncio.to_thread(self._inspect_workspace_onboarding, verify_ledger=False)
+        except (OSError, ValueError) as exc:
+            self._append("  " + tr("Memory policy could not be inspected ({name}).", name=type(exc).__name__), YELLOW)
+            return None
+        chosen = await self._await_screen(MemoryPolicyDialog(state))
+        if not chosen:
+            return None
+        try:
+            await asyncio.to_thread(MemoryPolicyStore().set, self._workspace_root, chosen)
+        except (OSError, ValueError) as exc:
+            self._append("  " + tr("Memory policy could not be saved · {value}", value=str(exc)[:180]), YELLOW)
+            return None
+        self._append(
+            "  " + tr(
+                "Workspace memory policy set to {policy} · permissions unchanged.",
+                policy=memory_policy_label(chosen),
+            ),
+            GREEN,
+        )
+        self._paint_workspace_onboarding_rail()
+        return chosen
 
     def _context_button_label(self) -> str:
         if self._agent_context:
@@ -1323,7 +1457,23 @@ class WorkspaceMixin:
         self._agent_context = None
         self.query_one("#context-button", Button).label = tr("Context")
         self._set_activity(tr("Injected AGENTS.md context removed"), MUTED)
+        self._paint_workspace_onboarding_rail()
         self._open_context_menu()
+        return
+
+    def _menu_workspace_onboarding_open(self, entry: dict[str, str | bool]) -> None:
+        self._close_menu()
+        self.run_worker(self._open_workspace_onboarding(), exclusive=True, group="workspace-onboarding")
+        return
+
+    def _menu_workspace_create_agents(self, entry: dict[str, str | bool]) -> None:
+        self._close_menu()
+        self.run_worker(self._create_workspace_agents_md(), exclusive=True, group="workspace-onboarding")
+        return
+
+    def _menu_workspace_memory_policy(self, entry: dict[str, str | bool]) -> None:
+        self._close_menu()
+        self.run_worker(self._configure_workspace_memory_policy(), exclusive=True, group="workspace-onboarding")
         return
 
     def _menu_context_info(self, entry: dict[str, str | bool]) -> None:

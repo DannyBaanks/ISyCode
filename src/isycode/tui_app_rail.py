@@ -434,6 +434,8 @@ class RailMixin:
         def apply() -> None:
             self._sentinel_feed.add(record)
             self._paint_sentinel()
+            if hasattr(self, "_paint_workspace_onboarding_rail"):
+                self._paint_workspace_onboarding_rail()
         try:
             self.call_from_thread(apply)
         except RuntimeError:          # already on the app's thread (or not running)
@@ -499,6 +501,8 @@ class RailMixin:
             for entry in seen:                 # decisions that arrived while verifying
                 self._sentinel_feed.recent.append(entry)
         self._paint_sentinel()
+        if hasattr(self, "_paint_workspace_onboarding_rail"):
+            self._paint_workspace_onboarding_rail()
 
     def _show_lsp_install_hints(self) -> None:
         """Show the exact install command. Nothing is downloaded or started."""
@@ -1507,13 +1511,23 @@ class RailMixin:
     def _identity_lines(self) -> list[str]:
         root = self._workspace_root
         identity = getattr(self, "_bridge_identity", "") or tr("Disabled · No Bridge Handshake")
-        return [
+        lines = [
             f"{tr('Workspace Root')} · {root}",
             f"{tr('Launch Directory')} · {self._launch_dir}",
             self._root_source_label(),
             f"{tr('Bridge')} · {identity}",
             f"{tr('Model')} · {getattr(self, '_model_line', '') or '—'}",
         ]
+        if hasattr(self, "_inspect_workspace_onboarding"):
+            try:
+                from isycode.workspace_onboarding import format_rail_summary
+                agents_line, mem_line, ledger_line = format_rail_summary(
+                    self._inspect_workspace_onboarding(verify_ledger=False)
+                )
+                lines.extend([agents_line, mem_line, ledger_line])
+            except (OSError, ValueError):
+                pass
+        return lines
 
     def _show_identity(self) -> None:
         self.push_screen(IdentityDialog(self._identity_lines()))

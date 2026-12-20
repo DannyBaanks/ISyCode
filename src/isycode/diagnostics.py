@@ -13,6 +13,7 @@ from isycode.platform_sandbox import sandbox_backend
 from isycode.providers import PRESETS, provider_key_envs, selected_model_name, selected_provider_name
 from isycode.user_defaults import UserDefaultsStore
 from isycode.workspace_authority import WorkspaceAuthority, WorkspaceAuthorityError
+from isycode.workspace_onboarding import inspect_workspace_onboarding
 
 
 def collect_diagnostics(root: Path) -> dict:
@@ -50,15 +51,30 @@ def collect_diagnostics(root: Path) -> dict:
         grants = sorted(action for action, grant in policy.get('grants', {}).items() if grant.get('enabled'))
     except (OSError, ValueError, WorkspaceAuthorityError):
         mode, grants = 'unavailable; actions remain denied', []
+    try:
+        onboarding = inspect_workspace_onboarding(root, verify_ledger=False)
+        workspace_onboarding = {
+            'agents_md': onboarding.instructions.status,
+            'isymem_status': onboarding.memory.isymem_status,
+            'isymem_source': onboarding.memory.isymem_source,
+            'isymem_cli': onboarding.memory.isymem_cli_available,
+            'memory_policy': onboarding.memory.policy,
+            'isyroot_present': onboarding.authority.isyroot_present,
+            'unconfigured': list(onboarding.unconfigured_items),
+        }
+    except (OSError, ValueError):
+        workspace_onboarding = {'status': 'unavailable'}
     return {'version': 1, 'network_tested': False, 'dependencies': dependencies,
             'provider': {'name': name if name in PRESETS else 'unknown',
                          'model_selected': bool(selected_model_name()),
                          'credential': credential, 'endpoint': endpoint,
                          'connection': 'not-tested; use /check for an explicit owned request'},
             'defaults': defaults, 'workspace_mode': mode, 'enabled_actions': grants,
+            'workspace_onboarding': workspace_onboarding,
             'command_sandbox': 'ingredients-installed; execution not-probed' if sandbox_executable()
                                else sandbox_backend.unavailable_reason(),
-            'next_steps': ['Use Settings → Authority to inspect scoped permissions.',
+            'next_steps': ['Use /workspace to inspect AGENTS.md, ISyMem, Authority, Sentinel, and ledger.',
+                           'Use Settings → Authority to inspect scoped permissions.',
                            'Use /context to read AGENTS.md with a workspace read grant.',
                            'Use /check only when a provider and its network permission are configured.']}
 

@@ -149,6 +149,9 @@ EXPECTED = {
     "account_slot_remove",
     "account_slot_switch_best",
     "gus_settings",
+    "workspace_onboarding_open",
+    "workspace_create_agents",
+    "workspace_memory_policy",
 }
 
 def test_menu_dispatch_keeps_every_extracted_kind():

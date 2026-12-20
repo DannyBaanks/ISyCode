@@ -22,6 +22,15 @@ from isycode.localization import SUPPORTED_LOCALES, configure_locale, current_lo
 from isycode.tui_copy import CopyMenuScreen
 from isycode.tui_dialog import Dialog
 from isycode.tui_screens_approval import ReviewConsentScreen
+from isycode.tui_screens_onboarding import MemoryPolicyDialog, WorkspaceOnboardingDialog
+from isycode.workspace_onboarding import (
+    AuthorityState,
+    EffectivePermissionsState,
+    EvidenceState,
+    InstructionsState,
+    MemoryState,
+    WorkspaceOnboardingState,
+)
 from isycode.tui_screens_harness import (
     HarnessFolderConfirmScreen,
     HarnessModelConfirmScreen,
@@ -86,6 +95,32 @@ FACTORIES = {
     "HarnessTranscriptConfirmScreen": lambda: HarnessTranscriptConfirmScreen("claude", "a.md"),
     "ReviewConsentScreen": lambda: ReviewConsentScreen("artifact text"),
     "SessionDivergedScreen": lambda: SessionDivergedScreen("A title"),
+    "WorkspaceOnboardingDialog": lambda: WorkspaceOnboardingDialog(
+        WorkspaceOnboardingState(
+            instructions=InstructionsState("AGENTS.md", "absent", 0, 0, False, ""),
+            memory=MemoryState("unset", "absent", "none", "", False, False, {
+                "workspace.memory.read": "off",
+                "workspace.memory.write": "off",
+                "workspace.memory.forget": "off",
+            }),
+            authority=AuthorityState("/tmp/project", "/tmp/project", "temporary", False, "", "security", False),
+            permissions=EffectivePermissionsState(True, True, (), (), False, False),
+            evidence=EvidenceState("EMPTY", 0, 0, 0, "empty", ""),
+        )
+    ),
+    "MemoryPolicyDialog": lambda: MemoryPolicyDialog(
+        WorkspaceOnboardingState(
+            instructions=InstructionsState("AGENTS.md", "present", 120, 6, False, ""),
+            memory=MemoryState("unset", "ready", "personal", "/tmp/mem", True, False, {
+                "workspace.memory.read": "on",
+                "workspace.memory.write": "on",
+                "workspace.memory.forget": "off",
+            }),
+            authority=AuthorityState("/tmp/project", "/tmp/project", "isyroot", True, "", "classic", False),
+            permissions=EffectivePermissionsState(True, True, (("Read and search workspace files", True),), (), True, True),
+            evidence=EvidenceState("PASS", 3, 2, 1, "PASS · 3 records", ""),
+        )
+    ),
 }
 
 
