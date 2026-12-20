@@ -71,18 +71,26 @@ detalle en [instalación y actualización](docs/reference/installation.md).
 ## Qué puedes hacer
 
 - **Del código al cambio.** Busca archivos, lee contexto, revisa cada edición
-  como diff, corre comandos en un sandbox y prepara commits.
-- **El modelo que quieras.** OpenAI, Anthropic, NVIDIA NIM, OpenRouter y otros
-  proveedores en la nube, o un modelo local con Ollama o llama.cpp.
-- **Conversaciones que continúan.** Sesiones guardadas en tu equipo, cola de
-  mensajes, búsqueda, compactación sin perder el hilo y reanudación de turnos
-  interrumpidos.
+  directamente como diff al aprobar, corre comandos en un sandbox, trabaja sin
+  límite fijo de pasos por turno y prepara commits.
+- **El modelo que quieras.** Más de 30 proveedores configurables: OpenAI,
+  Anthropic, suscripciones por OAuth (**ChatGPT/Codex**, **Claude Code**,
+  **Google Antigravity**), NVIDIA NIM, OpenRouter, DeepSeek, Groq, Nebius,
+  Google AI Studio, xAI y otros en la nube, o modelos locales con **Ollama**,
+  **llama.cpp** o **LM Studio**.
+- **Conversaciones que continúan.** Sesiones guardadas en tu equipo con recarga
+  segura entre ventanas, cola de mensajes, búsqueda global entre sesiones
+  (`Ctrl+Shift+F`), compactación automática con cápsula de continuidad sin
+  perder el hilo y reanudación de turnos interrumpidos.
 - **Todo queda registrado.** Cada acción pasa por IsySentinel y queda en un
-  journal con recibo.
-- **Hecho para la terminal.** Panel lateral, Configuración por categorías,
-  selección de texto precisa, alto contraste, ASCII y movimiento reducido.
-  Disponible en español, inglés y chino.
-- **Extensible.** MCP local, LSP, Skills y Multi Harness.
+  journal con recibo verificable.
+- **Hecho para la terminal.** Panel lateral (Resumen y Archivos con vista
+  previa), Configuración por categorías con búsqueda, selección de texto
+  precisa, alto contraste, ASCII y movimiento reducido. Disponible en español,
+  inglés y chino.
+- **Extensible.** MCP local, LSP, Skills, Multi Harness, subagentes, modo
+  headless, Telegram e integración opcional con herramientas del ecosistema
+  ISyCo (ISyMem, ZiGrep, FlowSight, ISHYP y Bridge).
 
 ## Tú decides cuánto hace solo
 
@@ -119,14 +127,18 @@ propio proveedor o un modelo local que mantiene y repara ISyCode. Ábrelo con
 
 | Acción | Atajo |
 | --- | --- |
-| Enviar / nueva línea | `Enter` / `Ctrl+J` |
+| Enviar / nueva línea | `Enter` / `Ctrl+J` (o `Shift+Enter` / `Alt+Enter`) |
 | Detener un turno o volver | `Esc` |
 | Comandos | `/` o `Ctrl+P` |
 | Cambiar de rol del agente | `Shift+Tab` |
-| Panel lateral | `Ctrl+B` |
+| Panel lateral (Archivos / Resumen) | `F6` / `Shift+F6` (`F7` / `Shift+F7` para ajustar ancho) |
+| Buscar en consola / en sesiones | `Ctrl+F` / `Ctrl+Shift+F` |
+| Enviar comando activo a segundo plano | `Ctrl+B` |
+| IdeaBox / ShellBox | `Ctrl+S` |
 | Expandir o contraer una caja | `Space` |
-| Opciones de copia de una caja | Doble clic |
+| Opciones de copia de una caja | Doble clic o `Alt+C` / `F2` |
 | Copiar el texto marcado | Selección con el ratón + `Ctrl+C` |
+| Ayuda rápida | `F1` |
 
 ![Configuración de ISyCode por categorías](docs/screenshots/2026-12-20-readme/04-settings.png)
 
@@ -144,7 +156,8 @@ selector **PLAN / CODER** y recibos de evidencia estructurados.
 
 ### Descargar binarios (Windows, Linux y macOS)
 
-Descarga el binario compilado desde [Releases](https://github.com/DannyBaanks/ISyCode/releases):
+Descarga el binario compilado (y `SHA256SUMS.txt`) desde
+[Releases](https://github.com/DannyBaanks/ISyCode/releases) (`ide-v0.4.0`):
 
 | Plataforma | Archivo | Uso |
 | --- | --- | --- |
@@ -154,6 +167,8 @@ Descarga el binario compilado desde [Releases](https://github.com/DannyBaanks/IS
 
 <details>
 <summary><b>Ejecutar ISyCode IDE desde el código fuente</b></summary>
+
+Requiere **Python 3.11 o posterior**.
 
 ```bash
 cd ide
@@ -173,15 +188,18 @@ Más detalle en [ide/GUIA.md](ide/GUIA.md) y [ide/README.md](ide/README.md).
 - [Estándar visual](.agents/skills/isycode-design/SKILL.md): criterios para ampliar la TUI.
 - [Contribuir](CONTRIBUTING.md) · [Seguridad](SECURITY.md) ·
   [Issues](https://github.com/DannyBaanks/ISyCode/issues).
-- [Roadmap](docs/ROADMAP.md): ahora terminamos GUS y después viene un *freeze*
-  para pulir todo de punta a punta.
+- [Roadmap](docs/ROADMAP.md): hitos de producto, GUS y criterios de salida
+  rumbo a v1.0.0.
 
 ## Estado
 
-**v1.0.0-rc.1** (candidato a release). Más de 2,400 pruebas automáticas en
-Linux y Windows. La versión final espera la prueba de usabilidad con 5
-personas (gate **G9-05**, [protocolo](docs/usability-g9/GUIA.md)). Antes de
-depender de una integración o plataforma, revisa
+**v1.0.0-rc.1** (candidato a release; **ISyCode IDE v0.4.0** publicado en
+[Releases](https://github.com/DannyBaanks/ISyCode/releases)). Más de
+**4,200 pruebas automáticas** en CI (3,900+ en la TUI y núcleo sobre
+**Linux, Windows y macOS**, más 330+ en ISyCode IDE). La versión final espera
+la prueba de usabilidad con 5 personas (gate **G9-05**,
+[protocolo](docs/usability-g9/GUIA.md)). Antes de depender de una integración
+o plataforma, revisa
 [compatibilidad y verificación](docs/reference/verification.md).
 
 Las sesiones y preferencias se guardan en tu equipo. Si usas un proveedor
