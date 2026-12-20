@@ -55,6 +55,8 @@ def test_blind_guidance_includes_flowsight_ask_user_and_private_failure_corpus()
         assert "mcp__flowsight__flowsight_inspect_lossless" in body
         assert 'mode="pixels", query="focus"' in body
         assert 'query="landmarks"' in body and 'FSL1' in body
+        assert 'query="relations"' in body and 'FSR1' in body
+        assert 'query="relations"' not in build_blind_image_guidance(staged, mcp_running=False)
         assert 'query="region", exact=true' in body
         assert "FSA1 es aproximado" in body and "3×3" in body
         assert 'query="focus"' not in build_blind_image_guidance(staged, mcp_running=False)
