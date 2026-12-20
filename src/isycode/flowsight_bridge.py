@@ -100,6 +100,8 @@ def build_image_guidance(
             "FSA1 es aproximado. Lee la paleta RGBA, luego las filas de izquierda a derecha "
             "y de arriba abajo. Cada + corresponde a una línea final de nueve símbolos "
             "que forman un parche 3×3, en el mismo orden de lectura. "
+            'Si se pierden detalles pequeños, pide query="landmarks", max_chars=512 si está disponible. '
+            "FSL1 señala zonas de contraste y colores locales. Una zona puede ser solo textura. "
             'Verifica detalles en el original con query="point" o query="region", exact=true. '
             'Si falta focus, usa query="summary" en modo pixels cuando esté disponible. '
             "Para capturas, texto o controles usa "
