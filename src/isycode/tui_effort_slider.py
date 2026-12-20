@@ -141,7 +141,7 @@ class EffortSlider(Static):
         for start, end, style in styles:
             label_line.stylize(style, start, end)
         if self.level == "default":
-            description = (tr("Provider decides · currently {level}", level=self.default_hint)
+            description = (tr("Provider decides · currently {level}", level=tr(self.default_hint))
                            if self.default_hint else tr("Provider decides the reasoning effort"))
         else:
             description = tr(DESCRIPTIONS.get(self.level, self.level))

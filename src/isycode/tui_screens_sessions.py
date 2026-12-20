@@ -25,6 +25,20 @@ from isycode.tui_dialog import Dialog, DialogAction
 
 
 
+
+_MONTHS = ("Jan", "Feb", "Mar", "Apr", "May", "Jun",
+           "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")
+
+
+def _short_date(timestamp: float) -> str:
+    """Month, day and time in the UI language (strftime's %b is always English here)."""
+    import time as _clock
+
+    moment = _clock.localtime(timestamp)
+    return tr("{month} {day} {time}", month=tr(_MONTHS[moment.tm_mon - 1]),
+              day=f"{moment.tm_mday:02d}", time=_clock.strftime("%H:%M", moment))
+
+
 class IdeaNoteScreen(ModalScreen):
     """Scrollable live view of the full idea note."""
 
@@ -737,7 +751,7 @@ class ChatSessionsScreen(ModalScreen[str | None]):
     @staticmethod
     def _options(sessions) -> list[Option]:
         options = [Option(
-            f"{item.title}  ·  {_time.strftime('%b %d %H:%M', _time.localtime(item.updated_at))}",
+            f"{item.title}  ·  {_short_date(item.updated_at)}",
             id=item.session_id) for item in sessions]
         return options or [Option(tr("No matching conversations"), id="empty", disabled=True)]
 
@@ -917,7 +931,7 @@ class SessionSearchScreen(ModalScreen[str | None]):
     @staticmethod
     def _options(sessions) -> list[Option]:
         options = [Option(
-            f"{item.title}  ·  {_time.strftime('%b %d %H:%M', _time.localtime(item.updated_at))}",
+            f"{item.title}  ·  {_short_date(item.updated_at)}",
             id=item.session_id) for item in sessions]
         return options or [Option(tr("No matching conversations"), id="empty", disabled=True)]
 

@@ -29,9 +29,15 @@ class Fragment:
     x: int
 
 
-def unified(diff: str) -> Text:
+def unified(diff: str, *, show_paths: bool = True) -> Text:
     text = Text(overflow="fold")
-    for line in diff.splitlines(keepends=True):
+    lines = diff.splitlines(keepends=True)
+    if not show_paths:
+        # The card already names the file: drop the leading file header only.
+        first_hunk = next((i for i, line in enumerate(lines) if line.startswith("@@")), 0)
+        if all(line.startswith(("diff --git ", "--- ", "+++ ", "index ")) for line in lines[:first_hunk]):
+            lines = lines[first_hunk:]
+    for line in lines:
         if line.startswith(("@@", "--- ", "+++ ", "diff --git ")):
             style = MUTED
         elif line.startswith("-"):
@@ -85,14 +91,14 @@ def _column(row: DiffRow | None, right, width, digits, emphasis, x):
     return lines
 
 
-def comparison(diff: str, width: int, *, show_paths=True):
+def comparison(diff: str, width: int, *, show_paths=True, narrow_header=True):
     """Return the display plus a row map. Unsupported patches stay readable verbatim."""
     # Bound the extra work on enormous generated files, even when mostly blank.
     if width < MIN_SPLIT or len(diff) > 256_000 or diff.count("\n") > 2500:
-        return unified(diff), []
+        return unified(diff, show_paths=narrow_header), []
     hunks = parse_unified_diff(diff)
     if not hunks or any(not h.complete or not h.rows for h in hunks):
-        return unified(diff), []
+        return unified(diff, show_paths=narrow_header), []
     digits = max(2, max(len(str(max(r.old_no or 0, r.new_no or 0))) for h in hunks for r in h.rows))
     left = (width - 1) // 2
     right = width - left - 1
@@ -148,19 +154,23 @@ def _offset(fragment, cells, *, end=False):
 class DiffView(Static):
     """Use the actual post-layout width, including indentation and scrollbars."""
 
-    def __init__(self, diff: str, *, show_paths=True):
+    def __init__(self, diff: str, *, show_paths=True, narrow_header=True):
+        # narrow_header=False also drops the file header from the one-column
+        # view on narrow terminals (an approval card already names the file).
         self.diff = diff
         self.show_paths = show_paths
+        self.narrow_header = narrow_header
         self._width = 0
         self._mapping = []
-        super().__init__(unified(diff), markup=False)
+        super().__init__(unified(diff, show_paths=narrow_header), markup=False)
 
     def get_content_height(self, container, viewport, width):
         # Measure the new comparison before Textual positions the next card.
         # Waiting for Resize leaves the previous layout's height in the chat.
         if width > 0 and width != self._width:
             self._width = width
-            text, self._mapping = comparison(self.diff, width, show_paths=self.show_paths)
+            text, self._mapping = comparison(self.diff, width, show_paths=self.show_paths,
+                                             narrow_header=self.narrow_header)
             self.update(text, layout=False)
             self.clear_cached_dimensions()
         if self._mapping:

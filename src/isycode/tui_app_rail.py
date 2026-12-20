@@ -216,7 +216,7 @@ class RailMixin:
                     denied = CatalogSnapshot(True, [], "denied", reason)
                     self.query_one("#mcp-status", Static).update(switch_row(
                         False, tr("External catalog denied"),
-                        "grant its host in Settings · Authority & Security"))
+                        tr("grant its host in Settings · Authority & Security")))
                     self._set_rail_title("rail-mcp", status_chip("MCPs · {state}", state=tr("denied")), chip=True)
                     self._populate_skill_tree(denied)
                     self._provider_auth_snapshot = denied
@@ -395,6 +395,7 @@ class RailMixin:
         else:
             rows = []
             ready = missing = 0
+            not_installed: list[str] = []
             for server in catalog:
                 state = server.get("state")
                 label = str(server.get("label") or server.get("id") or "language server")
@@ -403,11 +404,19 @@ class RailMixin:
                     rows.append(switch_row(True, label, status_chip("workspace symbols")))
                 elif state == "not_installed":
                     missing += 1
-                    rows.append(switch_row(False, label, status_chip("not on PATH"), inactive=True))
+                    not_installed.append(label)
+                # Installed but not usable here is a limit of this machine, not
+                # a failure the person caused: muted, never the red error mark.
                 elif state == "installed_unsupported":
-                    rows.append(switch_row(False, label, status_chip("installed · sandbox does not run it")))
+                    rows.append(switch_row(False, label, status_chip("installed · sandbox does not run it"),
+                                           inactive=True))
                 else:
-                    rows.append(switch_row(False, label, status_chip("installed · sandbox unavailable")))
+                    rows.append(switch_row(False, label, status_chip("installed · sandbox unavailable"),
+                                           inactive=True))
+            if not_installed:
+                # One quiet line for the optional servers; Install commands follows.
+                rows.append(switch_row(False, status_chip("Not installed · {count}", count=len(not_installed)),
+                                       ", ".join(not_installed), inactive=True))
             title = status_chip("LSPs · {ready} ready", ready=ready)
             if missing:
                 title = status_chip("LSPs · {ready} ready · {missing} missing", ready=ready, missing=missing)
@@ -603,7 +612,7 @@ class RailMixin:
             if outcome.decision != "ALLOW" or outcome.receipt is None:
                 raise WorkspaceUnavailable(self._workspace_read_unavailable_message(
                     outcome,
-                    default_denied="This folder cannot be enumerated. Grant workspace read access in Settings · Authority & Security.",
+                    default_denied=tr("This folder cannot be enumerated. Grant workspace read access in Settings · Authority & Security."),
                     label="This folder cannot be enumerated",
                 ))
             if not outcome.receipt.verify(
@@ -674,7 +683,7 @@ class RailMixin:
             if outcome.decision != "ALLOW" or outcome.receipt is None:
                 raise WorkspaceUnavailable(self._workspace_read_unavailable_message(
                     outcome,
-                    default_denied="Search is unavailable. Grant workspace read access in Settings · Authority & Security.",
+                    default_denied=tr("Search is unavailable. Grant workspace read access in Settings · Authority & Security."),
                     label="Search is unavailable",
                 ))
             payload = json.loads(outcome.text)
@@ -808,7 +817,7 @@ class RailMixin:
             if read.decision != "ALLOW" or read.receipt is None:
                 raise WorkspaceUnavailable(self._workspace_read_unavailable_message(
                     read,
-                    default_denied="File contents are unavailable. Grant workspace read access in Settings · Authority & Security.",
+                    default_denied=tr("File contents are unavailable. Grant workspace read access in Settings · Authority & Security."),
                     label="File contents are unavailable",
                 ))
             if not read.receipt.verify(self._workspace_request("workspace.files.read", uri, owner=exec_owner), read.text):
@@ -979,7 +988,7 @@ class RailMixin:
             if read.decision != "ALLOW" or read.receipt is None:
                 raise WorkspaceUnavailable(self._workspace_read_unavailable_message(
                     read,
-                    default_denied="File contents are unavailable. Grant workspace read access in Settings · Authority & Security.",
+                    default_denied=tr("File contents are unavailable. Grant workspace read access in Settings · Authority & Security."),
                     label="File contents are unavailable",
                 ))
             if not read.receipt.verify(

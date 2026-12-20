@@ -256,7 +256,12 @@ def test_install_commands_are_shown_and_nothing_is_launched(tmp_path, monkeypatc
             assert note.content_size.width > 0
             assert all(len(note.render_line(i).text) <= note.content_size.width
                        for i in range(note.content_size.height))
-            assert "ON" not in plain_text(app.query_one("#lsp-status"))
+            status = plain_text(app.query_one("#lsp-status"))
+            assert "ON" not in status
+            # Optional servers that are absent share one quiet line, and an
+            # installed server this machine cannot sandbox is not an error mark.
+            assert "Not Installed · 1" in status and "gopls" in status
+            assert "✗" not in status
 
     with capsys.disabled():
         asyncio.run(scenario())
@@ -305,6 +310,31 @@ def test_connections_title_follows_probe_results_and_button_opens_integrations(t
             await pilot.click("#rail-connections-open")
             await pilot.pause()
             assert opened == [True]
+
+    with capsys.disabled():
+        asyncio.run(scenario())
+
+
+def test_disabled_rail_buttons_stay_readable(tmp_path, monkeypatch, capsys):
+    """A disabled action such as "No plan pending" keeps about 7:1 contrast on black."""
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("ISYCODE_STATE_HOME", str(tmp_path / "state"))
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "xdg"))
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "config"))
+    UserDefaultsStore().update(new_workspace="temporary", new_workspace_mode="security", locale="en")
+
+    async def scenario():
+        app = TUIApp()
+        async with app.run_test(size=(140, 40)) as pilot:
+            await app.wait_for_ready()
+            await pilot.pause()
+            app.action_toggle_sidebar()
+            await pilot.pause()
+            button = app.query_one("#review-plan")
+            assert button.disabled
+            assert button.styles.opacity == 1.0
+            assert button.styles.text_opacity == 1.0
+            assert button.styles.color.hex.lower() == "#8b96a1"
 
     with capsys.disabled():
         asyncio.run(scenario())

@@ -22,7 +22,7 @@ def test_spanish_contextual_message():
     assert current_locale() == "es"
     assert tr("Settings") == "Configuración"
     assert tr("Context") == "Contexto"
-    assert tr("Authority & Security") == "Authority & Security"
+    assert tr("Authority & Security") == "Autoridad y seguridad"
 
 
 def test_english_catalog_selection():

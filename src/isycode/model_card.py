@@ -104,4 +104,21 @@ def model_facts(provider: str, model: str) -> list[Fact]:
     return facts
 
 
-__all__ = ["Fact", "catalog_entry", "model_facts"]
+# Fixed wording that model_facts uses as a value. Model names, ids, prices
+# and families stay as published; only these words follow the UI language.
+_FIXED_VALUES = frozenset({
+    "Yes", "No", "Unknown", "Unavailable", "Worked", "Failed", "Not reported",
+    "Sent by ISyCode", "Not sent by ISyCode for this provider", "Yes (no selectable levels)",
+})
+
+
+def display_value(fact: Fact) -> str:
+    """The value as shown on the card, in the active UI language."""
+    from isycode.localization import tr
+
+    if fact.label == "Reasoning" and fact.value not in _FIXED_VALUES:
+        return " · ".join(tr(part) for part in fact.value.split(" · "))
+    return tr(fact.value) if fact.value in _FIXED_VALUES else fact.value
+
+
+__all__ = ["Fact", "catalog_entry", "display_value", "model_facts"]

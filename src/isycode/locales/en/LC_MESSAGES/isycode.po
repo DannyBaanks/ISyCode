@@ -7982,3 +7982,129 @@ msgstr "Continuing the interrupted turn with your message · completed tools are
 
 msgid "Interrupted turn restored · write to continue it or use /resume"
 msgstr "Interrupted turn restored · write to continue it or use /resume"
+
+msgid "Temporary folder · this chat is not saved · files follow the mode you chose."
+msgstr "Temporary folder · this chat is not saved · files follow the mode you chose."
+
+msgid "{root}\nClassic: asks before each edit and runs commands in a sandbox.\nFlow: works across your computer without asking. Shell commands run as you, not in a sandbox; /undo only restores workspace files.\nSecurity: everything off until you allow it.\nPush, commits outside the turn and permission changes always ask."
+msgstr "{root}\nClassic: asks before each edit and runs commands in a sandbox.\nFlow: works across your computer without asking. Shell commands run as you, not in a sandbox; /undo only restores workspace files.\nSecurity: everything off until you allow it.\nPush, commits outside the turn and permission changes always ask."
+
+msgid "Jan"
+msgstr "Jan"
+
+msgid "Feb"
+msgstr "Feb"
+
+msgid "Mar"
+msgstr "Mar"
+
+msgid "Apr"
+msgstr "Apr"
+
+msgid "May"
+msgstr "May"
+
+msgid "Jun"
+msgstr "Jun"
+
+msgid "Jul"
+msgstr "Jul"
+
+msgid "Aug"
+msgstr "Aug"
+
+msgid "Sep"
+msgstr "Sep"
+
+msgid "Oct"
+msgstr "Oct"
+
+msgid "Nov"
+msgstr "Nov"
+
+msgid "Dec"
+msgstr "Dec"
+
+msgid "{month} {day} {time}"
+msgstr "{month} {day} {time}"
+
+msgid "Yes"
+msgstr "Yes"
+
+msgid "No"
+msgstr "No"
+
+msgid "Unknown"
+msgstr "Unknown"
+
+msgid "Worked"
+msgstr "Worked"
+
+msgid "Not reported"
+msgstr "Not reported"
+
+msgid "Sent by ISyCode"
+msgstr "Sent by ISyCode"
+
+msgid "Not sent by ISyCode for this provider"
+msgstr "Not sent by ISyCode for this provider"
+
+msgid "Yes (no selectable levels)"
+msgstr "Yes (no selectable levels)"
+
+msgid "folder unavailable"
+msgstr "folder unavailable"
+
+msgid "checking…"
+msgstr "checking…"
+
+msgid "grant its host in Settings · Authority & Security"
+msgstr "grant its host in Settings · Authority & Security"
+
+msgid "This folder cannot be enumerated. Grant workspace read access in Settings · Authority & Security."
+msgstr "This folder cannot be enumerated. Grant workspace read access in Settings · Authority & Security."
+
+msgid "File contents are unavailable. Grant workspace read access in Settings · Authority & Security."
+msgstr "File contents are unavailable. Grant workspace read access in Settings · Authority & Security."
+
+msgid "Search is unavailable. Grant workspace read access in Settings · Authority & Security."
+msgstr "Search is unavailable. Grant workspace read access in Settings · Authority & Security."
+
+msgid "+{added} / -{removed} lines · puts the file back as it was before ISyCode's last change"
+msgstr "+{added} / -{removed} lines · puts the file back as it was before ISyCode's last change"
+
+msgid "+{added} / -{removed} lines · nothing is written unless you apply it"
+msgstr "+{added} / -{removed} lines · nothing is written unless you apply it"
+
+msgid "If the file changes before it is applied, the change is refused."
+msgstr "If the file changes before it is applied, the change is refused."
+
+msgid "Saved in the system keyring and never shown again."
+msgstr "Saved in the system keyring and never shown again."
+
+msgid "Shown in Settings"
+msgstr "Shown in Settings"
+
+msgid "e.g. isyco-gateway for the Gateway MCP"
+msgstr "e.g. isyco-gateway for the Gateway MCP"
+
+msgid "Where this key is used"
+msgstr "Where this key is used"
+
+msgid "Name"
+msgstr "Name"
+
+msgid "Service id"
+msgstr "Service id"
+
+msgid "API key"
+msgstr "API key"
+
+msgid "Purpose"
+msgstr "Purpose"
+
+msgid "Not installed · {count}"
+msgstr "Not installed · {count}"
+
+msgid "  ·  Ready to use"
+msgstr "  ·  Ready to use"
