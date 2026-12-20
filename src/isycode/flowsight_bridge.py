@@ -106,6 +106,9 @@ def build_image_guidance(
             'Para profundidad y dimensiones usa query="spatial" y query="xyz" si se ofrecen. '
             "FSD1 distingue capas de bits y profundidad axial. Z=UNKNOWN o IF solo permite "
             "hipótesis condicionales. Con Z suministrada, WH estima un rectángulo frontal en mm. "
+            "Si necesitas ejemplos geométricos y está disponible, usa `mcp__flowsight__flowsight_recall` "
+            "con query o image_path. Cita los ID S de los ejemplos sintéticos y sus alternativas. "
+            "Nunca atribuyas sus distancias a la foto consultada. "
             'Si se pierden detalles pequeños, pide query="landmarks", max_chars=512 si está disponible. '
             "FSL1 señala zonas de contraste y colores locales. Una zona puede ser solo textura. "
             'Verifica detalles en el original con query="point" o query="region", exact=true. '
