@@ -288,6 +288,53 @@ def _parse_max_steps(value: str) -> int | None:
     return int(text)
 
 
+def request_usage(raw: object) -> dict | None:
+    """Per-request token counters as the provider reported them (None when it sent none)."""
+    if not isinstance(raw, dict):
+        return None
+    picked: dict[str, int] = {}
+    for key in ("prompt_tokens", "completion_tokens", "input_tokens", "output_tokens",
+                "cache_read_input_tokens", "cache_creation_input_tokens", "total_tokens"):
+        value = raw.get(key)
+        if type(value) is int and value >= 0:
+            picked[key] = value
+    details = raw.get("prompt_tokens_details")
+    cached = details.get("cached_tokens") if isinstance(details, dict) else None
+    if type(cached) is int and cached >= 0:
+        picked["cached_tokens"] = cached
+    return picked or None
+
+
+async def _step_with_recovery(step: Callable[[], Awaitable[Any]], events: TurnEventStream,
+                              log: TextIO) -> Any:
+    """Run one provider step, re-sending it after transient failures (ADR 0008).
+
+    The step failed before any tool of it ran, so re-sending its messages cannot repeat an
+    effect. Same policy as the TUI: HTTP 429 / 5xx / dropped streams wait 3-4s then 10s,
+    honour Retry-After, up to 10 minutes; quota, keys and bad requests stop at once.
+    """
+    from isycode.continuity_recovery import plan_recovery, wait_fixed
+
+    failures = 0
+    waited = 0.0
+    while True:
+        try:
+            return await step()
+        except (ProviderError, StreamError, OSError) as exc:
+            decision = plan_recovery(exc, failures + 1, elapsed_s=waited)
+            if not decision.retry:
+                if failures:
+                    _terminal(log, f"isycode: recovery stopped after {failures} attempt(s) · {decision.reason}")
+                raise
+            failures += 1
+            waited += decision.delay_s
+            events.emit("provider.retry", {"kind": decision.kind, "attempt": decision.attempt,
+                                           "delay_s": decision.delay_s})
+            _terminal(log, f"isycode: {decision.kind} · {str(exc)[:120]} · retrying in "
+                           f"{decision.delay_s:.1f}s ({decision.attempt}/{decision.max_attempts})")
+            await wait_fixed(decision.delay_s)
+
+
 async def run_headless(prompt: str, *, root: Path | None = None, out: TextIO = sys.stdout,
                        log: TextIO = sys.stderr, json_output: bool = False,
                        transport: Transport | None = None,
@@ -395,8 +442,13 @@ async def run_headless(prompt: str, *, root: Path | None = None, out: TextIO = s
                         "temperature_supported": provider.temperature_supported,
                         "tools": tools or None}
             events.emit("provider.request", {"provider": provider.name, "model": provider.model})
-            response, outcome = await provider_step(
-                owner, provider, material, lambda: send(messages, tools or None, on_chunk))
+
+            async def attempt():
+                streamed.clear()  # a failed attempt's partial text is discarded, never committed
+                return await provider_step(owner, provider, material,
+                                           lambda: send(messages, tools or None, on_chunk))
+
+            response, outcome = await _step_with_recovery(attempt, events, log)
             if outcome.decision != "ALLOW" or not isinstance(response, dict):
                 events.emit("agent.end", {"status": "denied"})
                 _terminal(log, f"isycode: provider request {outcome.decision} · {outcome.reason[:240]}")
@@ -409,6 +461,8 @@ async def run_headless(prompt: str, *, root: Path | None = None, out: TextIO = s
             events.emit("provider.result", {
                 "receipt": outcome.receipt.receipt_id,
                 "has_tools": bool(response.get("tool_calls")),
+                "model": provider.model,
+                "usage": request_usage(response.get("usage")),
             })
             answer = response.get("text") or "".join(streamed)
             calls = budget.accept_tool_batch(response.get("tool_calls"))
@@ -441,6 +495,13 @@ async def run_headless(prompt: str, *, root: Path | None = None, out: TextIO = s
     except (AgentLimitError, ProviderError, StreamError, OSError) as exc:
         events.emit("agent.end", {"status": "failed", "error": type(exc).__name__})
         _terminal(log, f"isycode: request failed · {type(exc).__name__}: {str(exc)[:200]}")
+        if json_output:
+            # The requests that did run were paid for: report them even when the turn failed.
+            out.write(json.dumps({"answer": "", "error": f"{type(exc).__name__}: {str(exc)[:200]}",
+                                  "workspace": str(root), "tool_calls": tool_calls,
+                                  "provider_receipts": receipts, "events": events.records(),
+                                  "usage": usage.to_state(),
+                                  "cost": CostBucket.unknown().to_state()}, ensure_ascii=False) + "\n")
         return EXIT_FAILED
     finally:
         if flow_pin is not None:

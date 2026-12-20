@@ -347,3 +347,70 @@ def test_stdin_limit_counts_unicode_and_rejects_before_send(monkeypatch, capsys,
     assert main(flag, stdin=io.StringIO(exact + "Z")) == EXIT_USAGE
     assert received == [exact]
     assert str(MAX_STDIN_CHARS) in capsys.readouterr().err
+
+
+def _fake_key_only(monkeypatch, workspace):
+    from isycode.credentials import set_saved_secret_reader
+    WorkspaceAuthority(workspace).set_mode("classic")
+    monkeypatch.setattr("isycode.headless._register_saved_key_reader",
+                        lambda root: set_saved_secret_reader(None))
+
+
+def test_rate_limit_is_retried_and_usage_reported(workspace, monkeypatch):
+    """A 429 waits and re-sends the step instead of killing the worker (swarm-ext, 2026-12-16)."""
+    from isycode import continuity_recovery
+    from isycode.streaming import StreamError
+
+    _fake_key_only(monkeypatch, workspace)
+    waits = []
+
+    async def no_wait(delay):
+        waits.append(delay)
+
+    monkeypatch.setattr(continuity_recovery, "wait_fixed", no_wait)
+    calls = []
+
+    async def transport(messages, tools, on_chunk):
+        calls.append(1)
+        if len(calls) == 1:
+            on_chunk("content", "partial that must not survive")
+            raise StreamError("provider returned HTTP 429", status=429, retry_after=7)
+        on_chunk("content", "done")
+        return {"text": "done", "usage": {"prompt_tokens": 120, "completion_tokens": 8,
+                                          "prompt_tokens_details": {"cached_tokens": 100}}}
+
+    out, log = io.StringIO(), io.StringIO()
+    code = asyncio.run(run_headless("hi", root=workspace, out=out, log=log,
+                                    json_output=True, transport=transport, tool_profile="none"))
+    assert code == EXIT_OK, log.getvalue()
+    assert len(calls) == 2 and waits == [7]
+    result = json.loads(out.getvalue())
+    assert result["answer"] == "done"
+    assert result["usage"]["input_tokens"] == 120 and result["usage"]["output_tokens"] == 8
+    types = [e["type"] for e in result["events"]]
+    assert "provider.retry" in types
+    done = [e for e in result["events"] if e["type"] == "provider.result"][0]
+    assert done["payload"]["usage"] == {"prompt_tokens": 120, "completion_tokens": 8, "cached_tokens": 100}
+    assert "RATE_LIMIT" in log.getvalue()
+
+
+def test_terminal_errors_are_not_retried_and_json_still_reports(workspace, monkeypatch):
+    from isycode import continuity_recovery
+    from isycode.streaming import StreamError
+
+    _fake_key_only(monkeypatch, workspace)
+
+    async def must_not_wait(delay):
+        raise AssertionError("a 402 must not be retried")
+
+    monkeypatch.setattr(continuity_recovery, "wait_fixed", must_not_wait)
+
+    async def transport(messages, tools, on_chunk):
+        raise StreamError("provider returned HTTP 402", status=402)
+
+    out, log = io.StringIO(), io.StringIO()
+    code = asyncio.run(run_headless("hi", root=workspace, out=out, log=log,
+                                    json_output=True, transport=transport, tool_profile="none"))
+    assert code == 1
+    result = json.loads(out.getvalue())
+    assert "402" in result["error"] and result["usage"]["requests"] == 0
