@@ -70,8 +70,14 @@ def test_modal_keeps_the_rail_visible_behind_the_overlay(tmp_path, monkeypatch, 
             await pilot.pause()
             await pilot.pause()
             behind = _rail_text(app, rail)
-            # Same rail content, only tinted by the overlay: nothing blacked out.
-            assert behind == before, behind
+            # The rail is still drawn, only tinted by the overlay: nothing is
+            # blacked out. Its status rows may update meanwhile (the LSP check
+            # finishes in the background), so compare structure, not every word.
+            for label in ("Overvie", "Files", "Sentinel", "Workspace"):
+                assert label in behind, behind
+            drawn_before = [bool(line.strip("│ ")) for line in before.splitlines()]
+            drawn_behind = [bool(line.strip("│ ")) for line in behind.splitlines()]
+            assert drawn_behind == drawn_before, behind
             card = app.screen.query_one(".isy-dialog")
             assert _overlap(card.region, rail.region) == 0, (card.region, rail.region)
             app.pop_screen()
