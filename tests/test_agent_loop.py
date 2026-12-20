@@ -80,12 +80,15 @@ def test_summary_instructions_are_bounded_context_not_transcript_commands():
         summary_messages([], instructions="x" * 4001)
 
 
-def test_saved_limits_use_a_finite_default_and_allow_explicit_extension(tmp_path):
+def test_saved_limits_default_to_no_limit_and_still_allow_a_chosen_cap(tmp_path):
     store = UserDefaultsStore(tmp_path / "preferences")
     limits = AgentLimits.from_defaults(store.load())
+    assert DEFAULT_AGENT_STEPS == 0 and DEFAULT_AGENT_TOOL_CALLS == 0
     assert limits == AgentLimits(DEFAULT_AGENT_STEPS, None, DEFAULT_AGENT_TOOL_CALLS)
-    assert limits.step_allowed(DEFAULT_AGENT_STEPS - 1)
-    assert not limits.step_allowed(DEFAULT_AGENT_STEPS)
+    assert limits.steps_label == "no limit"
+    # The old default of 100 requests no longer ends a turn.
+    assert limits.step_allowed(100) and limits.step_allowed(100_000)
+    assert limits.tool_calls_allowed(10_000, 64)
     store.update(agent_steps=50, answer_tokens=16384)
     limits = AgentLimits.from_defaults(store.load())
     assert limits == AgentLimits(50, 16384)
@@ -103,6 +106,17 @@ def test_saved_limits_use_a_finite_default_and_allow_explicit_extension(tmp_path
     store.path.write_text(json.dumps(data))
     with pytest.raises(ValueError):
         store.load()
+
+
+def test_default_budget_runs_past_the_old_100_step_and_256_call_caps():
+    budget = AgentBudget()
+    for _ in range(500):
+        budget.begin_step()
+        assert budget.accept_tool_batch([{"id": "x"}]) == [{"id": "x"}]
+    assert budget.steps == 500 and budget.tool_calls == 500
+    # A single provider response is still capped, whatever the turn budget.
+    with pytest.raises(AgentLimitError, match="more than 64"):
+        budget.accept_tool_batch([{"id": str(i)} for i in range(65)])
 
 
 def test_agent_budget_rejects_whole_excess_batches_before_tool_work():

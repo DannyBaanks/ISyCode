@@ -224,6 +224,87 @@ def test_headless_main_parses_flow_mode_and_provider_model(monkeypatch):
     assert captured[1][1]["tool_profile"] == "read-only"
 
 
+def _looping_transport(counter):
+    async def transport(messages, tools, on_chunk):
+        counter.append(1)
+        if len(counter) <= 120:
+            return {"text": "", "tool_calls": [{"id": f"c{len(counter)}", "type": "function",
+                    "function": {"name": "workspace_read",
+                                 "arguments": json.dumps({"path": "app.py"})}}]}
+        on_chunk("content", "done")
+        return {"text": "done", "tool_calls": []}
+    return transport
+
+
+def _no_saved_keys(monkeypatch):
+    from isycode.credentials import set_saved_secret_reader
+    monkeypatch.setattr(
+        "isycode.headless._register_saved_key_reader",
+        lambda root: set_saved_secret_reader(None),
+    )
+
+
+def test_headless_turn_has_no_step_limit_by_default(workspace, monkeypatch):
+    _no_saved_keys(monkeypatch)
+    WorkspaceAuthority(workspace).set_mode("classic")
+    requests = []
+    out, log = io.StringIO(), io.StringIO()
+    code = asyncio.run(run_headless("loop", root=workspace, out=out, log=log,
+                                    transport=_looping_transport(requests)))
+    assert code == EXIT_OK, log.getvalue()
+    assert len(requests) == 121
+    assert "step limit" not in log.getvalue()
+
+
+def test_headless_max_steps_flag_still_caps_a_turn(workspace, monkeypatch):
+    from isycode.headless import EXIT_FAILED
+    _no_saved_keys(monkeypatch)
+    WorkspaceAuthority(workspace).set_mode("classic")
+    requests = []
+    log = io.StringIO()
+    code = asyncio.run(run_headless("loop", root=workspace, out=io.StringIO(), log=log,
+                                    transport=_looping_transport(requests), max_steps=5))
+    assert code == EXIT_FAILED
+    assert len(requests) == 5
+    assert "5-step limit" in log.getvalue()
+
+
+def test_headless_follows_a_saved_step_cap_when_no_flag_is_given(workspace, monkeypatch):
+    from isycode.headless import EXIT_FAILED
+    from isycode.user_defaults import UserDefaultsStore
+    _no_saved_keys(monkeypatch)
+    UserDefaultsStore().update(agent_steps=10)
+    WorkspaceAuthority(workspace).set_mode("classic")
+    requests = []
+    log = io.StringIO()
+    code = asyncio.run(run_headless("loop", root=workspace, out=io.StringIO(), log=log,
+                                    transport=_looping_transport(requests)))
+    assert code == EXIT_FAILED and len(requests) == 10
+    # The flag wins over the saved cap, and 0 lifts it.
+    requests.clear()
+    code = asyncio.run(run_headless("loop", root=workspace, out=io.StringIO(), log=io.StringIO(),
+                                    transport=_looping_transport(requests), max_steps=0))
+    assert code == EXIT_OK and len(requests) == 121
+
+
+def test_headless_main_parses_max_steps(monkeypatch, capsys):
+    captured = []
+
+    async def fake_run_headless(prompt, **kwargs):
+        captured.append(kwargs)
+        return EXIT_OK
+
+    monkeypatch.setattr("isycode.headless.run_headless", fake_run_headless)
+    assert main(["-p", "a"]) == EXIT_OK
+    assert main(["--max-steps", "300", "-p", "b"]) == EXIT_OK
+    assert main(["--max-steps=0", "-p", "c"]) == EXIT_OK
+    assert [c["max_steps"] for c in captured] == [None, 300, 0]
+    for bad in (["--max-steps", "-1", "-p", "x"], ["--max-steps=many", "-p", "x"]):
+        assert main(bad) == EXIT_USAGE
+    assert len(captured) == 3
+    assert "--max-steps" in capsys.readouterr().err
+
+
 def test_headless_fails_fast_when_required_api_key_is_missing(workspace, monkeypatch):
     from isycode.credentials import set_saved_secret_reader
     from isycode.headless import EXIT_FAILED
