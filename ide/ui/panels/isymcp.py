@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from .. import theme
 import json
 import shutil
 import socket
@@ -165,7 +166,7 @@ class ISyMCPControlPanel(QWidget):
         hdr.addLayout(title_box, 1)
 
         self.hub_badge = QLabel("Hub :8798 · sin comprobar")
-        self.hub_badge.setStyleSheet("padding: 4px 10px; border-radius: 10px; background: #142030; color: #94a3b8; font-weight: 600;")
+        theme.set_role(self.hub_badge, "pill", "idle")
         hdr.addWidget(self.hub_badge, 0, Qt.AlignmentFlag.AlignVCenter)
 
         self.web_btn = QPushButton("Abrir Hub :8798")
@@ -187,7 +188,7 @@ class ISyMCPControlPanel(QWidget):
         m_lay.setSpacing(8)
         m_top = QHBoxLayout()
         self.mcp_path_label = QLabel("")
-        self.mcp_path_label.setStyleSheet("color: #9aa3b2; font-size: 12px;")
+        theme.set_role(self.mcp_path_label, "muted")
         m_top.addWidget(self.mcp_path_label, 1)
         add_mcp_btn = QPushButton("Añadir servidor")
         add_mcp_btn.setProperty("variant", "primary")
@@ -203,10 +204,7 @@ class ISyMCPControlPanel(QWidget):
         self.mcp_warning_banner = QLabel("")
         self.mcp_warning_banner.setObjectName("mcpWarningBanner")
         self.mcp_warning_banner.setWordWrap(True)
-        self.mcp_warning_banner.setStyleSheet(
-            "padding: 8px 10px; border-radius: 6px; background: #3b2412; "
-            "border: 1px solid #d97706; color: #fde68a; font-size: 12px; font-weight: 600;"
-        )
+        theme.set_role(self.mcp_warning_banner, "warningBanner")
         self.mcp_warning_banner.hide()
         m_lay.addWidget(self.mcp_warning_banner)
 
@@ -236,7 +234,7 @@ class ISyMCPControlPanel(QWidget):
         self.skill_search.textChanged.connect(self._filter_skills)
         sk_top.addWidget(self.skill_search, 1)
         self.skills_count = QLabel("0 skills")
-        self.skills_count.setStyleSheet("color: #9aa3b2; font-size: 12px;")
+        theme.set_role(self.skills_count, "muted")
         sk_top.addWidget(self.skills_count)
         add_skill_btn = QPushButton("Nueva skill")
         add_skill_btn.setProperty("variant", "primary")
@@ -258,7 +256,7 @@ class ISyMCPControlPanel(QWidget):
 
         self.skill_preview = QPlainTextEdit()
         self.skill_preview.setReadOnly(True)
-        self.skill_preview.setStyleSheet("font-family: Consolas, monospace; font-size: 12px;")
+        theme.set_role(self.skill_preview, "mono")
         self.skill_preview.setPlaceholderText("Selecciona una skill para ver sus instrucciones SKILL.md.")
         sk_split.addWidget(self.skill_preview)
         sk_split.setSizes([560, 440])
@@ -271,7 +269,7 @@ class ISyMCPControlPanel(QWidget):
         c_lay.setContentsMargins(8, 8, 8, 8)
         c_lay.setSpacing(8)
         self.conn_summary = QLabel("Conectores locales y herramientas públicas de ISyCo")
-        self.conn_summary.setStyleSheet("color: #9aa3b2; font-size: 12px;")
+        theme.set_role(self.conn_summary, "muted")
         c_lay.addWidget(self.conn_summary)
         self.conn_table = QTableWidget(0, 4)
         self.conn_table.setHorizontalHeaderLabels(["Conector", "Estado", "Ubicación / Puerto", "Descripción"])
@@ -313,10 +311,10 @@ class ISyMCPControlPanel(QWidget):
         mon_up = self._port_open(8799)
         if hub_up:
             self.hub_badge.setText("● Hub :8798 ACTIVO" + (" · Monitor :8799 ON" if mon_up else ""))
-            self.hub_badge.setStyleSheet("padding: 4px 10px; border-radius: 10px; background: #0d3326; color: #34d399; font-weight: 700;")
+            theme.set_role(self.hub_badge, "pill", "ok")
         else:
             self.hub_badge.setText("○ Hub :8798 detenido" + (" · Monitor :8799 ON" if mon_up else ""))
-            self.hub_badge.setStyleSheet("padding: 4px 10px; border-radius: 10px; background: #1e293b; color: #94a3b8; font-weight: 600;")
+            theme.set_role(self.hub_badge, "pill", "idle")
         self._refresh_mcp_servers()
         self._refresh_skills()
         self._refresh_connectors(hub_up, mon_up)
@@ -399,7 +397,7 @@ class ISyMCPControlPanel(QWidget):
             target_item.setToolTip(target)
             self.mcp_table.setItem(idx, 2, target_item)
             state_item = QTableWidgetItem("○ Desactivado" if disabled else "● Registrado")
-            state_item.setForeground(QColor("#859ab2" if disabled else "#4ade80"))
+            state_item.setForeground(QColor(theme.TEXT_FAINT if disabled else theme.OK))
             self.mcp_table.setItem(idx, 3, state_item)
 
     def _add_mcp_server(self) -> None:

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from .. import theme
 from PySide6.QtWidgets import (QAbstractItemView, QHBoxLayout, QHeaderView,
                                 QLabel, QPushButton, QTableWidget,
                                 QTableWidgetItem, QVBoxLayout, QWidget)
@@ -18,7 +19,7 @@ class PolicyPanel(QWidget):
 
         hdr_row = QHBoxLayout()
         title_lbl = QLabel("POLÍTICAS DE SEGURIDAD (REGLAS PREDETERMINADAS DE ISyVM)")
-        title_lbl.setStyleSheet("font-size: 11px; font-weight: 700; color: #6b7385; letter-spacing: 1px;")
+        theme.set_role(title_lbl, "sectionLabel")
         hdr_row.addWidget(title_lbl)
         hdr_row.addStretch(1)
 

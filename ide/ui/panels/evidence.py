@@ -3,6 +3,7 @@ the read-only ISyCo bridge contract viewer."""
 
 from __future__ import annotations
 
+from .. import theme
 from datetime import datetime
 import json
 
@@ -17,10 +18,10 @@ from PySide6.QtWidgets import (QHBoxLayout, QHeaderView, QLabel, QPlainTextEdit,
 
 _SOURCE_LABELS = {"proposal": "Propuesta"}
 _STATUS_LABELS = {
-    "applied": ("Aplicada", "#4ade80"), "ok": ("OK", "#4ade80"), "pass": ("PASS", "#4ade80"),
-    "pending": ("Pendiente", "#fbbf24"), "proposed": ("Pendiente", "#fbbf24"),
-    "rejected": ("Rechazada", "#f87171"), "reverted": ("Revertida", "#94a3b8"),
-    "fail": ("Fallo", "#f87171"), "failed": ("Fallo", "#f87171"),
+    "applied": ("Aplicada", theme.OK), "ok": ("OK", theme.OK), "pass": ("PASS", theme.OK),
+    "pending": ("Pendiente", theme.WARN), "proposed": ("Pendiente", theme.WARN),
+    "rejected": ("Rechazada", theme.ERR), "reverted": ("Revertida", theme.TEXT_FAINT),
+    "fail": ("Fallo", theme.ERR), "failed": ("Fallo", theme.ERR),
 }
 _OPERATION_LABELS = {"edit": "Edición", "write": "Escritura", "create": "Creación",
                      "delete": "Borrado", "rename": "Renombrado", "patch": "Parche"}
@@ -112,7 +113,7 @@ class EvidencePanel(QWidget):
         rec_layout.setSpacing(6)
         rec_hdr = QHBoxLayout()
         self.receipts_summary = QLabel("Recibos verificables del proyecto")
-        self.receipts_summary.setStyleSheet("color: #9aa3b2; font-size: 12px;")
+        theme.set_role(self.receipts_summary, "muted")
         rec_hdr.addWidget(self.receipts_summary, 1)
         self.refresh_receipts_btn = QPushButton("Actualizar recibos")
         self.refresh_receipts_btn.clicked.connect(self.refresh_receipts)
@@ -150,7 +151,7 @@ class EvidencePanel(QWidget):
         self.detail_stack.addWidget(self.receipt_card)
         self.receipt_detail = QPlainTextEdit()
         self.receipt_detail.setReadOnly(True)
-        self.receipt_detail.setStyleSheet("font-family: Consolas, monospace; font-size: 12px;")
+        theme.set_role(self.receipt_detail, "mono")
         self.detail_stack.addWidget(self.receipt_detail)
         detail_layout.addWidget(self.detail_stack, 1)
         rec_split.addWidget(detail_box)
@@ -171,7 +172,7 @@ class EvidencePanel(QWidget):
 
         self.view = QPlainTextEdit()
         self.view.setReadOnly(True)
-        self.view.setStyleSheet("font-family: Consolas, monospace; font-size: 12px;")
+        theme.set_role(self.view, "mono")
         self.view.setPlainText(
             "Pulsa «Verificar contratos» para ejecutar la verificación determinista de contratos "
             "o «Contratos ISyCo» para inspeccionar los contratos del bridge (solo lectura)."
@@ -228,8 +229,8 @@ class EvidencePanel(QWidget):
             self.json_toggle.setChecked(False)
             self.json_toggle.setEnabled(False)
             self.receipt_card.setHtml(
-                "<p style='color:#cbd5e1'>Aún no hay recibos registrados en este proyecto.</p>"
-                "<p style='color:#9aa3b2'>Cómo generar evidencia verificable:</p><ol style='color:#9aa3b2'>"
+                f"<p style='color:{theme.TEXT}'>Aún no hay recibos registrados en este proyecto.</p>"
+                f"<p style='color:{theme.TEXT_DIM}'>Cómo generar evidencia verificable:</p><ol style='color:{theme.TEXT_DIM}'>"
                 "<li>Pide al agente una inspección en PLAN o un cambio en CODER.</li>"
                 "<li>Ejecuta pruebas desde el panel Pruebas.</li>"
                 "<li>O pulsa «Verificar contratos» arriba.</li></ol>"
@@ -262,8 +263,8 @@ class EvidencePanel(QWidget):
                 value = str(value)
             mono = key.endswith("sha256") or key == "id"
             cell = f"<code>{escape(value)}</code>" if mono else escape(value)
-            rows.append(f"<tr><td style='color:#9aa3b2;padding:3px 14px 3px 0'>{label}</td>"
-                        f"<td style='color:#e2e8f0'>{cell}</td></tr>")
+            rows.append(f"<tr><td style='color:{theme.TEXT_FAINT};padding:3px 14px 3px 0'>{label}</td>"
+                        f"<td style='color:{theme.TEXT}'>{cell}</td></tr>")
         color = status_color or "#cbd5e1"
         self.receipt_card.setHtml(
             f"<h3 style='color:#f1f5f9;margin:0 0 6px 0'>{title}</h3>"

@@ -6,6 +6,7 @@ to inspect and persistently enable/disable implemented tools for the agent.
 
 from __future__ import annotations
 
+from .. import theme
 import json
 
 from PySide6.QtCore import Qt
@@ -47,7 +48,7 @@ class AddToolDialog(QDialog):
 
         layout.addWidget(QLabel("Parámetros (JSON Schema):"))
         self.params_edit = QPlainTextEdit()
-        self.params_edit.setStyleSheet("font-family: Consolas, monospace; font-size: 12px;")
+        theme.set_role(self.params_edit, "mono")
         default_schema = {
             "type": "object",
             "properties": {
@@ -157,7 +158,7 @@ class ToolsPanel(QWidget):
 
         mgmt_top = QHBoxLayout()
         mgmt_info = QLabel("Activa o desactiva las herramientas que el agente tiene disponibles:")
-        mgmt_info.setStyleSheet("color: #9aa3b2; font-size: 12px;")
+        theme.set_role(mgmt_info, "muted")
         mgmt_top.addWidget(mgmt_info)
         mgmt_top.addStretch(1)
 
@@ -189,7 +190,7 @@ class ToolsPanel(QWidget):
         eco_layout.setSpacing(8)
         eco_top = QHBoxLayout()
         self.eco_summary = QLabel("Integración con herramientas locales y públicas de ISyCo / ISyMCP:")
-        self.eco_summary.setStyleSheet("color: #9aa3b2; font-size: 12px;")
+        theme.set_role(self.eco_summary, "muted")
         eco_top.addWidget(self.eco_summary, 1)
         self.eco_refresh_btn = QPushButton("Comprobar herramientas")
         self.eco_refresh_btn.setProperty("variant", "primary")
@@ -211,7 +212,7 @@ class ToolsPanel(QWidget):
         self.mcp_preview = QPlainTextEdit()
         self.mcp_preview.setReadOnly(True)
         self.mcp_preview.setMaximumHeight(130)
-        self.mcp_preview.setStyleSheet("font-family: Consolas, monospace; font-size: 11px;")
+        theme.set_role(self.mcp_preview, "mono")
         eco_layout.addWidget(self.mcp_preview)
         self.tabs.addTab(eco_widget, "Ecosistema ISyCo e ISyMCP")
 

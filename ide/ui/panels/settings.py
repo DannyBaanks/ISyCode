@@ -1,5 +1,6 @@
 """Native appearance settings and explicit additive legacy migration."""
 
+from .. import theme
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import (QCheckBox, QComboBox, QFormLayout, QGroupBox,
                                QLabel, QPushButton, QScrollArea,
@@ -87,7 +88,7 @@ class SettingsPanel(QWidget):
         permission_box.addWidget(hint)
         self.grants_empty_label = QLabel("Sin permisos permanentes todavía: se agregan aquí cuando eliges «Permitir siempre» al aprobar un comando en el chat.")
         self.grants_empty_label.setWordWrap(True)
-        self.grants_empty_label.setStyleSheet("color: #9aa3b2; font-size: 12px;")
+        theme.set_role(self.grants_empty_label, "muted")
         permission_box.addWidget(self.grants_empty_label)
         self.grants = QTreeWidget()
         self.grants.setHeaderLabels(["Comando", "Estado"])
@@ -111,7 +112,7 @@ class SettingsPanel(QWidget):
         box.setContentsMargins(18, 12, 18, 16)
         self.migration_state_label = QLabel("")
         self.migration_state_label.setWordWrap(True)
-        self.migration_state_label.setStyleSheet("color: #9aa3b2; font-size: 12px;")
+        theme.set_role(self.migration_state_label, "muted")
         box.addWidget(self.migration_state_label)
         hint = QLabel("Importa metadatos públicos y estado conocido. Conserva el origen, los conflictos y las credenciales existentes.")
         hint.setWordWrap(True)

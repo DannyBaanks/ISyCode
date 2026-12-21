@@ -10,42 +10,53 @@ from __future__ import annotations
 from pathlib import Path
 
 from PySide6.QtCore import QEvent, QObject
-from PySide6.QtGui import QColor, QFont, QPalette
+from PySide6.QtGui import QColor, QFont, QFontDatabase, QPalette
 from PySide6.QtWidgets import QApplication, QTableView
 
 _THEME_ASSETS = (Path(__file__).parent / "assets" / "theme").as_posix()
+_FONT_DIR = Path(__file__).parent / "assets" / "fonts"
 
 # --- palette ---------------------------------------------------------------
-BG = "#0c121a"          # window
-SURFACE = "#101924"     # panels, chat background
-SURFACE_2 = "#182433"   # cards, inputs
-SURFACE_3 = "#23344a"   # hover
-BORDER = "#2c435b"
-BORDER_SOFT = "#203146"
-TEXT = "#e8f1fa"
-TEXT_DIM = "#adbed1"
-TEXT_FAINT = "#859ab2"
-ACCENT = "#08c7fa"      # ISyCode cyan
-ACCENT_DIM = "#1f4a63"
-OK = "#4ade80"
-WARN = "#fbbf24"
-ERR = "#f87171"
-USER_BUBBLE = "#1d3a52"
+BG = "#121315"          # window
+SURFACE = "#17181b"     # panels, chat background
+SURFACE_2 = "#1e2023"   # cards, inputs
+SURFACE_3 = "#282a2e"   # hover, selected rows
+BORDER = "#303237"
+BORDER_SOFT = "#24262a"
+TEXT = "#ececee"
+TEXT_DIM = "#a9abb2"
+TEXT_FAINT = "#8b8e96"
+ACCENT = "#4cc9f0"      # ISyCode cyan: focus, links and the active tab only
+ACCENT_DIM = "#1b3a46"
+PRIMARY_BG = TEXT       # the one filled button per view
+PRIMARY_FG = BG
+OK = "#5fcf8a"
+WARN = "#e8b44c"
+ERR = "#ef7a7a"
+USER_BUBBLE = "#26282c"
 
+# Type scale: every size in the IDE is one of these five.
+FONT_XS = 12   # captions, metadata, status bar
+FONT_SM = 13   # secondary text, tabs, chips
+FONT_MD = 14   # body (default)
+FONT_LG = 16   # section and card titles
+FONT_XL = 20   # page titles
+
+UI_FONT = "Inter"
 MONO = "'JetBrains Mono', 'Fira Code', 'DejaVu Sans Mono', Consolas, monospace"
 
 # Diff colours used by ui/diff.py and the approval card.
-DIFF_ADD_BG = "#16331f"
-DIFF_ADD_FG = "#a6f0b8"
-DIFF_DEL_BG = "#3a1b1e"
-DIFF_DEL_FG = "#ffb4b4"
+DIFF_ADD_BG = "#1a2e21"
+DIFF_ADD_FG = "#a6e3b7"
+DIFF_DEL_BG = "#33201f"
+DIFF_DEL_FG = "#f2b1ad"
 DIFF_HDR_FG = ACCENT
 DIFF_CTX_FG = TEXT_DIM
 
 # Syntax colours for the editor highlighter.
 SYN_KEYWORD = "#c792ea"
 SYN_STRING = "#c3e88d"
-SYN_COMMENT = "#6b7385"
+SYN_COMMENT = "#7c818c"
 
 
 STYLESHEET = f"""
@@ -68,7 +79,7 @@ QToolBar {{
 }}
 QToolBar QLabel {{ color: {TEXT_DIM}; }}
 QToolBar#ideToolbar {{ padding: 8px 10px; spacing: 12px; }}
-QLabel#ideBrand {{ color: {TEXT}; font-size: 18px; font-weight: 700; padding-right: 10px; }}
+QLabel#ideBrand {{ color: {TEXT}; font-size: 16px; font-weight: 600; padding-right: 6px; }}
 QFrame#ideNavigation {{ background: {BG}; border-right: 1px solid {BORDER_SOFT}; }}
 QPushButton#ideNavigationItem {{
     text-align: left; padding: 11px 10px; background: transparent;
@@ -77,18 +88,18 @@ QPushButton#ideNavigationItem {{
 }}
 QPushButton#ideNavigationItem:hover {{ background: {SURFACE_2}; color: {TEXT}; }}
 QPushButton#ideNavigationItem:checked {{
-    background: #0d3043; color: {TEXT}; border-left-color: {ACCENT};
+    background: {SURFACE_3}; color: {TEXT}; font-weight: 500;
 }}
 QWidget#ideWorkPage, QStackedWidget#idePages {{ background: {BG}; }}
-QLabel#conversationTitle {{ font-size: 17px; font-weight: 600; }}
-QWidget#modeSegment {{ background: {SURFACE}; border: 1px solid {BORDER}; border-radius: 15px; }}
-QPushButton#viewSwitch, QPushButton#modeSwitch {{ background: transparent; border-radius: 12px; color: {TEXT_DIM}; min-height: 24px; padding: 6px 16px; }}
-QPushButton#viewSwitch:checked, QPushButton#modeSwitch:checked {{ background: {ACCENT}; color: #05202b; font-weight: 700; border-color: {ACCENT}; }}
+QLabel#conversationTitle {{ font-size: 14px; font-weight: 500; color: {TEXT}; }}
+QWidget#modeSegment {{ background: {SURFACE}; border: 1px solid {BORDER}; border-radius: 10px; }}
+QPushButton#viewSwitch, QPushButton#modeSwitch {{ background: transparent; border: 1px solid transparent; border-radius: 8px; color: {TEXT_DIM}; min-height: 20px; padding: 4px 12px; font-size: 13px; }}
+QPushButton#viewSwitch:checked, QPushButton#modeSwitch:checked {{ background: {SURFACE_3}; color: {TEXT}; font-weight: 500; border-color: {BORDER}; }}
 QTabWidget#ideInspector {{ border-left: 1px solid {BORDER_SOFT}; }}
-QLabel#pageTitle {{ font-size: 27px; font-weight: 700; padding: 2px 0; }}
-QLabel#pageSubtitle {{ color: {TEXT_DIM}; font-size: 14px; padding-bottom: 14px; }}
-QGroupBox {{ border: 1px solid {BORDER}; border-radius: 10px; margin-top: 24px; padding: 6px 4px 4px 4px; }}
-QGroupBox::title {{ subcontrol-origin: margin; subcontrol-position: top left; left: 2px; top: 0px; padding: 0 4px 4px 4px; color: {TEXT}; font-weight: 700; font-size: 15px; }}
+QLabel#pageTitle {{ font-size: 20px; font-weight: 600; padding: 2px 0; }}
+QLabel#pageSubtitle {{ color: {TEXT_DIM}; font-size: 13px; padding-bottom: 14px; }}
+QGroupBox {{ border: 1px solid {BORDER_SOFT}; border-radius: 10px; margin-top: 24px; padding: 6px 4px 4px 4px; }}
+QGroupBox::title {{ subcontrol-origin: margin; subcontrol-position: top left; left: 2px; top: 0px; padding: 0 4px 4px 4px; color: {TEXT}; font-weight: 600; font-size: 14px; }}
 QCheckBox {{ spacing: 8px; }}
 QCheckBox::indicator {{ width: 16px; height: 16px; border: 1px solid {TEXT_DIM}; border-radius: 4px; background: {SURFACE_2}; }}
 QCheckBox::indicator:hover {{ border-color: {ACCENT}; }}
@@ -97,16 +108,16 @@ QCheckBox::indicator:disabled {{ border-color: {BORDER}; background: {SURFACE}; 
 QStatusBar {{ background: {BG}; border-top: 1px solid {BORDER_SOFT}; color: {TEXT_DIM}; }}
 QStatusBar QLabel {{ color: {TEXT_DIM}; font-size: 12px; }}
 QLabel#modeBadge {{
-    border-radius: 9px; padding: 1px 10px; font-size: 11px; font-weight: 600;
+    border-radius: 9px; padding: 1px 10px; font-size: 12px; font-weight: 500;
 }}
-QLabel#modeBadge[mode="plan"] {{ background: #3b2f12; color: {WARN}; }}
-QLabel#modeBadge[mode="coder"] {{ background: {ACCENT_DIM}; color: {ACCENT}; }}
-QLabel#contextMeter[level="ok"] {{ color: {OK}; }}
+QLabel#modeBadge[mode="plan"] {{ background: {SURFACE_3}; color: {TEXT_DIM}; }}
+QLabel#modeBadge[mode="coder"] {{ background: {SURFACE_3}; color: {TEXT}; }}
+QLabel#contextMeter[level="ok"] {{ color: {TEXT_FAINT}; }}
 QLabel#contextMeter[level="warn"] {{ color: {WARN}; }}
 QLabel#contextMeter[level="err"] {{ color: {ERR}; }}
 
 QToolButton#menuButton {{
-    border: none; padding: 4px 10px; font-size: 16px; border-radius: 6px;
+    border: none; padding: 4px 8px; font-size: 16px; border-radius: 8px;
 }}
 QToolButton#menuButton:hover {{ background: {SURFACE_3}; }}
 QToolButton#menuButton::menu-indicator {{ image: none; }}
@@ -121,11 +132,11 @@ QMenu::separator {{ height: 1px; background: {BORDER}; margin: 4px 8px; }}
 
 /* inputs */
 QLineEdit, QPlainTextEdit, QTextEdit, QTextBrowser, QComboBox, QSpinBox {{
-    background: {SURFACE_2}; border: 1px solid {BORDER}; border-radius: 6px;
+    background: {SURFACE_2}; border: 1px solid {BORDER}; border-radius: 8px;
     padding: 5px 8px; selection-background-color: {ACCENT_DIM};
 }}
 QLineEdit:focus, QPlainTextEdit:focus, QTextEdit:focus, QComboBox:focus {{
-    border: 2px solid {ACCENT};
+    border: 1px solid {ACCENT};
 }}
 QPushButton:focus, QToolButton:focus {{
     border: 2px solid {ACCENT};
@@ -143,10 +154,10 @@ QComboBox::drop-down {{
     subcontrol-origin: padding;
     subcontrol-position: top right;
     width: 24px;
-    border-left: 1px solid {BORDER};
-    border-top-right-radius: 6px;
-    border-bottom-right-radius: 6px;
-    background: {SURFACE_3};
+    border: none;
+    border-top-right-radius: 8px;
+    border-bottom-right-radius: 8px;
+    background: transparent;
 }}
 QComboBox::down-arrow {{
     image: url({_THEME_ASSETS}/chevron-down.svg);
@@ -173,88 +184,117 @@ QPlainTextEdit#monoView, QTextEdit#monoView {{
 
 /* buttons */
 QPushButton {{
-    background: {SURFACE_2}; border: 1px solid {BORDER}; border-radius: 6px;
-    padding: 7px 14px;
+    background: {SURFACE_2}; border: 1px solid {BORDER}; border-radius: 8px;
+    padding: 6px 14px;
 }}
 QPushButton:hover {{ background: {SURFACE_3}; }}
 QPushButton:pressed {{ background: {BORDER}; }}
 QPushButton:disabled {{ color: {TEXT_FAINT}; background: {SURFACE}; border-color: {BORDER_SOFT}; }}
 QPushButton[variant="primary"] {{
-    background: {ACCENT}; color: #06131c; border: none; font-weight: 600;
+    background: {PRIMARY_BG}; color: {PRIMARY_FG}; border: 1px solid {PRIMARY_BG}; font-weight: 600;
 }}
-QPushButton[variant="primary"]:hover {{ background: #7dd3ff; }}
+QPushButton[variant="primary"]:hover {{ background: #ffffff; border-color: #ffffff; }}
 QPushButton[variant="primary"]:disabled {{ background: {SURFACE}; color: {TEXT_FAINT}; border: 1px solid {BORDER_SOFT}; font-weight: 500; }}
-QPushButton[variant="danger"] {{ color: {ERR}; border-color: #5a2a2e; background: transparent; }}
+QPushButton[variant="danger"] {{ color: {ERR}; border-color: transparent; background: transparent; }}
 QPushButton[variant="danger"]:hover {{ background: {DIFF_DEL_BG}; }}
 QPushButton[variant="danger"]:disabled {{ color: {TEXT_FAINT}; border-color: {BORDER_SOFT}; }}
-QPushButton[variant="approve"] {{ background: #1f7a3f; color: white; border: none; font-weight: 600; }}
-QPushButton[variant="approve"]:hover {{ background: #26924b; }}
+QPushButton[variant="approve"] {{ background: {PRIMARY_BG}; color: {PRIMARY_FG}; border: none; font-weight: 600; }}
+QPushButton[variant="approve"]:hover {{ background: #ffffff; }}
 QPushButton[variant="ghost"] {{
     background: transparent; border: 1px solid transparent; color: {TEXT_DIM};
-    padding: 3px 10px; font-size: 12px;
+    padding: 3px 10px; font-size: 13px;
 }}
 QPushButton[variant="ghost"]:hover {{ background: {SURFACE_3}; color: {TEXT}; }}
 QPushButton#scrollBottom {{
-    background: {ACCENT}; color: #06131c; border: none; border-radius: 14px;
-    font-size: 11px; font-weight: 600;
+    background: {SURFACE_3}; color: {TEXT}; border: 1px solid {BORDER}; border-radius: 14px;
+    font-size: 12px; font-weight: 500;
 }}
 
 /* chat */
-QFrame#composer {{ background: {BG}; border-top: 1px solid {BORDER_SOFT}; }}
-QPlainTextEdit#promptComposer {{
-    background: {SURFACE_2}; border: 1px solid {BORDER}; border-radius: 10px;
-    padding: 8px 12px; font-size: 13px;
+QFrame#composer {{ background: {SURFACE}; border: none; }}
+QFrame#composerBox {{
+    background: {SURFACE_2}; border: 1px solid {BORDER}; border-radius: 16px;
 }}
-QPlainTextEdit#promptComposer:focus {{ border-color: {ACCENT}; }}
-QLabel#composerStatus[state="ready"] {{ color: {OK}; }}
-QLabel#composerStatus[state="working"] {{ color: {ACCENT}; }}
+QFrame#composerBox[focused="true"] {{ border-color: #4a4d53; }}
+QPlainTextEdit#promptComposer, QPlainTextEdit#promptComposer:focus {{
+    background: transparent; border: none; border-radius: 0;
+    padding: 4px 4px; font-size: 14px;
+}}
+QToolButton#composerChip {{
+    background: transparent; border: 1px solid transparent; border-radius: 8px;
+    color: {TEXT_DIM}; padding: 3px 8px; font-size: 13px;
+}}
+QToolButton#composerChip:hover {{ background: {SURFACE_3}; color: {TEXT}; }}
+QToolButton#composerChip::menu-indicator {{ image: none; width: 0; }}
+QPushButton#composerIconButton {{
+    background: transparent; border: 1px solid {BORDER}; border-radius: 15px;
+    padding: 0; min-width: 30px; max-width: 30px; min-height: 30px; max-height: 30px;
+}}
+QPushButton#composerIconButton:hover {{ background: {SURFACE_3}; }}
+QPushButton#composerSend {{
+    background: {PRIMARY_BG}; border: none; border-radius: 15px; padding: 0;
+    min-width: 30px; max-width: 30px; min-height: 30px; max-height: 30px;
+}}
+QPushButton#composerSend:hover {{ background: #ffffff; }}
+QPushButton#composerSend:disabled {{ background: {SURFACE_3}; }}
+QPushButton#composerSend[stop="true"] {{ background: {SURFACE_3}; border: 1px solid {BORDER}; }}
+QLabel#composerStatus {{ color: {TEXT_FAINT}; font-size: 12px; }}
+QLabel#composerStatus[state="ready"] {{ color: {TEXT_FAINT}; }}
+QLabel#composerStatus[state="working"] {{ color: {TEXT_DIM}; }}
 QLabel#composerStatus[state="error"] {{ color: {ERR}; }}
 QLabel#composerStats, QLabel#composerHint {{ color: {TEXT_FAINT}; font-size: 12px; }}
 
 QTextBrowser#userBubble {{
-    background: {USER_BUBBLE}; border: 1px solid #27506f; border-radius: 12px; padding: 6px 10px;
+    background: {USER_BUBBLE}; border: none; border-radius: 16px; padding: 6px 12px;
 }}
 QFrame#assistantBubble {{
     background: transparent; border: none;
 }}
 QTextBrowser#assistantBody {{ background: transparent; border: none; padding: 0; }}
-QLabel#bubbleAuthor {{ color: {TEXT}; font-weight: 600; font-size: 15px; }}
+QLabel#bubbleAuthor {{ color: {TEXT_DIM}; font-weight: 500; font-size: 13px; }}
 QLabel#bubbleAuthorUser {{ color: {TEXT_DIM}; font-weight: 600; font-size: 12px; }}
 QLabel#systemMessage {{ color: {TEXT_FAINT}; font-size: 12px; padding: 2px 6px; }}
 
 QFrame#toolCard {{
-    background: {SURFACE}; border: 1px solid {BORDER_SOFT}; border-left: 3px solid {TEXT_FAINT};
-    border-radius: 8px;
+    background: transparent; border: 1px solid {BORDER_SOFT}; border-left: 2px solid {BORDER};
+    border-radius: 10px;
 }}
 QFrame#toolCard[state="ok"] {{ border-left-color: {OK}; }}
 QFrame#toolCard[state="fail"] {{ border-left-color: {ERR}; }}
-QFrame#toolCard[state="running"] {{ border-left-color: {ACCENT}; }}
+QFrame#toolCard[state="running"] {{ border-left-color: {TEXT_DIM}; }}
 QLabel#toolTitle {{ font-family: {MONO}; font-size: 12px; font-weight: 600; }}
 QLabel#toolArgs {{ font-family: {MONO}; font-size: 12px; color: {TEXT_DIM}; }}
 QLabel#toolStatus {{ font-size: 12px; color: {TEXT_DIM}; }}
 
 QFrame#approvalCard {{
-    background: {SURFACE}; border: 1px solid #176182; border-radius: 10px;
+    background: {BG}; border: 1px solid {BORDER}; border-radius: 12px;
 }}
-QFrame#approvalCard[decision="approved"] {{ background: #13261a; border-color: #2f6b40; }}
-QFrame#approvalCard[decision="rejected"] {{ background: #2a1517; border-color: #6b2f33; }}
-QLabel#approvalTitle {{ color: {TEXT}; font-weight: 600; font-size: 15px; }}
-QLabel#approvalBadge {{ color: {TEXT_DIM}; font-size: 11px; font-weight: 600; }}
+QFrame#approvalCard[decision="approved"] {{ border-color: #2c4a36; }}
+QFrame#approvalCard[decision="rejected"] {{ border-color: #4d2c2c; }}
+QLabel#approvalTitle {{ color: {TEXT}; font-weight: 500; font-size: 14px; }}
+QLabel#approvalStats {{ font-family: {MONO}; font-size: 12px; }}
+QLabel#approvalTarget {{ color: {TEXT_FAINT}; font-size: 13px; }}
+QLabel#approvalBadge {{ color: {TEXT_FAINT}; font-size: 12px; font-weight: 400; }}
 QFrame#approvalCard[decision="approved"] QLabel#approvalBadge {{ color: {OK}; }}
 QFrame#approvalCard[decision="rejected"] QLabel#approvalBadge {{ color: {ERR}; }}
 QTextBrowser#approvalDiff {{ background: {SURFACE}; font-family: {MONO}; font-size: 12px; }}
 
 /* empty state */
 QWidget#emptyState QLabel#emptyTitle {{
-    color: {TEXT}; font-size: 28px; font-weight: 700; letter-spacing: 6px;
+    color: {TEXT}; font-size: 20px; font-weight: 500;
 }}
+QWidget#emptyState QPushButton#suggestionChip {{
+    background: transparent; border: 1px solid {BORDER}; border-radius: 14px;
+    color: {TEXT_DIM}; padding: 5px 12px; font-size: 13px;
+}}
+QWidget#emptyState QPushButton#suggestionChip:hover {{ background: {SURFACE_2}; color: {TEXT}; }}
 QWidget#emptyState QLabel#emptySubtitle {{ color: {TEXT_DIM}; font-size: 13px; }}
 QWidget#emptyState QLabel#emptyKeys {{ color: {TEXT_FAINT}; font-size: 12px; }}
 
 /* workspace + trees + tables */
 QWidget#workspacePanel {{ background: {BG}; }}
 QLabel#sectionTitle {{
-    color: {TEXT_DIM}; font-size: 11px; font-weight: 700; letter-spacing: 1px;
+    color: {TEXT_FAINT}; font-size: 12px; font-weight: 500;
 }}
 QFrame#editorReloadBanner {{
     background: #2a2412; border: 1px solid #6b5517; border-radius: 6px; padding: 4px 8px;
@@ -263,7 +303,7 @@ QLabel#editorReloadLabel {{ color: {WARN}; font-size: 12px; font-weight: 600; }}
 QFrame#editorFindBar {{
     background: {SURFACE_2}; border: 1px solid {BORDER}; border-radius: 6px;
 }}
-QLabel#editorFindStatus, QLabel#editorMessage {{ color: {TEXT_FAINT}; font-size: 11px; }}
+QLabel#editorFindStatus, QLabel#editorMessage {{ color: {TEXT_FAINT}; font-size: 12px; }}
 QLabel#editorEmptyState {{
     background: {SURFACE}; border: 1px solid {BORDER_SOFT}; border-radius: 6px;
 }}
@@ -274,7 +314,7 @@ QTreeView, QListWidget, QTreeWidget, QTableWidget {{
 QTreeView::item, QListWidget::item, QTreeWidget::item {{ padding: 3px 4px; border-radius: 4px; }}
 QTreeView::item:hover, QListWidget::item:hover, QTreeWidget::item:hover {{ background: {SURFACE_2}; }}
 QTreeView::item:selected, QListWidget::item:selected, QTreeWidget::item:selected {{
-    background: {ACCENT_DIM}; color: {TEXT};
+    background: {SURFACE_3}; color: {TEXT};
 }}
 QHeaderView::section {{
     background: {SURFACE}; color: {TEXT_DIM}; border: none;
@@ -283,12 +323,12 @@ QHeaderView::section {{
 QTableWidget {{ gridline-color: {BORDER_SOFT}; }}
 
 QFrame#githubMetric, QFrame#githubLocalCard {{ background: {SURFACE}; border: 1px solid {BORDER}; border-radius: 10px; }}
-QLabel#repoTitle {{ font-size: 26px; font-weight: 700; }}
-QLabel#repoDescription {{ color: {TEXT_DIM}; font-size: 15px; }}
+QLabel#repoTitle {{ font-size: 20px; font-weight: 600; }}
+QLabel#repoDescription {{ color: {TEXT_DIM}; font-size: 14px; }}
 QLabel#repoMetadata {{ color: {TEXT_FAINT}; font-size: 12px; }}
-QLabel#metricCaption {{ color: {TEXT_FAINT}; font-size: 11px; font-weight: 600; letter-spacing: 1px; }}
-QLabel#metricValue {{ color: {ACCENT}; font-size: 18px; font-weight: 600; }}
-QLabel#githubSectionTitle {{ font-size: 18px; font-weight: 600; }}
+QLabel#metricCaption {{ color: {TEXT_FAINT}; font-size: 12px; font-weight: 500; }}
+QLabel#metricValue {{ color: {TEXT}; font-size: 16px; font-weight: 600; }}
+QLabel#githubSectionTitle {{ font-size: 16px; font-weight: 600; }}
 QLabel#githubAccount {{ color: {TEXT_DIM}; font-size: 14px; }}
 QLabel#githubAccount[verified="true"] {{ color: {OK}; }}
 QLabel#githubNotice {{
@@ -300,7 +340,7 @@ QLabel#githubNotice[state="success"] {{ color: {OK}; border-color: #2f6b40; }}
 QLabel#githubNotice[state="error"] {{ color: {ERR}; border-color: #6b2f33; background: #2a1517; }}
 QPushButton#githubRetryButton {{ border-color: {WARN}; color: {WARN}; }}
 QPushButton#githubRetryButton:hover {{ background: #3b2f12; }}
-QLabel#syncCount {{ color: {WARN}; font-size: 19px; font-weight: 600; }}
+QLabel#syncCount {{ color: {WARN}; font-size: 16px; font-weight: 600; }}
 QTreeWidget#githubRepositories::item {{ padding: 10px; border-bottom: 1px solid {BORDER_SOFT}; border-radius: 8px; }}
 QTextBrowser#githubActivity {{ background: {SURFACE}; border: none; padding: 14px; }}
 
@@ -310,8 +350,8 @@ QTabBar::tab {{
     background: transparent; color: {TEXT_DIM}; padding: 9px 16px; margin-right: 2px;
     border: none; border-bottom: 2px solid transparent; font-size: 13px; font-weight: 500;
 }}
-QTabBar::tab:hover {{ color: {TEXT}; background: {SURFACE_2}; }}
-QTabBar::tab:selected {{ color: {ACCENT}; border-bottom-color: {ACCENT}; font-weight: 600; background: {SURFACE}; }}
+QTabBar::tab:hover {{ color: {TEXT}; background: transparent; }}
+QTabBar::tab:selected {{ color: {TEXT}; border-bottom-color: {ACCENT}; font-weight: 500; background: transparent; }}
 QTabBar QToolButton {{
     background: {SURFACE_2}; border: 1px solid {BORDER_SOFT}; border-radius: 3px;
     color: {TEXT_DIM};
@@ -343,7 +383,8 @@ QScrollBar::add-page, QScrollBar::sub-page {{ background: transparent; }}
 QDialog#commandPalette {{ background: {SURFACE_2}; border: 1px solid {BORDER}; border-radius: 10px; }}
 QDialog#commandPalette QLineEdit {{ font-size: 14px; padding: 8px 10px; }}
 QListWidget#conversationList::item {{ padding: 6px 8px; border-radius: 6px; color: {TEXT_DIM}; }}
-QListWidget#conversationList::item:selected {{ background: {ACCENT_DIM}; color: {TEXT}; border-left: 3px solid {ACCENT}; }}
+QListWidget#conversationList::item:selected {{ background: {SURFACE_3}; color: {TEXT}; }}
+QListWidget#conversationList::item:hover {{ background: {SURFACE_2}; color: {TEXT}; }}
 QDialog#commandPalette QListWidget {{ background: {SURFACE_2}; }}
 
 /* ChatGPT-style sidebar & vertical navigation */
@@ -375,14 +416,53 @@ QListWidget#chatgptNavList::item:selected {{
     font-weight: 600;
 }}
 
+/* Shared roles: widgets opt in with theme.set_role(widget, role, tone) */
+*[role="muted"] {{ color: {TEXT_FAINT}; font-size: 12px; border: none; }}
+*[role="secondary"] {{ color: {TEXT_DIM}; font-size: 13px; border: none; }}
+*[role="sectionLabel"] {{ color: {TEXT_FAINT}; font-size: 12px; font-weight: 500; }}
+*[role="pageTitle"] {{ color: {TEXT}; font-size: 20px; font-weight: 600; }}
+*[role="cardTitle"] {{ color: {TEXT}; font-size: 16px; font-weight: 600; }}
+QPlainTextEdit[role="mono"], QTextEdit[role="mono"], QTextBrowser[role="mono"], QLineEdit[role="mono"] {{
+    font-family: {MONO}; font-size: 12px;
+}}
+QLabel[role="pill"], QPushButton[role="pill"] {{
+    padding: 3px 10px; border-radius: 10px; font-size: 12px; font-weight: 500;
+    background: {SURFACE_3}; color: {TEXT_DIM}; border: 1px solid transparent;
+}}
+QPushButton[role="pill"]:hover {{ border-color: {BORDER}; color: {TEXT}; }}
+*[role="pill"][tone="info"] {{ color: {TEXT}; }}
+*[role="pill"][tone="ok"] {{ background: {DIFF_ADD_BG}; color: {OK}; }}
+*[role="pill"][tone="err"] {{ background: {DIFF_DEL_BG}; color: {ERR}; }}
+*[role="pill"][tone="warn"] {{ background: #2e2716; color: {WARN}; }}
+*[role="warningBanner"] {{
+    padding: 8px 10px; border-radius: 8px; background: #2a2416; border: 1px solid #5c4a1e;
+    color: {WARN}; font-size: 13px;
+}}
+QFrame[role="attachmentChip"] {{ background: {SURFACE_3}; border: 1px solid {BORDER}; border-radius: 8px; }}
+QFrame[role="attachmentChip"] QLabel {{ border: none; background: transparent; }}
+QPushButton[role="removeButton"] {{
+    border: none; color: {TEXT_FAINT}; font-weight: 600; background: transparent; padding: 0;
+}}
+QPushButton[role="removeButton"]:hover {{ color: {ERR}; }}
+QPushButton[role="disclosure"] {{
+    text-align: left; padding: 3px 8px; color: {TEXT_FAINT}; font-size: 12px;
+    background: transparent; border: none;
+}}
+QPushButton[role="disclosure"]:hover {{ color: {TEXT}; }}
+QFrame[role="popover"] {{ background: {SURFACE_2}; border: 1px solid {BORDER}; border-radius: 10px; }}
+QFrame[role="popover"] QLabel {{ border: none; background: transparent; }}
+QFrame[role="graphCanvas"], QGraphicsView[role="graphCanvas"] {{
+    background: {BG}; border: 1px solid {BORDER_SOFT}; border-radius: 8px;
+}}
+
 /* Panel help / info button */
 QPushButton#helpButton {{
     background: {SURFACE_2};
     color: {TEXT_DIM};
     border: 1px solid {BORDER};
     border-radius: 11px;
-    font-size: 11px;
-    font-weight: bold;
+    font-size: 12px;
+    font-weight: 600;
     min-width: 22px;
     max-width: 22px;
     min-height: 22px;
@@ -390,9 +470,9 @@ QPushButton#helpButton {{
     padding: 0;
 }}
 QPushButton#helpButton:hover {{
-    background: {ACCENT_DIM};
-    color: {ACCENT};
-    border-color: {ACCENT};
+    background: {SURFACE_3};
+    color: {TEXT};
+    border-color: {BORDER};
 }}
 
 /* Status panel cards */
@@ -404,12 +484,11 @@ QFrame#statusCard {{
 }}
 QLabel#statusCardTitle {{
     font-size: 12px;
-    font-weight: 700;
+    font-weight: 500;
     color: {TEXT_FAINT};
-    letter-spacing: 1px;
 }}
 QLabel#statusCardValue {{
-    font-size: 13px;
+    font-size: 14px;
     font-weight: 600;
     color: {TEXT};
 }}
@@ -417,19 +496,27 @@ QLabel#statusCardValue {{
 
 # Inline CSS for rich-text documents (QTextBrowser does not read QSS).
 DOCUMENT_CSS = f"""
-body {{ color: {TEXT}; font-size: 15px; }}
+body {{ color: {TEXT}; font-size: 14px; }}
 a {{ color: {ACCENT}; }}
 p {{ margin: 0 0 6px 0; }}
 pre {{
     background: {BG}; color: {TEXT}; padding: 10px; border: 1px solid {BORDER_SOFT};
-    font-family: {MONO}; font-size: 12px; white-space: pre-wrap;
+    font-family: {MONO}; font-size: 13px; white-space: pre-wrap;
 }}
-code {{ font-family: {MONO}; font-size: 12px; background: {BG}; color: #ffd580; }}
+code {{ font-family: {MONO}; font-size: 13px; background: {SURFACE_2}; color: {TEXT}; }}
 table {{ border-collapse: collapse; }}
 th, td {{ border: 1px solid {BORDER}; padding: 4px 8px; }}
 th {{ background: {SURFACE}; }}
 blockquote {{ color: {TEXT_DIM}; border-left: 3px solid {BORDER}; padding-left: 8px; }}
 """
+
+
+def set_role(widget, role: str, tone: str | None = None) -> None:
+    """Give a widget a shared look from the stylesheet (role) and an optional state colour (tone)."""
+    widget.setStyleSheet("")
+    widget.setProperty("role", role)
+    widget.setProperty("tone", tone or "")
+    repolish(widget)
 
 
 def repolish(widget) -> None:
@@ -450,6 +537,20 @@ class _TablePolisher(QObject):
 
 
 _POLISHER: _TablePolisher | None = None
+_FONTS_LOADED: list[str] | None = None
+
+
+def load_bundled_fonts() -> list[str]:
+    """Register the bundled Inter and JetBrains Mono so every OS renders the same letters."""
+    global _FONTS_LOADED
+    if _FONTS_LOADED is None:
+        families: list[str] = []
+        for path in sorted(_FONT_DIR.glob("*.[ot]tf")):
+            font_id = QFontDatabase.addApplicationFont(str(path))
+            if font_id >= 0:
+                families.extend(QFontDatabase.applicationFontFamilies(font_id))
+        _FONTS_LOADED = sorted(set(families))
+    return list(_FONTS_LOADED)
 
 
 def apply_theme(app: QApplication) -> None:
@@ -469,8 +570,10 @@ def apply_theme(app: QApplication) -> None:
     palette.setColor(QPalette.ColorRole.PlaceholderText, QColor(TEXT_FAINT))
     palette.setColor(QPalette.ColorRole.Link, QColor(ACCENT))
     app.setPalette(palette)
-    font = QFont("Lato")
-    font.setPointSize(10)
+    load_bundled_fonts()
+    font = QFont(UI_FONT)
+    font.setPixelSize(FONT_MD)
+    font.setHintingPreference(QFont.HintingPreference.PreferNoHinting)
     app.setFont(font)
     app.setStyleSheet(STYLESHEET)
     global _POLISHER

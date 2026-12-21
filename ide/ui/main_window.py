@@ -231,12 +231,7 @@ class MainWindow(QMainWindow):
         self.model_ping_button = QPushButton("Ping")
         self.model_ping_button.setToolTip("Enviar prueba pong al modelo seleccionado y guardar latencia o error")
         self.model_ping_button.setFixedHeight(28)
-        self.model_ping_button.setStyleSheet(
-            "QPushButton { padding: 3px 10px; border-radius: 6px; border: 1px solid #2b4162; "
-            "background: #132238; color: #7dd3fc; font-size: 11px; font-weight: 700; } "
-            "QPushButton:hover { border-color: #38bdf8; background: #1a3152; } "
-            "QPushButton:disabled { color: #64748b; border-color: #1e293b; }"
-        )
+        theme.set_role(self.model_ping_button, "pill", "idle")
         self.model_ping_button.clicked.connect(self._ping_current_model)
         toolbar.addWidget(self.model_ping_button)
         self.model_ping_badge = QPushButton("")
@@ -584,7 +579,7 @@ class MainWindow(QMainWindow):
 
         hdr_row = QHBoxLayout()
         label = QLabel("DIFF EN TIEMPO REAL (VS ÚLTIMO ESTADO GUARDADO)")
-        label.setStyleSheet("font-size: 11px; font-weight: 700; color: #6b7385; letter-spacing: 1px;")
+        theme.set_role(label, "sectionLabel")
         hdr_row.addWidget(label)
         hdr_row.addStretch(1)
 
@@ -606,7 +601,7 @@ class MainWindow(QMainWindow):
         self.statusBar().addWidget(self.status_label, stretch=1)
         self.context_meter = QLabel("Contexto estimado: ~0 tokens")
         self.context_meter.setToolTip("Estimación por longitud del texto; no es una medida del tokenizer ni del límite del modelo.")
-        self.context_meter.setStyleSheet("color: #0a7d33; font-size: 11px; padding-right: 8px;")
+        theme.set_role(self.context_meter, "muted")
         self.git_notice = QLabel("Remoto · comprobar carpeta")
         self.git_notice.setCursor(Qt.CursorShape.PointingHandCursor)
         self.git_notice.mousePressEvent = lambda _e: self.panel_bar.show_title("GitHub")
@@ -870,11 +865,7 @@ class MainWindow(QMainWindow):
         self._set_ping_badge_visible(True)
         if ok:
             self.model_ping_badge.setText(f"✓ {latency_ms} ms")
-            self.model_ping_badge.setStyleSheet(
-                "QPushButton { padding: 2px 9px; border-radius: 9px; border: 1px solid #10b981; "
-                "background: #0d3326; color: #34d399; font-size: 11px; font-weight: 700; } "
-                "QPushButton:hover { background: #134e3a; }"
-            )
+            theme.set_role(self.model_ping_badge, "pill", "ok")
             tip = f"Responde · {latency_ms} ms"
             if reply:
                 tip += f"\nRespuesta: {reply}"
@@ -884,11 +875,7 @@ class MainWindow(QMainWindow):
         else:
             short_err = (error.splitlines()[0] if error else "sin respuesta")[:22]
             self.model_ping_badge.setText(f"✗ {latency_ms} ms · {short_err}")
-            self.model_ping_badge.setStyleSheet(
-                "QPushButton { padding: 2px 9px; border-radius: 9px; border: 1px solid #f43f5e; "
-                "background: #3b141a; color: #fb7185; font-size: 11px; font-weight: 700; } "
-                "QPushButton:hover { background: #521b24; }"
-            )
+            theme.set_role(self.model_ping_badge, "pill", "err")
             tip = f"No responde ({latency_ms} ms)\n{error or 'Error desconocido'}"
             if checked_at:
                 tip += f"\nComprobado: {checked_at}"
@@ -907,21 +894,17 @@ class MainWindow(QMainWindow):
             self._ping_popup = None
 
         popup = QFrame(self, Qt.WindowType.Popup | Qt.WindowType.FramelessWindowHint)
-        border = "#10b981" if ok else "#f43f5e"
-        accent = "#34d399" if ok else "#fb7185"
-        popup.setStyleSheet(
-            f"QFrame {{ background: #0f172a; border: 1px solid {border}; border-radius: 10px; }}"
-        )
+        theme.set_role(popup, "popover")
         box = QVBoxLayout(popup)
         box.setContentsMargins(14, 12, 14, 12)
         box.setSpacing(6)
 
         hdr = QLabel(f"{'✓ Modelo responde' if ok else '✗ Modelo no responde'} · {latency_ms} ms")
-        hdr.setStyleSheet(f"color: {accent}; font-size: 12px; font-weight: 700; border: none;")
+        theme.set_role(hdr, "pill", "ok" if ok else "err")
         box.addWidget(hdr)
 
         meta = QLabel(f"{provider} / {model}")
-        meta.setStyleSheet("color: #cbd5e1; font-size: 11px; border: none;")
+        theme.set_role(meta, "muted")
         meta.setWordWrap(True)
         box.addWidget(meta)
 
@@ -929,12 +912,12 @@ class MainWindow(QMainWindow):
         detail = QLabel(detail_text[:360])
         detail.setTextFormat(Qt.TextFormat.PlainText)
         detail.setWordWrap(True)
-        detail.setStyleSheet("color: #94a3b8; font-size: 11px; border: none;")
+        theme.set_role(detail, "muted")
         box.addWidget(detail)
 
         if checked_at:
             ts = QLabel(f"Guardado · {checked_at}")
-            ts.setStyleSheet("color: #64748b; font-size: 10px; border: none;")
+            theme.set_role(ts, "muted")
             box.addWidget(ts)
 
         popup.setMinimumWidth(280)
@@ -972,10 +955,7 @@ class MainWindow(QMainWindow):
         self.model_ping_button.setEnabled(False)
         self._set_ping_badge_visible(True)
         self.model_ping_badge.setText("… pong")
-        self.model_ping_badge.setStyleSheet(
-            "QPushButton { padding: 2px 9px; border-radius: 9px; border: 1px solid #38bdf8; "
-            "background: #0d2a3d; color: #38bdf8; font-size: 11px; font-weight: 700; }"
-        )
+        theme.set_role(self.model_ping_badge, "pill", "info")
         self.model_ping_badge.setToolTip(f"Probando {provider} / {model}…")
 
         from PySide6.QtCore import QThread, Signal

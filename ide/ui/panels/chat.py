@@ -601,7 +601,7 @@ class MessageBubble(QFrame):
                 for raw_path in self._attachments[:8]:
                     p = Path(raw_path)
                     chip = QFrame()
-                    chip.setStyleSheet("QFrame { background: #132238; border: 1px solid #2b4162; border-radius: 8px; }")
+                    theme.set_role(chip, "attachmentChip")
                     chip_box = QHBoxLayout(chip)
                     chip_box.setContentsMargins(6, 4, 8, 4)
                     chip_box.setSpacing(6)
@@ -613,7 +613,7 @@ class MessageBubble(QFrame):
                             thumb.setFixedSize(40, 40)
                             chip_box.addWidget(thumb)
                     lbl = QLabel(f"{p.name}")
-                    lbl.setStyleSheet("color: #cbd5e1; font-size: 11px; border: none;")
+                    theme.set_role(lbl, "muted")
                     lbl.setToolTip(str(p))
                     chip_box.addWidget(lbl)
                     strip.addWidget(chip)
@@ -700,7 +700,7 @@ class StreamingAssistantBubble(QFrame):
         self.tools_toggle.setCheckable(True)
         self.tools_toggle.setChecked(True)
         self.tools_toggle.setProperty("variant", "ghost")
-        self.tools_toggle.setStyleSheet("text-align: left; padding: 3px 8px; color: #94a3b8; font-size: 11px;")
+        theme.set_role(self.tools_toggle, "disclosure")
         self.tools_toggle.setVisible(False)
         self.main_layout.addWidget(self.tools_toggle)
 
@@ -1102,9 +1102,7 @@ class ChatPanel(QWidget):
         from core.attachment_router import classify_extension
         for idx, att in enumerate(self._pending_attachments):
             chip = QFrame(self.attachments_strip)
-            chip.setStyleSheet(
-                "QFrame { background: #132238; border: 1px solid #2b4162; border-radius: 8px; }"
-            )
+            theme.set_role(chip, "attachmentChip")
             row = QHBoxLayout(chip)
             row.setContentsMargins(6, 4, 6, 4)
             row.setSpacing(6)
@@ -1125,15 +1123,15 @@ class ChatPanel(QWidget):
                     row.addWidget(thumb)
             else:
                 badge = QLabel((ext.lstrip(".") or "FILE").upper()[:6], chip)
-                badge.setStyleSheet("padding: 2px 5px; border-radius: 4px; background: #1e3a5f; color: #7dd3fc; font-size: 10px; font-weight: 700; border: none;")
+                theme.set_role(badge, "pill", "info")
                 row.addWidget(badge)
             lbl = QLabel(name[:24] + ("…" if len(name) > 24 else ""), chip)
-            lbl.setStyleSheet("color: #e2e8f0; font-size: 11px; border: none;")
+            theme.set_role(lbl, "secondary")
             lbl.setToolTip(att.get("path", name))
             row.addWidget(lbl)
             rm = QPushButton("×", chip)
             rm.setFixedSize(18, 18)
-            rm.setStyleSheet("QPushButton { border: none; color: #94a3b8; font-weight: 700; background: transparent; } QPushButton:hover { color: #fb7185; }")
+            theme.set_role(rm, "removeButton")
             rm.clicked.connect(lambda _=False, i=idx: self._remove_attachment_at(i))
             row.addWidget(rm)
             self._attachments_layout.insertWidget(self._attachments_layout.count() - 1, chip)

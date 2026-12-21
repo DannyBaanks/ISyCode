@@ -71,7 +71,7 @@ class StatusPanel(QWidget):
         raw_layout.setContentsMargins(4, 4, 4, 4)
         self.view = QPlainTextEdit()
         self.view.setReadOnly(True)
-        self.view.setStyleSheet("font-family: Consolas, monospace; font-size: 12px;")
+        theme.set_role(self.view, "mono")
         raw_layout.addWidget(self.view, stretch=1)
         self.tabs.addTab(raw_widget, "JSON")
 
@@ -94,14 +94,14 @@ class StatusPanel(QWidget):
         v_lbl.setWordWrap(True)
         v_lbl.setObjectName("statusCardValue")
         if status_color:
-            v_lbl.setStyleSheet(f"color: {status_color}; font-size: 14px; font-weight: 700;")
+            v_lbl.setStyleSheet(f"color: {status_color}; font-size: 14px; font-weight: 600;")
         l.addWidget(v_lbl)
 
         if subtitle:
             s_lbl = QLabel(subtitle)
             s_lbl.setTextFormat(Qt.TextFormat.PlainText)
             s_lbl.setWordWrap(True)
-            s_lbl.setStyleSheet("color: #9aa3b2; font-size: 12px;")
+            theme.set_role(s_lbl, "muted")
             l.addWidget(s_lbl)
 
         return card
