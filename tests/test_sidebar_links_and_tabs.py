@@ -212,13 +212,28 @@ def test_chat_hyperlink_opens_sidebar_tabs_jumps_to_line_and_navigates_markdown(
             app._record_conversation_files(md)
             await pilot.pause()
 
-            # Click the first local file link ("saludar.py" starts at x=5 on row 0)
-            await pilot.click(msg, offset=(6, 0))
-            for _ in range(40):
-                if app._rail_view == "doc" and app._sidebar_tabs_state().active_tab is not None:
-                    break
-                await pilot.pause(0.05)
+            async def click_link(widget, offset, href):
+                # A tab can be active before Textual lays out its content. Pilot
+                # resolves screen coordinates before its first pause.
+                for _ in range(40):
+                    x, y = widget.region.offset + offset
+                    if widget.region.contains(x, y) and app.get_widget_at(x, y)[0] is widget:
+                        style = app.screen.get_style_at(x, y)
+                        if style.meta.get("isy_link") == href:
+                            break
+                    await pilot.pause(0.05)
+                else:
+                    raise AssertionError(f"{href} was not clickable at {offset} in {widget.region}")
 
+                assert await pilot.click(widget, offset=offset)
+                # File reads run off the UI thread. Wait only for this document,
+                # leaving unrelated background workers alone.
+                reads = [worker for worker in app.workers if worker.group == "sidebar-doc"]
+                if reads:
+                    await asyncio.wait_for(app.workers.wait_for_complete(reads), timeout=10)
+                await pilot.pause()
+
+            await click_link(msg, (6, 0), f"{code_file.as_uri()}#L3")
             assert app.query_one(SidePanel).display is True
             assert app._rail_view == "doc"
             assert app.query_one("#doc-view").display is True
@@ -231,14 +246,7 @@ def test_chat_hyperlink_opens_sidebar_tabs_jumps_to_line_and_navigates_markdown(
             assert editor.cursor_location[0] == 2  # 1-based line 3 -> 0-based row 2
             assert "L3" in plain_text(app.query_one("#doc-meta"))
 
-            # Click the Markdown link ("GUIA.md" starts after "Mira saludar.py y " -> x=19)
-            await pilot.click(msg, offset=(20, 0))
-            for _ in range(40):
-                tab = app._sidebar_tabs_state().active_tab
-                if tab is not None and tab.title == "GUIA.md":
-                    break
-                await pilot.pause(0.05)
-
+            await click_link(msg, (20, 0), "GUIA.md")
             assert app._sidebar_tabs_state().active_tab.title == "GUIA.md"
             assert len(app._sidebar_tabs_state().tabs) == 2
             assert app.query_one("#rail-doc-strip").display is True
@@ -246,16 +254,12 @@ def test_chat_hyperlink_opens_sidebar_tabs_jumps_to_line_and_navigates_markdown(
             assert app.query_one("#doc-code").display is False
             assert "Guía" in app.query_one("#doc-markdown", SelectableText).render().plain
 
-            # Clicking a link inside the Markdown sidebar tab switches to saludar.py
+            # Follow the relative link in the guide back to the existing code tab.
             md_doc = app.query_one("#doc-markdown", SelectableText)
-            # Row 0 is "Guía", row 1 blank, row 2 is "Ver saludar.py para la implementación."
-            await pilot.click(md_doc, offset=(6, 2))
-            for _ in range(40):
-                tab = app._sidebar_tabs_state().active_tab
-                if tab is not None and tab.title == "saludar.py":
-                    break
-                await pilot.pause(0.05)
+            await click_link(md_doc, (6, 2), "saludar.py#L3")
             assert app._sidebar_tabs_state().active_tab.title == "saludar.py"
+            assert editor.cursor_location[0] == 2
+            assert len(app._sidebar_tabs_state().tabs) == 2
 
             # Expand button still opens full FilePreviewScreen modal
             await app.on_button_pressed(Button.Pressed(app.query_one("#doc-expand-modal", Button)))
