@@ -3052,6 +3052,9 @@ msgstr "Las credenciales del proveedor faltan, no son válidas o fueron rechazad
 msgid "DNS could not resolve the provider host. Check your connection and use /retry"
 msgstr "El DNS no pudo resolver el nombre del servidor. Revisa tu conexión y usa /retry"
 
+msgid "DNS lookup for the provider host took too long. Check your connection and use /retry"
+msgstr "La consulta DNS del servidor tardó demasiado. Revisa tu conexión y usa /retry"
+
 msgid "Codex usage limit reached. Reset at {time} (local). Switch providers or use /retry later."
 msgstr "Agotaste la cuota de Codex. Se renueva el {time} (hora local). Cambia de proveedor o usa /retry más tarde."
 

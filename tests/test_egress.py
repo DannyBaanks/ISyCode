@@ -128,7 +128,7 @@ def test_slow_dns_never_blocks_ui_or_sends_after_timeout(tmp_path, monkeypatch):
                 owner.execute(_Provider("http://127.0.0.1:9999/v1"), {}, send), 2)
             assert started.is_set()
             assert response is None and result.decision == "DENY"
-            assert result.reason == "provider host did not resolve"
+            assert result.reason == "provider host lookup timed out"
         finally:
             release.set()
 

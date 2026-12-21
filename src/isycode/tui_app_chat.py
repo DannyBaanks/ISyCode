@@ -154,6 +154,13 @@ from textual.dom import NoScreen
 from textual.widgets import TextArea
 from isycode.crash_log import write_crash_log
 
+# Destination-review DENYs that a retry can legitimately fix. A timeout is not
+# proof the host does not exist: the resolver may still be working.
+_DNS_DENY_REASONS = frozenset({
+    "provider host did not resolve",
+    "provider host lookup timed out",
+})
+
 CONTENT_PAINT_INTERVAL_S = 1 / 30
 
 
@@ -1986,11 +1993,13 @@ class ChatMixin:
                             continue
                         raise
                     if provider_result.decision != "ALLOW" or not isinstance(response, dict):
-                        if (steer_trial is None
-                                and provider_result.decision == "DENY"
-                                and provider_result.reason == "provider host did not resolve"):
+                        if (provider_result.decision == "DENY"
+                                and provider_result.reason in _DNS_DENY_REASONS):
                             from isycode.continuity_recovery import plan_recovery, wait_fixed
-                            dns_error = StreamError("provider DNS lookup failed")
+                            dns_error = StreamError(
+                                "provider DNS lookup timed out"
+                                if provider_result.reason == "provider host lookup timed out"
+                                else "provider DNS lookup failed")
                             dns_error.connection_failure = True
                             decision = plan_recovery(
                                 dns_error, recovery_failures + 1, elapsed_s=recovery_elapsed_s)
@@ -2024,10 +2033,12 @@ class ChatMixin:
                         reason = provider_result.reason[:240] or tr("request was not completed")
                         if reason == "provider host did not resolve":
                             reason = tr("DNS could not resolve the provider host. Check your connection and use /retry")
+                        elif reason == "provider host lookup timed out":
+                            reason = tr("DNS lookup for the provider host took too long. Check your connection and use /retry")
                         elif reason == "provider host resolved to an unexpected private address":
                             reason = tr("DNS returned an unexpected non-public address for {provider}. Check DNS and VPN before retrying",
                                         provider=provider.name)
-                        if provider_result.reason == "provider host did not resolve":
+                        if provider_result.reason in _DNS_DENY_REASONS:
                             _capture_interrupted("dns_error", provider_result.reason)
                         self._append("  " + tr(
                             "Provider request {decision} · {reason}; no further request was sent.",

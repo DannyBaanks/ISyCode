@@ -3052,6 +3052,9 @@ msgstr "Provider credentials are missing, invalid or rejected"
 msgid "DNS could not resolve the provider host. Check your connection and use /retry"
 msgstr "DNS could not resolve the provider host. Check your connection and use /retry"
 
+msgid "DNS lookup for the provider host took too long. Check your connection and use /retry"
+msgstr "DNS lookup for the provider host took too long. Check your connection and use /retry"
+
 msgid "Codex usage limit reached. Reset at {time} (local). Switch providers or use /retry later."
 msgstr "Codex usage limit reached. Reset at {time} (local). Switch providers or use /retry later."
 

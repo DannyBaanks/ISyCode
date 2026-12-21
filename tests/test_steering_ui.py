@@ -82,6 +82,79 @@ def test_steer_cancels_only_provider_request_and_sends_updated_messages(tmp_path
     asyncio.run(scenario())
 
 
+@pytest.mark.parametrize("failure", ["unresolved", "timeout"])
+def test_steer_recovers_from_a_transient_dns_failure(tmp_path, monkeypatch, failure):
+    import threading
+    from isycode import continuity_recovery
+    from isycode.action_runtime import ProviderNetworkOwner
+    from isycode.egress import EgressDenied, ReviewedDestination
+
+    configure(tmp_path, monkeypatch)
+    monkeypatch.setattr("isycode.reasoning_options.steering_support", lambda provider, model: True)
+    waits = []
+
+    async def no_wait(delay):
+        waits.append(delay)
+
+    monkeypatch.setattr(continuity_recovery, "wait_fixed", no_wait)
+    if failure == "timeout":
+        monkeypatch.setattr(ProviderNetworkOwner, "DESTINATION_TIMEOUT_S", 0.05)
+
+    reviews = []
+    release_timeout = threading.Event()
+
+    def review(url):
+        reviews.append(url)
+        if len(reviews) == 2:
+            if failure == "unresolved":
+                raise EgressDenied("provider host did not resolve")
+            # Hold this lookup until the retry starts so a slow event loop
+            # cannot let the worker finish before the destination timeout.
+            release_timeout.wait(5)
+        if failure == "timeout" and len(reviews) >= 3:
+            release_timeout.set()
+        return ReviewedDestination("api.openai.com", 443, ("93.184.216.34",), "https")
+
+    monkeypatch.setattr("isycode.egress.review_destination", review)
+
+    async def scenario():
+        ready = asyncio.Event()
+        snapshots = []
+
+        async def complete(provider, messages, **kwargs):
+            import copy
+            snapshots.append(copy.deepcopy(messages))
+            if len(snapshots) == 1:
+                kwargs["on_chunk"]("content", "Partial reply")
+                ready.set()
+                await asyncio.Event().wait()
+            kwargs["on_chunk"]("content", "Updated reply")
+            return {"text": "Updated reply", "tool_calls": []}
+
+        monkeypatch.setattr("isycode.tui.provider_complete", complete)
+        app = TUIApp()
+        async with app.run_test(size=(120, 40)) as pilot:
+            await pilot.pause()
+            prompt = app.query_one("#prompt-input")
+            app._accept_prompt(prompt, "First instruction")
+            await asyncio.wait_for(ready.wait(), 5)
+            task = app._loop_task
+            app._accept_prompt(prompt, "/steer New steering instruction")
+            await asyncio.wait_for(task, 5)
+            await pilot.pause()
+            assert len(reviews) == 3, "the steered request should be retried once"
+            assert len(waits) == 1 and waits[0] == 3.0
+            assert len(snapshots) == 2
+            assert any(m.get("content") == "New steering instruction" for m in snapshots[1])
+            assert "Updated reply" in app._history[-1]["content"]
+            assert app._queued_messages == []
+            shown = "\n".join(str(row) for row in app._active_lane().lines)
+            assert "Provider request DENY" not in shown
+            assert "Response recovered after 1 automatic retry" in shown
+
+    asyncio.run(scenario())
+
+
 def test_steering_waits_for_running_tool_and_skips_unstarted_calls(tmp_path, monkeypatch):
     configure(tmp_path, monkeypatch)
     monkeypatch.setattr("isycode.reasoning_options.steering_support", lambda provider, model: True)
