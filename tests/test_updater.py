@@ -8,8 +8,15 @@ from pathlib import Path
 import pytest
 
 try:
-    from isycode.updater import SelfUpdater, UpdateReport
+    from isycode.updater import (
+        GIT_LOCAL_TIMEOUT,
+        GIT_NETWORK_TIMEOUT,
+        SelfUpdater,
+        UpdateReport,
+    )
 except ImportError:
+    GIT_LOCAL_TIMEOUT = None
+    GIT_NETWORK_TIMEOUT = None
     SelfUpdater = None
     UpdateReport = None
 
@@ -1095,3 +1102,72 @@ def test_sync_failure_names_the_windows_launcher_lock(tmp_path):
 
     assert any("Cierra todas las ventanas de ISyCode" in line for line in lines)
     assert any("pip install --upgrade -e" in line for line in lines)
+
+
+def test_network_git_subcommands_get_the_network_budget(tmp_path):
+    assert SelfUpdater is not None
+    seen = []
+
+    def runner(args, **kwargs):
+        seen.append((tuple(args), kwargs.get("timeout")))
+        return subprocess.CompletedProcess(args, 0, "", "")
+
+    instance = SelfUpdater(source_root=tmp_path, command_runner=runner)
+    instance._git("fetch", "origin", "main")
+    instance._git("clone", "https://github.com/DannyBaanks/ISyCode.git", "staging")
+    instance._git("ls-remote", "--symref", "origin", "HEAD")
+    instance._git("rev-parse", "--short", "HEAD")
+    instance._git("status", "--porcelain=v1", "-z")
+
+    assert [timeout for _, timeout in seen] == [
+        GIT_NETWORK_TIMEOUT,
+        GIT_NETWORK_TIMEOUT,
+        GIT_NETWORK_TIMEOUT,
+        GIT_LOCAL_TIMEOUT,
+        GIT_LOCAL_TIMEOUT,
+    ]
+
+
+def test_git_timeout_reports_the_limit_and_says_a_retry_resumes(tmp_path):
+    assert SelfUpdater is not None
+
+    def runner(args, **kwargs):
+        raise subprocess.TimeoutExpired(cmd=args, timeout=kwargs.get("timeout"))
+
+    instance = SelfUpdater(source_root=tmp_path, command_runner=runner)
+
+    with pytest.raises(RuntimeError) as raised:
+        instance._git("fetch", "origin", "main")
+
+    message = str(raised.value)
+    assert "segura" not in message
+    assert str(GIT_NETWORK_TIMEOUT) in message
+    assert "vuelve a ejecutar isycode actualizar" in message
+
+
+def test_missing_git_binary_keeps_the_security_wording(tmp_path):
+    assert SelfUpdater is not None
+
+    def runner(args, **kwargs):
+        raise FileNotFoundError("git")
+
+    with pytest.raises(RuntimeError) as raised:
+        SelfUpdater(source_root=tmp_path, command_runner=runner)._git("status")
+
+    assert str(raised.value) == "No se pudo ejecutar Git de forma segura."
+
+
+def test_fresh_install_surfaces_a_clone_timeout_and_cleans_staging(tmp_path):
+    assert SelfUpdater is not None
+
+    def runner(args, **kwargs):
+        raise subprocess.TimeoutExpired(cmd=args, timeout=kwargs.get("timeout"))
+
+    instance = SelfUpdater(data_home=tmp_path, discover_source_checkout=False,
+                           command_runner=runner)
+    report = instance.run()
+
+    assert report.status == "error"
+    assert any(str(GIT_NETWORK_TIMEOUT) in line for line in report.lines)
+    assert not any("carpeta de datos" in line for line in report.lines)
+    assert list((tmp_path / "isycode").glob(".isycode-source-*")) == []

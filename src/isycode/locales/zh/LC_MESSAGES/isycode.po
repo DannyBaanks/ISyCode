@@ -3052,6 +3052,9 @@ msgstr "提供商凭据缺失、无效或被拒绝"
 msgid "DNS could not resolve the provider host. Check your connection and use /retry"
 msgstr "DNS 无法解析服务商的主机名。请检查连接并使用 /retry"
 
+msgid "DNS lookup for the provider host took too long. Check your connection and use /retry"
+msgstr "DNS 解析服务商主机耗时过长。请检查连接并使用 /retry"
+
 msgid "Codex usage limit reached. Reset at {time} (local). Switch providers or use /retry later."
 msgstr "已达到 Codex 使用上限。重置时间为 {time}（本地时间）。请切换服务商或稍后使用 /retry。"
 

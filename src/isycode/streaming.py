@@ -417,7 +417,9 @@ async def async_stream_complete(
     started = time.monotonic()
     budget = _CompletionBudget(timeout_s)
     try:
-        reviewed = review_destination(base_url)
+        # Resolve off the event loop: a cold or contended resolver must not
+        # freeze the TUI before the request's first byte.
+        reviewed = await asyncio.to_thread(review_destination, base_url)
     except EgressDenied as exc:
         raise StreamError(str(exc)) from exc
 

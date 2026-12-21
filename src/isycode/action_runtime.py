@@ -2925,7 +2925,11 @@ class ProviderNetworkOwner:
     action identity; neither prompt nor response contents enter the journal.
     """
 
-    DESTINATION_TIMEOUT_S = 5.0
+    # A cold resolver can take seconds even on an idle link (measured here:
+    # ~2 s), and longer while a large download shares it. This bound exists to
+    # stop a wedged resolver, not to race a healthy one; the review runs in a
+    # worker thread, so the UI stays responsive while it waits.
+    DESTINATION_TIMEOUT_S = 15.0
 
     def __init__(self, root: Path, authority: WorkspaceAuthority):
         self.root = root.resolve(strict=True)
@@ -2973,8 +2977,11 @@ class ProviderNetworkOwner:
             await asyncio.wait_for(asyncio.to_thread(egress.review_destination, url),
                                    self.DESTINATION_TIMEOUT_S)
         except asyncio.TimeoutError:
+            # A timeout is not a negative answer: the resolver may still be
+            # working. Saying "did not resolve" here sent users to check DNS
+            # for a lookup that was merely slow.
             return None, ActionOutcome("Provider request denied.", "DENY", None,
-                                       "provider host did not resolve")
+                                       "provider host lookup timed out")
         except egress.EgressDenied as exc:
             return None, ActionOutcome("Provider request denied.", "DENY", None, str(exc))
         response = await send()
