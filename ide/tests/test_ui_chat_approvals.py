@@ -55,7 +55,7 @@ def test_approval_card_decisions(qapp):
     card.reject_button.click()
     assert results == [False]
     assert card._decided is True
-    assert "RECHAZADO" in card.status_badge.text()
+    assert card.status_badge.text() == "Rechazado"
 
     # Second click should be ignored
     card.approve_button.click()
@@ -70,7 +70,7 @@ def test_approval_card_approve(qapp):
     card.approve_button.click()
     assert results == [True]
     assert card._decided is True
-    assert "APROBADO" in card.status_badge.text()
+    assert card.status_badge.text() == "Aprobado"
 
 
 def test_main_window_wiring_with_approval(qapp):

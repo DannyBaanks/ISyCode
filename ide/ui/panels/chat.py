@@ -42,6 +42,7 @@ from PySide6.QtWidgets import (
 )
 
 from .. import theme
+from ..icons import icon
 from ..tool_presentation import present_tool
 
 
@@ -108,6 +109,7 @@ class PromptComposer(QPlainTextEdit):
     escape_pressed = Signal()
     image_pasted = Signal(bytes, str)
     files_dropped = Signal(list)
+    focus_changed = Signal(bool)
     returnPressed = submit_requested  # backward-compatible alias
 
     MIN_H = 38
@@ -124,6 +126,14 @@ class PromptComposer(QPlainTextEdit):
         self.setTabChangesFocus(True)
         self.textChanged.connect(self._adjust_height)
         self.setFixedHeight(self.MIN_H)
+
+    def focusInEvent(self, event) -> None:  # noqa: N802 (Qt API)
+        super().focusInEvent(event)
+        self.focus_changed.emit(True)
+
+    def focusOutEvent(self, event) -> None:  # noqa: N802 (Qt API)
+        super().focusOutEvent(event)
+        self.focus_changed.emit(False)
 
     def canInsertFromMimeData(self, source) -> bool:
         if source.hasImage() or source.hasUrls():
@@ -240,6 +250,17 @@ class PromptComposer(QPlainTextEdit):
         return self.toPlainText()
 
 
+def _diff_counts(diff: str) -> tuple[int, int]:
+    """Lines added and removed in a unified diff, headers excluded."""
+    added = removed = 0
+    for line in (diff or "").splitlines():
+        if line.startswith("+") and not line.startswith("+++"):
+            added += 1
+        elif line.startswith("-") and not line.startswith("---"):
+            removed += 1
+    return added, removed
+
+
 class ApprovalCard(QFrame):
     """Card shown when an agent action needs operator permission."""
 
@@ -260,8 +281,9 @@ class ApprovalCard(QFrame):
 
     def _build(self) -> None:
         layout = QVBoxLayout(self)
-        layout.setContentsMargins(14, 12, 14, 12)
-        layout.setSpacing(8)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(0)
+        self._layout = layout
         command = self.arguments.get("approval_kind") == "command"
         self._approval_shortcuts = [QShortcut(QKeySequence(key), self) for key in ("Y", "N", "Esc")]
         for shortcut in self._approval_shortcuts:
@@ -270,106 +292,132 @@ class ApprovalCard(QFrame):
         self._approval_shortcuts[1].activated.connect(lambda: self._choose(False))
         self._approval_shortcuts[2].activated.connect(lambda: self._choose(False))
 
-        header = QHBoxLayout()
+        paths = self.arguments.get("paths", [])
+        file_target = str(self.arguments.get("path") or ", ".join(Path(p).name for p in paths) or "archivo")
+        cwd = str(self.arguments.get("cwd", ".") or ".")
+
+        # Header: what, how much and where on the left; the decision on the right.
+        head = QWidget(self)
+        header = QHBoxLayout(head)
+        header.setContentsMargins(14, 10, 10, 10)
+        header.setSpacing(8)
         self._header_row = header
-        title = QLabel("Comando pendiente de aprobación" if command else "Cambios listos para revisar")
+        title = QLabel("Ejecutar comando" if command else f"Editar {Path(file_target).name if not paths else file_target}")
         title.setObjectName("approvalTitle")
         title.setTextFormat(Qt.TextFormat.PlainText)
-        title.setWordWrap(True)
+        title.setToolTip(cwd if command else file_target)
         self._title_label = title
-        header.addWidget(title, 3)
+        header.addWidget(title)
+        added, removed = _diff_counts(self.diff) if not command else (0, 0)
+        self.stats_label = QLabel(
+            f"<span style='color:{theme.OK}'>+{added}</span>&nbsp;&nbsp;<span style='color:{theme.ERR}'>−{removed}</span>")
+        self.stats_label.setObjectName("approvalStats")
+        self.stats_label.setTextFormat(Qt.TextFormat.RichText)
+        self.stats_label.setVisible(not command and bool(self.diff))
+        header.addWidget(self.stats_label)
+        where = "en la carpeta del proyecto" if cwd in {".", ""} else f"en {cwd}"
+        self.target_label = QLabel(where if command else "")
+        self.target_label.setObjectName("approvalTarget")
+        self.target_label.setTextFormat(Qt.TextFormat.PlainText)
+        self.target_label.setVisible(command)
+        header.addWidget(self.target_label)
         header.addStretch(1)
-        self.status_badge = QLabel("ESPERANDO · tu aprobación")
-        self.status_badge.setToolTip("Y aprueba · N/Esc rechaza")
+        self.status_badge = QLabel("Esperando tu aprobación")
+        self.status_badge.setToolTip("Y aprueba · N o Esc rechaza")
         self.status_badge.setObjectName("approvalBadge")
-        self.status_badge.setWordWrap(True)
-        header.addWidget(self.status_badge, 2)
-        layout.addLayout(header)
+        self.status_badge.setVisible(False)
+        header.addWidget(self.status_badge)
 
-        paths = self.arguments.get("paths", [])
-        target = str(self.arguments.get("cwd", ".")) if command else str(
-            self.arguments.get("path") or "\n".join(paths)
-        )
-        summary = QLabel(
-            "El agente quiere ejecutar este comando en esta carpeta: " + target
-            if command else "El agente propone editar este archivo: " + target
-        )
-        summary.setObjectName("approvalSummary")
-        summary.setTextFormat(Qt.TextFormat.PlainText)
-        summary.setWordWrap(True)
-        layout.addWidget(summary)
-        path_label = QLabel("Comando aislado · " + str(self.arguments.get("cwd", ".")) if command else
-                            str(self.arguments.get("path") or "\n".join(paths)))
-        path_label.setTextFormat(Qt.TextFormat.PlainText)
-        path_label.setWordWrap(True)
-        self._path_label = path_label
-        layout.addWidget(path_label)
-        base = self.arguments.get("executable_sha256") if command else self.arguments.get("before_sha256")
-        base_label = QLineEdit(f"SHA-256 {'ejecutable' if command else 'base'}: {base or ('varias bases en el diff' if paths else 'archivo nuevo')}")
-        base_label.setReadOnly(True)
-        argv = self.arguments.get("argv", self.arguments.get("command", ""))
-        profile = self.arguments.get("profile", self.arguments.get("sandbox_profile", "predeterminado"))
-        technical = QWidget(self)
-        technical_layout = QVBoxLayout(technical)
-        technical_layout.setContentsMargins(0, 0, 0, 0)
-        technical_layout.addWidget(path_label)
-        technical_layout.addWidget(base_label)
-        technical_layout.addWidget(QLabel("argv: " + (json.dumps(argv, ensure_ascii=False) if isinstance(argv, (list, dict)) else str(argv))))
-        technical_layout.addWidget(QLabel("Perfil: " + str(profile)))
-        technical.setVisible(False)
-        path_label.setVisible(False)
-        base_label.setVisible(False)
-        details = QPushButton("Detalles técnicos ▸")
-        self._base_details = details
-        details.setProperty("variant", "ghost")
-        details.setAccessibleName("Detalles técnicos")
-        details.setToolTip("Mostrar argv, carpeta de trabajo, SHA-256 y perfil")
-        details.clicked.connect(lambda: self._toggle_technical_details(technical, details))
-        layout.addWidget(details)
-        layout.addWidget(technical)
+        self._actions = QWidget(self)
+        row = QHBoxLayout(self._actions)
+        row.setContentsMargins(0, 0, 0, 0)
+        row.setSpacing(6)
+        self._action_row = row
+        self.review_button = None
+        if not command:
+            self.review_button = QPushButton("Ver completo")
+            self.review_button.setProperty("variant", "ghost")
+            self.review_button.setToolTip("Abrir el diff completo en una ventana de lectura")
+            self.review_button.clicked.connect(self._review_diff)
+            row.addWidget(self.review_button)
+        self.reject_button = QPushButton("Rechazar")
+        self.reject_button.setProperty("variant", "danger")
+        self.reject_button.setToolTip("Rechazar · N o Esc")
+        self.reject_button.setDefault(True)
+        self.reject_button.clicked.connect(lambda: self._choose(False))
+        self.always_button = None
+        if command:
+            self.always_button = QPushButton("Permitir siempre")
+            self.always_button.setToolTip(
+                "Permite este mismo comando en este proyecto sin volver a preguntar. Puedes quitarlo en Ajustes.")
+            self.always_button.clicked.connect(lambda: self._choose("always"))
+        self.approve_button = QPushButton("Permitir" if command else "Aprobar")
+        self.approve_button.setProperty("variant", "primary")
+        self.approve_button.setToolTip(("Permitir una vez" if command else "Aprobar este cambio") + " · Y")
+        self.approve_button.clicked.connect(lambda: self._choose(True))
+        row.addWidget(self.reject_button)
+        if self.always_button is not None:
+            row.addWidget(self.always_button)
+        row.addWidget(self.approve_button)
+        header.addWidget(self._actions)
+        layout.addWidget(head)
 
         detail = self.diff or json.dumps(self.arguments, indent=2, ensure_ascii=False)
+        if command:
+            argv = self.arguments.get("argv", self.arguments.get("command", ""))
+            shown = " ".join(str(a) for a in argv) if isinstance(argv, list) else str(argv or detail)
+            detail = "$ " + shown
         self.detail_view = QTextBrowser()
         self.detail_view.setObjectName("approvalDiff")
         self.detail_view.setHtml(render_diff_html(detail))
         lines = detail.count("\n") + 1
-        self.detail_view.setFixedHeight(min(260, max(60, lines * 18 + 16)))
+        self.detail_view.setFixedHeight(min(260, max(40, lines * 18 + 16)))
         layout.addWidget(self.detail_view)
 
-        row = QHBoxLayout()
-        self._action_row = row
-        self.review_button = None
-        if not command:
-            self.review_button = QPushButton("Revisar diff")
-            self.review_button.clicked.connect(self._review_diff)
-            row.addWidget(self.review_button, 1)
-        self.reject_button = QPushButton("Rechazar  (N)")
-        self.reject_button.setProperty("variant", "danger")
-        self.reject_button.setDefault(True)
-        self.reject_button.clicked.connect(lambda: self._choose(False))
-        self.approve_button = QPushButton("Permitir una vez (Y)" if command else "Aprobar una vez (Y)")
-        self.approve_button.setProperty("variant", "primary")
-        self.approve_button.clicked.connect(lambda: self._choose(True))
-        self.always_button = None
+        # Technical identity stays one click away instead of on the card.
+        base = self.arguments.get("executable_sha256") if command else self.arguments.get("before_sha256")
+        argv = self.arguments.get("argv", self.arguments.get("command", ""))
+        profile = self.arguments.get("profile", self.arguments.get("sandbox_profile", "predeterminado"))
+        technical = QWidget(self)
+        technical_layout = QVBoxLayout(technical)
+        technical_layout.setContentsMargins(14, 0, 14, 8)
+        path_label = QLabel(("Carpeta: " + cwd) if command else ("Archivo: " + file_target))
+        path_label.setTextFormat(Qt.TextFormat.PlainText)
+        path_label.setWordWrap(True)
+        theme.set_role(path_label, "muted")
+        self._path_label = path_label
+        technical_layout.addWidget(path_label)
+        base_label = QLineEdit(f"SHA-256 {'del ejecutable' if command else 'de la base'}: {base or ('varias bases en el diff' if paths else 'archivo nuevo')}")
+        base_label.setReadOnly(True)
+        theme.set_role(base_label, "mono")
+        technical_layout.addWidget(base_label)
         if command:
-            self.always_button = QPushButton("Permitir automáticamente en este proyecto")
-            self.always_button.setToolTip("Solo este argv, ejecutable/hash, cwd y perfil en este proyecto. Revocable en Ajustes.")
-            self.always_button.clicked.connect(lambda: self._choose("always"))
-        row.addWidget(self.reject_button, 1)
-        row.addWidget(self.approve_button, 1)
-        layout.addLayout(row)
-        if self.always_button is not None:
-            self.more_actions_button = QPushButton("Más opciones ▸")
-            self.more_actions_button.setProperty("variant", "ghost")
-            self.more_actions_button.clicked.connect(self._toggle_more_actions)
-            self.always_button.setVisible(False)
-            layout.addWidget(self.more_actions_button)
-            layout.addWidget(self.always_button)
+            argv_label = QLabel("Argumentos: " + (json.dumps(argv, ensure_ascii=False) if isinstance(argv, (list, dict)) else str(argv)))
+            argv_label.setWordWrap(True)
+            theme.set_role(argv_label, "muted")
+            technical_layout.addWidget(argv_label)
+            profile_label = QLabel("Perfil del aislamiento: " + str(profile))
+            theme.set_role(profile_label, "muted")
+            technical_layout.addWidget(profile_label)
+        technical.setVisible(False)
+        details = QPushButton("Detalles ▸")
+        self._base_details = details
+        details.setProperty("variant", "ghost")
+        details.setAccessibleName("Detalles técnicos")
+        details.setToolTip("Mostrar carpeta, SHA-256, argumentos y perfil")
+        details.clicked.connect(lambda: self._toggle_technical_details(technical, details))
+        footer = QHBoxLayout()
+        footer.setContentsMargins(8, 2, 8, 4)
+        footer.addWidget(details)
+        footer.addStretch(1)
+        self._footer_row = footer
+        layout.addLayout(footer)
+        layout.addWidget(technical)
 
     def _toggle_technical_details(self, widget, button) -> None:
         visible = not widget.isVisible()
         widget.setVisible(visible)
-        button.setText("Detalles técnicos ▾" if visible else "Detalles técnicos ▸")
+        button.setText("Detalles ▾" if visible else "Detalles ▸")
 
     def _toggle_more_actions(self) -> None:
         visible = not self.always_button.isVisible()
@@ -414,21 +462,18 @@ class ApprovalCard(QFrame):
     def set_compact(self, compact):
         self._compact_mode = compact
         narrow = compact or self.width() < 560
-        direction = QBoxLayout.Direction.TopToBottom if self.width() < 310 else QBoxLayout.Direction.LeftToRight
-        state = (narrow, direction)
+        state = narrow
         if getattr(self, "_applied_compact_state", None) == state:
             return
         self._applied_compact_state = state
-        command = self.arguments.get("approval_kind") == "command"
-        self._base_details.setText("Base" if narrow else "Identidad y base")
-        self.detail_view.setVisible(not self._decided and (command or not narrow))
-        self.approve_button.setText(("Una vez" if command else "Aprobar") if narrow else
-                                   ("Permitir una vez (Y)" if command else "Aprobar una vez (Y)"))
-        self.reject_button.setText("Rechazar" if narrow else "Rechazar (N)")
-        if self.review_button is not None:
-            self.review_button.setText("Ver diff" if narrow else "Revisar diff")
-        self._action_row.setDirection(direction)
-        self._header_row.setDirection(direction)
+        # Narrow columns: the decision moves under the diff so no button is clipped.
+        if narrow:
+            self._header_row.removeWidget(self._actions)
+            self._footer_row.addWidget(self._actions)
+        else:
+            self._footer_row.removeWidget(self._actions)
+            self._header_row.addWidget(self._actions)
+        self._actions.setVisible(not self._decided)
 
     def resizeEvent(self, event):
         super().resizeEvent(event)
@@ -444,7 +489,8 @@ class ApprovalCard(QFrame):
         self.reject_button.setEnabled(False)
         if self.always_button is not None:
             self.always_button.setEnabled(False)
-        self.status_badge.setText("AUTORIZADO · comando exacto" if approved == "always" else "APROBADO ✓" if approved else "RECHAZADO ✗")
+        self.status_badge.setText("Permitido en este proyecto" if approved == "always" else "Aprobado" if approved else "Rechazado")
+        self.status_badge.setVisible(True)
         self.setProperty("decision", "approved" if approved else "rejected")
         self._collapse_decided(approved=bool(approved))
         theme.repolish(self)
@@ -465,18 +511,19 @@ class ApprovalCard(QFrame):
         if hasattr(self, "_path_label"):
             self._path_label.hide()
         self._base_details.hide()
+        self._actions.hide()
         if approved:
             self.hide()
             return
         if hasattr(self, "_title_label"):
             self._title_label.setText("Propuesta rechazada")
         if not hasattr(self, "_toggle_details_btn"):
-            btn = QPushButton("detalles ▸", self)
+            btn = QPushButton("Detalles ▸", self)
             btn.setProperty("variant", "ghost")
             def _toggle():
                 self._decided_expanded = not self._decided_expanded
                 self.detail_view.setVisible(self._decided_expanded)
-                btn.setText("ocultar ▾" if self._decided_expanded else "detalles ▸")
+                btn.setText("Ocultar ▾" if self._decided_expanded else "Detalles ▸")
             btn.clicked.connect(_toggle)
             self._header_row.addWidget(btn)
             self._toggle_details_btn = btn
@@ -489,7 +536,8 @@ class ApprovalCard(QFrame):
         self.reject_button.setEnabled(False)
         if self.always_button is not None:
             self.always_button.setEnabled(False)
-        self.status_badge.setText("TURNO TERMINADO · propuesta sin aplicar")
+        self.status_badge.setText("El turno terminó sin aplicarla")
+        self.status_badge.setVisible(True)
         self._collapse_decided()
 
 
@@ -586,8 +634,10 @@ class MessageBubble(QFrame):
         outer.setContentsMargins(0, 2, 0, 2)
         column = QVBoxLayout()
         column.setSpacing(3)
-        author = QLabel("Tú" if self._is_user else "ISyCode IDE")
+        author = QLabel("Tú" if self._is_user else "ISyCode")
         author.setObjectName("bubbleAuthorUser" if self._is_user else "bubbleAuthor")
+        # Like Claude or ChatGPT: the side and the shape say who wrote it.
+        author.setVisible(False)
         body = AutoTextBrowser()
         if self._is_user:
             body.setObjectName("userBubble")
@@ -620,8 +670,8 @@ class MessageBubble(QFrame):
                 strip.addStretch(1)
                 column.addLayout(strip)
             column.addWidget(body)
-            outer.addLayout(column, 4)
             outer.addStretch(1)
+            outer.addLayout(column, 4)
         else:
             body.setObjectName("assistantBody")
             body.setMarkdownHtml(_render_markdown(text))
@@ -653,16 +703,16 @@ class StreamingAssistantBubble(QFrame):
         bubble = QFrame()
         bubble.setObjectName("assistantBubble")
         inner = QVBoxLayout(bubble)
-        inner.setContentsMargins(14, 10, 14, 10)
+        inner.setContentsMargins(0, 4, 0, 4)
         inner.setSpacing(6)
 
         header = QHBoxLayout()
         avatar = QLabel()
         avatar.setPixmap(QPixmap(str(Path(__file__).parent.parent / "assets" / "isycode_64x64.png")).scaled(
-            32, 32, Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation))
-        avatar.setFixedSize(36, 36)
+            20, 20, Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation))
+        avatar.setFixedSize(22, 22)
         header.addWidget(avatar)
-        self.header_label = QLabel("ISyCode IDE")
+        self.header_label = QLabel("ISyCode")
         self.header_label.setObjectName("bubbleAuthor")
         header.addWidget(self.header_label)
         header.addStretch(1)
@@ -674,6 +724,11 @@ class StreamingAssistantBubble(QFrame):
         self._copy_timer.setSingleShot(True)
         self._copy_timer.timeout.connect(lambda: self.copy_btn.setText("Copiar"))
         header.addWidget(self.copy_btn)
+        # The copy action appears on hover, like in Claude or ChatGPT; it keeps its place.
+        policy = self.copy_btn.sizePolicy()
+        policy.setRetainSizeWhenHidden(True)
+        self.copy_btn.setSizePolicy(policy)
+        self.copy_btn.setVisible(False)
         inner.addLayout(header)
 
         self.reasoning_toggle = QPushButton("▸ Razonamiento del modelo · recibiendo…")
@@ -710,6 +765,16 @@ class StreamingAssistantBubble(QFrame):
         self.tools_container.setSpacing(4)
         self.tools_toggle.toggled.connect(self._on_tools_toggled)
         self.main_layout.addWidget(self.tools_box)
+
+    def enterEvent(self, event) -> None:  # noqa: N802 (Qt API)
+        super().enterEvent(event)
+        if self._buffer:
+            self.copy_btn.setVisible(True)
+
+    def leaveEvent(self, event) -> None:  # noqa: N802 (Qt API)
+        super().leaveEvent(event)
+        if not self._copy_timer.isActive():
+            self.copy_btn.setVisible(False)
 
     def _on_tools_toggled(self, expanded: bool) -> None:
         self.tools_box.setVisible(expanded)
@@ -765,6 +830,7 @@ class StreamingAssistantBubble(QFrame):
 
     def _copy_response(self) -> None:
         QGuiApplication.clipboard().setText(self._buffer)
+        self.copy_btn.setVisible(True)
         self.copy_btn.setText("Copiado ✓")
         self._copy_timer.start(1500)
 
@@ -780,46 +846,88 @@ class StreamingAssistantBubble(QFrame):
 
 
 class EmptyState(QWidget):
-    """Shown while the conversation is empty."""
+    """Shown while the conversation is empty: one question, the composer and a few suggestions."""
 
     provider_setup_requested = Signal()
     open_project_requested = Signal()
-    SHORTCUTS_FULL = "Enter enviar · Shift+Enter nueva línea · Esc detener<br>Ctrl+K comandos · Ctrl+N nueva sesión · Ctrl+B workspace · Ctrl+` paneles"
-    SHORTCUTS_COMPACT = "Enter enviar · Shift+Enter nueva línea<br>Esc detener · Ctrl+K comandos"
+    suggestion_chosen = Signal(str)
+    SHORTCUTS_FULL = "Enter envía · Shift+Enter nueva línea · Ctrl+K comandos · Ctrl+N nueva conversación"
+    SHORTCUTS_COMPACT = "Enter envía · Shift+Enter nueva línea · Ctrl+K comandos"
+    SUGGESTIONS = (
+        ("Explícame este proyecto", "Explícame cómo está organizado este proyecto y qué hace cada parte."),
+        ("Busca errores", "Revisa el código de este proyecto y dime qué errores o riesgos ves."),
+        ("Escribe pruebas", "Propón pruebas para la parte más importante de este proyecto."),
+        ("Revisa mis cambios", "Revisa mis cambios de Git sin confirmar y dime qué mejorarías."),
+    )
 
     def __init__(self, parent=None):
         super().__init__(parent)
         self.setObjectName("emptyState")
         layout = QVBoxLayout(self)
-        layout.addStretch(2)
-        title = QLabel("ISYCODE")
-        title.setObjectName("emptyTitle")
-        title.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        layout.addWidget(title)
-        self.subtitle = QLabel("El modelo propone · ISyCode IDE autoriza y ejecuta")
+        layout.setContentsMargins(24, 24, 24, 18)
+        layout.setSpacing(10)
+        layout.addStretch(1)
+        self.title = QLabel("¿En qué trabajamos hoy?")
+        self.title.setObjectName("emptyTitle")
+        self.title.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.title.setWordWrap(True)
+        layout.addWidget(self.title)
+        self.subtitle = QLabel("ISyCode propone los cambios y tú decides cuáles se aplican.")
         self.subtitle.setObjectName("emptySubtitle")
         self.subtitle.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.subtitle.setWordWrap(True)
         layout.addWidget(self.subtitle)
-        steps = QLabel("1. Abre una carpeta de proyecto<br>2. Configura una conexión<br>3. Elige modelo<br>4. Escribe tu petición y pulsa Enviar")
-        steps.setObjectName("emptySteps")
-        steps.setTextFormat(Qt.TextFormat.RichText)
-        layout.addWidget(steps, alignment=Qt.AlignmentFlag.AlignHCenter)
+        setup = QHBoxLayout()
+        setup.setSpacing(8)
+        setup.addStretch(1)
         self.open_project_button = QPushButton("Abrir proyecto")
         self.open_project_button.clicked.connect(self.open_project_requested.emit)
-        layout.addWidget(self.open_project_button, alignment=Qt.AlignmentFlag.AlignCenter)
-        self.configure_button = QPushButton("Configurar conexión")
+        setup.addWidget(self.open_project_button)
+        self.configure_button = QPushButton("Conectar un modelo")
         self.configure_button.setProperty("variant", "primary")
+        self.configure_button.setToolTip("Configura una API, una suscripción o un modelo local")
         self.configure_button.clicked.connect(self.provider_setup_requested.emit)
-        layout.addWidget(self.configure_button, alignment=Qt.AlignmentFlag.AlignCenter)
-        layout.addSpacing(18)
+        setup.addWidget(self.configure_button)
+        setup.addStretch(1)
+        layout.addLayout(setup)
+        layout.addSpacing(6)
+
+        # Lives under the composer while the conversation is empty (ChatPanel places it).
+        self.footer = QWidget()
+        self.footer.setObjectName("emptyState")
+        footer = QVBoxLayout(self.footer)
+        footer.setContentsMargins(24, 4, 24, 24)
+        footer.setSpacing(12)
+        chips = QHBoxLayout()
+        chips.setSpacing(8)
+        chips.addStretch(1)
+        self.suggestion_buttons = []
+        for label, prompt in self.SUGGESTIONS:
+            chip = QPushButton(label)
+            chip.setObjectName("suggestionChip")
+            chip.setCursor(Qt.CursorShape.PointingHandCursor)
+            chip.setToolTip(prompt)
+            chip.clicked.connect(lambda _=False, text=prompt: self.suggestion_chosen.emit(text))
+            chips.addWidget(chip)
+            self.suggestion_buttons.append(chip)
+        chips.addStretch(1)
+        footer.addLayout(chips)
         keys = QLabel(self.SHORTCUTS_FULL)
         keys.setObjectName("emptyKeys")
         keys.setWordWrap(True)
-        self.keys = keys
         keys.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        layout.addWidget(keys)
-        layout.addStretch(3)
+        self.keys = keys
+        footer.addWidget(keys)
+        footer.addStretch(1)
+
+    def set_project_name(self, name: str) -> None:
+        self.title.setText(f"¿En qué trabajamos hoy en {name}?" if name else "¿En qué trabajamos hoy?")
+
+    def set_setup_needed(self, *, provider: bool, project: bool) -> None:
+        """Only show the setup buttons that still have something to do."""
+        self.configure_button.setVisible(provider)
+        self.open_project_button.setVisible(project)
+        self.configure_button.setProperty("variant", "primary" if provider else "")
 
 
 class _ChatScrollBar(QScrollBar):
@@ -922,51 +1030,91 @@ class ChatPanel(QWidget):
         self.attachments_strip.hide()
         c_layout.addWidget(self.attachments_strip)
 
-        input_row = QHBoxLayout()
-        input_row.setSpacing(8)
-        self.attach_button = QPushButton("Adjuntar")
-        self.attach_button.setAccessibleName("Adjuntar archivos o imágenes")
-        self.attach_button.setAccessibleDescription("Selecciona archivos o imágenes para adjuntarlos a tu petición")
-        self.attach_button.setToolTip("Adjuntar fotos o archivos (cualquier extensión) · también puedes pegar con Ctrl+V o arrastrar")
-        self.attach_button.setFixedSize(QSize(38, PromptComposer.MIN_H))
-        self.attach_button.setStyleSheet(
-            "QPushButton { border-radius: 6px; border: 1px solid #2b4162; background: #132238; color: #cbd5e1; font-size: 15px; } "
-            "QPushButton:hover { border-color: #38bdf8; background: #1a3152; }"
-        )
-        self.attach_button.clicked.connect(self._pick_attachments_dialog)
-        input_row.addWidget(self.attach_button, alignment=Qt.AlignmentFlag.AlignBottom)
+        status_row = QHBoxLayout()
+        status_row.setContentsMargins(6, 0, 6, 0)
+        self.status_label = QLabel("Listo")
+        self.status_label.setObjectName("composerStatus")
+        self.status_label.setWordWrap(False)
+        self.status_label.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
+        status_row.addWidget(self.status_label, 1)
+        c_layout.addLayout(status_row)
+
+        # One rounded box, like Claude or ChatGPT: text on top, tools and send below.
+        self.composer_box = QFrame(composer)
+        self.composer_box.setObjectName("composerBox")
+        box = QVBoxLayout(self.composer_box)
+        box.setContentsMargins(12, 8, 10, 8)
+        box.setSpacing(4)
         self.input = PromptComposer(self)
         self.input.submit_requested.connect(self._submit)
         self.input.textChanged.connect(self._update_stats)
         self.input.image_pasted.connect(self.attach_image_bytes)
         self.input.files_dropped.connect(self.attach_files)
-        input_row.addWidget(self.input, stretch=1)
-        self.send_button = QPushButton("Enviar")
-        self.send_button.setProperty("variant", "primary")
-        self.send_button.setFixedSize(QSize(84, PromptComposer.MIN_H))
-        self.send_button.clicked.connect(self._submit)
-        input_row.addWidget(self.send_button, alignment=Qt.AlignmentFlag.AlignBottom)
-        c_layout.addLayout(input_row)
-
-        status_row = QHBoxLayout()
-        self.status_label = QLabel("● Listo")
-        self.status_label.setObjectName("composerStatus")
-        self.status_label.setWordWrap(True)
-        self.status_label.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
-        status_row.addWidget(self.status_label, 1)
+        self.input.focus_changed.connect(self._on_input_focus)
+        box.addWidget(self.input)
+        tools_row = QHBoxLayout()
+        tools_row.setSpacing(6)
+        self.attach_button = QPushButton()
+        self.attach_button.setObjectName("composerIconButton")
+        self.attach_button.setIcon(icon("attach"))
+        self.attach_button.setIconSize(QSize(16, 16))
+        self.attach_button.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.attach_button.setAccessibleName("Adjuntar archivos o imágenes")
+        self.attach_button.setAccessibleDescription("Selecciona archivos o imágenes para adjuntarlos a tu petición")
+        self.attach_button.setToolTip("Adjuntar archivos o imágenes · también puedes pegar con Ctrl+V o arrastrar")
+        self.attach_button.clicked.connect(self._pick_attachments_dialog)
+        tools_row.addWidget(self.attach_button)
+        # MainWindow places the mode and model selectors here.
+        self.composer_controls = QHBoxLayout()
+        self.composer_controls.setSpacing(2)
+        tools_row.addLayout(self.composer_controls)
+        tools_row.addStretch(1)
         self.stats_label = QLabel("")
         self.stats_label.setObjectName("composerStats")
-        status_row.addWidget(self.stats_label)
-        status_row.addStretch(1)
-        self.stop_button = QPushButton("Detener  Esc")
-        self.stop_button.setProperty("variant", "danger")
+        tools_row.addWidget(self.stats_label)
+        self.stop_button = QPushButton("Detener")
+        self.stop_button.setIcon(icon("stop", color=theme.TEXT))
+        self.stop_button.setIconSize(QSize(14, 14))
+        self.stop_button.setProperty("variant", "ghost")
+        self.stop_button.setToolTip("Detener el turno · Esc")
         self.stop_button.setEnabled(False)
         self.stop_button.setVisible(False)
-        status_row.addWidget(self.stop_button)
-        c_layout.addLayout(status_row)
+        tools_row.addWidget(self.stop_button)
+        self.send_button = QPushButton()
+        self.send_button.setObjectName("composerSend")
+        self.send_button.setIcon(icon("send", color=theme.BG))
+        self.send_button.setIconSize(QSize(16, 16))
+        self.send_button.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.send_button.setAccessibleName("Enviar")
+        self.send_button.setToolTip("Enviar · Enter")
+        self.send_button.clicked.connect(self._submit)
+        tools_row.addWidget(self.send_button)
+        box.addLayout(tools_row)
+        c_layout.addWidget(self.composer_box)
         layout.addWidget(composer)
+        layout.addWidget(self.empty_state.footer, stretch=1)
+        self.empty_state.suggestion_chosen.connect(self._use_suggestion)
+        self._sync_empty_layout()
 
-        self._set_state("ready", "● Listo")
+        self._set_state("ready", "Listo")
+
+    def _use_suggestion(self, text: str) -> None:
+        self.input.setPlainText(text)
+        cursor = self.input.textCursor()
+        cursor.movePosition(QTextCursor.MoveOperation.End)
+        self.input.setTextCursor(cursor)
+        self.input.setFocus()
+
+    def _on_input_focus(self, focused: bool) -> None:
+        self.composer_box.setProperty("focused", focused)
+        theme.repolish(self.composer_box)
+
+    def _sync_empty_layout(self) -> None:
+        """While empty, the question sits right above a centred composer and the suggestions below it."""
+        empty = self.stack.currentWidget() is self.empty_state
+        self.empty_state.footer.setVisible(empty)
+        self.stack.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Expanding)
+        self.layout().setStretchFactor(self.stack, 1)
 
     def _open_project_from_empty_state(self) -> None:
         """Reuse MainWindow's existing workspace action when hosted there."""
@@ -989,7 +1137,7 @@ class ChatPanel(QWidget):
         self.empty_state.keys.setText(EmptyState.SHORTCUTS_COMPACT if compact else EmptyState.SHORTCUTS_FULL)
         self.input.setPlaceholderText("Pide un cambio o haz una pregunta…")
 
-    READING_WIDTH = 880
+    READING_WIDTH = 760
 
     def _apply_reading_width(self) -> None:
         """Keep transcript and composer in one centered reading column."""
@@ -1007,6 +1155,7 @@ class ChatPanel(QWidget):
     def _show_conversation(self) -> None:
         if self.stack.currentWidget() is not self.scroll:
             self.stack.setCurrentWidget(self.scroll)
+            self._sync_empty_layout()
 
     def _insert(self, widget: QWidget) -> None:
         self._show_conversation()
@@ -1056,7 +1205,7 @@ class ChatPanel(QWidget):
 
     def _update_stats(self) -> None:
         chars = len(self.input.toPlainText())
-        self.stats_label.setText(f"·  {chars} car. · ~{chars // 4} tokens" if chars else "")
+        self.stats_label.setText(f"~{chars // 4} tokens" if chars >= 40 else "")
 
     def _pick_attachments_dialog(self) -> None:
         paths, _ = QFileDialog.getOpenFileNames(
@@ -1147,7 +1296,10 @@ class ChatPanel(QWidget):
         self.prompt_submitted.emit(text)
 
     def _set_state(self, state: str, text: str) -> None:
+        text = text.removeprefix("● ")
         self.status_label.setText(text)
+        # Quiet when idle, like Claude or ChatGPT; it speaks up while working or on errors.
+        self.status_label.setVisible(state != "ready")
         self.status_label.setProperty("state", state)
         theme.repolish(self.status_label)
 
@@ -1165,10 +1317,7 @@ class ChatPanel(QWidget):
             self.clear_composer_notice(key)
         notice = QFrame(self.composer_notices_container)
         notice.setObjectName("composerNotice")
-        notice.setStyleSheet(
-            f"QFrame#composerNotice {{ background: {theme.SURFACE_2}; "
-            f"border: 1px solid {theme.WARN}; border-radius: 8px; }}"
-        )
+
         row = QHBoxLayout(notice)
         row.setContentsMargins(10, 6, 10, 6)
         row.setSpacing(8)
@@ -1176,13 +1325,12 @@ class ChatPanel(QWidget):
         label.setObjectName("composerNoticeText")
         label.setTextFormat(Qt.TextFormat.PlainText)
         label.setWordWrap(True)
-        label.setStyleSheet(f"color: {theme.TEXT}; font-size: 12px;")
+
         row.addWidget(label, stretch=1)
         notice.notice_label = label
         notice.action_button = None
         if action_label:
             btn = QPushButton(action_label, notice)
-            btn.setProperty("variant", "primary")
             if callable(callback):
                 btn.clicked.connect(callback)
             row.addWidget(btn)
@@ -1347,6 +1495,7 @@ class ChatPanel(QWidget):
         if not self._progress_timer.isActive():
             self.set_agent_progress({"phase": "provider_wait", "step": 1})
         self.send_button.setEnabled(False)
+        self.send_button.setVisible(False)
         self.stop_button.setEnabled(True)
         self.stop_button.setVisible(True)
         self.input.setReadOnly(True)
@@ -1354,19 +1503,21 @@ class ChatPanel(QWidget):
     def set_status_ready(self) -> None:
         self._progress_timer.stop()
         self._progress_phase = ""
-        self._set_state("ready", "● Listo")
+        self._set_state("ready", "Listo")
         self.send_button.setEnabled(True)
+        self.send_button.setVisible(True)
         self.stop_button.setEnabled(False)
         self.stop_button.setVisible(False)
-        self.stop_button.setText("Detener  Esc")
+        self.stop_button.setText("Detener")
         self.input.setReadOnly(False)
         self.input.setFocus()
 
     def set_status_error(self, message: str) -> None:
         self._progress_timer.stop()
         self._progress_phase = ""
-        self._set_state("error", f"● Error: {message}")
+        self._set_state("error", f"Error: {message}")
         self.send_button.setEnabled(True)
+        self.send_button.setVisible(True)
         self.stop_button.setEnabled(False)
         self.stop_button.setVisible(False)
         self.input.setReadOnly(False)
@@ -1395,7 +1546,7 @@ class ChatPanel(QWidget):
                   "reasoning": "Recibiendo razonamiento del modelo",
                   "finalizing": "Solicitando respuesta final · descubrimiento repetido",
                   "tool": f"Ejecutando {self._progress_tool}",
-                  "approval": f"Esperando tu aprobación · {self._progress_tool}",
+                  "approval": "Esperando tu aprobación",
                   "stopping": "Deteniendo el agente"}
         phase = self._progress_phase
         now = time.monotonic()
@@ -1407,7 +1558,7 @@ class ChatPanel(QWidget):
         )
         quiet = int(now - self._activity_at)
         waiting = f" · sin nuevos eventos {quiet}s" if quiet >= 15 and phase != "approval" else ""
-        self._set_state("working", f"● {labels.get(phase, 'Preparando turno')} · {elapsed}s{step}{waiting}")
+        self._set_state("working", f"{labels.get(phase, 'Preparando turno')} · {elapsed}s{step}{waiting}")
         self.status_label.setToolTip("Este estado refleja eventos recibidos del agente. La ausencia de texto no demuestra que el modelo esté pensando ni que haya terminado.")
 
     def set_status_stopping(self) -> None:
@@ -1423,3 +1574,4 @@ class ChatPanel(QWidget):
         self._streaming_bubble = None
         self._active_approval_card = None
         self.stack.setCurrentWidget(self.empty_state)
+        self._sync_empty_layout()

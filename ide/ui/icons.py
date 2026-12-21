@@ -11,7 +11,9 @@ NAMES = {"chat": "message-circle", "code": "code", "folder": "folder",
          "evidence": "file-text", "system": "database", "github": "brand-github",
          "settings": "settings", "terminal": "terminal-2", "provider": "cpu",
          "menu": "menu-2", "search": "search", "plus": "plus",
-         "mcp": "plug-connected"}
+         "mcp": "plug-connected", "send": "arrow-up", "attach": "paperclip",
+         "stop": "player-stop", "close": "x", "chevron": "chevron-down",
+         "advanced": "adjustments-horizontal", "more": "dots"}
 
 @lru_cache(maxsize=128)
 def icon(name, color="#a9abb2", size=24):  # theme.TEXT_DIM

@@ -239,6 +239,8 @@ QPushButton#composerSend:hover {{ background: #ffffff; }}
 QPushButton#composerSend:disabled {{ background: {SURFACE_3}; }}
 QPushButton#composerSend[stop="true"] {{ background: {SURFACE_3}; border: 1px solid {BORDER}; }}
 QLabel#composerStatus {{ color: {TEXT_FAINT}; font-size: 12px; }}
+QFrame#composerNotice {{ background: transparent; border: 1px solid {BORDER}; border-radius: 10px; }}
+QLabel#composerNoticeText {{ color: {TEXT_DIM}; font-size: 13px; border: none; }}
 QLabel#composerStatus[state="ready"] {{ color: {TEXT_FAINT}; }}
 QLabel#composerStatus[state="working"] {{ color: {TEXT_DIM}; }}
 QLabel#composerStatus[state="error"] {{ color: {ERR}; }}
