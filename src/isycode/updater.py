@@ -16,6 +16,15 @@ from urllib.parse import unquote, urlsplit
 
 OFFICIAL_REPOSITORY = "https://github.com/DannyBaanks/ISyCode.git"
 GENERATED_COVERAGE_SNAPSHOT = "docs/security/m15-authority-coverage.json"
+# Local plumbing (rev-parse, status, diff) must never hang the terminal. A first
+# clone or a catch-up after weeks of commits is a different job: measured here at
+# 205 s for a 927-commit / 164 MB delta, so a shared 90 s cap aborted downloads
+# that were still progressing correctly.
+GIT_LOCAL_TIMEOUT = 90
+GIT_NETWORK_TIMEOUT = 900
+# Subcommands that talk to a remote. Anything else stays on the local budget, so
+# a new network call site only has to use the real Git subcommand to be covered.
+_NETWORK_GIT_COMMANDS = frozenset({"fetch", "clone", "ls-remote", "pull", "push"})
 _DANGEROUS_CONFIG = re.compile(
     r"(^|\.)(filter|diff|merge)\..*\.(clean|smudge|process|textconv|command|driver)$"
     r"|(^|\.)(core\.fsmonitor|core\.hookspath|core\.sshcommand|credential\.helper)$"
@@ -106,12 +115,15 @@ class SelfUpdater:
         return env
 
     def _git(self, *args: str, cwd: Path | None = None, check: bool = True,
-             local_file_protocol: bool = False):
+             local_file_protocol: bool = False, timeout: int | None = None):
         options = ["-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false",
                    "-c", "diff.external=", "-c", "credential.helper=",
                    "-c", "protocol.allow=never", "-c", "protocol.https.allow=always"]
         if local_file_protocol:
             options.extend(["-c", "protocol.file.allow=always"])
+        if timeout is None:
+            timeout = (GIT_NETWORK_TIMEOUT if args and args[0] in _NETWORK_GIT_COMMANDS
+                       else GIT_LOCAL_TIMEOUT)
         try:
             result = self.command_runner(
                 [self._git_path(), *options, *args],
@@ -119,10 +131,16 @@ class SelfUpdater:
                 env=self._env(),
                 text=True,
                 capture_output=True,
-                timeout=90,
+                timeout=timeout,
                 check=False,
             )
-        except (OSError, subprocess.TimeoutExpired):
+        except subprocess.TimeoutExpired:
+            name = args[0] if args else "operación"
+            raise RuntimeError(
+                f"Git '{name}' superó {timeout} s y se canceló. Lo que ya se descargó se "
+                "conserva; vuelve a ejecutar isycode actualizar para continuar."
+            )
+        except OSError:
             raise RuntimeError("No se pudo ejecutar Git de forma segura.")
         if check and result.returncode:
             raise RuntimeError("Falló una operación Git; no se modificó el checkout.")
@@ -871,6 +889,7 @@ class SelfUpdater:
                                                "La comprobación no clonó ni instaló archivos."))
 
         parent = destination.parent
+        staging: Path | None = None
         try:
             parent.mkdir(parents=True, exist_ok=True)
             staging = Path(tempfile.mkdtemp(prefix=".isycode-source-", dir=parent))
@@ -884,7 +903,18 @@ class SelfUpdater:
                 shutil.rmtree(staging, ignore_errors=True)
                 return UpdateReport("blocked", (f"Se preservó la carpeta que apareció durante la instalación: {destination}",))
             os.rename(staging, destination)
-        except (OSError, RuntimeError):
+        except RuntimeError as exc:
+            # Git failed or ran out of time: surface that reason instead of
+            # blaming the data folder, and leave no half-cloned staging behind.
+            if staging is not None:
+                shutil.rmtree(staging, ignore_errors=True)
+            return UpdateReport("error", (
+                str(exc),
+                "No se completó la instalación; vuelve a ejecutar isycode actualizar.",
+            ))
+        except OSError:
+            if staging is not None:
+                shutil.rmtree(staging, ignore_errors=True)
             return UpdateReport("error", ("No se pudo preparar la carpeta de datos de ISyCode.",))
         self.source_root = destination.resolve()
         sync = self._sync_environment(destination)
