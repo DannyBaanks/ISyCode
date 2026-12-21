@@ -2103,7 +2103,7 @@
     },
     {
       "file": "isycode/action_runtime.py",
-      "line": 3268,
+      "line": 3275,
       "callable": "isycode.action_runtime.LocalWorkspaceReadOwner.execute_image_read",
       "action": "workspace.files.read",
       "owner": "workspace_read"
@@ -2159,14 +2159,14 @@
     },
     {
       "file": "isycode/action_runtime.py",
-      "line": 2952,
+      "line": 2956,
       "callable": "isycode.action_runtime.ProviderNetworkOwner.execute",
       "action": "provider.request",
       "owner": "provider_network"
     },
     {
       "file": "isycode/action_runtime.py",
-      "line": 3049,
+      "line": 3056,
       "callable": "isycode.action_runtime.LocalWorkspaceReadOwner._execute",
       "action": null,
       "owner": "workspace_read"
@@ -2665,7 +2665,7 @@
     },
     {
       "file": "isycode/action_runtime.py",
-      "line": 3049,
+      "line": 3056,
       "callable": "isycode.action_runtime.LocalWorkspaceReadOwner._execute",
       "action": null,
       "owner": "workspace_read"
