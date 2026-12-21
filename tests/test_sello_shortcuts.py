@@ -53,7 +53,13 @@ def test_sello_copy_declined_permission_never_reaches_clipboard(tmp_path, monkey
             card.finish('Completed', output='retained output')
             card.focus()
             await pilot.press('c')
-            await pilot.pause()
+            # The copy worker resolves workspace state (filesystem I/O) before
+            # asking; on Windows that I/O can outlast pilot.pause()'s CPU-idle
+            # heuristic, so wait for the worker to report instead of on one pause.
+            loop = asyncio.get_running_loop()
+            deadline = loop.time() + 10
+            while not prompts and loop.time() < deadline:
+                await pilot.pause()
             assert prompts == ['ConfirmScreen']
             assert writes == []
     asyncio.run(scenario())
