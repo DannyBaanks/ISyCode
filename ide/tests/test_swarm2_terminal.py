@@ -83,7 +83,7 @@ def test_terminal_panel_ansi_sgr_clear_and_split_escape(qtbot, tmp_path: Path, m
 
     # Preserves legacy banner & attributes
     banner = panel.findChild(QLabel)
-    assert banner is not None and "HOST SHELL" in banner.text()
+    assert banner is not None and "terminal de tu computadora" in banner.text()
     for attr in ("output", "input", "start_button", "restart_button", "help_button", "cwd_label"):
         assert hasattr(panel, attr)
 

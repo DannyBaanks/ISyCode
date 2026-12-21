@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from .. import theme
 import asyncio
 import atexit
 
@@ -117,7 +118,7 @@ class ConfigPanel(QWidget):
         layout.setContentsMargins(24, 20, 24, 20)
         layout.setSpacing(16)
         title = QLabel("Proveedores y modelos")
-        title.setStyleSheet("font-size: 24px; font-weight: 700;")
+        theme.set_role(title, "pageTitle")
         layout.addWidget(title)
         subtitle = QLabel("Configura una API o un modelo local para empezar a conversar.")
         subtitle.setWordWrap(True)
@@ -161,17 +162,17 @@ class ConfigPanel(QWidget):
         form_box.setContentsMargins(20, 0, 4, 0)
         form_box.setSpacing(14)
         self.profile_title = QLabel("Nueva conexión")
-        self.profile_title.setStyleSheet("font-size: 19px; font-weight: 600;")
+        theme.set_role(self.profile_title, "cardTitle")
         heading = QHBoxLayout()
         self.profile_logo = QLabel()
         self.profile_logo.setFixedSize(30, 30)
         heading.addWidget(self.profile_logo)
         heading.addWidget(self.profile_title, 1)
         self.health_pill = QLabel("○ Sin comprobar")
-        self.health_pill.setStyleSheet("padding: 4px 10px; border-radius: 10px; background: #162133; color: #94a3b8; font-size: 12px; font-weight: 600;")
+        theme.set_role(self.health_pill, "pill", "idle")
         heading.addWidget(self.health_pill)
         form_box.addLayout(heading)
-        self.profile_hint = QLabel("Elige un provider del catálogo o edita una conexión guardada.")
+        self.profile_hint = QLabel("Elige un servicio del catálogo o edita una conexión guardada.")
         self.profile_hint.setWordWrap(True)
         form_box.addWidget(self.profile_hint)
         form = QFormLayout()
@@ -204,9 +205,9 @@ class ConfigPanel(QWidget):
         form_box.addLayout(form)
 
         query_row = QHBoxLayout()
-        self.inspect_button = QPushButton("1. Descubrir modelos")
+        self.inspect_button = QPushButton("Descubrir modelos")
         self.inspect_button.clicked.connect(self.inspect_models)
-        self.ping_button = QPushButton("3. Probar modelo")
+        self.ping_button = QPushButton("Probar modelo")
         self.ping_button.setToolTip("Envía una petición de prueba al modelo seleccionado y mide la latencia")
         self.ping_button.clicked.connect(self.ping_selected_model)
         self.ping_pill = QLabel("")
@@ -229,7 +230,7 @@ class ConfigPanel(QWidget):
         picker_box.setSpacing(6)
         picker_hdr = QHBoxLayout()
         self.picker_title = QLabel("Modelos disponibles (clic para elegir)")
-        self.picker_title.setStyleSheet("font-size: 12px; font-weight: 700; color: #94a3b8; letter-spacing: 0.5px;")
+        theme.set_role(self.picker_title, "sectionLabel")
         picker_hdr.addWidget(self.picker_title, 1)
         self.model_filter = QLineEdit()
         self.model_filter.setPlaceholderText("Filtrar modelos (ej. llama, qwen, claude)…")
@@ -277,7 +278,7 @@ class ConfigPanel(QWidget):
         self.import_button.setProperty("variant", "ghost")
         self.help_button = QPushButton("Ayuda de conexión")
         self.help_button.clicked.connect(lambda: QMessageBox.information(
-            self, "Providers", "1. Elige un provider.\n2. Introduce endpoint y autenticación.\n3. Consulta modelos o escribe el ID.\n4. Guarda la conexión y selecciónala en la barra superior.\n\nConsultar modelos no envía un prompt ni verifica compatibilidad con herramientas."
+            self, "Providers", "1. Elige un servicio.\n2. Introduce la dirección y la autenticación.\n3. Consulta los modelos o escribe el ID.\n4. Guarda la conexión y elígela junto a la caja de texto del chat.\n\nConsultar modelos no envía un prompt ni verifica compatibilidad con herramientas."
         ))
         self.help_button.setProperty("variant", "ghost")
         extra_row = QHBoxLayout()
@@ -448,14 +449,8 @@ class ConfigPanel(QWidget):
     def _set_health_pill(self, state: str, text: str) -> None:
         if not hasattr(self, "health_pill"):
             return
-        styles = {
-            "ok": "padding: 4px 10px; border-radius: 10px; background: #0d3326; color: #34d399; font-size: 11px; font-weight: 700;",
-            "loading": "padding: 4px 10px; border-radius: 10px; background: #0d2a3d; color: #38bdf8; font-size: 11px; font-weight: 700;",
-            "error": "padding: 4px 10px; border-radius: 10px; background: #3b141a; color: #fb7185; font-size: 11px; font-weight: 700;",
-            "idle": "padding: 4px 10px; border-radius: 10px; background: #162133; color: #94a3b8; font-size: 11px; font-weight: 600;",
-        }
         self.health_pill.setText(text)
-        self.health_pill.setStyleSheet(styles.get(state, styles["idle"]))
+        theme.set_role(self.health_pill, "pill", {"ok": "ok", "loading": "info", "error": "err"}.get(state, "idle"))
 
     def _populate_model_browser(self, models: list[str]) -> None:
         if not hasattr(self, "model_browser"):
@@ -486,7 +481,7 @@ class ConfigPanel(QWidget):
             if isinstance(entry, dict) and entry.get("error"):
                 item.setToolTip(f"Último error ({entry.get('checked_at', '')}): {entry.get('error')}")
             elif isinstance(entry, dict) and entry.get("ok"):
-                item.setToolTip(f"Último pong OK: {entry.get('latency_ms', 0)} ms ({entry.get('checked_at', '')})")
+                item.setToolTip(f"Última prueba: respondió en {entry.get('latency_ms', 0)} ms ({entry.get('checked_at', '')})")
             self.model_browser.addItem(item)
         if not filtered:
             hint = QListWidgetItem("Sin coincidencias para el filtro." if all_models else "Aún no hay modelos. Pulsa «Descubrir modelos» para consultarlos.")
@@ -511,9 +506,7 @@ class ConfigPanel(QWidget):
         self.ping_button.setEnabled(False)
         self.ping_pill.setVisible(True)
         self.ping_pill.setText("… probando conectividad")
-        self.ping_pill.setStyleSheet(
-            "padding: 4px 10px; border-radius: 10px; background: #0d2a3d; color: #38bdf8; font-size: 11px; font-weight: 700;"
-        )
+        theme.set_role(self.ping_pill, "pill", "info")
 
         class _ConfigPingWorker(QThread):
             done = Signal(object)
@@ -536,15 +529,11 @@ class ConfigPanel(QWidget):
             self.ping_button.setEnabled(True)
             if res.ok:
                 self.ping_pill.setText(f"✓ {res.latency_ms} ms · {res.reply[:24]}")
-                self.ping_pill.setStyleSheet(
-                    "padding: 4px 10px; border-radius: 10px; background: #0d3326; color: #34d399; font-size: 11px; font-weight: 700;"
-                )
+                theme.set_role(self.ping_pill, "pill", "ok")
                 self.connection_status.setText(f"El modelo respondió en {res.latency_ms} ms; confirma conectividad. Respuesta: {res.reply}")
             else:
                 self.ping_pill.setText(f"✗ error ({res.latency_ms} ms)")
-                self.ping_pill.setStyleSheet(
-                    "padding: 4px 10px; border-radius: 10px; background: #3b141a; color: #fb7185; font-size: 11px; font-weight: 700;"
-                )
+                theme.set_role(self.ping_pill, "pill", "err")
                 self.connection_status.setText(f"No se pudo confirmar conectividad ({res.latency_ms} ms): {res.error}")
             self.refresh_ping_badges()
 

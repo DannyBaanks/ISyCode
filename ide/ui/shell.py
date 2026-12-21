@@ -22,10 +22,15 @@ NAVIGATION = [
 ]
 
 NAV_SECTIONS = (
-    ("Proyecto · Conversación · Código · Git", {"Conversaciones", "Editor", "GitHub"}),
-    ("Revisión · Diagnóstico", {"ISyMCP", "Tool calls", "Tests", "Evidence", "Status",
-                                "Policy", "Config", "Ajustes", "Terminal"}),
+    ("Trabajo", {"Conversaciones", "Editor", "GitHub"}),
+    ("Avanzado", {"ISyMCP", "Tool calls", "Tests", "Evidence", "Status", "Policy", "Terminal"}),
+    ("Cuenta", {"Config", "Ajustes"}),
 )
+PRIMARY_TITLES = ("Conversaciones", "Editor", "GitHub")
+ADVANCED_TITLES = ("ISyMCP", "Tool calls", "Tests", "Evidence", "Status", "Policy", "Terminal")
+FOOTER_TITLES = ("Config", "Ajustes")
+NAV_WIDTH = 232
+NAV_COMPACT_WIDTH = 58
 
 
 class DesktopShell(QWidget):
@@ -41,36 +46,31 @@ class DesktopShell(QWidget):
         self._ready = False
         self._nav_visible = True
         self.view = "conversation"
+        self._tree_in_conversation = False
         layout = QHBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(0)
         self.navigation = QFrame()
         self.navigation.setObjectName("ideNavigation")
-        self.navigation.setFixedWidth(184)
+        self.navigation.setFixedWidth(NAV_WIDTH)
         nav = QVBoxLayout(self.navigation)
-        nav.setContentsMargins(8, 18, 8, 14)
-        nav.setSpacing(8)
+        nav.setContentsMargins(10, 12, 10, 12)
+        nav.setSpacing(2)
+        self._nav_layout = nav
         self.nav_buttons = {}
         self._nav_labels = {title: label for title, label, _ in NAVIGATION}
         self._nav_badges: dict[str, int] = {}
         self._nav_compact = False
         self.nav_group = QButtonGroup(self)
         self.nav_group.setExclusive(True)
-        section_labels = {title: (heading, titles) for heading, titles in NAV_SECTIONS for title in titles}
-        last_section = None
-        for title, label, symbol in NAVIGATION:
-            section = section_labels.get(title)
-            if section and section[0] != last_section:
-                heading = QLabel(section[0])
-                heading.setObjectName("navigationSection")
-                heading.setAccessibleName(section[0])
-                heading.setAccessibleDescription("Grupo de destinos de navegación")
-                nav.addWidget(heading)
-                last_section = section[0]
+        symbols = {title: (label, symbol) for title, label, symbol in NAVIGATION}
+
+        def nav_button(title):
+            label, symbol = symbols[title]
             button = QPushButton(label)
             button.setObjectName("ideNavigationItem")
             button.setIcon(icon(symbol))
-            button.setIconSize(QSize(24, 24))
+            button.setIconSize(QSize(18, 18))
             button.setCheckable(True)
             button.setToolTip(f"Abrir {label}")
             button.setAccessibleName(label)
@@ -78,14 +78,54 @@ class DesktopShell(QWidget):
             button.clicked.connect(lambda checked=False, t=title: self.show_title(t))
             self.nav_group.addButton(button)
             self.nav_buttons[title] = button
-            nav.addWidget(button)
-            if title == "GitHub":
-                nav.addStretch(1)
-        nav.addStretch(1)
+            return button
+
+        # Main work: chat, code and Git, then the chat history (like Claude or ChatGPT).
+        for title in PRIMARY_TITLES:
+            nav.addWidget(nav_button(title))
+        self.history_slot = QVBoxLayout()
+        self.history_slot.setContentsMargins(0, 8, 0, 0)
+        nav.addLayout(self.history_slot, 1)
+        self._history_stretch = QWidget()
+        self._history_stretch.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Expanding)
+        self.history_slot.addWidget(self._history_stretch)
+
+        # Technical pages stay one click away instead of filling the sidebar.
+        self.advanced_button = QPushButton("Avanzado")
+        self.advanced_button.setObjectName("ideNavigationItem")
+        self.advanced_button.setIcon(icon("advanced"))
+        self.advanced_button.setIconSize(QSize(18, 18))
+        self.advanced_button.setToolTip("Herramientas, pruebas, evidencia, sistema, políticas, ISyMCP y terminal")
+        self.advanced_button.setAccessibleName("Avanzado")
+        self.advanced_button.clicked.connect(lambda: self.set_advanced_visible(not self.advanced_box.isVisible()))
+        nav.addWidget(self.advanced_button)
+        self.advanced_box = QWidget()
+        advanced = QVBoxLayout(self.advanced_box)
+        advanced.setContentsMargins(10, 0, 0, 4)
+        advanced.setSpacing(2)
+        for title in ADVANCED_TITLES:
+            advanced.addWidget(nav_button(title))
+        self.advanced_box.setVisible(False)
+        nav.addWidget(self.advanced_box)
+        separator = QFrame()
+        separator.setObjectName("ideNavigationSeparator")
+        separator.setFixedHeight(1)
+        nav.addWidget(separator)
+        for title in FOOTER_TITLES:
+            nav.addWidget(nav_button(title))
         layout.addWidget(self.navigation)
         self.pages = QStackedWidget()
         self.pages.setObjectName("idePages")
         layout.addWidget(self.pages, 1)
+
+    def set_advanced_visible(self, visible: bool) -> None:
+        self.advanced_box.setVisible(bool(visible))
+        self.advanced_button.setText(self._advanced_text())
+
+    def _advanced_text(self) -> str:
+        if self._nav_compact:
+            return ""
+        return "Avanzado  ▾" if self.advanced_box.isVisible() else "Avanzado  ▸"
 
     def add_panel(self, title, content, status=""):
         panel = CollapsiblePanel(title, content, self)
@@ -136,10 +176,10 @@ class DesktopShell(QWidget):
         workspace.setMaximumWidth(16777215)
         self.project_rail.addWidget(workspace)
         self.pages.removeWidget(conversations)
-        self.project_rail.addWidget(conversations)
+        self.history_slot.insertWidget(0, conversations, 1)
+        self._history_stretch.hide()
         conversations.show()  # removeWidget preserves the stacked page's hidden flag.
-        self._locations["Conversaciones"] = ("rail", self.project_rail)
-        self.project_rail.setSizes([460, 350])
+        self._locations["Conversaciones"] = ("rail", self.history_slot)
         self.columns.addWidget(self.project_rail)
         self.work_split = QSplitter(Qt.Orientation.Horizontal)
         self.work_split.setChildrenCollapsible(False)
@@ -170,6 +210,7 @@ class DesktopShell(QWidget):
             return
         self.view = view
         self.pages.setCurrentWidget(self.work_page)
+        self.set_advanced_visible(False)
         self.nav_buttons["Conversaciones" if view == "conversation" else "Editor"].setChecked(True)
         self.conversation_button.setChecked(view == "conversation")
         self.code_button.setChecked(view == "code")
@@ -178,9 +219,11 @@ class DesktopShell(QWidget):
         self.work_split.insertWidget(0, self.inspector if view == "code" else self.chat)
         # An unopened editor is not a useful inspector for a conversation.
         self.inspector.setVisible(view == "code" or self.editor.current_path is not None)
+        # Conversation: chat history in the sidebar and the chat centred. Code: the file tree.
+        self.project_rail.setVisible(view == "code" or self._tree_in_conversation)
         self.workspace.show()
-        self.conversations.setVisible(view == "conversation")
-        self.project_rail.setSizes([300, 600] if view == "conversation" else [900, 0])
+        self.conversations.setVisible(view == "conversation" and not self._nav_compact)
+        self._history_stretch.setVisible(not self.conversations.isVisibleTo(self.navigation))
         self.work_split.setSizes([800, 500] if view == "code" else [760, 490])
         if notify:
             self.view_changed.emit(view)
@@ -224,6 +267,10 @@ class DesktopShell(QWidget):
                 panel.content().refresh_discovery()
             elif title == "GitHub" and hasattr(panel.content(), "maybe_auto_verify"):
                 panel.content().maybe_auto_verify()
+        if title in ADVANCED_TITLES or (location == "group" and title not in self.nav_buttons):
+            self.set_advanced_visible(True)
+        elif title in PRIMARY_TITLES:
+            self.set_advanced_visible(False)
         if title in self.nav_buttons:
             self.nav_buttons[title].setChecked(True)
         elif location == "group":
@@ -247,10 +294,10 @@ class DesktopShell(QWidget):
 
     def finish_pages(self):
         """Give technical pages consistent, spacious native headers."""
-        captions = {"Tool calls": ("Herramientas", "Catálogo real y llamadas del agente"),
+        captions = {"Tool calls": ("Herramientas", "Lo que el agente puede usar y lo que ya usó"),
                     "Tests": ("Pruebas", "Resultados y salida del proyecto"),
-                    "Evidence": ("Evidencia", "Recibos y resultados disponibles"),
-                    "Terminal": ("Terminal manual", "Tu terminal del host; el agente usa otro runtime")}
+                    "Evidence": ("Evidencia", "El registro de cada cambio y prueba, para revisarlo después"),
+                    "Terminal": ("Terminal", "La terminal de tu computadora; el agente usa la suya, aislada")}
         for title, (caption, subtitle) in captions.items():
             panel = self._by_title[title]
             self.pages.removeWidget(panel.content())
@@ -321,7 +368,7 @@ class DesktopShell(QWidget):
         elif kind in {"inspector", "group"}:
             container.addTab(panel.content(), title)
         elif kind == "rail":
-            self.project_rail.addWidget(panel.content())
+            self.history_slot.insertWidget(0, panel.content(), 1)
         self._lent.remove(title)
         button = self.nav_buttons.get(title)
         if button:
@@ -348,11 +395,18 @@ class DesktopShell(QWidget):
         label = self._nav_labels.get(title, title)
         button.setToolTip(f"Abrir {label} ({normalized})" if normalized > 0 else f"Abrir {label}")
 
+    def set_tree_visible_in_conversation(self, visible: bool) -> None:
+        """Ctrl+B: show the file tree next to the chat too."""
+        self._tree_in_conversation = bool(visible)
+        if self._ready and self.view == "conversation":
+            self.project_rail.setVisible(self._tree_in_conversation)
+            self.workspace.setVisible(True)
+
     def resizeEvent(self, event):
         super().resizeEvent(event)
         compact = self.width() < 1100
         self._nav_compact = compact
-        width = 58 if compact else 166
+        width = NAV_COMPACT_WIDTH if compact else NAV_WIDTH
         if self.navigation.width() != width:
             self.navigation.setFixedWidth(width)
             for heading in self.navigation.findChildren(QLabel, "navigationSection"):
@@ -364,3 +418,7 @@ class DesktopShell(QWidget):
                     f"Abrir el destino de navegación {self._nav_labels[title]}"
                     + (" (modo compacto; usa el icono)" if compact else "")
                 )
+            self.advanced_button.setText(self._advanced_text())
+            if self._ready:
+                self.conversations.setVisible(self.view == "conversation" and not compact)
+                self._history_stretch.setVisible(not self.conversations.isVisibleTo(self.navigation))

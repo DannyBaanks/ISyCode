@@ -178,7 +178,7 @@ class MainWindow(QMainWindow):
         self.menu_button = QToolButton()
         self.menu_button.setObjectName("menuButton")
         self.menu_button.setIcon(icon("menu"))
-        self.menu_button.setToolTip("Navegación y menú · Ctrl+K")
+        self.menu_button.setToolTip("Mostrar u ocultar la barra lateral · mantén pulsado para el menú")
         self.menu_button.setPopupMode(QToolButton.ToolButtonPopupMode.DelayedPopup)
         self.menu = self._build_menu()
         self.menu_button.setMenu(self.menu)
@@ -186,10 +186,10 @@ class MainWindow(QMainWindow):
         toolbar.addWidget(self.menu_button)
         logo = QLabel()
         logo.setPixmap(QPixmap(str(Path(__file__).parent / "assets" / "isycode_64x64.png")).scaled(
-            34, 34, Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation))
+            24, 24, Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation))
         logo.setToolTip("ISyCode IDE")
         toolbar.addWidget(logo)
-        brand = QLabel("ISyCode IDE")
+        brand = QLabel("ISyCode")
         brand.setObjectName("ideBrand")
         toolbar.addWidget(brand)
         self.workspace_label = QLabel()
@@ -211,34 +211,32 @@ class MainWindow(QMainWindow):
         self.workspace_toggle_button.setToolTip("Mostrar u ocultar archivos del proyecto · Ctrl+B")
         self.workspace_toggle_button.setAccessibleName("Mostrar u ocultar árbol del proyecto")
         self.workspace_toggle_button.clicked.connect(self._toggle_workspace)
-        toolbar.addWidget(self.workspace_toggle_button)
+        self.workspace_toggle_action = toolbar.addWidget(self.workspace_toggle_button)
+        # The toolbar keeps only the project and the search; Ctrl+B still shows the tree.
+        self.workspace_toggle_action.setVisible(False)
+        composer_controls = self.chat.composer_controls
         self.provider_combo = QComboBox()
-        self.provider_combo.setMinimumWidth(130)
-        self.provider_combo.setMaximumWidth(220)
-        self.provider_combo.setIconSize(QSize(22, 22))
-        self.provider_combo.setToolTip("Provider · Ctrl+Shift+P configura")
+        self.provider_combo.setObjectName("composerCombo")
+        self.provider_combo.setMinimumWidth(110)
+        self.provider_combo.setMaximumWidth(190)
+        self.provider_combo.setIconSize(QSize(16, 16))
+        self.provider_combo.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToContents)
+        self.provider_combo.setToolTip("Conexión del siguiente turno · Ctrl+Shift+P para configurarlas")
         self.provider_combo.currentTextChanged.connect(self._on_provider_changed)
-        toolbar.addWidget(self.provider_combo)
         self.model_combo = QComboBox()
-        self.model_combo.setMinimumWidth(220)
-        self.model_combo.setMaximumWidth(360)
+        self.model_combo.setObjectName("composerCombo")
+        self.model_combo.setMinimumWidth(96)
+        self.model_combo.setMaximumWidth(260)
+        self.model_combo.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToContents)
         self.model_combo.setMaxVisibleItems(20)
         self.model_combo.setEditable(False)
         self.model_combo.setPlaceholderText("Selecciona un modelo…")
-        self.model_combo.setToolTip("Modelo del siguiente turno (clic para desplegar los modelos del provider)")
+        self.model_combo.setToolTip("Modelo del siguiente turno")
         self.model_combo.currentTextChanged.connect(self._on_model_changed)
-        toolbar.addWidget(self.model_combo)
-        self.model_ping_button = QPushButton("Ping")
-        self.model_ping_button.setToolTip("Enviar prueba pong al modelo seleccionado y guardar latencia o error")
-        self.model_ping_button.setFixedHeight(28)
-        self.model_ping_button.setStyleSheet(
-            "QPushButton { padding: 3px 10px; border-radius: 6px; border: 1px solid #2b4162; "
-            "background: #132238; color: #7dd3fc; font-size: 11px; font-weight: 700; } "
-            "QPushButton:hover { border-color: #38bdf8; background: #1a3152; } "
-            "QPushButton:disabled { color: #64748b; border-color: #1e293b; }"
-        )
+        self.model_ping_button = QPushButton("Probar")
+        self.model_ping_button.setObjectName("composerChipButton")
+        self.model_ping_button.setToolTip("Probar el modelo: envía un mensaje corto y guarda cuánto tarda o el error")
         self.model_ping_button.clicked.connect(self._ping_current_model)
-        toolbar.addWidget(self.model_ping_button)
         self.model_ping_badge = QPushButton("")
         self.model_ping_badge.setObjectName("modelPingBadge")
         self.model_ping_badge.setFixedHeight(26)
@@ -254,16 +252,17 @@ class MainWindow(QMainWindow):
         self.connection_menu_button = QToolButton()
         self.connection_menu_button.setObjectName("connectionMenuButton")
         self.connection_menu_button.setIcon(icon("provider"))
-        self.connection_menu_button.setText("Conexión")
+        self.connection_menu_button.setText("Modelo")
         self.connection_menu_button.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
-        self.connection_menu_button.setToolTip("Conexión: provider, modelo y prueba Ping")
+        self.connection_menu_button.setToolTip("Conexiones y prueba del modelo")
         connection_menu = QMenu(self)
         connection_menu.addAction("Configurar conexiones y modelos…", self.open_providers)
-        connection_menu.addAction("Probar modelo (Ping)", self._ping_current_model)
-        connection_menu.addAction("Ver último resultado de Ping", self._show_last_ping_popup)
+        connection_menu.addAction("Probar el modelo", self._ping_current_model)
+        connection_menu.addAction("Ver la última prueba", self._show_last_ping_popup)
         self.connection_menu_button.setMenu(connection_menu)
         self.connection_menu_button.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
-        toolbar.addWidget(self.connection_menu_button)
+        self.connection_menu_action = toolbar.addWidget(self.connection_menu_button)
+        self.connection_menu_action.setVisible(False)
         self.more_menu_button = QToolButton()
         self.more_menu_button.setObjectName("moreMenuButton")
         self.more_menu_button.setIcon(icon("menu"))
@@ -277,14 +276,19 @@ class MainWindow(QMainWindow):
         more_menu.addAction("Abrir archivo rápido…", self.open_quick_open)
         self.more_menu_button.setMenu(more_menu)
         self.more_menu_button.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
-        toolbar.addWidget(self.more_menu_button)
+        # Their actions now live in the hamburger menu, the composer and Ctrl+K.
+        self.more_menu_action = toolbar.addWidget(self.more_menu_button)
+        self.more_menu_action.setVisible(False)
         self.connection_menu_button.hide()
         self.more_menu_button.hide()
         spacer = QWidget()
         spacer.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred)
         toolbar.addWidget(spacer)
-        self.command_search = QPushButton("Buscar archivos y comandos · Ctrl+K")
+        self.command_search = QPushButton("Buscar o ejecutar…")
+        self.command_search.setObjectName("commandSearch")
         self.command_search.setIcon(icon("search"))
+        self.command_search.setIconSize(QSize(16, 16))
+        self.command_search.setMinimumWidth(260)
         self.command_search.setToolTip("Abrir la paleta de comandos")
         self.command_search.clicked.connect(self.open_command_palette)
         self.command_search_action = toolbar.addWidget(self.command_search)
@@ -293,23 +297,31 @@ class MainWindow(QMainWindow):
         mode_segment.setObjectName("modeSegment")
         mode_segment.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
         segment_layout = QHBoxLayout(mode_segment)
-        segment_layout.setContentsMargins(3, 3, 3, 3)
+        segment_layout.setContentsMargins(2, 2, 2, 2)
         segment_layout.setSpacing(2)
         for mode in ("plan", "coder"):
-            button = QPushButton("PLAN · analizar" if mode == "plan" else "CODER · proponer cambios")
+            button = QPushButton("Plan" if mode == "plan" else "Coder")
             button.setObjectName("modeSwitch")
             button.setCheckable(True)
             button.setToolTip(
-                "PLAN · analizar e inspeccionar sin modificar archivos"
+                "Plan: lee y analiza el proyecto sin cambiar archivos · Shift+Tab"
                 if mode == "plan" else
-                "CODER · proponer cambios y pedir permiso para aplicarlos"
+                "Coder: propone cambios y comandos, y te pide permiso antes de aplicarlos · Shift+Tab"
             )
             button.setAccessibleName(button.text())
             button.setAccessibleDescription(button.toolTip())
             button.clicked.connect(lambda checked=False, m=mode: self._set_mode(m))
             segment_layout.addWidget(button)
             self.mode_buttons[mode] = button
-        toolbar.addWidget(mode_segment)
+        self.mode_segment = mode_segment
+        # Mode, connection and model live in the composer, like Claude or ChatGPT.
+        composer_controls.addWidget(mode_segment)
+        composer_controls.addWidget(self.provider_combo)
+        composer_controls.addWidget(self.model_combo)
+        composer_controls.addWidget(self.model_ping_button)
+        # Next to the editor the chat is narrow: keep mode and model, the rest is one click away.
+        self.provider_combo.setProperty("hideWhenCompact", True)
+        self.model_ping_button.setProperty("hideWhenCompact", True)
         self.mode_badge = QLabel()
         self.mode_badge.hide()
         self.mode_button = QPushButton()
@@ -320,7 +332,7 @@ class MainWindow(QMainWindow):
 
         new_sess_act = menu.addAction("Nueva conversación", self._new_session)
         new_sess_act.setShortcut(QKeySequence("Ctrl+N"))
-        providers_action = menu.addAction("Providers…", self.open_providers)
+        providers_action = menu.addAction("Conexiones y modelos…", self.open_providers)
         providers_action.setShortcut(QKeySequence("Ctrl+Shift+P"))
         providers_action.setToolTip("Abrir conexiones y modelos")
         menu.addAction("GitHub y carpetas", lambda: self.panel_bar.show_title("GitHub"))
@@ -584,7 +596,7 @@ class MainWindow(QMainWindow):
 
         hdr_row = QHBoxLayout()
         label = QLabel("DIFF EN TIEMPO REAL (VS ÚLTIMO ESTADO GUARDADO)")
-        label.setStyleSheet("font-size: 11px; font-weight: 700; color: #6b7385; letter-spacing: 1px;")
+        theme.set_role(label, "sectionLabel")
         hdr_row.addWidget(label)
         hdr_row.addStretch(1)
 
@@ -604,10 +616,11 @@ class MainWindow(QMainWindow):
     def _build_statusbar(self) -> None:
         self.status_label = QLabel()
         self.statusBar().addWidget(self.status_label, stretch=1)
-        self.context_meter = QLabel("Contexto estimado: ~0 tokens")
-        self.context_meter.setToolTip("Estimación por longitud del texto; no es una medida del tokenizer ni del límite del modelo.")
-        self.context_meter.setStyleSheet("color: #0a7d33; font-size: 11px; padding-right: 8px;")
-        self.git_notice = QLabel("Remoto · comprobar carpeta")
+        self.context_meter = QLabel("~0 tokens")
+        self.context_meter.setToolTip("Contexto estimado de la conversación, calculado por la longitud del texto. No es el conteo exacto del modelo.")
+        theme.set_role(self.context_meter, "muted")
+        self.git_notice = QLabel("Git")
+        theme.set_role(self.git_notice, "muted")
         self.git_notice.setCursor(Qt.CursorShape.PointingHandCursor)
         self.git_notice.mousePressEvent = lambda _e: self.panel_bar.show_title("GitHub")
         self.statusBar().addPermanentWidget(self.git_notice)
@@ -615,15 +628,15 @@ class MainWindow(QMainWindow):
         self._update_statusbar()
 
     def _update_context_meter(self, tokens: int) -> None:
-        self.context_meter.setText(f"Contexto estimado: ~{tokens:,} tokens")
+        self.context_meter.setText(f"~{tokens:,} tokens")
 
     def _project_git_status(self, status) -> None:
         if status is None:
-            self.git_notice.setText("Remoto · sin comprobar")
+            self.git_notice.setText("Git sin comprobar")
             self.git_notice.setToolTip("La última consulta falló o se canceló. Comprueba el remoto otra vez.")
             self.workspace.git_label.setText("Git · sin comprobar")
             return
-        self.git_notice.setText("Remoto · " + (f"{status.behind} detrás · {status.ahead} delante" if status.behind is not None else "sin comprobar"))
+        self.git_notice.setText(f"{status.branch or 'Git'} · {status.behind} por bajar · {status.ahead} por subir" if status.behind is not None else "Git sin comprobar")
         self.git_notice.setToolTip(f"{status.folder} · {status.branch}\nComprobado: {status.checked or 'sin consulta reciente'}\nCambios locales: {status.local_changes}")
         self.workspace.git_label.setText(status.branch or "HEAD separado")
         self.workspace.git_label.setToolTip(f"{status.local_changes} cambios locales · {status.upstream}\n{self.git_notice.text()}")
@@ -719,7 +732,7 @@ class MainWindow(QMainWindow):
                 self.model_combo.addItem(selected["model"])
             self.model_combo.setCurrentText(selected["model"])
         except ValueError:
-            self.chat.add_system_message("El provider/modelo guardado no está disponible. Elige explícitamente un reemplazo en la barra antes de enviar; esta conversación se enviará al provider elegido.")
+            self.chat.add_system_message("La conexión o el modelo guardados ya no están disponibles. Elige otros junto a la caja de texto antes de enviar; la conversación seguirá con los que elijas.")
         transcript = self.controller.conversations.transcript(session_id)
         status = self.controller.conversations.turn_status(session_id)
         # Events (saved reasoning, decisions, failures) belong to a turn: replay them inside
@@ -783,14 +796,14 @@ class MainWindow(QMainWindow):
                 category = "suscripción" if values.get("auth") == "subscription" else "local" if kind == "ollama" or values.get("auth") == "none" else "API"
                 self.provider_combo.addItem(provider_icon(name, values), name + " · " + category, name)
         else:
-            self.provider_combo.setPlaceholderText("Configura un provider…")
+            self.provider_combo.setPlaceholderText("Elige una conexión…")
         if current_provider:
             index = self.provider_combo.findData(current_provider)
             if index >= 0:
                 self.provider_combo.setCurrentIndex(index)
             else:
                 self._provider_replacement_required = True
-                self.chat.add_system_message("La conexión seleccionada se eliminó. Elige explícitamente otro provider antes de enviar.")
+                self.chat.add_system_message("La conexión seleccionada se eliminó. Elige otra antes de enviar.")
         if self._provider_replacement_required:
             self.provider_combo.setCurrentIndex(-1)
         self.provider_combo.blockSignals(False)
@@ -799,6 +812,7 @@ class MainWindow(QMainWindow):
             if self.model_combo.findText(current_model) < 0:
                 self.model_combo.addItem(current_model)
             self.model_combo.setCurrentText(current_model)
+        self._sync_empty_state()
 
     def _on_provider_changed(self, provider: str) -> None:
         provider = self.provider_combo.currentData() or ""
@@ -870,11 +884,7 @@ class MainWindow(QMainWindow):
         self._set_ping_badge_visible(True)
         if ok:
             self.model_ping_badge.setText(f"✓ {latency_ms} ms")
-            self.model_ping_badge.setStyleSheet(
-                "QPushButton { padding: 2px 9px; border-radius: 9px; border: 1px solid #10b981; "
-                "background: #0d3326; color: #34d399; font-size: 11px; font-weight: 700; } "
-                "QPushButton:hover { background: #134e3a; }"
-            )
+            theme.set_role(self.model_ping_badge, "pill", "ok")
             tip = f"Responde · {latency_ms} ms"
             if reply:
                 tip += f"\nRespuesta: {reply}"
@@ -884,11 +894,7 @@ class MainWindow(QMainWindow):
         else:
             short_err = (error.splitlines()[0] if error else "sin respuesta")[:22]
             self.model_ping_badge.setText(f"✗ {latency_ms} ms · {short_err}")
-            self.model_ping_badge.setStyleSheet(
-                "QPushButton { padding: 2px 9px; border-radius: 9px; border: 1px solid #f43f5e; "
-                "background: #3b141a; color: #fb7185; font-size: 11px; font-weight: 700; } "
-                "QPushButton:hover { background: #521b24; }"
-            )
+            theme.set_role(self.model_ping_badge, "pill", "err")
             tip = f"No responde ({latency_ms} ms)\n{error or 'Error desconocido'}"
             if checked_at:
                 tip += f"\nComprobado: {checked_at}"
@@ -907,34 +913,30 @@ class MainWindow(QMainWindow):
             self._ping_popup = None
 
         popup = QFrame(self, Qt.WindowType.Popup | Qt.WindowType.FramelessWindowHint)
-        border = "#10b981" if ok else "#f43f5e"
-        accent = "#34d399" if ok else "#fb7185"
-        popup.setStyleSheet(
-            f"QFrame {{ background: #0f172a; border: 1px solid {border}; border-radius: 10px; }}"
-        )
+        theme.set_role(popup, "popover")
         box = QVBoxLayout(popup)
         box.setContentsMargins(14, 12, 14, 12)
         box.setSpacing(6)
 
         hdr = QLabel(f"{'✓ Modelo responde' if ok else '✗ Modelo no responde'} · {latency_ms} ms")
-        hdr.setStyleSheet(f"color: {accent}; font-size: 12px; font-weight: 700; border: none;")
+        theme.set_role(hdr, "pill", "ok" if ok else "err")
         box.addWidget(hdr)
 
         meta = QLabel(f"{provider} / {model}")
-        meta.setStyleSheet("color: #cbd5e1; font-size: 11px; border: none;")
+        theme.set_role(meta, "muted")
         meta.setWordWrap(True)
         box.addWidget(meta)
 
-        detail_text = f"Respuesta: {reply or 'pong'}" if ok else (error or "Sin detalle de error")
+        detail_text = f"Respuesta: {reply or 'ok'}" if ok else (error or "Sin detalle de error")
         detail = QLabel(detail_text[:360])
         detail.setTextFormat(Qt.TextFormat.PlainText)
         detail.setWordWrap(True)
-        detail.setStyleSheet("color: #94a3b8; font-size: 11px; border: none;")
+        theme.set_role(detail, "muted")
         box.addWidget(detail)
 
         if checked_at:
             ts = QLabel(f"Guardado · {checked_at}")
-            ts.setStyleSheet("color: #64748b; font-size: 10px; border: none;")
+            theme.set_role(ts, "muted")
             box.addWidget(ts)
 
         popup.setMinimumWidth(280)
@@ -971,11 +973,8 @@ class MainWindow(QMainWindow):
             return
         self.model_ping_button.setEnabled(False)
         self._set_ping_badge_visible(True)
-        self.model_ping_badge.setText("… pong")
-        self.model_ping_badge.setStyleSheet(
-            "QPushButton { padding: 2px 9px; border-radius: 9px; border: 1px solid #38bdf8; "
-            "background: #0d2a3d; color: #38bdf8; font-size: 11px; font-weight: 700; }"
-        )
+        self.model_ping_badge.setText("Probando…")
+        theme.set_role(self.model_ping_badge, "pill", "info")
         self.model_ping_badge.setToolTip(f"Probando {provider} / {model}…")
 
         from PySide6.QtCore import QThread, Signal
@@ -1112,7 +1111,7 @@ class MainWindow(QMainWindow):
             )
             if branch.returncode != 0:
                 self.workspace.git_label.setText("sin repo Git")
-                self.git_notice.setText("Remoto · carpeta sin Git")
+                self.git_notice.setText("Sin Git")
                 return
             branch_name = branch.stdout.strip() or "HEAD"
             porcelain = subprocess.run(
@@ -1235,11 +1234,16 @@ class MainWindow(QMainWindow):
         add_sc("Ctrl+2", lambda: self.panel_bar.set_view("code"))
 
     def _toggle_workspace(self) -> None:
-        if self.panel_bar.pages.currentWidget() is not self.panel_bar.work_page:
-            self.panel_bar.show_title("Conversaciones")
+        shell = self.panel_bar
+        if shell.pages.currentWidget() is not shell.work_page:
+            shell.show_title("Conversaciones")
+            shell.set_tree_visible_in_conversation(True)
             self.workspace.show()
+        elif shell.view == "conversation":
+            shell.set_tree_visible_in_conversation(not shell.project_rail.isVisible())
         else:
-            self.workspace.setVisible(not self.workspace.isVisible())
+            shell.project_rail.setVisible(not shell.project_rail.isVisible())
+            self.workspace.show()
 
     def _toggle_drawer(self) -> None:
         self.panel_bar.set_drawer_visible(not self.panel_bar.drawer_visible())
@@ -1264,6 +1268,15 @@ class MainWindow(QMainWindow):
         dlg = CommandPaletteDialog(actions, self)
         dlg.exec()
 
+    def _sync_empty_state(self) -> None:
+        """The start screen names the project and only offers the setup still missing."""
+        if not hasattr(self, "chat") or not hasattr(self, "provider_combo"):
+            return
+        folder = self.controller.working_dir
+        personal = folder.resolve() in {Path.home().resolve(), Path("/")}
+        self.chat.empty_state.set_project_name("" if personal else folder.name)
+        self.chat.empty_state.set_setup_needed(provider=self.provider_combo.count() == 0, project=personal)
+
     def _update_statusbar(self) -> None:
         runtime = self.controller.runtime_status()
         layers = ", ".join(
@@ -1286,40 +1299,31 @@ class MainWindow(QMainWindow):
             if mode == "PLAN":
                 self.chat.set_composer_notice(
                     "plan_mode",
-                    "Modo PLAN (solo lectura: inspección y análisis). Cambia a CODER para editar archivos y ejecutar comandos.",
-                    "Cambiar a CODER",
+                    "Estás en modo Plan: ISyCode lee y analiza, pero no cambia archivos.",
+                    "Pasar a Coder",
                     lambda: self._set_mode("coder"),
                 )
             else:
                 self.chat.clear_composer_notice("plan_mode")
 
     # --- agent lifecycle ------------------------------------------------
+        self._sync_empty_state()
 
     def resizeEvent(self, event):
         super().resizeEvent(event)
         width = self.width()
         compact_text = width < 1366
         compact_menu = width < 1100
-        if hasattr(self, "workspace_toggle_button"):
-            self.workspace_toggle_button.setText("Árbol" if not compact_text else "")
-            self.workspace_toggle_button.setToolButtonStyle(
-                Qt.ToolButtonStyle.ToolButtonTextBesideIcon if not compact_text
-                else Qt.ToolButtonStyle.ToolButtonIconOnly
-            )
         if hasattr(self, "command_search"):
-            self.command_search.setText("Buscar · Ctrl+K" if compact_text else "Buscar archivos y comandos · Ctrl+K")
-            self.command_search.setToolTip("Abrir la paleta de comandos (Ctrl+K)")
+            self.command_search.setText("Buscar o ejecutar…")
+            self.command_search.setToolTip("Buscar archivos y comandos · Ctrl+K")
         if hasattr(self, "command_search_action"):
             self.command_search_action.setVisible(True)
         if hasattr(self, "connection_menu_button"):
-            self.connection_menu_button.setVisible(compact_menu)
-            self.more_menu_button.setVisible(compact_menu)
-            self.model_ping_button.setVisible(not compact_menu)
+            self.connection_menu_button.setVisible(False)
+            self.more_menu_button.setVisible(False)
+            self.model_ping_button.setVisible(not compact_text and not self.chat._compact)
             self.model_ping_badge.setVisible(not compact_menu and getattr(self, "_ping_badge_requested", False))
-            if compact_menu:
-                self.workspace_toggle_button.hide()
-            else:
-                self.workspace_toggle_button.show()
 
     def _start_agent(self, prompt: str) -> None:
         if self.controller.working_dir.resolve() in {Path.home().resolve(), Path("/")}:
@@ -1335,14 +1339,14 @@ class MainWindow(QMainWindow):
             return
         if self._provider_replacement_required:
             self.chat.input.setPlainText(prompt)
-            self.chat.add_system_message("Elige un provider y modelo de reemplazo antes de enviar esta conversación.")
+            self.chat.add_system_message("Elige otra conexión y otro modelo antes de enviar esta conversación.")
             self.open_providers()
             return
         provider = self.provider_combo.currentData()
         model = self.model_combo.currentText()
         if not provider or not model.strip():
             self.chat.input.setPlainText(prompt)
-            self.chat.add_system_message("Configura un provider y un modelo antes de enviar. Abriendo Providers…")
+            self.chat.add_system_message("Conecta un modelo antes de enviar. Te abro Conexiones y modelos…")
             self.open_providers()
             return
         try:

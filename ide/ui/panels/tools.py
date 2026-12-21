@@ -6,6 +6,7 @@ to inspect and persistently enable/disable implemented tools for the agent.
 
 from __future__ import annotations
 
+from .. import theme
 import json
 
 from PySide6.QtCore import Qt
@@ -22,6 +23,37 @@ from core.agent.run import AVAILABLE_TOOLS
 
 # Schemas come from the agent runtime catalog, rather than a second handwritten list.
 ALL_CATALOG_TOOLS = [{**tool["function"], "builtin": True} for tool in AVAILABLE_TOOLS]
+
+# What the user reads in the table; the model keeps the original English description.
+TOOL_SUMMARIES_ES = {
+    "project_tree": "Abre una carpeta del árbol del proyecto, sin leer los archivos.",
+    "read": "Lee un archivo.",
+    "write": "Escribe un archivo (te pide aprobación).",
+    "edit": "Cambia un fragmento de un archivo (te pide aprobación).",
+    "glob": "Busca archivos del proyecto por nombre.",
+    "grep": "Busca un texto dentro de los archivos del proyecto.",
+    "run_command": "Ejecuta un comando exacto en una copia aislada y sin red (te pide permiso).",
+    "python": "Ejecuta Python; no está disponible hasta activar un entorno aislado.",
+    "verify": "Revisa los contratos internos del IDE; no corre las pruebas del proyecto.",
+    "resident_query": "Pregunta a la memoria del proyecto qué archivos, reglas y pruebas importan.",
+    "resident_scan": "Lee el proyecto y guarda un mapa de sus partes.",
+    "isycode_git_status": "Muestra el estado de Git: rama, cambios y commits por subir o bajar.",
+    "isycode_git_diff": "Muestra el diff de Git de tus cambios.",
+    "isycode_git_log": "Muestra los últimos commits.",
+    "isycode_worktrees": "Lista los worktrees de Git del repositorio.",
+    "isycode_isymem_recall": "Busca hechos y reglas guardados en la memoria compartida de ISyCo.",
+    "isycode_mcp_servers": "Muestra el estado del Hub de ISyMCP y sus servidores.",
+    "isycode_mcp_discover": "Descubre las herramientas del Hub de ISyMCP (te pide permiso).",
+    "isycode_mcp_describe": "Lee qué datos pide una herramienta del Hub de ISyMCP.",
+    "isycode_mcp_execute": "Usa una herramienta del Hub de ISyMCP (modo Coder, te pide permiso).",
+    "isycode_motor": "Hace varios pasos guiados en uno para ahorrar turnos.",
+    "isycode_attachment_inspect": "Inspecciona un archivo adjunto o del proyecto, de cualquier tipo.",
+    "isycode_see_image": "Lee una imagen para modelos sin visión (FlowSight).",
+    "isycode_mkdir": "Crea una carpeta en el proyecto (te pide aprobación).",
+    "isycode_rmdir": "Borra una carpeta vacía del proyecto (te pide aprobación).",
+    "isycode_move_file": "Mueve o renombra un archivo del proyecto (te pide aprobación).",
+    "isycode_delete_file": "Borra un archivo del proyecto (te pide aprobación).",
+}
 
 
 class AddToolDialog(QDialog):
@@ -47,7 +79,7 @@ class AddToolDialog(QDialog):
 
         layout.addWidget(QLabel("Parámetros (JSON Schema):"))
         self.params_edit = QPlainTextEdit()
-        self.params_edit.setStyleSheet("font-family: Consolas, monospace; font-size: 12px;")
+        theme.set_role(self.params_edit, "mono")
         default_schema = {
             "type": "object",
             "properties": {
@@ -157,7 +189,7 @@ class ToolsPanel(QWidget):
 
         mgmt_top = QHBoxLayout()
         mgmt_info = QLabel("Activa o desactiva las herramientas que el agente tiene disponibles:")
-        mgmt_info.setStyleSheet("color: #9aa3b2; font-size: 12px;")
+        theme.set_role(mgmt_info, "muted")
         mgmt_top.addWidget(mgmt_info)
         mgmt_top.addStretch(1)
 
@@ -189,7 +221,7 @@ class ToolsPanel(QWidget):
         eco_layout.setSpacing(8)
         eco_top = QHBoxLayout()
         self.eco_summary = QLabel("Integración con herramientas locales y públicas de ISyCo / ISyMCP:")
-        self.eco_summary.setStyleSheet("color: #9aa3b2; font-size: 12px;")
+        theme.set_role(self.eco_summary, "muted")
         eco_top.addWidget(self.eco_summary, 1)
         self.eco_refresh_btn = QPushButton("Comprobar herramientas")
         self.eco_refresh_btn.setProperty("variant", "primary")
@@ -211,7 +243,7 @@ class ToolsPanel(QWidget):
         self.mcp_preview = QPlainTextEdit()
         self.mcp_preview.setReadOnly(True)
         self.mcp_preview.setMaximumHeight(130)
-        self.mcp_preview.setStyleSheet("font-family: Consolas, monospace; font-size: 11px;")
+        theme.set_role(self.mcp_preview, "mono")
         eco_layout.addWidget(self.mcp_preview)
         self.tabs.addTab(eco_widget, "Ecosistema ISyCo e ISyMCP")
 
@@ -315,10 +347,12 @@ class ToolsPanel(QWidget):
             # Name
             self.table.setItem(row, 1, QTableWidgetItem(name))
             # Type (Built-in / Custom)
-            tipo = "Nativa" if t.get("available") else "No disponible"
+            tipo = "Incluida" if t.get("available") else "No disponible"
             self.table.setItem(row, 2, QTableWidgetItem(tipo))
             # Description
-            self.table.setItem(row, 3, QTableWidgetItem(t.get("description", "")))
+            description = QTableWidgetItem(TOOL_SUMMARIES_ES.get(name, t.get("description", "")))
+            description.setToolTip(t.get("description", ""))
+            self.table.setItem(row, 3, description)
 
     def refresh_settings(self) -> None:
         if self.controller is None:

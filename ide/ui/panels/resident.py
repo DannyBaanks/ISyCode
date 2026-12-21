@@ -3,6 +3,7 @@ plus structural project resident status, query, scan and sessions."""
 
 from __future__ import annotations
 
+from .. import theme
 import json
 import math
 import re
@@ -348,7 +349,7 @@ class ObsidianGraphView(QGraphicsView):
         self.setRenderHint(QPainter.RenderHint.Antialiasing, True)
         self.setDragMode(QGraphicsView.DragMode.ScrollHandDrag)
         self.setTransformationAnchor(QGraphicsView.ViewportAnchor.AnchorUnderMouse)
-        self.setStyleSheet("background: #090d14; border: 1px solid #1e293b; border-radius: 8px;")
+        theme.set_role(self, "graphCanvas")
         self._node_items: dict[str, _GraphNodeItem] = {}
         self._edge_items: list[tuple[QGraphicsLineItem, str, str]] = []
         self._graph: dict = {"nodes": [], "edges": []}
@@ -453,7 +454,7 @@ class ResidentPanel(QWidget):
 
         g_top = QHBoxLayout()
         self.graph_summary = QLabel("Memoria compartida isymem · Grafo interactivo")
-        self.graph_summary.setStyleSheet("color: #9aa3b2; font-size: 12px; font-weight: 600;")
+        theme.set_role(self.graph_summary, "muted")
         g_top.addWidget(self.graph_summary, 1)
 
         self.graph_search = QLineEdit()
@@ -487,16 +488,16 @@ class ResidentPanel(QWidget):
         ins_layout.setContentsMargins(6, 0, 0, 0)
         ins_layout.setSpacing(6)
         self.node_title = QLabel("Selecciona un nodo del grafo")
-        self.node_title.setStyleSheet("font-size: 14px; font-weight: 700; color: #e2e8f0;")
+        theme.set_role(self.node_title, "cardTitle")
         self.node_title.setWordWrap(True)
         ins_layout.addWidget(self.node_title)
         self.node_meta = QLabel("Cian = hubs · Verde = proyectos · Ámbar = reglas/feedback · Violeta = referencias")
-        self.node_meta.setStyleSheet("color: #94a3b8; font-size: 11px;")
+        theme.set_role(self.node_meta, "muted")
         self.node_meta.setWordWrap(True)
         ins_layout.addWidget(self.node_meta)
         self.node_content = QPlainTextEdit()
         self.node_content.setReadOnly(True)
-        self.node_content.setStyleSheet("font-family: Consolas, monospace; font-size: 12px;")
+        theme.set_role(self.node_content, "mono")
         self.node_content.setPlaceholderText("Haz clic en cualquier nodo para inspeccionar su memoria isymem y resaltar sus conexiones [[wikilinks]].")
         ins_layout.addWidget(self.node_content, stretch=1)
         g_split.addWidget(inspector)
@@ -558,7 +559,7 @@ class ResidentPanel(QWidget):
 
         self.view = QPlainTextEdit()
         self.view.setReadOnly(True)
-        self.view.setStyleSheet("font-family: Consolas, monospace; font-size: 12px;")
+        theme.set_role(self.view, "mono")
         split.addWidget(self.view)
         split.setSizes([320, 800])
         s_layout.addWidget(split, stretch=1)

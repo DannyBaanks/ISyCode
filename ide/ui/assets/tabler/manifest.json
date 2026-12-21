@@ -82,6 +82,41 @@
       "file": "plug-connected.svg",
       "url": "https://api.github.com/repos/tabler/tabler-icons/contents/icons/outline/plug-connected.svg?ref=a4ce1404bc6d24d3c365afe7b258d6bf6f48d62d",
       "sha256": "0894139c4c7995ddc73e69fe204d0fbebaed02fe27770e142cf2c5b20434d00b"
+    },
+    {
+      "file": "arrow-up.svg",
+      "url": "https://api.github.com/repos/tabler/tabler-icons/contents/icons/outline/arrow-up.svg?ref=a4ce1404bc6d24d3c365afe7b258d6bf6f48d62d",
+      "sha256": "c0a58436629c59996826b7980b0cbdfff51bfa289eefb2cceee494a964c5105e"
+    },
+    {
+      "file": "paperclip.svg",
+      "url": "https://api.github.com/repos/tabler/tabler-icons/contents/icons/outline/paperclip.svg?ref=a4ce1404bc6d24d3c365afe7b258d6bf6f48d62d",
+      "sha256": "f1ede65f6ee259b7d754d8d77d67cb1029bb7d96d7d92f8b469847a641d394ed"
+    },
+    {
+      "file": "player-stop.svg",
+      "url": "https://api.github.com/repos/tabler/tabler-icons/contents/icons/outline/player-stop.svg?ref=a4ce1404bc6d24d3c365afe7b258d6bf6f48d62d",
+      "sha256": "9ed8cfd7b7cffbc925dae2c28ad5fb5115f3db451511acc47348e01cb862e291"
+    },
+    {
+      "file": "x.svg",
+      "url": "https://api.github.com/repos/tabler/tabler-icons/contents/icons/outline/x.svg?ref=a4ce1404bc6d24d3c365afe7b258d6bf6f48d62d",
+      "sha256": "9350785360414c39450c3505f17d1745e55a7534edace8548e30cf49e3727d43"
+    },
+    {
+      "file": "chevron-down.svg",
+      "url": "https://api.github.com/repos/tabler/tabler-icons/contents/icons/outline/chevron-down.svg?ref=a4ce1404bc6d24d3c365afe7b258d6bf6f48d62d",
+      "sha256": "5a2e5c2a155ce06264a3f7299073ed636142dfd0b324b747387d9cfbf9fb5e3e"
+    },
+    {
+      "file": "adjustments-horizontal.svg",
+      "url": "https://api.github.com/repos/tabler/tabler-icons/contents/icons/outline/adjustments-horizontal.svg?ref=a4ce1404bc6d24d3c365afe7b258d6bf6f48d62d",
+      "sha256": "51c876babc598cf69ad1146f0fb621919a975758df0cc7abf45052006358a353"
+    },
+    {
+      "file": "dots.svg",
+      "url": "https://api.github.com/repos/tabler/tabler-icons/contents/icons/outline/dots.svg?ref=a4ce1404bc6d24d3c365afe7b258d6bf6f48d62d",
+      "sha256": "798ff2bd35fdb045535872ed5d5e93e39a289c6fd0faaf01639ae84180e54dae"
     }
   ]
 }

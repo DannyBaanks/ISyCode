@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from .. import theme
 from datetime import datetime
 import uuid
 
@@ -70,7 +71,7 @@ class TestsPanel(QWidget):
         row = QHBoxLayout()
         self.discovery_label = QLabel("")
         self.discovery_label.setWordWrap(True)
-        self.discovery_label.setStyleSheet("color: #adbed1; font-size: 13px;")
+        theme.set_role(self.discovery_label, "secondary")
         row.addWidget(self.discovery_label, 1)
 
         self.run_button = QPushButton("Revisar y ejecutar")
@@ -101,7 +102,7 @@ class TestsPanel(QWidget):
 
         cmd_row = QHBoxLayout()
         cmd_label = QLabel("Comando")
-        cmd_label.setStyleSheet("color: #adbed1; font-weight: 600;")
+        theme.set_role(cmd_label, "secondary")
         cmd_row.addWidget(cmd_label)
         self.command = QLineEdit("python3 -m pytest -q")
         self.command.setFont(mono_font(11))
@@ -111,10 +112,10 @@ class TestsPanel(QWidget):
         layout.addLayout(cmd_row)
         hint = QLabel("Se ejecuta en una copia aislada con las herramientas del sistema (sin venv, node_modules ni credenciales).")
         hint.setWordWrap(True)
-        hint.setStyleSheet("color: #859ab2; font-size: 12px;")
+        theme.set_role(hint, "muted")
         layout.addWidget(hint)
         self.last_run_label = QLabel("Última ejecución: ninguna en esta sesión")
-        self.last_run_label.setStyleSheet("color: #859ab2; font-size: 12px;")
+        theme.set_role(self.last_run_label, "muted")
         layout.addWidget(self.last_run_label)
 
         self.output = QPlainTextEdit()

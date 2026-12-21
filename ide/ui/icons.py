@@ -11,10 +11,12 @@ NAMES = {"chat": "message-circle", "code": "code", "folder": "folder",
          "evidence": "file-text", "system": "database", "github": "brand-github",
          "settings": "settings", "terminal": "terminal-2", "provider": "cpu",
          "menu": "menu-2", "search": "search", "plus": "plus",
-         "mcp": "plug-connected"}
+         "mcp": "plug-connected", "send": "arrow-up", "attach": "paperclip",
+         "stop": "player-stop", "close": "x", "chevron": "chevron-down",
+         "advanced": "adjustments-horizontal", "more": "dots"}
 
 @lru_cache(maxsize=128)
-def icon(name, color="#adbed1", size=24):
+def icon(name, color="#a9abb2", size=24):  # theme.TEXT_DIM
     path = Path(__file__).parent / "assets" / "tabler" / (NAMES.get(name, "folder") + ".svg")
     source = path.read_bytes().replace(b"currentColor", color.encode("ascii"))
     pixmap = QPixmap(size * 2, size * 2)

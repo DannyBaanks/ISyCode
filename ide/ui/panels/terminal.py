@@ -8,6 +8,7 @@ SandboxRuntime returns UNSUPPORTED_TOOL for bash).
 
 from __future__ import annotations
 
+from .. import theme
 import re
 import sys
 from pathlib import Path
@@ -20,8 +21,8 @@ from PySide6.QtWidgets import (QHBoxLayout, QLabel, QLineEdit, QPlainTextEdit,
 from core.pty_shell import PtyShell, PtyShellError, is_supported as pty_is_supported
 
 _BANNER = (
-    "HOST SHELL · terminal de tu sistema, para ti. El agente no tiene acceso a esta "
-    "consola: sus comandos corren en su propio sandbox aislado."
+    "Esta es la terminal de tu computadora, solo para ti. El agente no la usa: "
+    "sus comandos corren aparte, aislados."
 )
 
 # Dark-theme ANSI SGR palettes (standard 30-37 and bright 90-97)
@@ -104,7 +105,7 @@ def _apply_sgr_codes(fmt: QTextCharFormat, params: str) -> QTextCharFormat:
         elif code == 1:
             new_fmt.setFontWeight(QFont.Weight.Bold)
         elif code == 2:
-            new_fmt.setForeground(QColor("#9aa3b2"))
+            new_fmt.setForeground(QColor(theme.TEXT_FAINT))
         elif code == 3:
             new_fmt.setFontItalic(True)
         elif code == 4:
@@ -183,7 +184,7 @@ class TerminalPanel(QWidget):
         top_row.insertWidget(0, banner, 1)
 
         self.cwd_label = QLabel(f"Directorio de trabajo: {self.controller.working_dir}")
-        self.cwd_label.setStyleSheet("color: #9aa3b2; font-size: 12px;")
+        theme.set_role(self.cwd_label, "muted")
         layout.addWidget(self.cwd_label)
 
         self.output = QPlainTextEdit()

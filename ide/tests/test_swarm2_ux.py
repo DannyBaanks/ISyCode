@@ -224,7 +224,9 @@ def test_chat_composer_notices_set_update_action_and_clear(qtbot):
 
     # Notice bar sits above the prompt composer input
     qtbot.wait(20)
-    assert chat.composer_notices_container.geometry().bottom() <= chat.input.geometry().top() + 8
+    from PySide6.QtCore import QPoint
+    input_top = chat.input.mapTo(chat.composer, QPoint(0, 0)).y()
+    assert chat.composer_notices_container.geometry().bottom() <= input_top + 8
 
     # Clearing removes and hides container when empty
     assert chat.clear_composer_notice("provider") is True

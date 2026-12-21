@@ -40,17 +40,21 @@ def window(app, tmp_path):
 # --- the toolbar stops competing for space ---------------------------------
 
 def test_the_toolbar_keeps_only_what_is_used_constantly(window):
-    """Provider and model change often; everything else does not."""
+    """The toolbar keeps the menu and the search; mode and model live in the composer."""
     texts = [w.text() for w in window.toolbar_buttons()]
     assert window.menu_button.text() in texts
-    assert any(t.startswith("PLAN") for t in texts) and any(t.startswith("CODER") for t in texts)
+    assert window.command_search.text() in texts
+    assert not any(t in {"Plan", "Coder"} for t in texts)
+    composer = window.chat.composer_box
+    assert all(button.isVisibleTo(composer) for button in window.mode_buttons.values())
+    assert window.model_combo.isVisibleTo(composer) and window.provider_combo.isVisibleTo(composer)
     assert window.panel_bar.conversation_button.text() == "Conversación"
     assert window.panel_bar.code_button.text() == "Código + chat"
 
 
 def test_the_menu_holds_the_actions_that_left_the_toolbar(window):
     labels = [a.text() for a in window.menu.actions() if a.text()]
-    for expected in ("Providers…", "Abrir proyecto…", "Limpiar chat"):
+    for expected in ("Conexiones y modelos…", "Abrir proyecto…", "Limpiar chat"):
         assert expected in labels, f"{expected} missing from the menu; have {labels}"
 
 
