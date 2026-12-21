@@ -26,7 +26,6 @@ from PySide6.QtWidgets import (
     QApplication,
     QFileDialog,
     QFrame,
-    QBoxLayout,
     QHBoxLayout,
     QLabel,
     QLineEdit,

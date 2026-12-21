@@ -210,6 +210,7 @@ class DesktopShell(QWidget):
             return
         self.view = view
         self.pages.setCurrentWidget(self.work_page)
+        self.set_advanced_visible(False)
         self.nav_buttons["Conversaciones" if view == "conversation" else "Editor"].setChecked(True)
         self.conversation_button.setChecked(view == "conversation")
         self.code_button.setChecked(view == "code")
@@ -268,6 +269,8 @@ class DesktopShell(QWidget):
                 panel.content().maybe_auto_verify()
         if title in ADVANCED_TITLES or (location == "group" and title not in self.nav_buttons):
             self.set_advanced_visible(True)
+        elif title in PRIMARY_TITLES:
+            self.set_advanced_visible(False)
         if title in self.nav_buttons:
             self.nav_buttons[title].setChecked(True)
         elif location == "group":
