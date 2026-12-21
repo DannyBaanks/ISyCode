@@ -21,8 +21,8 @@ from PySide6.QtWidgets import (QHBoxLayout, QLabel, QLineEdit, QPlainTextEdit,
 from core.pty_shell import PtyShell, PtyShellError, is_supported as pty_is_supported
 
 _BANNER = (
-    "HOST SHELL · terminal de tu sistema, para ti. El agente no tiene acceso a esta "
-    "consola: sus comandos corren en su propio sandbox aislado."
+    "Esta es la terminal de tu computadora, solo para ti. El agente no la usa: "
+    "sus comandos corren aparte, aislados."
 )
 
 # Dark-theme ANSI SGR palettes (standard 30-37 and bright 90-97)

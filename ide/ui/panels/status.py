@@ -118,40 +118,43 @@ class StatusPanel(QWidget):
                 widget.setParent(None)
                 widget.deleteLater()
 
-        mode = str(snap.get("mode", "coder")).upper()
-        mode_color = theme.WARN if mode == "PLAN" else theme.ACCENT
+        mode = str(snap.get("mode", "coder")).lower()
         card_mode = self._create_card(
-            "MODO DE AGENTE",
-            f"● {mode}",
-            "Shift+Tab para alternar PLAN / CODER",
-            mode_color,
+            "Modo del agente",
+            "Plan" if mode == "plan" else "Coder",
+            "Plan lee y analiza; Coder propone cambios con tu permiso. Cambia con Shift+Tab.",
+            theme.TEXT,
         )
         self.cards_grid.addWidget(card_mode, 0, 0)
 
         # Runtime layers
         runtimes = snap.get("runtime", {})
+        layer_names = {"layer_a": "Básico", "layer_b": "WebAssembly", "layer_c": "Máquina virtual",
+                       "linux_isolated": "Linux aislado"}
         layers_str = " &nbsp; ".join(
-            f"<span style='color:{theme.OK if v else theme.TEXT_FAINT}'>{'●' if v else '○'} {k.upper()} {'ON' if v else 'OFF'}</span>"
+            f"<span style='color:{theme.OK if v else theme.TEXT_FAINT}'>{'●' if v else '○'} "
+            f"{layer_names.get(str(k).lower(), str(k))} {'activo' if v else 'no disponible'}</span>"
             for k, v in runtimes.items()
         )
         layer_notes = (
-            "Disponibilidad del adaptador; no demuestra aislamiento del sistema operativo.\n"
-            "LAYER_B (WASM) y LAYER_C (VM) están OFF por diseño en esta build (sin adaptador WASM/VM instalado); "
-            "los comandos aislados usan LINUX_ISOLATED (bwrap/namespaces sin red)."
+            "Dónde corre lo que ejecuta el agente. WebAssembly y máquina virtual no vienen en esta versión; "
+            "en Linux, los comandos corren aislados y sin red. Esto muestra qué está disponible, "
+            "no prueba el aislamiento del sistema."
         )
         card_layers = self._create_card(
-            "CAPAS DE RUNTIME",
-            layers_str or "layer_a=ON",
+            "Aislamiento de comandos",
+            layers_str or "Básico activo",
             layer_notes,
             theme.TEXT,
             rich=True,
         )
+        card_layers.setToolTip("Nombres técnicos: LAYER_A, LAYER_B (WASM), LAYER_C (VM) y LINUX_ISOLATED (bwrap)")
         self.cards_grid.addWidget(card_layers, 0, 1)
 
         # Workspace
         working_dir = str(snap.get("working_dir", ""))
         card_ws = self._create_card(
-            "WORKSPACE ACTIVO",
+            "Proyecto activo",
             working_dir.split("/")[-1] or working_dir,
             working_dir,
             theme.TEXT,
@@ -162,7 +165,7 @@ class StatusPanel(QWidget):
         policies = snap.get("policy", [])
         allow_count = sum(1 for p in policies if p.get("allowed"))
         card_pol = self._create_card(
-            "POLÍTICAS DEL IDE",
+            "Políticas",
             f"{len(policies)} reglas activas",
             f"{allow_count} permitidas · {len(policies) - allow_count} restringidas",
             theme.TEXT,
@@ -173,9 +176,9 @@ class StatusPanel(QWidget):
         providers = snap.get("providers", {})
         prov_count = len(providers) if isinstance(providers, dict) else 0
         card_prov = self._create_card(
-            "PROVEEDORES CONFIGURADOS",
+            "Conexiones",
             ("1 conexión" if prov_count == 1 else f"{prov_count} conexiones"),
-            "Añade o edita conexiones en Providers",
+            "Añade o edita conexiones en Conexiones",
             theme.TEXT,
         )
         self.cards_grid.addWidget(card_prov, 2, 0)
@@ -184,18 +187,18 @@ class StatusPanel(QWidget):
         resident_stat = snap.get("resident", {})
         comp_count = resident_stat.get("components", 0)
         res_note = (
-            f"{comp_count} registros de componentes; no es un servicio de red"
+            f"Conoce {comp_count} partes de este proyecto. Se guarda solo en tu equipo."
             if comp_count > 0
-            else "0 registros de componentes (aún no se ha escaneado este proyecto; no es un servicio de red)"
+            else "Todavía no ha leído este proyecto. Se guarda solo en tu equipo."
         )
         card_res = self._create_card(
-            "SERVICIO RESIDENTE",
-            "Memoria local · lectura",
+            "Memoria del proyecto",
+            "Solo lectura",
             res_note,
-            theme.ACCENT,
+            theme.TEXT,
         )
-        scan_btn = QPushButton("Escanear proyecto ahora")
-        scan_btn.setToolTip("Indexa los componentes del proyecto activo en la memoria local residente")
+        scan_btn = QPushButton("Leer el proyecto ahora")
+        scan_btn.setToolTip("Guarda en la memoria local un mapa de las partes del proyecto activo")
         scan_btn.clicked.connect(self._scan_resident)
         card_res.layout().addLayout(button_row(scan_btn, align="left"))
         self.cards_grid.addWidget(card_res, 2, 1)

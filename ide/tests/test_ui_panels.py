@@ -127,7 +127,7 @@ def test_terminal_panel_constructs(qtbot, controller):
     panel = TerminalPanel(controller)
     qtbot.addWidget(panel)
     banner = panel.findChild(QLabel)
-    assert banner is not None and "HOST SHELL" in banner.text()
+    assert banner is not None and "terminal de tu computadora" in banner.text()
 
 
 def test_evidence_panel_constructs(qtbot, controller):

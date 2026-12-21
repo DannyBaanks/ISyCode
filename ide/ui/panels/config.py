@@ -172,7 +172,7 @@ class ConfigPanel(QWidget):
         theme.set_role(self.health_pill, "pill", "idle")
         heading.addWidget(self.health_pill)
         form_box.addLayout(heading)
-        self.profile_hint = QLabel("Elige un provider del catálogo o edita una conexión guardada.")
+        self.profile_hint = QLabel("Elige un servicio del catálogo o edita una conexión guardada.")
         self.profile_hint.setWordWrap(True)
         form_box.addWidget(self.profile_hint)
         form = QFormLayout()
@@ -205,9 +205,9 @@ class ConfigPanel(QWidget):
         form_box.addLayout(form)
 
         query_row = QHBoxLayout()
-        self.inspect_button = QPushButton("1. Descubrir modelos")
+        self.inspect_button = QPushButton("Descubrir modelos")
         self.inspect_button.clicked.connect(self.inspect_models)
-        self.ping_button = QPushButton("3. Probar modelo")
+        self.ping_button = QPushButton("Probar modelo")
         self.ping_button.setToolTip("Envía una petición de prueba al modelo seleccionado y mide la latencia")
         self.ping_button.clicked.connect(self.ping_selected_model)
         self.ping_pill = QLabel("")
@@ -278,7 +278,7 @@ class ConfigPanel(QWidget):
         self.import_button.setProperty("variant", "ghost")
         self.help_button = QPushButton("Ayuda de conexión")
         self.help_button.clicked.connect(lambda: QMessageBox.information(
-            self, "Providers", "1. Elige un provider.\n2. Introduce endpoint y autenticación.\n3. Consulta modelos o escribe el ID.\n4. Guarda la conexión y selecciónala en la barra superior.\n\nConsultar modelos no envía un prompt ni verifica compatibilidad con herramientas."
+            self, "Providers", "1. Elige un servicio.\n2. Introduce la dirección y la autenticación.\n3. Consulta los modelos o escribe el ID.\n4. Guarda la conexión y elígela junto a la caja de texto del chat.\n\nConsultar modelos no envía un prompt ni verifica compatibilidad con herramientas."
         ))
         self.help_button.setProperty("variant", "ghost")
         extra_row = QHBoxLayout()
@@ -481,7 +481,7 @@ class ConfigPanel(QWidget):
             if isinstance(entry, dict) and entry.get("error"):
                 item.setToolTip(f"Último error ({entry.get('checked_at', '')}): {entry.get('error')}")
             elif isinstance(entry, dict) and entry.get("ok"):
-                item.setToolTip(f"Último pong OK: {entry.get('latency_ms', 0)} ms ({entry.get('checked_at', '')})")
+                item.setToolTip(f"Última prueba: respondió en {entry.get('latency_ms', 0)} ms ({entry.get('checked_at', '')})")
             self.model_browser.addItem(item)
         if not filtered:
             hint = QListWidgetItem("Sin coincidencias para el filtro." if all_models else "Aún no hay modelos. Pulsa «Descubrir modelos» para consultarlos.")

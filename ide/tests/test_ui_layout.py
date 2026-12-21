@@ -130,7 +130,7 @@ def test_providers_is_one_menu_entry_away(window):
     not which widget carries it.
     """
     labels = [a.text() for a in window.menu.actions() if a.text()]
-    assert "Providers…" in labels
+    assert "Conexiones y modelos…" in labels
 
 
 def test_providers_opens_in_its_own_window(window, app):

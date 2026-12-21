@@ -34,6 +34,7 @@ OK = "#5fcf8a"
 WARN = "#e8b44c"
 ERR = "#ef7a7a"
 USER_BUBBLE = "#26282c"
+SIDEBAR = "#0e0f11"     # navigation and chat history
 
 # Type scale: every size in the IDE is one of these five.
 FONT_XS = 12   # captions, metadata, status bar
@@ -65,7 +66,8 @@ STYLESHEET = f"""
     font-size: 14px;
 }}
 QMainWindow, QDialog {{ background: {BG}; }}
-QWidget#chatScrollBody, QScrollArea#chatScroll {{ background: {SURFACE}; border: none; }}
+QWidget#chatScrollBody, QScrollArea#chatScroll {{ background: {BG}; border: none; }}
+QWidget#emptyState {{ background: {BG}; }}
 
 QToolTip {{
     background: {SURFACE_2}; color: {TEXT};
@@ -80,12 +82,18 @@ QToolBar {{
 QToolBar QLabel {{ color: {TEXT_DIM}; }}
 QToolBar#ideToolbar {{ padding: 8px 10px; spacing: 12px; }}
 QLabel#ideBrand {{ color: {TEXT}; font-size: 16px; font-weight: 600; padding-right: 6px; }}
-QFrame#ideNavigation {{ background: {BG}; border-right: 1px solid {BORDER_SOFT}; }}
+QFrame#ideNavigation {{ background: {SIDEBAR}; border-right: 1px solid {BORDER_SOFT}; }}
+QFrame#ideNavigation QWidget, QFrame#ideNavigation QListWidget {{ background: transparent; }}
+QFrame#ideNavigationSeparator {{ background: {BORDER_SOFT}; border: none; margin: 4px 6px; }}
 QPushButton#ideNavigationItem {{
-    text-align: left; padding: 11px 10px; background: transparent;
-    color: {TEXT_DIM}; border: none; border-left: 3px solid transparent;
-    border-radius: 6px; min-height: 22px;
+    text-align: left; padding: 7px 10px; background: transparent;
+    color: {TEXT_DIM}; border: none; border-radius: 8px; min-height: 18px;
 }}
+QPushButton#ideNewConversation {{
+    text-align: left; padding: 7px 10px; background: transparent; color: {TEXT};
+    border: 1px solid {BORDER}; border-radius: 8px; font-weight: 500;
+}}
+QPushButton#ideNewConversation:hover {{ background: {SURFACE_2}; }}
 QPushButton#ideNavigationItem:hover {{ background: {SURFACE_2}; color: {TEXT}; }}
 QPushButton#ideNavigationItem:checked {{
     background: {SURFACE_3}; color: {TEXT}; font-weight: 500;
@@ -211,7 +219,24 @@ QPushButton#scrollBottom {{
 }}
 
 /* chat */
-QFrame#composer {{ background: {SURFACE}; border: none; }}
+QFrame#composer {{ background: {BG}; border: none; }}
+QComboBox#composerCombo {{
+    background: transparent; border: 1px solid transparent; border-radius: 8px;
+    color: {TEXT_DIM}; padding: 3px 22px 3px 8px; font-size: 13px; min-height: 18px;
+}}
+QComboBox#composerCombo:hover {{ background: {SURFACE_3}; color: {TEXT}; }}
+QComboBox#composerCombo::drop-down {{ width: 18px; }}
+QPushButton#composerChipButton {{
+    background: transparent; border: 1px solid transparent; border-radius: 8px;
+    color: {TEXT_FAINT}; padding: 3px 8px; font-size: 13px;
+}}
+QPushButton#composerChipButton:hover {{ background: {SURFACE_3}; color: {TEXT}; }}
+QWidget#modeSegment QPushButton#modeSwitch {{ padding: 2px 10px; font-size: 13px; min-height: 18px; }}
+QPushButton#commandSearch {{
+    text-align: left; background: {SURFACE}; border: 1px solid {BORDER}; border-radius: 8px;
+    color: {TEXT_FAINT}; padding: 5px 12px; font-size: 13px;
+}}
+QPushButton#commandSearch:hover {{ border-color: #4a4d53; color: {TEXT_DIM}; }}
 QFrame#composerBox {{
     background: {SURFACE_2}; border: 1px solid {BORDER}; border-radius: 16px;
 }}
@@ -354,6 +379,10 @@ QTabBar::tab {{
 }}
 QTabBar::tab:hover {{ color: {TEXT}; background: transparent; }}
 QTabBar::tab:selected {{ color: {TEXT}; border-bottom-color: {ACCENT}; font-weight: 500; background: transparent; }}
+QTabBar::close-button {{
+    image: url({_THEME_ASSETS}/close.svg); subcontrol-position: right; border-radius: 4px; margin: 2px;
+}}
+QTabBar::close-button:hover {{ image: url({_THEME_ASSETS}/close-hover.svg); background: {SURFACE_3}; }}
 QTabBar QToolButton {{
     background: {SURFACE_2}; border: 1px solid {BORDER_SOFT}; border-radius: 3px;
     color: {TEXT_DIM};
@@ -384,7 +413,8 @@ QScrollBar::add-page, QScrollBar::sub-page {{ background: transparent; }}
 /* command palette */
 QDialog#commandPalette {{ background: {SURFACE_2}; border: 1px solid {BORDER}; border-radius: 10px; }}
 QDialog#commandPalette QLineEdit {{ font-size: 14px; padding: 8px 10px; }}
-QListWidget#conversationList::item {{ padding: 6px 8px; border-radius: 6px; color: {TEXT_DIM}; }}
+QListWidget#conversationList {{ background: transparent; border: none; }}
+QListWidget#conversationList::item {{ padding: 6px 10px; border-radius: 8px; color: {TEXT_DIM}; }}
 QListWidget#conversationList::item:selected {{ background: {SURFACE_3}; color: {TEXT}; }}
 QListWidget#conversationList::item:hover {{ background: {SURFACE_2}; color: {TEXT}; }}
 QDialog#commandPalette QListWidget {{ background: {SURFACE_2}; }}

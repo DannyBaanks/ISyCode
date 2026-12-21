@@ -156,6 +156,8 @@ def test_compact_approvals_do_not_clip_decision_buttons(window, qtbot):
     qtbot.wait(80)
     viewport = window.chat.scroll.viewport()
     assert window.chat.messages_container.width() <= viewport.width()
-    for button in (card.approve_button, card.reject_button, card.review_button):
+    assert card.approve_button.isVisible() and card.reject_button.isVisible()
+    # "Ver completo" steps aside in narrow columns; the diff itself stays on the card.
+    for button in (b for b in (card.approve_button, card.reject_button, card.review_button) if b.isVisible()):
         left = button.mapTo(viewport, QPoint(0, 0)).x()
         assert left >= 0 and left + button.width() <= viewport.width()

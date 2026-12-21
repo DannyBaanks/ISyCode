@@ -316,11 +316,14 @@ class ApprovalCard(QFrame):
         self.stats_label.setVisible(not command and bool(self.diff))
         header.addWidget(self.stats_label)
         where = "en la carpeta del proyecto" if cwd in {".", ""} else f"en {cwd}"
-        self.target_label = QLabel(where if command else "")
+        self._target_text = where if command else ""
+        self.target_label = QLabel(self._target_text)
         self.target_label.setObjectName("approvalTarget")
         self.target_label.setTextFormat(Qt.TextFormat.PlainText)
         self.target_label.setVisible(command)
-        header.addWidget(self.target_label)
+        self.target_label.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
+        self.target_label.setMinimumWidth(40)
+        header.addWidget(self.target_label, 1)
         header.addStretch(1)
         self.status_badge = QLabel("Esperando tu aprobación")
         self.status_badge.setToolTip("Y aprueba · N o Esc rechaza")
@@ -359,6 +362,8 @@ class ApprovalCard(QFrame):
         if self.always_button is not None:
             row.addWidget(self.always_button)
         row.addWidget(self.approve_button)
+        self._actions.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
+        self._wide_need = max(560, title.sizeHint().width() + self._actions.sizeHint().width() + 160)
         header.addWidget(self._actions)
         layout.addWidget(head)
 
@@ -412,6 +417,11 @@ class ApprovalCard(QFrame):
         footer.addStretch(1)
         self._footer_row = footer
         layout.addLayout(footer)
+        # In narrow columns the decision gets its own row under the diff.
+        self._narrow_row = QHBoxLayout()
+        self._narrow_row.setContentsMargins(8, 0, 8, 8)
+        self._narrow_row.addStretch(1)
+        layout.addLayout(self._narrow_row)
         layout.addWidget(technical)
 
     def _toggle_technical_details(self, widget, button) -> None:
@@ -461,7 +471,8 @@ class ApprovalCard(QFrame):
 
     def set_compact(self, compact):
         self._compact_mode = compact
-        narrow = compact or self.width() < 560
+        # Room for the title plus the buttons (measured once, full labels); otherwise they go under the diff.
+        narrow = compact or self.width() < self._wide_need
         state = narrow
         if getattr(self, "_applied_compact_state", None) == state:
             return
@@ -469,15 +480,24 @@ class ApprovalCard(QFrame):
         # Narrow columns: the decision moves under the diff so no button is clipped.
         if narrow:
             self._header_row.removeWidget(self._actions)
-            self._footer_row.addWidget(self._actions)
+            self._narrow_row.addWidget(self._actions)
         else:
-            self._footer_row.removeWidget(self._actions)
+            self._narrow_row.removeWidget(self._actions)
             self._header_row.addWidget(self._actions)
+        if self.review_button is not None:
+            self.review_button.setVisible(not narrow and not self._decided)
+        if self.always_button is not None:
+            self.always_button.setText("Siempre" if narrow else "Permitir siempre")
         self._actions.setVisible(not self._decided)
 
     def resizeEvent(self, event):
         super().resizeEvent(event)
         self.set_compact(self._compact_mode)
+        if self._target_text:
+            metrics = self.target_label.fontMetrics()
+            elided = metrics.elidedText(self._target_text, Qt.TextElideMode.ElideRight, max(20, self.target_label.width()))
+            if elided != self.target_label.text():
+                self.target_label.setText(elided)
 
     def _choose(self, approved: bool | str) -> None:
         if self._decided:
@@ -734,14 +754,14 @@ class StreamingAssistantBubble(QFrame):
         self.reasoning_toggle = QPushButton("▸ Razonamiento del modelo · recibiendo…")
         self.reasoning_toggle.setCheckable(True)
         self.reasoning_toggle.setProperty("variant", "ghost")
-        self.reasoning_toggle.setToolTip("Texto devuelto por el provider, separado de la respuesta. No autoriza acciones ni acredita resultados.")
+        self.reasoning_toggle.setToolTip("Lo que el modelo devolvió como razonamiento, aparte de la respuesta. No autoriza acciones ni prueba resultados.")
         self.reasoning_toggle.setVisible(False)
         inner.addWidget(self.reasoning_toggle)
         self.reasoning_body = QPlainTextEdit()
         self.reasoning_body.setReadOnly(True)
         self.reasoning_body.setMaximumHeight(220)
         self.reasoning_body.setMinimumHeight(120)
-        self.reasoning_body.setAccessibleName("Razonamiento devuelto por el provider")
+        self.reasoning_body.setAccessibleName("Razonamiento devuelto por el modelo")
         self.reasoning_body.setVisible(False)
         self.reasoning_toggle.toggled.connect(self.reasoning_body.setVisible)
         inner.addWidget(self.reasoning_body)
@@ -1134,6 +1154,10 @@ class ChatPanel(QWidget):
             card.set_compact(compact)
         self._apply_reading_width()
         self.stats_label.setVisible(not compact)
+        for index in range(self.composer_controls.count()):
+            widget = self.composer_controls.itemAt(index).widget()
+            if widget is not None and widget.property("hideWhenCompact"):
+                widget.setVisible(not compact)
         self.empty_state.keys.setText(EmptyState.SHORTCUTS_COMPACT if compact else EmptyState.SHORTCUTS_FULL)
         self.input.setPlaceholderText("Pide un cambio o haz una pregunta…")
 
