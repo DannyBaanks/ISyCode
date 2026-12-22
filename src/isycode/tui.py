@@ -1187,7 +1187,8 @@ class TUIApp(SessionMixin, RailMixin, ProviderMixin, GusMixin, AuthorityMixin, R
 
     def _assistant_clock(self, clock: str, role_name: str | None) -> Static:
         """The time above an answer, followed by its role so it reads without color."""
-        line = Text(("* " if self._ascii_only else "✦ ") + "ISyCode", style="bold " + CYAN)
+        mark = "*" if self._ascii_only else "❅" if festive.active() else "✦"
+        line = Text(mark + " ISyCode", style="bold " + CYAN)
         line.append("  " + clock, style=MUTED)
         color = role_color(role_name)
         if color is not None:

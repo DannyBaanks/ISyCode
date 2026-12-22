@@ -917,6 +917,8 @@ LETTERING = (
     (768, ((72, 0), (0, 0), (0, 100), (72, 100)), ((0, 50), (58, 50))),
 )
 
+TREE_LETTER = 2  # The Y, which a seasonal decorator may dress as a tree.
+
 
 def spark(p, x, y, radius, fade=1):
     if radius < 0.01:
@@ -946,6 +948,7 @@ def wordmark(p, seconds):
     if seconds <= 0 or seconds >= HOLD:
         return
     p.layer("firma")
+    glint = p.decor.spark if p.decor else spark
     fade = min(1, (HOLD - seconds) / 0.6)
     cursor = None
     letter_time = 0.32
@@ -975,6 +978,9 @@ def wordmark(p, seconds):
             if travel <= 0:
                 break
 
+        if p.decor and i == TREE_LETTER:
+            p.decor.letter(p, paths, min(1, writing - i), fade)
+            continue
         for path in paths:
             p.path(alpha("6c320b", 175 * fade), [(x, y + 8) for x, y in path], 29)
             p.path(alpha("ffec87", 250 * fade), [(x, y + 3) for x, y in path], 29)
@@ -984,17 +990,19 @@ def wordmark(p, seconds):
     if writing < len(LETTERING):
         x, y = cursor
         p.glow("fff9b0", x, y, 54, 88, 10)
-        spark(p, x, y, 34)
+        glint(p, x, y, 34)
     else:
         # A glint races under the signature and settles inside the O.
         k = min(1, (seconds - letter_time * len(LETTERING)) / 0.76)
         x = 256 + 688 * (1 - (1 - k) ** 2)
         p.path(alpha("672f08", 165 * fade), [(250, 265), (x, 261), (x, 268)])
         p.line(alpha("ffe888", 248 * fade), 250, 262, x, 262, 3)
+        if p.decor:
+            p.decor.garland(p, x, fade)
         if x > 600:
-            spark(p, 600, 263, 14 * min(1, (x - 600) / 66), fade)
-        spark(p, x, 263, 24 * (1 - k))
-        spark(p, 707, 185, 21 * k + 9 * sin(math.pi * k), fade)
+            glint(p, 600, 263, 14 * min(1, (x - 600) / 66), fade)
+        glint(p, x, 263, 24 * (1 - k))
+        glint(p, 707, 185, 21 * k + 9 * sin(math.pi * k), fade)
 
 
 def sheets(phase=0.0, decor=None):

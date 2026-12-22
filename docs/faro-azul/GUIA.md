@@ -64,7 +64,9 @@ conserva el paisaje estático anterior como respaldo.
 Del 1 de diciembre al 6 de enero, la portada usa
 `src/isycode/assets/faro_navidad.rgbz`. Es la misma escena con nieve, luces,
 árbol y trineo. La genera `scripts/faro_navidad.py` y tiene el mismo formato
-que el atlas de todo el año. Si falta o está dañada, aparece el Faro Azul de
+que el atlas de todo el año. En el título, la Y es un abeto, cuelgan luces de
+las demás letras y un copo de nieve ocupa el lugar del destello. En el chat, el
+nombre ISyCode también lleva un copo. Si falta o está dañada, aparece el Faro Azul de
 siempre.
 
 ```bash

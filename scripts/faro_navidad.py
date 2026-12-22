@@ -36,12 +36,12 @@ class Christmas:
     def __init__(self):
         self.t = 0.0
 
-    def bulb(self, p, x, y, i, r=2.3):
+    def bulb(self, p, x, y, i, r=2.3, fade=1):
         """One bulb. Neighbours fade in turn, a whole number of times per loop."""
         color = BULBS[i % len(BULBS)]
         lit = 0.5 + 0.5 * sin(self.t * 6 + i * 2.4)
-        p.glow(color, x, y, r * 3.6, 45 + 55 * lit, 3)
-        p.oval(alpha(color, 170 + 85 * lit), x, y, r)
+        p.glow(color, x, y, r * 3.6, (45 + 55 * lit) * fade, 3)
+        p.oval(alpha(color, (170 + 85 * lit) * fade), x, y, r)
 
     def string(self, p, points, step, r=2.3, start=0, cable=None):
         """Evenly spaced bulbs along a polyline."""
@@ -175,10 +175,73 @@ class Christmas:
             self.string(p, [(x - r, v - 5), (x, v), (x + r, v - 5)], 10, 2.6, i * 2)
         pulse = 0.5 + 0.5 * cos(self.t * 4)
         p.glow("ffe477", x, y - h, 20 + 5 * pulse, 85, 6)
-        star = 8 + 1.5 * pulse
-        p.path("fff3b0", [(x + star * a, y - h + star * b) for a, b in (
+        self.star(p, x, y - h, 8 + 1.5 * pulse)
+
+    def spark(self, p, x, y, radius, fade=1):
+        """A snowflake where the everyday signature has a glint."""
+        if radius < 0.01:
+            return
+        r = radius * 1.15
+        for color, width in (("1d5f9e", 0.30), ("ffffff", 0.15)):
+            for arm in range(6):
+                a = TAU * arm / 6 + TAU / 4 + 0.12 * sin(self.t * 5)
+                u, v = cos(a), sin(a)
+                p.line(alpha(color, 255 * fade), x, y, x + r * u, y + r * v, r * width)
+                for side in (-1, 1):
+                    b = a + side * TAU / 7
+                    p.line(alpha(color, 255 * fade), x + 0.52 * r * u, y + 0.52 * r * v,
+                           x + 0.52 * r * u + 0.36 * r * cos(b), y + 0.52 * r * v + 0.36 * r * sin(b),
+                           r * width)
+
+    def letter(self, p, paths, grow, fade):
+        """The Y stands on a snowy fir that rises while the letter is written."""
+        x, foot, h = 483, 244, 144 * grow
+        a = 255 * fade
+        p.rect(alpha("5a3422", a), x - 8, foot - 0.14 * h, 16, 0.14 * h)
+        for i in (2, 1, 0):
+            r, v = h * (0.23 + 0.09 * i), foot - h * (0.60 - 0.24 * i)
+            top = v - h * 0.38
+            p.path(alpha("ffec87", 230 * fade), [(x - r - 6, v + 6), (x, top - 6), (x + r + 6, v + 6)])
+            p.path(alpha("0d4a33", a), [(x - r, v), (x, top), (x + r, v), (x, v + 9, x - r, v)])
+            p.path(alpha("1c7a4d", a), [(x - r, v), (x, top), (x + r * 0.1, v + 3), (x - r * 0.4, v + 4, x - r, v)])
+            for side in (-1, 1):
+                p.path(alpha(SNOW, a), [(x + side * r, v), (x + side * r * 0.62, v - h * 0.15),
+                                        (x + side * r * 0.5, v - h * 0.02)])
+        for path in paths:
+            p.path(alpha("07291f", 235 * fade), [(u, v + 3) for u, v in path], 22)
+        for path in paths:
+            p.path(alpha("fff6d8", a), path, 14)
+        if grow == 1:
+            for i, (u, v) in enumerate(((-13, 118), (13, 118), (-30, 49), (30, 49), (-37, 22), (37, 22), (-19, 20), (19, 20))):
+                self.bulb(p, x + u, foot - v, i, 4.5, fade)
+            r = 17 + 2 * cos(self.t * 4)
+            self.star(p, x, foot - h + 6, r + 6, fade, "fff6d8")
+            self.star(p, x, foot - h + 6, r, fade, "e0263c")
+
+    def star(self, p, x, y, r, fade=1, color="fff3b0"):
+        p.path(alpha(color, 255 * fade), [(x + r * a, y + r * b) for a, b in (
             (0, -1), (0.24, -0.3), (1, -0.25), (0.4, 0.2), (0.6, 1), (0, 0.5),
             (-0.6, 1), (-0.4, 0.2), (-1, -0.25), (-0.24, -0.3))])
+
+    def garland(self, p, reach, fade):
+        """Bulbs hang from the letter tops and light up as the flake passes."""
+        hooks = (240, 340, 432, 534, 640, 752, 862, 960)
+        i = 0
+        for a, b in zip(hooks, hooks[1:]):
+            if a == 432:
+                continue  # the fir has its own lights
+            def cord(k, a=a, b=b):
+                return a + (b - a) * k, 128 + 4 * 30 * k * (1 - k)
+            points = [cord(k / 10) for k in range(11)]
+            p.path(alpha("14532d", 255 * fade), points, 3)
+            for k in (0.1, 0.3, 0.5, 0.7, 0.9):
+                x, y = cord(k)
+                i += 1
+                p.line(alpha("14532d", 255 * fade), x, y, x, y + 6, 4)
+                if x <= reach:
+                    self.bulb(p, x, y + 12, i, 6, fade)
+                else:
+                    p.oval(alpha("51607a", 255 * fade), x, y + 12, 6)
 
     def air(self, p, t):
         """Slow flakes. Each one falls a whole number of canvases per loop."""
