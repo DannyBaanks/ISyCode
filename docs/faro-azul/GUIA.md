@@ -73,7 +73,7 @@ python3 scripts/faro_navidad.py navidad-prueba.rgbz
 ```
 
 En esas fechas también se encienden foquitos en el borde superior del cuadro
-de mensaje, la barra lateral y el menú. Sustituyen algunos guiones del propio
+de mensaje y en el del menú. Sustituyen algunos guiones del propio
 marco, así que no ocupan filas ni columnas. Los diálogos de aprobación no los
 llevan. Con movimiento reducido quedan fijos y en modo ASCII no aparecen.
 

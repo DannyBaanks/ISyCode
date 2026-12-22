@@ -512,7 +512,7 @@ class FestiveCard(Garland, Vertical):
     """The command menu's frame; it wears the seasonal lights."""
 
 
-class SidePanel(Garland, Vertical):
+class SidePanel(Vertical):
     """Right rail for live integration status and the authorized file browser."""
 
     def compose(self) -> ComposeResult:
