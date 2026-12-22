@@ -402,11 +402,23 @@ class ModelsScreen(ModalScreen):
         elif attempt < 3:
             self.call_after_refresh(self._arm_use_button, attempt + 1)
 
-    def _show_effort(self, value: str) -> None:
+    def _show_effort(self, value: str, attempt: int = 0) -> None:
+        """Show the effort levels of the focused model.
+
+        Like the action bar in `_arm_use_button`, the slider mounts after the
+        rows, so a row can take focus before it is in the tree.
+        """
         from isycode.reasoning_options import (effective_reasoning, reasoning_levels,
                                                selected_reasoning)
+        if value != self.selected_model_value:
+            return  # Focus moved to another row while this retry was waiting.
+        found = self.query("#models-effort")
+        if not found:
+            if attempt < 3:
+                self.call_after_refresh(self._show_effort, value, attempt + 1)
+            return
+        slider = found.first(EffortSlider)
         provider, model = value.split("|", 1)
-        slider = self.query_one("#models-effort", EffortSlider)
         levels = reasoning_levels(provider, model)
         if value not in self.effort_drafts:
             self.effort_drafts[value] = selected_reasoning(provider, model) or "default"
@@ -416,7 +428,10 @@ class ModelsScreen(ModalScreen):
     def action_effort(self, direction: int) -> None:
         if self.selected_model_value is None:
             return
-        level = self.query_one("#models-effort", EffortSlider).step(direction)
+        found = self.query("#models-effort")
+        if not found:
+            return
+        level = found.first(EffortSlider).step(direction)
         if level is not None:
             self.effort_drafts[self.selected_model_value] = level
 
