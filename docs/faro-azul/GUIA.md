@@ -58,3 +58,34 @@ Para comprobar una reconstrucción idéntica compara los dos archivos con
 necesita la secuencia ya compilada y la convierte a cuadrantes de terminal
 a cinco fotogramas por segundo. Si la secuencia falta o está dañada, se
 conserva el paisaje estático anterior como respaldo.
+
+## La aldea navideña
+
+Del 1 de diciembre al 6 de enero, la portada usa
+`src/isycode/assets/faro_navidad.rgbz`. Es la misma escena con nieve, luces,
+árbol y trineo. La genera `scripts/faro_navidad.py` y tiene el mismo formato
+que el atlas de todo el año. Si falta o está dañada, aparece el Faro Azul de
+siempre.
+
+```bash
+python3 scripts/faro_navidad.py navidad.isyvg --phase 0.1
+python3 scripts/faro_navidad.py navidad-prueba.rgbz
+```
+
+En esas fechas también se encienden foquitos en el borde superior del cuadro
+de mensaje, la barra lateral y el menú. Sustituyen algunos guiones del propio
+marco, así que no ocupan filas ni columnas. Los diálogos de aprobación no los
+llevan. Con movimiento reducido quedan fijos y en modo ASCII no aparecen.
+
+Se apagan en Configuración, Preferencias, Luces navideñas. Ese ajuste también
+devuelve la portada de todo el año. Para probar fuera de temporada, arranca
+con `ISYCODE_SEASON=on`. Con `off` se desactiva aunque sea diciembre.
+
+## Tamaño de los píxeles
+
+Una celda de terminal admite dos colores. Con cuadrantes se reparte en 2 × 2
+píxeles. Con sextantes, en 2 × 3, y el dibujo gana un tercio más de detalle
+vertical. ISyCode usa sextantes en VTE 0.76 o posterior (GNOME Terminal),
+kitty, Ghostty, WezTerm y foot. En las demás terminales conserva los cuadrantes.
+Si aparecen recuadros vacíos, arranca con `ISYCODE_CELLS=quadrants`. Para
+probar sextantes en otra terminal, usa `ISYCODE_CELLS=sextants`.
