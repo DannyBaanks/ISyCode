@@ -46,6 +46,7 @@ from isycode.search import TextMatch
 from isycode.workspace_setup import (
     WorkspaceSetupStore, new_workspace_choice,
 )
+from isycode import festive
 from isycode.localization import configure_locale, language_msgid, tr
 from isycode.user_defaults import UserDefaultsStore
 from isycode.tui_presentation import MenuHeading
@@ -159,6 +160,7 @@ from isycode.tui_widgets import (
     IdleBoard,
     ExpandableBox,
     SidePanel,
+    FestiveCard,
     ChatArea,
     SelectableText,
     CommandOutputCard,
@@ -442,6 +444,7 @@ class TUIApp(SessionMixin, RailMixin, ProviderMixin, GusMixin, AuthorityMixin, R
             self._high_contrast = defaults.get("high_contrast", False)
             self._reduced_motion = defaults.get("reduced_motion", False)
             self._ascii_only = defaults.get("ascii_only", False)
+            self._festive_lights = defaults.get("festive_lights", True)
             self._sidebar_file_preview = defaults.get("sidebar_file_preview", False)
             self._locale = defaults.get("locale", "es")
         except (OSError, ValueError):
@@ -450,8 +453,10 @@ class TUIApp(SessionMixin, RailMixin, ProviderMixin, GusMixin, AuthorityMixin, R
             self._high_contrast = False
             self._reduced_motion = False
             self._ascii_only = False
+            self._festive_lights = True
             self._sidebar_file_preview = False
             self._locale = "es"
+        festive.allow(self._festive_lights)
         configure_locale(self._locale)
         from isycode.tui_theme import set_ascii_only
         set_ascii_only(self._ascii_only)
@@ -544,7 +549,7 @@ class TUIApp(SessionMixin, RailMixin, ProviderMixin, GusMixin, AuthorityMixin, R
                         yield Button(tr("⚙"), id="settings-button")
             yield SidePanel(id="side-panel")
         with Vertical(id="action-menu"):
-            with Vertical(id="action-card"):
+            with FestiveCard(id="action-card"):
                 yield Static(tr("Commands"), id="action-title")
                 yield Static("", id="action-description")
                 yield Input(placeholder=tr("Filter this list…"), id="action-search")
@@ -1599,6 +1604,8 @@ class TUIApp(SessionMixin, RailMixin, ProviderMixin, GusMixin, AuthorityMixin, R
                         "Distinct bell rhythms for completion, approval, questions and errors; requires terminal audible bell."),
             self._entry(tr("Reduced motion · {state}", state=on if self._reduced_motion else off), "motion_toggle", "",
                         "Keep activity symbols static and disable compact text scrolling."),
+            self._entry(tr("Holiday lights · {state}", state=on if self._festive_lights else off), "festive_toggle", "",
+                        "Snowy village and small lights on a few frames from 1 December to 6 January."),
             self._entry(tr("High contrast display · {state}",
                            state=on if self._high_contrast else off), "contrast_toggle", "",
                         "Brighten text and focused frames while keeping the shared black surfaces."),
@@ -1681,6 +1688,7 @@ class TUIApp(SessionMixin, RailMixin, ProviderMixin, GusMixin, AuthorityMixin, R
                 "shortcuts": "Browse commands and keyboard shortcuts.",
                 "sounds_toggle": "Distinct bell rhythms for completion, approval, questions and errors; terminal audible bell must be enabled.",
                 "contrast_toggle": "Brighten text and focused frames while keeping the shared black surfaces.",
+                "festive_toggle": "Snowy village and small lights on a few frames from 1 December to 6 January.",
                 "ascii_toggle": "Replace ✓/✗/●/○ and the banner art with plain ASCII marks for terminals without Unicode.",
                 "marquee_toggle": "Scroll completed text in collapsed headers. Use Space to expand a box. Reduced motion disables this scrolling.",
                 "sidebar_preview_toggle": "Show a preview box below the file tree in the sidebar.",
@@ -1736,6 +1744,7 @@ class TUIApp(SessionMixin, RailMixin, ProviderMixin, GusMixin, AuthorityMixin, R
             "rtk_settings": ("RTK compression", rtk_label),
             "sounds_toggle": ("Notification sounds", on if self._notification_sounds else off),
             "motion_toggle": ("Reduced motion", on if self._reduced_motion else off),
+            "festive_toggle": ("Holiday lights", on if self._festive_lights else off),
             "contrast_toggle": ("High contrast display", on if self._high_contrast else off),
             "ascii_toggle": ("ASCII-only display", on if self._ascii_only else off),
             "locale_cycle": ("Language", tr(language_msgid(self._locale))),

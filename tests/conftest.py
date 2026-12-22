@@ -20,6 +20,13 @@ def english_before_each_test():
     yield
 
 
+@pytest.fixture(autouse=True)
+def _same_picture_all_year(monkeypatch):
+    """Neither the calendar nor the developer's terminal decides what a test sees."""
+    monkeypatch.setenv("ISYCODE_SEASON", "off")
+    monkeypatch.setenv("ISYCODE_CELLS", "quadrants")
+
+
 @pytest.fixture
 def synthetic_windows_storage(tmp_path, monkeypatch):
     """Native process controls only; this fake certifies NO physical quota."""

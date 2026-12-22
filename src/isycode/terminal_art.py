@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import struct
 import sys
 import zlib
@@ -221,6 +222,66 @@ def quadrant_lines(columns: int, rows: int, pixels: bytes) -> list[Text]:
     return lines
 
 
+def _sextant(mask: int) -> str:
+    """Glyph for six lit parts: left to right, top to bottom, lowest bit first."""
+    if mask == 21:
+        return "▌"
+    return chr(0x1FB00 + mask - 1 - (mask > 21) - (mask > 42))
+
+
+# As with quadrants the top-left part is always foreground, so masks are odd.
+_SEXTANTS = {mask: _sextant(mask) for mask in range(1, 63, 2)}
+
+
+def sextant_cell(parts: bytes) -> tuple[str, str]:
+    """Glyph and style for one cell of 2 x 3 RGB pixels, split into two colours.
+
+    Three pixels per half column instead of two: a third more vertical detail
+    than a quadrant, with nearly square pixels.
+    """
+    colors = [tuple(parts[i:i + 3]) for i in range(0, 18, 3)]
+    far, p, q = -1, colors[0], colors[1]
+    for i in range(5):
+        a = colors[i]
+        for b in colors[i + 1:]:
+            distance = (a[0] - b[0]) ** 2 + (a[1] - b[1]) ** 2 + (a[2] - b[2]) ** 2
+            if distance > far:
+                far, p, q = distance, a, b
+    mask = 0
+    if far:
+        for index, c in enumerate(colors):
+            near = (c[0] - p[0]) ** 2 + (c[1] - p[1]) ** 2 + (c[2] - p[2]) ** 2
+            away = (c[0] - q[0]) ** 2 + (c[1] - q[1]) ** 2 + (c[2] - q[2]) ** 2
+            if near <= away:
+                mask |= 1 << index
+        if not mask & 1:
+            mask ^= 63
+    else:
+        mask = 3
+    fg = _mean([c for index, c in enumerate(colors) if mask >> index & 1])
+    bg = _mean([c for index, c in enumerate(colors) if not mask >> index & 1])
+    return _SEXTANTS[mask], f"{fg} on {bg}"
+
+
+def cell_rows() -> int:
+    """Pixel rows a cell can hold here: 3 with sextant glyphs, else 2.
+
+    Sextants (Unicode 13) are only safe where the terminal draws them itself;
+    a font without them shows boxes. ``ISYCODE_CELLS=sextants|quadrants``
+    overrides the detection.
+    """
+    env = os.environ
+    forced = env.get("ISYCODE_CELLS", "").strip().lower()
+    if forced in {"sextants", "quadrants"}:
+        return 3 if forced == "sextants" else 2
+    vte = env.get("VTE_VERSION", "")
+    if vte.isdecimal() and int(vte) >= 7600:
+        return 3
+    if any(env.get(name) for name in ("KITTY_WINDOW_ID", "GHOSTTY_RESOURCES_DIR", "WEZTERM_PANE")):
+        return 3
+    return 3 if env.get("TERM", "").startswith("foot") else 2
+
+
 def half_block_lines(columns: int, rows: int, pixels: bytes) -> list[Text]:
     """One Text per terminal row, with independent RGB colors above and below."""
     lines: list[Text] = []
@@ -247,5 +308,5 @@ def render_half_blocks(path: str | Path, max_columns: int, max_rows: int, *,
     return half_block_lines(columns, rows, pixels)
 
 
-__all__ = ["QUADRANT_GLYPHS", "decode_raster", "encode_raster", "fit_cells", "half_block_lines",
-           "load_raster", "quadrant_lines", "render_half_blocks", "sample_half_cells", "sample_region"]
+__all__ = ["QUADRANT_GLYPHS", "cell_rows", "decode_raster", "encode_raster", "fit_cells", "half_block_lines",
+           "load_raster", "quadrant_lines", "render_half_blocks", "sample_half_cells", "sample_region", "sextant_cell"]

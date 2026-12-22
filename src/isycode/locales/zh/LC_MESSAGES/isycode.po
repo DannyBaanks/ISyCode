@@ -2128,6 +2128,18 @@ msgstr "未选中文本。"
 msgid "Space expand / collapse · double-click copy"
 msgstr "空格展开 / 折叠 · 双击打开复制菜单"
 
+msgid "Holiday lights preference could not be saved"
+msgstr "无法保存节日彩灯偏好"
+
+msgid "Holiday lights · {state}"
+msgstr "节日彩灯 · {state}"
+
+msgid "Holiday lights"
+msgstr "节日彩灯"
+
+msgid "Snowy village and small lights on a few frames from 1 December to 6 January."
+msgstr "12月1日至1月6日显示雪村，并在部分边框上点缀小彩灯。"
+
 msgid "Reduced motion · {state}"
 msgstr "减少动态效果 · {state}"
 
