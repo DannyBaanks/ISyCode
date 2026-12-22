@@ -6,7 +6,7 @@ frame keeps only what changed since the start of its stretch of the loop. The
 night and the lettering have a palette each. Small lamps weigh more in it than
 their area, so the bulbs keep their colour next to so much blue.
 
-Needs NumPy besides what ``faro_azul.py`` uses.
+Needs NumPy and SciPy besides what ``faro_azul.py`` uses.
 """
 
 from __future__ import annotations
@@ -17,6 +17,7 @@ from multiprocessing import Pool
 
 import numpy as np
 from faro_azul import FPS, H, HOLD, TURN, W
+from faro_luz import calm
 from faro_navidad import FLYBY, FRAMES, frame
 
 START = FPS * TURN // 4
@@ -24,6 +25,11 @@ END = START + FPS * HOLD
 COUNT = FRAMES + len(FLYBY)
 # How much a colour's area counts. 1 is plain area and 0 treats every colour alike.
 AREA_WEIGHT = 0.75
+# Fixed grain added before the colours are rounded, so gradients do not show bands.
+# It is the same in every frame: what stands still costs nothing.
+DITHER = 6
+_GRAIN = np.random.default_rng(5).uniform(-1, 1, (H, W)).astype(np.float32)
+_GRAIN = ((_GRAIN - (np.roll(_GRAIN, 1, 0) + np.roll(_GRAIN, 1, 1)) / 2) * 0.6).reshape(-1, 1)
 _BITS = np.arange(1 << 18)
 _COLOURS = np.stack([_BITS >> 12, _BITS >> 6 & 63, _BITS & 63], 1) * 4 + 2
 
@@ -47,9 +53,18 @@ def nearest(points, centres):
     return result
 
 
-def coarse(index):
-    """The frame and, for each pixel, its colour rounded to six bits per channel."""
-    pixels = np.frombuffer(frame(index, full=True), np.uint8).reshape(-1, 3)
+def draw(index):
+    return frame(index, full=True)
+
+
+def coarse(job):
+    """Each pixel's colour rounded to six bits per channel, after calming it against its base."""
+    index, base = job
+    pixels = draw(index)
+    if index not in (0, START):
+        pixels = calm(pixels, base)
+    pixels = np.frombuffer(pixels, np.uint8).reshape(-1, 3)
+    pixels = np.clip(pixels + _GRAIN * DITHER, 0, 255).astype(np.uint8)
     r, g, b = (pixels >> 2).astype(int).T
     return (r << 12 | g << 6 | b).astype(np.uint32)
 
@@ -87,7 +102,9 @@ def squeeze(pixels):
 
 def compile_picture(destination):
     with Pool(4) as pool:
-        frames = pool.map(coarse, range(COUNT), 3)
+        night, gold = pool.map(draw, (0, START))
+        jobs = ((index, gold if titled(index) else night) for index in range(COUNT))
+        frames = list(pool.imap(coarse, jobs, 3))
         counts = [np.zeros(1 << 18, int), np.zeros(1 << 18, int)]
         for index, pixels in enumerate(frames):
             counts[titled(index)] += np.bincount(pixels, minlength=1 << 18)

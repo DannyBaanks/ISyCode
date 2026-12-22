@@ -15,7 +15,7 @@ from itertools import pairwise
 
 from faro_azul import (
     FPS, H, HOLD, LAMP, MOON, SEA, TAU, TURN, W, Pen, alpha, cliffs, compile_scene, cos,
-    lighthouse, mountains, near_shore, sail, scene_rgb, sin, tint, viaduct, water,
+    lighthouse, mountains, near_shore, sail, sin, tint, viaduct, water,
 )
 
 BULBS = ("ff4d5a", "ffd23f", "3fa9ff", "3ddc84", "ff7ac2")
@@ -536,9 +536,11 @@ def sheets(phase=0.0, visitor=False):
 
 
 def frame(index, full=False):
+    from faro_luz import lit_frame
+
     if index < FRAMES:
-        return scene_rgb(sheets(index / FRAMES), full)
-    return scene_rgb(sheets((FLYBY.start + index - FRAMES) / FRAMES, visitor=True), full)
+        return lit_frame(sheets(index / FRAMES), full)
+    return lit_frame(sheets((FLYBY.start + index - FRAMES) / FRAMES, visitor=True), full)
 
 
 if __name__ == "__main__":
@@ -555,6 +557,8 @@ if __name__ == "__main__":
             name = args.output.stem + (f"-{number}" if number > 1 else "")
             args.output.with_stem(name).write_text(sheet, encoding="utf-8")
     elif args.output.suffix == ".rgbz":
-        compile_scene(args.output, frame, len(FLYBY))
+        from faro_luz import calm
+
+        compile_scene(args.output, frame, len(FLYBY), calm)
     else:
         parser.error("expected .isyvg or .rgbz")
