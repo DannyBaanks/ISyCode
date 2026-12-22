@@ -78,6 +78,7 @@ EXPECTED = {
     "ascii_toggle",
     "marquee_toggle",
     "motion_toggle",
+    "festive_toggle",
     "reasoning_open",
     "reasoning_select",
     "model",

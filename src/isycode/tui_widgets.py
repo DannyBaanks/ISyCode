@@ -39,6 +39,7 @@ from isycode.tui_theme import (
     plain_text,
     static_content,
 )
+from isycode.festive import Garland
 from isycode.localization import tr
 from isycode.sidebar_files import parse_local_file_link
 from isycode.tui_copy import (
@@ -216,7 +217,7 @@ class IdleBoard(Static):
     async def _advance_scene(self) -> None:
         import asyncio
 
-        from isycode.startup_art import FRAME_COUNT, animation_strips, scene_changes
+        from isycode.startup_art import LOOP_FRAMES, animation_strips, scene_changes
 
         grid = self._visible_grid()
         if grid is None:
@@ -226,7 +227,7 @@ class IdleBoard(Static):
             if self.has_class("startup-archived"):
                 self._stop_scene()
             return
-        index = (self._scene_frame + 1) % FRAME_COUNT
+        index = (self._scene_frame + 1) % LOOP_FRAMES
         strips = await asyncio.to_thread(animation_strips, *grid, index)
         if grid == self._visible_grid():
             previous = self._scene_strips if self._scene_grid == grid else ()
@@ -505,6 +506,10 @@ def _rail_file_button(label: str, *, fit: bool = False, **kwargs) -> Button:
 
 def fit_rail_button(button: Button, label: str) -> None:
     button.styles.width = cell_len(label)
+
+
+class FestiveCard(Garland, Vertical):
+    """The command menu's frame; it wears the seasonal lights."""
 
 
 class SidePanel(Vertical):

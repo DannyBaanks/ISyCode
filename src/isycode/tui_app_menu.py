@@ -43,6 +43,8 @@ from isycode.catalog import SEMANTIC_BRANCHES
 from isycode.tui_presentation import MenuHeading, SettingRow
 from isycode.tui_theme import _authority_capability_label
 from isycode.localization import tr
+from isycode import festive
+from isycode.festive import Garland
 from urllib.parse import urlparse
 
 if TYPE_CHECKING:
@@ -844,6 +846,7 @@ class MenuAction(str, Enum):
     LOCALE_CYCLE = "locale_cycle"
     MARQUEE_TOGGLE = "marquee_toggle"
     MOTION_TOGGLE = "motion_toggle"
+    FESTIVE_TOGGLE = "festive_toggle"
     REASONING_OPEN = "reasoning_open"
     REASONING_SELECT = "reasoning_select"
     MODEL = "model"
@@ -993,6 +996,7 @@ MENU_DISPATCH: dict[MenuAction, str] = {
     MenuAction.LOCALE_CYCLE: "_menu_locale_cycle",
     MenuAction.MARQUEE_TOGGLE: "_menu_marquee_toggle",
     MenuAction.MOTION_TOGGLE: "_menu_motion_toggle",
+    MenuAction.FESTIVE_TOGGLE: "_menu_festive_toggle",
     MenuAction.REASONING_OPEN: "_menu_reasoning_open",
     MenuAction.REASONING_SELECT: "_menu_reasoning_select",
     MenuAction.MODEL: "_menu_model",
@@ -1064,6 +1068,24 @@ class MenuMixin:
                 group._check_spinner()
             for card in screen.query(CommandOutputCard):
                 card._check_spinner()
+            for garland in screen.query("*").results(Garland):
+                garland.sync_garland()
+        self._open_settings_menu()
+
+    def _menu_festive_toggle(self, entry):
+        from isycode.user_defaults import UserDefaultsStore
+        enabled = not self._festive_lights
+        try:
+            UserDefaultsStore().update(festive_lights=enabled)
+        except (OSError, ValueError):
+            self.notify(tr("Holiday lights preference could not be saved"), severity="warning")
+            return
+        self._festive_lights = enabled
+        festive.allow(enabled)
+        for screen in self.screen_stack:
+            for garland in screen.query("*").results(Garland):
+                garland.sync_garland()
+        self._paint_idle()
         self._open_settings_menu()
 
     def _menu_rtk_settings(self, entry):

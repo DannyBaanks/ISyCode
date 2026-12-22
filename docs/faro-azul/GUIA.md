@@ -58,3 +58,43 @@ Para comprobar una reconstrucción idéntica compara los dos archivos con
 necesita la secuencia ya compilada y la convierte a cuadrantes de terminal
 a cinco fotogramas por segundo. Si la secuencia falta o está dañada, se
 conserva el paisaje estático anterior como respaldo.
+
+## La aldea navideña
+
+Del 1 de diciembre al 6 de enero, la portada usa
+`src/isycode/assets/faro_navidad.rgbz`. Es la misma geografía de noche, con
+nieve, luces y árbol. La genera `scripts/faro_navidad.py`. Si falta o está
+dañada, aparece el Faro Azul de siempre.
+
+El título se escribe con una pluma caligráfica de punta ancha y la Y es un abeto
+de copa abierta. Las letras están en la isla, detrás de la orilla cercana. Por
+eso los pinos y los tejados las tapan, y el agua devuelve su luz. En una ventana
+baja, la cámara desciende hasta ellas.
+
+El trineo cruza el cielo en la primera vuelta y después en una de cada cuatro.
+Sus cuadros van al final del atlas, tras los 80 del ciclo.
+
+En el chat, el nombre ISyCode lleva un copo en lugar del destello.
+
+```bash
+python3 scripts/faro_navidad.py navidad.isyvg --phase 0.1
+python3 scripts/faro_navidad.py navidad-prueba.rgbz
+```
+
+En esas fechas también se encienden foquitos en el borde superior del cuadro
+de mensaje y en el del menú. Sustituyen algunos guiones del propio
+marco, así que no ocupan filas ni columnas. Los diálogos de aprobación no los
+llevan. Con movimiento reducido quedan fijos y en modo ASCII no aparecen.
+
+Se apagan en Configuración, Preferencias, Luces navideñas. Ese ajuste también
+devuelve la portada de todo el año. Para probar fuera de temporada, arranca
+con `ISYCODE_SEASON=on`. Con `off` se desactiva aunque sea diciembre.
+
+## Tamaño de los píxeles
+
+Una celda de terminal admite dos colores. Con cuadrantes se reparte en 2 × 2
+píxeles. Con sextantes, en 2 × 3, y el dibujo gana un tercio más de detalle
+vertical. ISyCode usa sextantes en VTE 0.76 o posterior (GNOME Terminal),
+kitty, Ghostty, WezTerm y foot. En las demás terminales conserva los cuadrantes.
+Si aparecen recuadros vacíos, arranca con `ISYCODE_CELLS=quadrants`. Para
+probar sextantes en otra terminal, usa `ISYCODE_CELLS=sextants`.

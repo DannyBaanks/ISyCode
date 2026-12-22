@@ -16,6 +16,10 @@ LAMP = (563, 75)
 SEA = 187
 TURN = 12
 HOLD = 4
+FPS = 5
+# ISyVG accepts 20000 operations per program. A denser scene continues on
+# another transparent sheet laid over the previous one.
+SHEET_OPS = 19900
 TAU = math.tau
 sin, cos = math.sin, math.cos
 
@@ -33,10 +37,13 @@ def alpha(rgb, a):
 class Pen:
     """Shortcuts for the text language. All paths stay on the canvas."""
 
-    def __init__(self):
+    def __init__(self, decor=None):
+        # A seasonal decorator repaints the ground and dresses pines and houses.
+        self.decor = decor
         self.bounds = 0, W
         self.ops = [f"CANVAS {W} {H} #071127", "JOIN round", "CAP round"]
         self.style = {}
+        self.sheets = [self.ops]
         self.zoom = 1.0
 
     def set(self, key, value):
@@ -46,8 +53,15 @@ class Pen:
 
     def layer(self, name):
         self.ops.append(f"LAYER {name}")
+        self.current = name
 
     def path(self, color, points, width=0):
+        if len(self.ops) + len(points) + 4 > SHEET_OPS:
+            self.ops = [f"CANVAS {W} {H}", "JOIN round", "CAP round", f"LAYER {self.current}"]
+            self.sheets.append(self.ops)
+            self.style = {}
+        if self.decor:
+            color = self.decor.palette.get(color[:6], color[:6]) + color[6:]
         self.set("FILL", "none" if width else "#" + color)
         self.set("COLOR", "#" + color if width else "#00000000")
         self.set("WIDTH", round(width * self.zoom, 3) if width else 1)
@@ -291,9 +305,17 @@ def pine(p, x, y, h, color, rim=None):
     )
     if rim:
         p.path(rim, [(x, y - h), *right[:6], (x, y - 0.35 * h)])
+    if p.decor:
+        p.decor.pine(p, x, y, h)
 
 
 def cottage(p, x, y, s, phase, smoke=False, style="cabin"):
+    house(p, x, y, s, phase, smoke, style)
+    if p.decor:
+        p.decor.house(p, x, y, s, phase, style)
+
+
+def house(p, x, y, s, phase, smoke, style):
     # A low contact shadow locks each foundation to its own terrace.
     span = {"tavern": 36, "clock": 16}.get(style, 24) * s
     p.oval("030e20ab", x, y + s, span * 1.18, 3 * s)
@@ -1001,11 +1023,8 @@ def program(phase=0.0):
     return "\n".join(pen.ops) + "\n"
 
 
-def compile_scene(destination):
-    """Rasterise the ISyVG frames once, so opening chat needs no SVG toolkit."""
-    import struct
-    import zlib
-
+def scene_rgb(sheets):
+    """Rasterise one frame. A sheet is a program, or a program and its opacity."""
     import gi
     import isyvg
 
@@ -1013,29 +1032,51 @@ def compile_scene(destination):
     gi.require_version("GdkPixbuf", "2.0")
     from gi.repository import GdkPixbuf, Rsvg
 
-    fps = 5
-    frames = fps * (TURN + HOLD)
-    start = fps * TURN // 4
-    end = start + fps * HOLD
-    chunks = []
-    width, height = W // 2, H // 2
-    for index in range(frames):
-        svg = isyvg.run_to_svg(program(index / frames))
-        image = Rsvg.Handle.new_from_data(svg).get_pixbuf()
-        small = image.scale_simple(width, height, GdkPixbuf.InterpType.BILINEAR)
-        assert small.get_n_channels() == 4 and small.get_rowstride() == width * 4
-        rgb = bytearray(small.get_pixels())
-        del rgb[3::4]
-        # Two keyframes keep both the night and the gold scene random-access.
-        if index == 0:
-            night = int.from_bytes(rgb, "little")
-        elif index == start:
-            gold = int.from_bytes(rgb, "little")
+    image = None
+    for sheet in sheets:
+        text, opacity = sheet if isinstance(sheet, tuple) else (sheet, 1)
+        layer = Rsvg.Handle.new_from_data(isyvg.run_to_svg(text)).get_pixbuf()
+        if image is None:
+            image = layer
         else:
-            base = gold if start < index <= end else night
-            rgb = (int.from_bytes(rgb, "little") ^ base).to_bytes(len(rgb), "little")
-        chunks.append(zlib.compress(rgb, 6))
-    header = struct.pack(">8sHHHHH", b"ISYFARO3", width, height, frames, start, end)
+            layer.composite(image, 0, 0, W, H, 0, 0, 1, 1, GdkPixbuf.InterpType.NEAREST, round(255 * opacity))
+    width, height = W // 2, H // 2
+    small = image.scale_simple(width, height, GdkPixbuf.InterpType.BILINEAR)
+    assert small.get_n_channels() == 4 and small.get_rowstride() == width * 4
+    rgb = bytearray(small.get_pixels())
+    del rgb[3::4]
+    return bytes(rgb)
+
+
+def frame_rgb(index):
+    return scene_rgb([program(index / (FPS * (TURN + HOLD)))])
+
+
+def compile_scene(destination, frame=frame_rgb, extra=0):
+    """Rasterise the ISyVG frames once, so opening chat needs no SVG toolkit.
+
+    ``extra`` frames follow the loop. The player swaps them in now and then.
+    """
+    import struct
+    import zlib
+    from multiprocessing import Pool
+
+    frames = FPS * (TURN + HOLD) + extra
+    start = FPS * TURN // 4
+    end = start + FPS * HOLD
+    chunks = []
+    with Pool(4) as pool:
+        for index, rgb in enumerate(pool.imap(frame, range(frames))):
+            # Two keyframes keep both the night and the gold scene random-access.
+            if index == 0:
+                night = int.from_bytes(rgb, "little")
+            elif index == start:
+                gold = int.from_bytes(rgb, "little")
+            else:
+                base = gold if start < index <= end else night
+                rgb = (int.from_bytes(rgb, "little") ^ base).to_bytes(len(rgb), "little")
+            chunks.append(zlib.compress(rgb, 6))
+    header = struct.pack(">8sHHHHH", b"ISYFARO3", W // 2, H // 2, frames, start, end)
     sizes = struct.pack(f">{frames}I", *(len(chunk) for chunk in chunks))
     destination.write_bytes(header + sizes + b"".join(chunks))
 
