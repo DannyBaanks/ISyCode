@@ -11,7 +11,6 @@ from rich.text import Text
 from isycode.tui_widgets import BoxTitle, ExpandableBox
 from isycode.tui_theme import MUTED, _fit_cells
 from isycode.tui_screens_sessions import PastedTextScreen
-from isycode.festive import Garland
 from isycode.localization import tr
 from isycode.tui_copy import open_copy_menu, remember_copy_selection
 
@@ -119,7 +118,7 @@ class QueuedBox(ExpandableBox):
         self.app._undo_queued_message()
 
 
-class PromptArea(Garland, TextArea):
+class PromptArea(TextArea):
     """Enter sends or queues; selected queue entries can be promoted explicitly."""
 
     DEFAULT_PLACEHOLDER = "Describe a task, ask a question, or type / for commands..."

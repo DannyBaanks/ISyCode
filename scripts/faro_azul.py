@@ -1052,10 +1052,11 @@ def frame_rgb(index):
     return scene_rgb([program(index / (FPS * (TURN + HOLD)))])
 
 
-def compile_scene(destination, frame=frame_rgb, extra=0):
+def compile_scene(destination, frame=frame_rgb, extra=0, calm=None):
     """Rasterise the ISyVG frames once, so opening chat needs no SVG toolkit.
 
     ``extra`` frames follow the loop. The player swaps them in now and then.
+    ``calm`` can bring a frame closer to its base, so that less of it changes.
     """
     import struct
     import zlib
@@ -1069,12 +1070,15 @@ def compile_scene(destination, frame=frame_rgb, extra=0):
         for index, rgb in enumerate(pool.imap(frame, range(frames))):
             # Two keyframes keep both the night and the gold scene random-access.
             if index == 0:
-                night = int.from_bytes(rgb, "little")
+                night = rgb
             elif index == start:
-                gold = int.from_bytes(rgb, "little")
+                gold = rgb
             else:
                 base = gold if start < index <= end else night
-                rgb = (int.from_bytes(rgb, "little") ^ base).to_bytes(len(rgb), "little")
+                if calm:
+                    rgb = calm(rgb, base)
+                delta = int.from_bytes(rgb, "little") ^ int.from_bytes(base, "little")
+                rgb = delta.to_bytes(len(rgb), "little")
             chunks.append(zlib.compress(rgb, 6))
     header = struct.pack(">8sHHHHH", b"ISYFARO3", W // 2, H // 2, frames, start, end)
     sizes = struct.pack(f">{frames}I", *(len(chunk) for chunk in chunks))

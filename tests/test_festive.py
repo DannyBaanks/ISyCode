@@ -87,8 +87,9 @@ def test_the_sleigh_visits_one_loop_in_four_and_only_the_sky():
     assert visit != usual
     assert usual == shot(middle + 2 * art.FRAME_COUNT) == shot(middle - art.FRAME_COUNT)
     assert visit == shot(middle + art.LOOP_FRAMES)
-    # Below the skyline both takes are the same picture.
-    assert visit[8 * 540 :] == usual[8 * 540 :]
+    # Below the skyline only a faint reflection crosses the bay.
+    gap = [abs(a - b) for a, b in zip(visit, usual)]
+    assert max(gap[: 8 * 540]) > 100 and max(gap[8 * 540 :]) < 32
     outside = art.FLYBY.start - 1
     assert shot(outside) == shot(outside + art.FRAME_COUNT)
 
@@ -166,9 +167,9 @@ async def test_lights_take_no_room_and_follow_the_setting(tmp_path, monkeypatch,
             return prompt.render_lines(Region(0, 0, prompt.outer_size.width, 1))[0].text
 
         size = prompt.outer_size
-        assert festive.BULB in top() and prompt._garland_timer is None  # headless: no blink
+        assert festive.BULB in top() and app._lights.timer is None  # headless: no blink
         first = [s.style for s in app.screen._compositor.render_strips()[prompt.region.y]]
-        prompt._blink_garland()
+        app._lights.beat()
         await pilot.pause()
         second = [s.style for s in app.screen._compositor.render_strips()[prompt.region.y]]
         assert first != second
@@ -182,3 +183,93 @@ async def test_lights_take_no_room_and_follow_the_setting(tmp_path, monkeypatch,
         app._menu_festive_toggle({})
         assert festive.BULB not in top() and prompt.outer_size == size
         assert UserDefaultsStore().load()["festive_lights"] is False
+
+
+@pytest.mark.asyncio
+async def test_lights_hang_on_every_frame_but_never_on_a_decision(tmp_path, monkeypatch, december):
+    from textual.app import App
+    from textual.containers import Vertical, VerticalScroll
+    from textual.screen import ModalScreen
+    from textual.widgets import Button, Static
+
+    class QuickHelpScreen(ModalScreen):
+        def compose(self):
+            yield Static("help", id="card")
+
+    class NewConsentScreen(QuickHelpScreen):
+        pass
+
+    class Frames(App):
+        CSS = """
+        Static, Vertical, Button { width: 40; height: 3; border: round white; }
+        #under { border: none; border-bottom: solid white; }
+        #small { width: 12; } #plain { border: none; } #far { margin-top: 60; }
+        """
+
+        def compose(self):
+            with VerticalScroll():
+                yield Static("a", id="box")
+                yield Static("b", id="under")
+                yield Static("c", id="small")
+                yield Static("d", id="plain")
+                yield Button("e", id="button")
+                yield Vertical(id="group")
+                yield Static("f", id="far")
+
+    app = Frames()
+    async with app.run_test(size=(60, 30)) as pilot:
+        def rows():
+            app.screen.refresh()
+            return ["".join(s.text for s in strip) for strip in app.screen._compositor.render_strips()]
+
+        assert not any(festive.BULB in row for row in rows())  # not installed: another app's frames
+        lights = festive.install(app)
+        await pilot.pause()
+
+        def lit():
+            return {w.id for w in app.screen.query("*") if w.id and w.region.bottom <= 30
+                    and any(festive.BULB in row for row in rows()[max(w.region.y, 0):w.region.bottom])}
+
+        assert lit() == {"box", "under", "group"}
+        assert festive.BULB in rows()[app.query_one("#under").region.bottom - 1]
+        assert "far" not in {w.id for w in lights._painted}
+        for _ in range(3):
+            lights.beat()
+            await pilot.pause()
+            assert {"box", "under", "group"} <= {w.id for w in lights._painted}
+        app.push_screen(NewConsentScreen())
+        await pilot.pause()
+        card = app.screen.query_one("#card")
+        assert festive.BULB not in card.render_lines(card.size.region)[0].text
+        app.pop_screen()
+        app.push_screen(QuickHelpScreen())
+        await pilot.pause()
+        card = app.screen.query_one("#card")
+        assert festive.BULB in card.render_lines(card.size.region)[0].text
+
+
+def test_no_screen_that_asks_for_consent_is_lit():
+    import importlib
+    import pkgutil
+
+    import isycode
+    from isycode.tui_screens_approval import ApprovalScreen
+    from textual.screen import ModalScreen
+
+    for name in ("tui", "bridge_tools", "case_screen", "file_preview", "hive_mailbox_tui", "rtk_tui",
+                 "tui_app_rail", "tui_chat_copy", "tui_copy", "work_list"):
+        importlib.import_module(f"isycode.{name}")
+    for info in pkgutil.iter_modules(isycode.__path__):
+        if info.name.startswith("tui_screens"):
+            importlib.import_module(f"isycode.{info.name}")
+
+    def below(cls):
+        for child in cls.__subclasses__():
+            yield child
+            yield from below(child)
+
+    screens = {c.__name__: c for c in below(ModalScreen) if c.__module__.startswith("isycode.")}
+    assert festive.LIT_SCREENS <= set(screens)
+    assert not any(issubclass(screens[name], ApprovalScreen) for name in festive.LIT_SCREENS)
+    assert not any(word in name for name in festive.LIT_SCREENS
+                   for word in ("Approval", "Confirm", "Consent", "Grant", "Warning", "Access"))

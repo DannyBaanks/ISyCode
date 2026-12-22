@@ -1,7 +1,7 @@
-"""Seasonal touches: the snowy village and a string of lights on a few frames.
+"""Seasonal touches: the snowy village and strings of lights on the frames.
 
-The lights replace some of the dashes a frame already draws along its top, so
-they take no rows, no columns and no room from the text. Approval dialogs
+The lights replace some of the dashes a frame already draws, so they take no
+rows, no columns and no room from the text. Screens that ask for a decision
 never wear them.
 """
 
@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import os
 from datetime import date
+from weakref import WeakSet
 
 from rich.segment import Segment
 from rich.style import Style
@@ -77,50 +78,124 @@ def string_lights(segments, start: int, width: int, phase: int | None) -> list[S
     return result
 
 
-class Garland:
-    """Widget mixin that lights the top border while the season is on."""
+# Modal screens that only show or pick things. Any other modal stays unlit, so a
+# new consent dialog is plain unless somebody lists it here.
+LIT_SCREENS = frozenset({
+    "BridgePresenceScreen", "CaseScreen", "ChatCopyScreen", "ChatSessionsScreen",
+    "ConsoleSearchScreen", "CopyMenuScreen", "FilePreviewScreen", "GusScreen",
+    "IdeaBacklogScreen", "IdeaNoteScreen", "IdentityDialog", "InboxDialog",
+    "LiveShellOutputScreen", "MessagePreview", "ModelsScreen", "MultiHarnessScreen",
+    "PastedTextScreen", "QueuedMessagesScreen", "QuickHelpScreen", "RTKRawOutputScreen",
+    "RTKSettingsScreen", "SessionMessageScreen", "SessionSearchScreen", "SessionTitleScreen",
+    "ShellProcessesScreen",
+})
+MIN_WIDTH = 24
+_WIRED = frozenset({"round", "solid"})
 
-    _garland_phase = 0
-    _garland_timer = None
 
-    def on_mount(self) -> None:
-        self.sync_garland()
+def wired_row(widget) -> int | None:
+    """The row of ``widget`` that carries lights: its top line, or else its bottom one."""
+    from textual.widgets import Button
 
-    def _garland_lit(self) -> bool:
+    width, height = widget.outer_size
+    if width < MIN_WIDTH or not height or isinstance(widget, Button):
+        return None
+    if widget.styles.border_top[0] in _WIRED:
+        return 0
+    return height - 1 if widget.styles.border_bottom[0] in _WIRED else None
+
+
+class Lights:
+    """Every string of lights of one app, on a single clock.
+
+    Frames sign up when they are painted. Each beat repaints one row of those
+    that signed up since the last one, so frames scrolled away cost nothing.
+    """
+
+    def __init__(self, app) -> None:
+        self.app = app
+        self.phase = 0
+        self.timer = None
+        self._painted: WeakSet = WeakSet()
+
+    def lit(self) -> bool:
         return active() and not getattr(self.app, "_ascii_only", False)
 
-    def sync_garland(self) -> None:
-        """Start or stop the blink after a mount or a settings change."""
-        blinking = (self._garland_lit() and not self.app.is_headless
-                    and not getattr(self.app, "_reduced_motion", False))
-        if blinking and self._garland_timer is None:
-            self._garland_timer = self.set_interval(BLINK_SECONDS, self._blink_garland)
-        elif not blinking and self._garland_timer is not None:
-            self._garland_timer.stop()
-            self._garland_timer = None
-        self._refresh_garland()
+    def _still(self) -> bool:
+        return bool(getattr(self.app, "_reduced_motion", False))
 
-    def _refresh_garland(self) -> None:
+    def sync(self) -> None:
+        """Start or stop the blink and repaint after a settings change."""
+        blinking = self.lit() and not self.app.is_headless and not self._still()
+        if blinking and self.timer is None:
+            self.timer = self.app.set_interval(BLINK_SECONDS, self.beat)
+        elif not blinking and self.timer is not None:
+            self.timer.stop()
+            self.timer = None
+        for screen in self.app.screen_stack:
+            for widget in screen.query("*"):
+                self._repaint(widget)
+
+    def beat(self) -> None:
+        if not self.app.app_focus:
+            return  # nobody is looking: hold the lights as they are
+        self.phase = (self.phase + 1) % 3
+        screen = self.app.screen
+        for widget in list(self._painted):
+            if not widget.is_attached:
+                self._painted.discard(widget)
+            elif widget.screen is screen:
+                self._painted.discard(widget)  # it signs up again if it is still in view
+                self._repaint(widget)
+
+    @staticmethod
+    def _repaint(widget) -> None:
         from textual.geometry import Region
 
-        # refresh() counts from the content box; the border sits above it.
-        left, top = self.content_offset
-        self.refresh(Region(-left, -top, self.outer_size.width, 1))
+        row = wired_row(widget)
+        if row is not None:
+            # refresh() counts from the content box; the border sits outside it.
+            left, top = widget.content_offset
+            widget.refresh(Region(-left, row - top, widget.outer_size.width, 1))
 
-    def _blink_garland(self) -> None:
-        if self.display and self.app.screen is self.screen:
-            self._garland_phase = (self._garland_phase + 1) % 3
-            self._refresh_garland()
-
-    def render_lines(self, crop):
+    def decorate(self, widget, crop, strips):
+        """Hang the lights on the wired row of a freshly rendered widget."""
         from textual.strip import Strip
 
-        strips = super().render_lines(crop)
-        if crop.y != 0 or not strips or not self._garland_lit():
+        if not self.lit():
             return strips
-        phase = None if getattr(self.app, "_reduced_motion", False) else self._garland_phase
-        row = string_lights(strips[0], crop.x, self.outer_size.width, phase)
-        return [Strip(row, strips[0].cell_length), *strips[1:]]
+        row = wired_row(widget)
+        if row is None or not 0 <= row - crop.y < len(strips):
+            return strips
+        screen = widget.screen
+        if screen.is_modal and type(screen).__name__ not in LIT_SCREENS:
+            return strips
+        self._painted.add(widget)
+        index = row - crop.y
+        strip = strips[index]
+        segments = string_lights(strip, crop.x, widget.outer_size.width,
+                                 None if self._still() else self.phase)
+        return [*strips[:index], Strip(segments, strip.cell_length), *strips[index + 1:]]
 
 
-__all__ = ["BLINK_SECONDS", "BULB", "BULB_STEP", "Garland", "active", "allow", "in_season", "string_lights"]
+def install(app) -> Lights:
+    """Give ``app`` its lights. Other Textual apps in the process are untouched."""
+    from textual.widget import Widget
+
+    if not getattr(Widget.render_lines, "_isycode_lights", False):
+        plain = Widget.render_lines
+
+        def render_lines(self, crop):
+            strips = plain(self, crop)
+            lights = getattr(self.app, "_lights", None)
+            return strips if lights is None else lights.decorate(self, crop, strips)
+
+        render_lines._isycode_lights = True
+        Widget.render_lines = render_lines
+    app._lights = Lights(app)
+    app._lights.sync()
+    return app._lights
+
+
+__all__ = ["BLINK_SECONDS", "BULB", "BULB_STEP", "LIT_SCREENS", "Lights", "active", "allow", "in_season",
+           "install", "string_lights", "wired_row"]
