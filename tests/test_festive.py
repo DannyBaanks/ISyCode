@@ -35,7 +35,8 @@ def test_season_dates_and_override(monkeypatch):
 
 
 def test_preference_round_trips_and_rejects_other_types(tmp_path):
-    store = UserDefaultsStore(tmp_path)
+    # A folder the store creates itself: on Windows pytest's own is not private.
+    store = UserDefaultsStore(tmp_path / "state")
     assert store.load()["festive_lights"] is True
     store.update(festive_lights=False)
     assert store.load()["festive_lights"] is False
