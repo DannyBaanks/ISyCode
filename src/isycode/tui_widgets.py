@@ -217,7 +217,7 @@ class IdleBoard(Static):
     async def _advance_scene(self) -> None:
         import asyncio
 
-        from isycode.startup_art import FRAME_COUNT, animation_strips, scene_changes
+        from isycode.startup_art import LOOP_FRAMES, animation_strips, scene_changes
 
         grid = self._visible_grid()
         if grid is None:
@@ -227,7 +227,7 @@ class IdleBoard(Static):
             if self.has_class("startup-archived"):
                 self._stop_scene()
             return
-        index = (self._scene_frame + 1) % FRAME_COUNT
+        index = (self._scene_frame + 1) % LOOP_FRAMES
         strips = await asyncio.to_thread(animation_strips, *grid, index)
         if grid == self._visible_grid():
             previous = self._scene_strips if self._scene_grid == grid else ()

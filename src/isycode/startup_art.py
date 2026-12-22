@@ -33,6 +33,11 @@ FRAME_COUNT = 80
 FRAME_SECONDS = 16 / FRAME_COUNT
 # The beam faces us while the signature is drawn over the village.
 TITLE_START, TITLE_END = 15, 35
+# The festive atlas keeps a second take of these frames, with Santa's sleigh.
+# It replaces the usual one on the first loop and then every fourth.
+FLYBY = range(48, 73)
+FLYBY_LOOPS = 4
+LOOP_FRAMES = FRAME_COUNT * FLYBY_LOOPS
 _HEADER = struct.Struct(">8sHHHHH")
 _WIDTH, _HEIGHT = 600, 240
 # Header height ceiling; the chat can request a smaller viewport.
@@ -63,12 +68,13 @@ def scene_path() -> Path:
 @lru_cache(maxsize=2)
 def _atlas(path: Path = FRAME_PATH):
     data = memoryview(path.read_bytes())
-    if _HEADER.unpack_from(data) != (
-        b"ISYFARO3", _WIDTH, _HEIGHT, FRAME_COUNT, TITLE_START, TITLE_END
-    ):
+    magic, width, height, count, *title = _HEADER.unpack_from(data)
+    if (magic, width, height, title) != (
+        b"ISYFARO3", _WIDTH, _HEIGHT, [TITLE_START, TITLE_END]
+    ) or count not in (FRAME_COUNT, FRAME_COUNT + len(FLYBY)):
         raise ValueError("invalid lighthouse atlas")
-    sizes = struct.unpack_from(f">{FRAME_COUNT}I", data, _HEADER.size)
-    start = _HEADER.size + 4 * FRAME_COUNT
+    sizes = struct.unpack_from(f">{count}I", data, _HEADER.size)
+    start = _HEADER.size + 4 * count
     if start + sum(sizes) != len(data):
         raise ValueError("incomplete lighthouse atlas")
     chunks = []
@@ -93,7 +99,9 @@ def _base(path: Path, index: int) -> int:
 
 def _frame(path: Path, frame: int) -> bytes:
     index = frame % FRAME_COUNT
-    rgb = _unpack(_atlas(path)[index])
+    chunks = _atlas(path)
+    visit = len(chunks) > FRAME_COUNT and index in FLYBY and frame % LOOP_FRAMES < FRAME_COUNT
+    rgb = _unpack(chunks[FRAME_COUNT + index - FLYBY.start if visit else index])
     keyframe = TITLE_START if TITLE_START <= index <= TITLE_END else 0
     if index != keyframe:
         rgb = (int.from_bytes(rgb, "little") ^ _base(path, keyframe)).to_bytes(len(rgb), "little")
@@ -161,8 +169,11 @@ def _cell(parts: bytes):
     return Segment(line.plain, Style.parse(line.spans[0].style))
 
 
-def _camera_box(box, frame):
-    """Ease tight crops out to fit the lettering without cutting away the village."""
+def _camera_box(box, frame, floor=0):
+    """Ease tight crops out to fit the lettering without cutting away the village.
+
+    ``floor`` is the lowest source row the lettering needs in view.
+    """
     index = frame % FRAME_COUNT
     distance = max(0, TITLE_START - index, index - TITLE_END)
     if distance >= 8:
@@ -170,7 +181,8 @@ def _camera_box(box, frame):
     left, top, right, bottom = box
     width = max(950, right - left)
     centre = _WIDTH  # Half of the 1200-unit vector canvas.
-    target = centre - width // 2, top, centre + width // 2, max(292, bottom)
+    drop = max(0, floor - max(292, bottom))
+    target = centre - width // 2, top + drop, centre + width // 2, max(292, bottom) + drop
     u = 1 - distance / 8
     ease = u * u * (3 - 2 * u)
     return tuple(round(a + (b - a) * ease) for a, b in zip(box, target))
@@ -185,9 +197,11 @@ def animation_strips(width: int, budget: int, frame: int):
     if not plan:
         return ()
     columns, rows, box = plan
-    box = _camera_box(box, frame)
+    path = scene_path()
+    # The festive letters stand in the bay, lower than the everyday ones.
+    box = _camera_box(box, frame, 344 if path == FESTIVE_PATH else 0)
     tall = cell_rows()
-    pixels = frame_pixels(frame, box, columns, rows, tall=tall, path=scene_path())
+    pixels = frame_pixels(frame, box, columns, rows, tall=tall, path=path)
     gap = width - columns
     stride = columns * 6
     strips = []

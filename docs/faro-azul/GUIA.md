@@ -62,12 +62,19 @@ conserva el paisaje estático anterior como respaldo.
 ## La aldea navideña
 
 Del 1 de diciembre al 6 de enero, la portada usa
-`src/isycode/assets/faro_navidad.rgbz`. Es la misma escena con nieve, luces,
-árbol y trineo. La genera `scripts/faro_navidad.py` y tiene el mismo formato
-que el atlas de todo el año. En el título, la Y es un abeto, cuelgan luces de
-las demás letras y un copo de nieve ocupa el lugar del destello. En el chat, el
-nombre ISyCode también lleva un copo. Si falta o está dañada, aparece el Faro Azul de
-siempre.
+`src/isycode/assets/faro_navidad.rgbz`. Es la misma geografía de noche, con
+nieve, luces y árbol. La genera `scripts/faro_navidad.py`. Si falta o está
+dañada, aparece el Faro Azul de siempre.
+
+El título se escribe con una pluma caligráfica de punta ancha y la Y es un abeto
+de copa abierta. Las letras están en la isla, detrás de la orilla cercana. Por
+eso los pinos y los tejados las tapan, y el agua devuelve su luz. En una ventana
+baja, la cámara desciende hasta ellas.
+
+El trineo cruza el cielo en la primera vuelta y después en una de cada cuatro.
+Sus cuadros van al final del atlas, tras los 80 del ciclo.
+
+En el chat, el nombre ISyCode lleva un copo en lugar del destello.
 
 ```bash
 python3 scripts/faro_navidad.py navidad.isyvg --phase 0.1

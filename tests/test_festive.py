@@ -77,6 +77,42 @@ def test_festive_atlas_is_whole_and_differs_from_the_everyday_one(december):
     assert festive_scene != art.frame_pixels(0, BOX, 90, 18)
 
 
+def test_the_sleigh_visits_one_loop_in_four_and_only_the_sky():
+    def shot(frame):
+        return art.frame_pixels(frame, BOX, 90, 18, path=art.FESTIVE_PATH)
+
+    middle = art.FLYBY[len(art.FLYBY) // 2]
+    visit, usual = shot(middle), shot(middle + art.FRAME_COUNT)
+    assert visit != usual
+    assert usual == shot(middle + 2 * art.FRAME_COUNT) == shot(middle - art.FRAME_COUNT)
+    assert visit == shot(middle + art.LOOP_FRAMES)
+    # Below the skyline both takes are the same picture.
+    assert visit[8 * 540 :] == usual[8 * 540 :]
+    outside = art.FLYBY.start - 1
+    assert shot(outside) == shot(outside + art.FRAME_COUNT)
+
+
+def test_the_festive_night_stays_dark_behind_a_bright_title():
+    frames = [art.frame_pixels(i, BOX, 90, 18, path=art.FESTIVE_PATH) for i in range(art.FRAME_COUNT)]
+    exposure = [sum(frame) / len(frame) for frame in frames]
+    assert max(exposure) < 1.2 * min(exposure)
+
+    def lettering(frame):
+        # Warm, bright pixels where the letters stand.
+        pixels = (frame[3 * (180 * y + x) :][:3] for y in range(15, 25) for x in range(42, 140))
+        return sum(red > 200 and red > blue + 40 for red, _, blue in pixels)
+
+    assert lettering(frames[art.TITLE_END - 4]) > lettering(frames[0]) + 100
+
+
+@pytest.mark.parametrize("width,rows", [(52, 8), (80, 12), (120, 36), (200, 8)])
+def test_the_camera_shows_the_whole_festive_title(width, rows):
+    _, _, box = art.plan_landscape(width, rows)
+    left, top, right, bottom = art._camera_box(box, art.TITLE_START, 344)
+    assert left <= 260 and right >= 960 and top <= 165 and 344 <= bottom <= 480
+    assert art._camera_box(box, art.TITLE_START - 8, 344) == box
+
+
 def test_damaged_festive_atlas_falls_back_to_the_everyday_village(tmp_path):
     broken = tmp_path / "broken.rgbz"
     broken.write_bytes(b"nope")

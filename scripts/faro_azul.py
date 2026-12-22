@@ -16,6 +16,7 @@ LAMP = (563, 75)
 SEA = 187
 TURN = 12
 HOLD = 4
+FPS = 5
 # ISyVG accepts 20000 operations per program. A denser scene continues on
 # another transparent sheet laid over the previous one.
 SHEET_OPS = 19900
@@ -917,8 +918,6 @@ LETTERING = (
     (768, ((72, 0), (0, 0), (0, 100), (72, 100)), ((0, 50), (58, 50))),
 )
 
-TREE_LETTER = 2  # The Y, which a seasonal decorator may dress as a tree.
-
 
 def spark(p, x, y, radius, fade=1):
     if radius < 0.01:
@@ -948,7 +947,6 @@ def wordmark(p, seconds):
     if seconds <= 0 or seconds >= HOLD:
         return
     p.layer("firma")
-    glint = p.decor.spark if p.decor else spark
     fade = min(1, (HOLD - seconds) / 0.6)
     cursor = None
     letter_time = 0.32
@@ -978,9 +976,6 @@ def wordmark(p, seconds):
             if travel <= 0:
                 break
 
-        if p.decor and i == TREE_LETTER:
-            p.decor.letter(p, paths, min(1, writing - i), fade)
-            continue
         for path in paths:
             p.path(alpha("6c320b", 175 * fade), [(x, y + 8) for x, y in path], 29)
             p.path(alpha("ffec87", 250 * fade), [(x, y + 3) for x, y in path], 29)
@@ -990,63 +985,46 @@ def wordmark(p, seconds):
     if writing < len(LETTERING):
         x, y = cursor
         p.glow("fff9b0", x, y, 54, 88, 10)
-        glint(p, x, y, 34)
+        spark(p, x, y, 34)
     else:
         # A glint races under the signature and settles inside the O.
         k = min(1, (seconds - letter_time * len(LETTERING)) / 0.76)
         x = 256 + 688 * (1 - (1 - k) ** 2)
         p.path(alpha("672f08", 165 * fade), [(250, 265), (x, 261), (x, 268)])
         p.line(alpha("ffe888", 248 * fade), 250, 262, x, 262, 3)
-        if p.decor:
-            p.decor.garland(p, x, fade)
         if x > 600:
-            glint(p, 600, 263, 14 * min(1, (x - 600) / 66), fade)
-        glint(p, x, 263, 24 * (1 - k))
-        glint(p, 707, 185, 21 * k + 9 * sin(math.pi * k), fade)
+            spark(p, 600, 263, 14 * min(1, (x - 600) / 66), fade)
+        spark(p, x, 263, 24 * (1 - k))
+        spark(p, 707, 185, 21 * k + 9 * sin(math.pi * k), fade)
 
 
-def sheets(phase=0.0, decor=None):
-    """The scene as ISyVG programs, back to front. Faro Azul needs only one."""
+def program(phase=0.0):
     elapsed = (TURN + HOLD) * (phase % 1)
     title = min(HOLD, max(0, elapsed - TURN / 4))
     angle = TAU * (elapsed - title) / TURN
     ambient = TAU * (phase % 1)
     push = max(0, sin(angle)) ** 8
-    pen = Pen(decor)
+    pen = Pen()
     sky(pen, ambient)
     mountains(pen)
-    if decor:
-        decor.sky(pen, ambient)
     water(pen, ambient)
     pen.zoom = 1 + 0.025 * push
     viaduct(pen, ambient)
     pen.zoom = 1 + 0.055 * push
     cliffs(pen, ambient)
     lighthouse(pen, angle)
-    if decor:
-        decor.island(pen, ambient)
     pen.zoom = 1 + .09 * push
     sail(pen, ambient)
     pen.zoom = 1 + .103 * push
     near_shore(pen, ambient)
     pen.zoom = 1
-    if decor:
-        decor.air(pen, ambient)
     glare(pen, angle, ambient)
     wordmark(pen, title)
-    return ["\n".join(ops) + "\n" for ops in pen.sheets]
+    return "\n".join(pen.ops) + "\n"
 
 
-def program(phase=0.0):
-    (only,) = sheets(phase)
-    return only
-
-
-def compile_scene(destination, decor=None):
-    """Rasterise the ISyVG frames once, so opening chat needs no SVG toolkit."""
-    import struct
-    import zlib
-
+def scene_rgb(sheets):
+    """Rasterise one frame. A sheet is a program, or a program and its opacity."""
     import gi
     import isyvg
 
@@ -1054,34 +1032,51 @@ def compile_scene(destination, decor=None):
     gi.require_version("GdkPixbuf", "2.0")
     from gi.repository import GdkPixbuf, Rsvg
 
-    fps = 5
-    frames = fps * (TURN + HOLD)
-    start = fps * TURN // 4
-    end = start + fps * HOLD
-    chunks = []
-    width, height = W // 2, H // 2
-    for index in range(frames):
-        image = None
-        for sheet in sheets(index / frames, decor):
-            layer = Rsvg.Handle.new_from_data(isyvg.run_to_svg(sheet)).get_pixbuf()
-            if image is None:
-                image = layer
-            else:
-                layer.composite(image, 0, 0, W, H, 0, 0, 1, 1, GdkPixbuf.InterpType.NEAREST, 255)
-        small = image.scale_simple(width, height, GdkPixbuf.InterpType.BILINEAR)
-        assert small.get_n_channels() == 4 and small.get_rowstride() == width * 4
-        rgb = bytearray(small.get_pixels())
-        del rgb[3::4]
-        # Two keyframes keep both the night and the gold scene random-access.
-        if index == 0:
-            night = int.from_bytes(rgb, "little")
-        elif index == start:
-            gold = int.from_bytes(rgb, "little")
+    image = None
+    for sheet in sheets:
+        text, opacity = sheet if isinstance(sheet, tuple) else (sheet, 1)
+        layer = Rsvg.Handle.new_from_data(isyvg.run_to_svg(text)).get_pixbuf()
+        if image is None:
+            image = layer
         else:
-            base = gold if start < index <= end else night
-            rgb = (int.from_bytes(rgb, "little") ^ base).to_bytes(len(rgb), "little")
-        chunks.append(zlib.compress(rgb, 6))
-    header = struct.pack(">8sHHHHH", b"ISYFARO3", width, height, frames, start, end)
+            layer.composite(image, 0, 0, W, H, 0, 0, 1, 1, GdkPixbuf.InterpType.NEAREST, round(255 * opacity))
+    width, height = W // 2, H // 2
+    small = image.scale_simple(width, height, GdkPixbuf.InterpType.BILINEAR)
+    assert small.get_n_channels() == 4 and small.get_rowstride() == width * 4
+    rgb = bytearray(small.get_pixels())
+    del rgb[3::4]
+    return bytes(rgb)
+
+
+def frame_rgb(index):
+    return scene_rgb([program(index / (FPS * (TURN + HOLD)))])
+
+
+def compile_scene(destination, frame=frame_rgb, extra=0):
+    """Rasterise the ISyVG frames once, so opening chat needs no SVG toolkit.
+
+    ``extra`` frames follow the loop. The player swaps them in now and then.
+    """
+    import struct
+    import zlib
+    from multiprocessing import Pool
+
+    frames = FPS * (TURN + HOLD) + extra
+    start = FPS * TURN // 4
+    end = start + FPS * HOLD
+    chunks = []
+    with Pool(4) as pool:
+        for index, rgb in enumerate(pool.imap(frame, range(frames))):
+            # Two keyframes keep both the night and the gold scene random-access.
+            if index == 0:
+                night = int.from_bytes(rgb, "little")
+            elif index == start:
+                gold = int.from_bytes(rgb, "little")
+            else:
+                base = gold if start < index <= end else night
+                rgb = (int.from_bytes(rgb, "little") ^ base).to_bytes(len(rgb), "little")
+            chunks.append(zlib.compress(rgb, 6))
+    header = struct.pack(">8sHHHHH", b"ISYFARO3", W // 2, H // 2, frames, start, end)
     sizes = struct.pack(f">{frames}I", *(len(chunk) for chunk in chunks))
     destination.write_bytes(header + sizes + b"".join(chunks))
 
