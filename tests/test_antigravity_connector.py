@@ -48,6 +48,11 @@ from isycode.providers import PRESETS, Provider
 from isycode.workspace_authority import WorkspaceAuthority
 
 
+# Only a guard against hanging: none of these tests waits for it to expire. A
+# hosted Intel Mac needed more than 10 s just to start the fake's interpreter.
+FAKE_AGY_DEADLINE_S = 60
+
+
 def _make_fake_agy(tmp_path: Path, mode: str = "ok") -> Path:
     script = tmp_path / f"fake_agy_{mode}.py"
     # Never put a path containing spaces (e.g. "ISyCo Git") into a POSIX shebang.
@@ -251,7 +256,7 @@ def test_oauth_url_captured_only_in_memory_and_never_written_to_disk(tmp_path):
     home = tmp_path / "managed-home"
 
     async def scenario():
-        async with AntigravityConnector(str(fake_agy), home, timeout_s=10, allow_browser_capture=True) as conn:
+        async with AntigravityConnector(str(fake_agy), home, timeout_s=FAKE_AGY_DEADLINE_S, allow_browser_capture=True) as conn:
             challenge = await conn.start_login("browser")
             assert challenge["url"] == "https://accounts.google.com/o/oauth2/auth?state=SECRET_STATE_42"
             assert await conn.wait_login(challenge["login_id"]) is True
@@ -275,7 +280,7 @@ def test_connector_never_reads_or_copies_private_auth_files(tmp_path):
 
     try:
         async def scenario():
-            async with AntigravityConnector(str(fake_agy), home, timeout_s=10) as conn:
+            async with AntigravityConnector(str(fake_agy), home, timeout_s=FAKE_AGY_DEADLINE_S) as conn:
                 acct = await conn.account()
                 assert acct == {"authenticated": True, "method": "antigravity", "plan": "Google AI Pro"}
                 models = await conn.models()
@@ -293,7 +298,7 @@ def test_connector_errors_never_leak_peer_diagnostics_or_secrets(tmp_path):
     home = tmp_path / "managed-home"
 
     async def scenario():
-        async with AntigravityConnector(str(fake_agy), home, timeout_s=10) as conn:
+        async with AntigravityConnector(str(fake_agy), home, timeout_s=FAKE_AGY_DEADLINE_S) as conn:
             with pytest.raises(AntigravityConnectorError) as exc_info:
                 await conn.models()
             assert "LEAK_SECRET_TOKEN_XYZ" not in str(exc_info.value)
@@ -306,7 +311,7 @@ def test_connector_errors_never_leak_peer_diagnostics_or_secrets(tmp_path):
 def test_prepare_home_writes_hardened_settings_and_deny_all_hook(tmp_path):
     fake_agy = _make_fake_agy(tmp_path, "ok")
     home = tmp_path / "managed-home"
-    conn = AntigravityConnector(str(fake_agy), home, timeout_s=10)
+    conn = AntigravityConnector(str(fake_agy), home, timeout_s=FAKE_AGY_DEADLINE_S)
     conn._prepare_home()
 
     settings = json.loads((home / ".gemini" / "antigravity-cli" / "settings.json").read_text(encoding="utf-8"))
@@ -361,7 +366,7 @@ def test_builtin_tool_or_permission_request_aborts_fail_closed(tmp_path, bad_mod
     home = tmp_path / "managed-home"
 
     async def scenario():
-        async with AntigravityConnector(str(fake_agy), home, timeout_s=10) as conn:
+        async with AntigravityConnector(str(fake_agy), home, timeout_s=FAKE_AGY_DEADLINE_S) as conn:
             with pytest.raises(AntigravityConnectorError):
                 await conn.complete("gemini-4-neon-high", [{"role": "user", "content": "hi"}])
 
@@ -383,7 +388,7 @@ def test_declared_isycode_tool_is_captured_and_returned_to_sentinel(tmp_path):
 
     async def scenario():
         chunks = []
-        async with AntigravityConnector(str(fake_agy), home, timeout_s=10) as conn:
+        async with AntigravityConnector(str(fake_agy), home, timeout_s=FAKE_AGY_DEADLINE_S) as conn:
             result = await conn.complete(
                 "gemini-4-neon-high",
                 [{"role": "user", "content": "Read README.md"}],
@@ -415,7 +420,7 @@ def test_ephemeral_conversation_artifacts_purged_on_close_while_auth_kept(tmp_pa
     auth_file.write_text("official-client-private-state", encoding="utf-8")
 
     async def scenario():
-        async with AntigravityConnector(str(fake_agy), home, timeout_s=10) as conn:
+        async with AntigravityConnector(str(fake_agy), home, timeout_s=FAKE_AGY_DEADLINE_S) as conn:
             # Simulate transient files written by agy during a turn.
             app_data = home / ".gemini" / "antigravity-cli"
             (app_data / "conversations").mkdir(parents=True, exist_ok=True)
@@ -460,7 +465,7 @@ def test_images_require_inline_data_uri_and_provider_network_authorization(tmp_p
     # Reject non-inline / local-path image URLs inside connector.
     async def reject_bad_image():
         home = tmp_path / "state" / "accounts" / "antigravity"
-        async with AntigravityConnector(str(fake_agy), home, timeout_s=10) as conn:
+        async with AntigravityConnector(str(fake_agy), home, timeout_s=FAKE_AGY_DEADLINE_S) as conn:
             for bad_url in ("file:///etc/passwd", "/tmp/secret.png", "https://remote.example/x.png"):
                 with pytest.raises(AntigravityConnectorError):
                     await conn.complete(
@@ -493,7 +498,7 @@ def test_images_require_inline_data_uri_and_provider_network_authorization(tmp_p
         # Allowed only after explicit host grant; audit log must never contain prompt or image bytes.
         authority.set_grant("provider.request", enabled=True, network_hosts=list(ANTIGRAVITY_AUTH_HOSTS))
         async def do_send():
-            async with AntigravityConnector(str(fake_agy), Path(provider.connector_identity["home"]), timeout_s=10) as conn:
+            async with AntigravityConnector(str(fake_agy), Path(provider.connector_identity["home"]), timeout_s=FAKE_AGY_DEADLINE_S) as conn:
                 return await conn.complete(provider.model, material["messages"])
         resp, outcome = await owner.execute(provider, material, do_send)
         assert outcome.decision == "ALLOW" and resp["text"] == "PONG"
@@ -601,7 +606,7 @@ def test_parse_antigravity_usage_5h_and_weekly_and_format_line():
 def test_fetch_antigravity_quota_runs_in_isolated_home(tmp_path):
     fake_agy = _make_fake_agy(tmp_path, "ok")
     home = tmp_path / "managed-home"
-    quota = asyncio.run(fetch_antigravity_quota(str(fake_agy), home, timeout_s=10))
+    quota = asyncio.run(fetch_antigravity_quota(str(fake_agy), home, timeout_s=FAKE_AGY_DEADLINE_S))
     assert quota["ok"] is True
     assert quota["families"]["gemini"]["5h"]["pct"] == 91.0
     assert quota["families"]["gemini"]["weekly"]["pct"] == 64.0

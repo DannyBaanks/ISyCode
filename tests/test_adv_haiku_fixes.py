@@ -471,10 +471,19 @@ def test_permissions_usage_and_ui_slash_commands_run_mid_turn_without_interrupti
                     break
             assert isinstance(app.screen, ConfirmScreen)
             assert app._loop_task is running_loop and not running_loop.done()
-            for _ in range(50):  # pushed is not yet laid out on slow runners
-                if app.screen.query("#tailscale-confirm") and app.screen.query_one("#tailscale-confirm").region.area:
-                    break
+            # The dialog is centred, so its buttons move while its text is still being
+            # laid out. The pilot fixes the click position before it pauses: wait
+            # until the button has an area and stays in place.
+            region, still = None, 0
+            for _ in range(200):
                 await pilot.pause(0.05)
+                found = app.screen.query("#tailscale-confirm")
+                current = found.first().region if found else None
+                still = still + 1 if current and current == region else 0
+                region = current
+                if still >= 3:
+                    break
+            assert still >= 3
             assert await pilot.click("#tailscale-confirm")
             for _ in range(50):
                 await pilot.pause(0.05)
