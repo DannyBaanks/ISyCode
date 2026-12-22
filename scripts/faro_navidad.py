@@ -386,11 +386,12 @@ class Christmas:
         y = MOON[1] + 4 - 14 * sin((x - 300) / 230)
         run *= TAU
         # Moonlight catches the upper edge of every silhouette.
-        for ink, p.shift in (("a9c6ee", (-0.8, -1.8)), ("0b1230", (0, 0))):
+        for ink, p.shift in (("a9c6ee", (-0.8, -1.8)), ("a9794c", (0, 0))):
             self.team(p, x, y, run, ink)
 
     def team(self, p, x, y, run, ink):
-        p.path(ink, [(x - 78, y - 12), (x - 74, y + 5), (x - 42, y + 5), (x - 34, y - 6),
+        body = "c22f42" if ink == "a9794c" else ink
+        p.path(body, [(x - 78, y - 12), (x - 74, y + 5), (x - 42, y + 5), (x - 34, y - 6),
                      (x - 48, y - 4), (x - 56, y - 6), (x - 68, y - 6)])
         p.line(ink, x - 80, y + 10, x - 36, y + 10, 2)
         p.oval("8c1c2c", x - 54, y - 11, 7, 8)
