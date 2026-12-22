@@ -308,6 +308,45 @@ def test_reveal_does_not_crash_when_the_current_row_is_not_mounted(tui, capsys):
         run(scenario)
 
 
+def test_a_focused_row_waits_for_the_effort_slider(tui, capsys):
+    """macOS CI on 447e0367: a row took focus before the slider was in the tree."""
+    from isycode.tui_effort_slider import EffortSlider
+    from isycode.tui_screens_harness import ModelChoice
+
+    async def scenario(app, pilot):
+        app._models_scope = "openai"
+        screen = ModelsScreen(app._branch_entries("models"), provider_scope="openai")
+        await app.push_screen(screen)
+        await pilot.pause()
+        row = next(item for item in screen.query(ModelChoice)
+                   if screen.choices[item.id]["value"] == "openai|gpt-6-luna")
+        screen.set_focus(None)
+        row.focus()
+        await pilot.pause()
+        expected = screen.query_one("#models-effort", EffortSlider).stops
+        assert len(expected) > 1
+
+        await screen.query_one("#models-effort").remove()
+        screen.set_focus(None)
+        row.focus()
+        await pilot.pause()
+        await pilot.press("right")
+        assert app.screen is screen
+        assert screen.selected_model_value == "openai|gpt-6-luna"
+
+        # The slider arrives after the focus: it still gets the row's levels.
+        screen._show_effort(screen.selected_model_value)
+        await screen.query_one("#models-card").mount(EffortSlider(id="models-effort"))
+        for _ in range(100):
+            if screen.query_one("#models-effort", EffortSlider).stops == expected:
+                break
+            await pilot.pause(.02)
+        assert screen.query_one("#models-effort", EffortSlider).stops == expected
+
+    with capsys.disabled():
+        run(scenario)
+
+
 def test_narrow_terminal_stacks_the_card_below_the_list(tui, capsys):
     async def scenario(app, pilot):
         screen = await open_nvidia(app, pilot)
