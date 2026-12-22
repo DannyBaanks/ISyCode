@@ -13,7 +13,8 @@ reflejos siguen en movimiento. Al desvanecerse el nombre, el haz gira hacia
 la izquierda.
 El chat y los controles mantienen sus colores.
 
-La animación se pausa bajo los diálogos y queda fija al pasar al historial.
+La animación se pausa bajo los diálogos y cuando la ventana pierde el foco. Queda
+fija al pasar al historial.
 Activa **Movimiento reducido** en los ajustes para ver el fotograma inicial.
 En modo ASCII se muestra el resumen de estado.
 
@@ -79,7 +80,15 @@ En el chat, el nombre ISyCode lleva un copo en lugar del destello.
 ```bash
 python3 scripts/faro_navidad.py navidad.isyvg --phase 0.1
 python3 scripts/faro_navidad.py navidad-prueba.rgbz
+python3 scripts/faro_real.py navidad-real-prueba.rgbz
 ```
+
+El volumen lo añade `scripts/faro_luz.py`, que necesita NumPy y SciPy. Dibuja
+cada programa ISyVG dos veces: con sus colores y con un número por trazo. Con esos
+números calcula el relieve, las sombras de contacto, la bruma de los planos
+lejanos, los reflejos del agua y la luz de ventanas y foquitos. `LAYERS` fija la
+bruma, el relieve y el grano de cada capa. Los programas `.isyvg` conservan los
+colores planos. Cada atlas tarda uno o dos minutos en compilarse.
 
 En esas fechas también se encienden foquitos en la línea superior de los marcos,
 o en la inferior si no hay otra. Sustituyen algunos guiones del propio marco,
@@ -93,6 +102,19 @@ Todos comparten un reloj, que repinta una línea por cada marco a la vista.
 Se apagan en Configuración, Preferencias, Luces navideñas. Ese ajuste también
 devuelve la portada de todo el año. Para probar fuera de temporada, arranca
 con `ISYCODE_SEASON=on`. Con `off` se desactiva aunque sea diciembre.
+
+## Imagen real en kitty
+
+En kitty, la aldea navideña se muestra como una imagen de 1200 × 480 píxeles. Al
+arrancar, ISyCode pregunta a la terminal si admite imágenes. Si no responde, usa
+las celdas de siempre. Los cuadros están en
+`src/isycode/assets/faro_navidad_real.rgbz`, con 256 colores para la noche y otros
+256 para el título. Con movimiento reducido se ve la imagen fija.
+
+Dentro de tmux o por SSH se usan celdas. También en el Faro Azul del resto del
+año, que no tiene imagen propia. Para ver celdas en kitty, arranca con
+`ISYCODE_CELLS=sextants`. Con `ISYCODE_CELLS=image` se pregunta también a otras
+terminales, como Ghostty. Solo se ha probado en kitty 0.32.
 
 ## Tamaño de los píxeles
 

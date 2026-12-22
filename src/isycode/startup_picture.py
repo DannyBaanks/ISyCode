@@ -216,9 +216,11 @@ def grid(columns: int, box, cell: tuple[int, int]) -> tuple[int, int, int, int] 
 
 @lru_cache(maxsize=4)
 def _rows_text(columns: int, rows: int, total: int, total_rows: int, left: int, top: int) -> tuple[str, ...]:
-    # Every cell states both marks, so a dialog can cut a row anywhere.
+    # Every cell states both marks, so a dialog can cut a row anywhere. Rich finds
+    # the cut by proportion and rounds down, which could strand a mark. One more on the last
+    # cell tips it over. It is the high byte of the image number, and here means 0.
     return tuple(
-        "".join(_PLACEHOLDER + MARKS[row] + MARKS[column] for column in range(left, left + columns))
+        "".join(_PLACEHOLDER + MARKS[row] + MARKS[column] for column in range(left, left + columns)) + MARKS[0]
         if row < total_rows else " " * columns
         for row in range(top, top + rows)
     )

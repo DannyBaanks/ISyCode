@@ -87,8 +87,9 @@ def test_the_sleigh_visits_one_loop_in_four_and_only_the_sky():
     assert visit != usual
     assert usual == shot(middle + 2 * art.FRAME_COUNT) == shot(middle - art.FRAME_COUNT)
     assert visit == shot(middle + art.LOOP_FRAMES)
-    # Below the skyline both takes are the same picture.
-    assert visit[8 * 540 :] == usual[8 * 540 :]
+    # Below the skyline only a faint reflection crosses the bay.
+    gap = [abs(a - b) for a, b in zip(visit, usual)]
+    assert max(gap[: 8 * 540]) > 100 and max(gap[8 * 540 :]) < 32
     outside = art.FLYBY.start - 1
     assert shot(outside) == shot(outside + art.FRAME_COUNT)
 
