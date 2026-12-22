@@ -27,6 +27,54 @@ def _same_picture_all_year(monkeypatch):
     monkeypatch.setenv("ISYCODE_CELLS", "quadrants")
 
 
+async def _until_clickable(pilot, target, offset) -> None:
+    """Wait until a click target stops moving and is under the pointer.
+
+    Bounded, and silent when it gives up: some tests click something hidden or
+    covered on purpose, and the click itself reports a missing target.
+    """
+    from textual.css.query import NoMatches
+    from textual.errors import NoWidget
+    from textual.widget import Widget
+    previous, still = None, 0
+    for _ in range(60):
+        await pilot.pause(0.03)
+        screen = pilot.app.screen
+        try:
+            widget = target if isinstance(target, Widget) else screen.query_one(target)
+            region = widget.region
+            point = ((region.x + offset[0], region.y + offset[1]) if tuple(offset) != (0, 0)
+                     else tuple(region.center))
+            under, _region = pilot.app.get_widget_at(int(point[0]), int(point[1]))
+            ready = bool(region.area) and widget in under.ancestors_with_self
+        except (NoMatches, NoWidget):
+            region, ready = None, False
+        still = still + 1 if ready and region == previous else 0
+        previous = region
+        if still >= 2:
+            return
+
+
+@pytest.fixture(autouse=True)
+def _clicks_wait_for_the_layout(monkeypatch):
+    """Click widgets where they end up, not where they were passing through.
+
+    Textual's pilot fixes the click position and only then pauses. On a slow
+    runner a dialog is still being laid out at that point, its button moves, and
+    the click lands beside it: hosted Intel Macs kept failing a different test
+    on each run because of it.
+    """
+    from textual.pilot import Pilot
+    original = Pilot.click
+
+    async def click(self, widget=None, offset=(0, 0), *args, **kwargs):
+        if widget is not None:
+            await _until_clickable(self, widget, offset)
+        return await original(self, widget, offset, *args, **kwargs)
+
+    monkeypatch.setattr(Pilot, "click", click)
+
+
 @pytest.fixture
 def synthetic_windows_storage(tmp_path, monkeypatch):
     """Native process controls only; this fake certifies NO physical quota."""
