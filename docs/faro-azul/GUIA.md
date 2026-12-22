@@ -81,10 +81,14 @@ python3 scripts/faro_navidad.py navidad.isyvg --phase 0.1
 python3 scripts/faro_navidad.py navidad-prueba.rgbz
 ```
 
-En esas fechas también se encienden foquitos en el borde superior del cuadro
-de mensaje y en el del menú. Sustituyen algunos guiones del propio
-marco, así que no ocupan filas ni columnas. Los diálogos de aprobación no los
-llevan. Con movimiento reducido quedan fijos y en modo ASCII no aparecen.
+En esas fechas también se encienden foquitos en la línea superior de los marcos,
+o en la inferior si no hay otra. Sustituyen algunos guiones del propio marco,
+así que no ocupan filas ni columnas. Los marcos de menos de 24 columnas y los
+botones no los llevan. Tampoco las ventanas que piden una decisión: solo se
+encienden las que figuran en `LIT_SCREENS`, en `src/isycode/festive.py`. Con
+movimiento reducido quedan fijos y en modo ASCII no aparecen.
+
+Todos comparten un reloj, que repinta una línea por cada marco a la vista.
 
 Se apagan en Configuración, Preferencias, Luces navideñas. Ese ajuste también
 devuelve la portada de todo el año. Para probar fuera de temporada, arranca

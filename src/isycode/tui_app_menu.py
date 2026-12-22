@@ -44,7 +44,6 @@ from isycode.tui_presentation import MenuHeading, SettingRow
 from isycode.tui_theme import _authority_capability_label
 from isycode.localization import tr
 from isycode import festive
-from isycode.festive import Garland
 from urllib.parse import urlparse
 
 if TYPE_CHECKING:
@@ -1068,8 +1067,7 @@ class MenuMixin:
                 group._check_spinner()
             for card in screen.query(CommandOutputCard):
                 card._check_spinner()
-            for garland in screen.query("*").results(Garland):
-                garland.sync_garland()
+        self._lights.sync()
         self._open_settings_menu()
 
     def _menu_festive_toggle(self, entry):
@@ -1082,9 +1080,7 @@ class MenuMixin:
             return
         self._festive_lights = enabled
         festive.allow(enabled)
-        for screen in self.screen_stack:
-            for garland in screen.query("*").results(Garland):
-                garland.sync_garland()
+        self._lights.sync()
         self._paint_idle()
         self._open_settings_menu()
 

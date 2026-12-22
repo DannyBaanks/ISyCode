@@ -2137,8 +2137,8 @@ msgstr "Holiday lights · {state}"
 msgid "Holiday lights"
 msgstr "Holiday lights"
 
-msgid "Snowy village and small lights on a few frames from 1 December to 6 January."
-msgstr "Snowy village and small lights on a few frames from 1 December to 6 January."
+msgid "Snowy village and small lights on the frames from 1 December to 6 January."
+msgstr "Snowy village and small lights on the frames from 1 December to 6 January."
 
 msgid "Reduced motion · {state}"
 msgstr "Reduced motion · {state}"

@@ -39,7 +39,6 @@ from isycode.tui_theme import (
     plain_text,
     static_content,
 )
-from isycode.festive import Garland
 from isycode.localization import tr
 from isycode.sidebar_files import parse_local_file_link
 from isycode.tui_copy import (
@@ -506,10 +505,6 @@ def _rail_file_button(label: str, *, fit: bool = False, **kwargs) -> Button:
 
 def fit_rail_button(button: Button, label: str) -> None:
     button.styles.width = cell_len(label)
-
-
-class FestiveCard(Garland, Vertical):
-    """The command menu's frame; it wears the seasonal lights."""
 
 
 class SidePanel(Vertical):

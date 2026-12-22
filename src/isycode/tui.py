@@ -160,7 +160,6 @@ from isycode.tui_widgets import (
     IdleBoard,
     ExpandableBox,
     SidePanel,
-    FestiveCard,
     ChatArea,
     SelectableText,
     CommandOutputCard,
@@ -549,7 +548,7 @@ class TUIApp(SessionMixin, RailMixin, ProviderMixin, GusMixin, AuthorityMixin, R
                         yield Button(tr("⚙"), id="settings-button")
             yield SidePanel(id="side-panel")
         with Vertical(id="action-menu"):
-            with FestiveCard(id="action-card"):
+            with Vertical(id="action-card"):
                 yield Static(tr("Commands"), id="action-title")
                 yield Static("", id="action-description")
                 yield Input(placeholder=tr("Filter this list…"), id="action-search")
@@ -685,6 +684,7 @@ class TUIApp(SessionMixin, RailMixin, ProviderMixin, GusMixin, AuthorityMixin, R
     def on_mount(self) -> None:
         from isycode.option_click_guard import install as _install_option_click_guard
         _install_option_click_guard()
+        festive.install(self)
         if self._high_contrast:
             self._apply_high_contrast(True)
         self._apply_sidebar_file_preview(self._sidebar_file_preview)
@@ -1606,7 +1606,7 @@ class TUIApp(SessionMixin, RailMixin, ProviderMixin, GusMixin, AuthorityMixin, R
             self._entry(tr("Reduced motion · {state}", state=on if self._reduced_motion else off), "motion_toggle", "",
                         "Keep activity symbols static and disable compact text scrolling."),
             self._entry(tr("Holiday lights · {state}", state=on if self._festive_lights else off), "festive_toggle", "",
-                        "Snowy village and small lights on a few frames from 1 December to 6 January."),
+                        "Snowy village and small lights on the frames from 1 December to 6 January."),
             self._entry(tr("High contrast display · {state}",
                            state=on if self._high_contrast else off), "contrast_toggle", "",
                         "Brighten text and focused frames while keeping the shared black surfaces."),
@@ -1689,7 +1689,7 @@ class TUIApp(SessionMixin, RailMixin, ProviderMixin, GusMixin, AuthorityMixin, R
                 "shortcuts": "Browse commands and keyboard shortcuts.",
                 "sounds_toggle": "Distinct bell rhythms for completion, approval, questions and errors; terminal audible bell must be enabled.",
                 "contrast_toggle": "Brighten text and focused frames while keeping the shared black surfaces.",
-                "festive_toggle": "Snowy village and small lights on a few frames from 1 December to 6 January.",
+                "festive_toggle": "Snowy village and small lights on the frames from 1 December to 6 January.",
                 "ascii_toggle": "Replace ✓/✗/●/○ and the banner art with plain ASCII marks for terminals without Unicode.",
                 "marquee_toggle": "Scroll completed text in collapsed headers. Use Space to expand a box. Reduced motion disables this scrolling.",
                 "sidebar_preview_toggle": "Show a preview box below the file tree in the sidebar.",
