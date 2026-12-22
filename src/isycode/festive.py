@@ -137,6 +137,8 @@ class Lights:
                 self._repaint(widget)
 
     def beat(self) -> None:
+        if not self.app.app_focus:
+            return  # nobody is looking: hold the lights as they are
         self.phase = (self.phase + 1) % 3
         screen = self.app.screen
         for widget in list(self._painted):

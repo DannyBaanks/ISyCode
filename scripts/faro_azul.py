@@ -1023,8 +1023,11 @@ def program(phase=0.0):
     return "\n".join(pen.ops) + "\n"
 
 
-def scene_rgb(sheets):
-    """Rasterise one frame. A sheet is a program, or a program and its opacity."""
+def scene_rgb(sheets, full=False):
+    """Rasterise one frame. A sheet is a program, or a program and its opacity.
+
+    ``full`` keeps the size of the vector canvas instead of halving it.
+    """
     import gi
     import isyvg
 
@@ -1040,8 +1043,8 @@ def scene_rgb(sheets):
             image = layer
         else:
             layer.composite(image, 0, 0, W, H, 0, 0, 1, 1, GdkPixbuf.InterpType.NEAREST, round(255 * opacity))
-    width, height = W // 2, H // 2
-    small = image.scale_simple(width, height, GdkPixbuf.InterpType.BILINEAR)
+    width, height = (W, H) if full else (W // 2, H // 2)
+    small = image if full else image.scale_simple(width, height, GdkPixbuf.InterpType.BILINEAR)
     assert small.get_n_channels() == 4 and small.get_rowstride() == width * 4
     rgb = bytearray(small.get_pixels())
     del rgb[3::4]

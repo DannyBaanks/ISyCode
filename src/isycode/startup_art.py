@@ -1,8 +1,8 @@
 """Faro Azul, a responsive header compiled from ISyVG paths.
 
 Each cell holds two colours over four quarters, or over six parts where the
-terminal draws sextants. In December the village is dressed for Christmas. The scene is drawn only
-where it stays legible: a wide chat gets the whole panorama, a narrow one
+terminal draws sextants. In December the village is dressed for Christmas, and
+kitty shows it as a real picture. The scene is drawn only where it stays legible: a wide chat gets the whole panorama, a narrow one
 gets the lighthouse and the moon at a readable scale, a shallow one gets a
 centred strip, and a chat too small for any of those gets no picture at all.
 """
@@ -17,7 +17,7 @@ from pathlib import Path
 from rich.cells import cell_len
 from rich.text import Text
 
-from isycode import festive
+from isycode import festive, startup_picture
 from isycode.terminal_art import (
     _box_resize,
     cell_rows,
@@ -97,11 +97,17 @@ def _base(path: Path, index: int) -> int:
     return int.from_bytes(_unpack(_atlas(path)[index]), "little")
 
 
+def _chunk(frame: int) -> int:
+    """Where the festive atlases keep this frame: the sleigh's take goes after the loop."""
+    index = frame % FRAME_COUNT
+    visit = index in FLYBY and frame % LOOP_FRAMES < FRAME_COUNT
+    return FRAME_COUNT + index - FLYBY.start if visit else index
+
+
 def _frame(path: Path, frame: int) -> bytes:
     index = frame % FRAME_COUNT
     chunks = _atlas(path)
-    visit = len(chunks) > FRAME_COUNT and index in FLYBY and frame % LOOP_FRAMES < FRAME_COUNT
-    rgb = _unpack(chunks[FRAME_COUNT + index - FLYBY.start if visit else index])
+    rgb = _unpack(chunks[_chunk(frame) if len(chunks) > FRAME_COUNT else index])
     keyframe = TITLE_START if TITLE_START <= index <= TITLE_END else 0
     if index != keyframe:
         rgb = (int.from_bytes(rgb, "little") ^ _base(path, keyframe)).to_bytes(len(rgb), "little")
@@ -133,6 +139,16 @@ def frame_pixels(frame, box, columns, rows, *, tall=2, path=None):
     return _box_resize(right - left, bottom - top, cropped, columns * 2, rows * tall)
 
 
+def uses_picture() -> bool:
+    return festive.active() and startup_picture.available()
+
+
+def _cell_aspect() -> float:
+    """Height of a cell over its width. Drawn cells assume 2; a picture needs the real one."""
+    cell = startup_picture.cell_size() if uses_picture() else None
+    return min(3.0, max(1.5, cell[1] / cell[0])) if cell else 2.0
+
+
 def plan_landscape(
     width: int, max_rows: int | None = None
 ) -> tuple[int, int, tuple[int, int, int, int]] | None:
@@ -142,12 +158,13 @@ def plan_landscape(
     if width < MIN_SCENE_COLUMNS or limit < MIN_SCENE_ROWS:
         return None
     source_width, source_height = source_size()
+    aspect = _cell_aspect()
     scale = max(width / source_width, _MIN_SCALE)
-    scale = min(scale, limit * 2 / _SKY_BAND)
+    scale = min(scale, limit * aspect / _SKY_BAND)
     columns = min(width, max(1, round(source_width * scale)))
-    rows = min(limit, max(1, int(source_height * scale / 2)))
+    rows = min(limit, max(1, int(source_height * scale / aspect)))
     crop_width = min(source_width, max(1, round(columns / scale)))
-    crop_height = min(source_height, max(1, round(rows * 2 / scale)))
+    crop_height = min(source_height, max(1, round(rows * aspect / scale)))
     left = round((source_width - crop_width) * _CROP_ANCHOR)
     return columns, rows, (left, 0, left + crop_width, crop_height)
 
@@ -156,17 +173,38 @@ def landscape_fits(width: int, max_rows: int | None = None) -> bool:
     return plan_landscape(width, max_rows) is not None
 
 
+def _packed_cell(parts: bytes) -> bytes:
+    """Nine bytes: the glyph's code point and the two colours of the cell."""
+    if len(parts) == 18:
+        glyph, style = sextant_cell(parts)
+    else:
+        (line,) = quadrant_lines(1, 1, parts)
+        glyph, style = line.plain, line.spans[0].style
+    return ord(glyph).to_bytes(3, "big") + bytes.fromhex(style[1:7] + style[12:18])
+
+
 @lru_cache(maxsize=16384)
-def _cell(parts: bytes):
+def _cell(packed: bytes):
     """Stationary cells share both glyph and true-colour style across frames."""
+    from rich.color import Color
     from rich.segment import Segment
     from rich.style import Style
 
-    if len(parts) == 18:
-        glyph, style = sextant_cell(parts)
-        return Segment(glyph, Style.parse(style))
-    (line,) = quadrant_lines(1, 1, parts)
-    return Segment(line.plain, Style.parse(line.spans[0].style))
+    glyph = chr(int.from_bytes(packed[:3], "big"))
+    return Segment(glyph, Style(color=Color.from_rgb(*packed[3:6]), bgcolor=Color.from_rgb(*packed[6:])))
+
+
+@lru_cache(maxsize=FRAME_COUNT + len(FLYBY))
+def _packed_frame(path: Path, frame: int, box, columns: int, rows: int, tall: int) -> bytes:
+    """A drawn frame, about 25 KB. Later loops skip the unpacking, averaging and splitting."""
+    pixels = frame_pixels(frame, box, columns, rows, tall=tall, path=path)
+    stride = columns * 6
+    packed = []
+    for row in range(rows):
+        start = row * stride * tall
+        bands = [pixels[start + n * stride : start + (n + 1) * stride] for n in range(tall)]
+        packed += [_packed_cell(b"".join([band[i : i + 6] for band in bands])) for i in range(0, stride, 6)]
+    return b"".join(packed)
 
 
 def _camera_box(box, frame, floor=0):
@@ -200,20 +238,38 @@ def animation_strips(width: int, budget: int, frame: int):
     path = scene_path()
     # The festive letters stand in the bay, lower than the everyday ones.
     box = _camera_box(box, frame, 344 if path == FESTIVE_PATH else 0)
-    tall = cell_rows()
-    pixels = frame_pixels(frame, box, columns, rows, tall=tall, path=path)
+    # Frames that look the same share one entry, whichever loop they belong to.
+    index = frame % FRAME_COUNT
+    same = index if _chunk(frame) >= FRAME_COUNT or index not in FLYBY else index + FRAME_COUNT
+    packed = _packed_frame(path, same, box, columns, rows, cell_rows())
     gap = width - columns
-    stride = columns * 6
+    stride = columns * 9
     strips = []
-    for row in range(rows):
-        start = row * stride * tall
-        bands = [pixels[start + n * stride : start + (n + 1) * stride] for n in range(tall)]
-        cells = [_cell(b"".join([band[i : i + 6] for band in bands])) for i in range(0, stride, 6)]
+    for start in range(0, len(packed), stride):
+        cells = [_cell(packed[i : i + 9]) for i in range(start, start + stride, 9)]
         if gap:
             cells.insert(0, Segment(" " * (gap // 2)))
             cells.append(Segment(" " * (gap - gap // 2)))
         strips.append(Strip(cells, width))
     return tuple(strips)
+
+
+def picture_strips(width: int, budget: int, frame: int, image: int):
+    """The bytes that load this frame into ``image`` and the text that shows it, or None."""
+    plan = plan_landscape(width, budget)
+    cell = startup_picture.cell_size()
+    if not plan or not cell:
+        return None
+    columns, rows, box = plan
+    layout = startup_picture.grid(columns, _camera_box(box, frame, 344), cell)
+    if layout is None:
+        return None
+    try:
+        data = startup_picture.png(*startup_picture.frame_indices(frame % FRAME_COUNT, _chunk(frame)))
+    except (OSError, ValueError, IndexError, struct.error, zlib.error):
+        return None
+    return (startup_picture.transmit(image, *layout[:2], data),
+            startup_picture.strips(width, columns, rows, layout, image))
 
 
 def scene_changes(previous, current, width):
@@ -288,4 +344,5 @@ __all__ = [
     "plan_landscape",
     "render_landscape",
     "source_size",
+    "uses_picture",
 ]

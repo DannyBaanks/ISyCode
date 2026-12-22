@@ -179,6 +179,7 @@ class IdleBoard(Static):
     _scene_frame = 0
     _scene_grid = None
     _scene_strips = ()
+    _scene_image = 0  # 0 while the scene is made of cells
 
     def on_mount(self) -> None:
         self.styles.height = "auto"
@@ -195,8 +196,20 @@ class IdleBoard(Static):
         if self._scene_timer is not None:
             self._scene_timer.stop()
             self._scene_timer = None
-        self._scene_strips = ()
+        self._drop_scene()
         self._scene_grid = None
+
+    def _drop_scene(self) -> None:
+        self._scene_strips = ()
+        if self._scene_image:
+            from isycode.startup_picture import forget
+            self._scene_image = 0
+            self._to_terminal(forget())
+
+    def _to_terminal(self, data: str) -> None:
+        driver = getattr(self.app, "_driver", None)
+        if driver is not None:
+            driver.write(data)
 
     def on_hide(self) -> None:
         self._stop_scene()
@@ -205,9 +218,10 @@ class IdleBoard(Static):
         self._stop_scene()
 
     def _visible_grid(self):
+        from isycode.startup_art import uses_picture
         if (not self.is_mounted or not self.display or self.has_class("startup-archived")
                 or self.has_class("modal-covered") or self.app.screen is not self.screen
-                or getattr(self.app, "_reduced_motion", False)
+                or getattr(self.app, "_reduced_motion", False) and not uses_picture()
                 or self._painted_width != self.content_size.width):
             return None
         grid = self._painted_width, self._painted_rows
@@ -216,24 +230,48 @@ class IdleBoard(Static):
     async def _advance_scene(self) -> None:
         import asyncio
 
-        from isycode.startup_art import LOOP_FRAMES, animation_strips, scene_changes
+        from isycode.startup_art import (
+            LOOP_FRAMES,
+            animation_strips,
+            picture_strips,
+            scene_changes,
+            uses_picture,
+        )
+        from isycode.startup_picture import IMAGES
 
         grid = self._visible_grid()
         if grid is None:
             if self._scene_strips:
-                self._scene_strips = ()
+                self._drop_scene()
                 self.refresh()
             if self.has_class("startup-archived"):
                 self._stop_scene()
             return
-        index = (self._scene_frame + 1) % LOOP_FRAMES
-        strips = await asyncio.to_thread(animation_strips, *grid, index)
+        picture = uses_picture()
+        still = bool(getattr(self.app, "_reduced_motion", False))
+        drawn = self._scene_strips and self._scene_grid == grid and picture == bool(self._scene_image)
+        # A window nobody is typing in keeps its last frame.
+        if drawn and (not self.app.app_focus or still and not self._scene_frame):
+            return
+        index = 0 if still else (self._scene_frame + 1) % LOOP_FRAMES
+        image, data, painted = 0, "", None
+        if picture:
+            image = IMAGES[self._scene_image == IMAGES[0]]
+            data, painted = await asyncio.to_thread(picture_strips, *grid, index, image) or ("", None)
+        if painted is None:
+            image = 0
+            painted = await asyncio.to_thread(animation_strips, *grid, index)
         if grid == self._visible_grid():
             previous = self._scene_strips if self._scene_grid == grid else ()
+            if self._scene_image and not image:
+                self._drop_scene()
+            if data:
+                self._to_terminal(data)
             self._scene_grid = grid
             self._scene_frame = index
-            self._scene_strips = strips
-            dirty = tuple(scene_changes(previous, strips, grid[0]))
+            self._scene_strips = painted
+            self._scene_image = image
+            dirty = tuple(scene_changes(previous, painted, grid[0]))
             if dirty:
                 self.refresh(*dirty)
 

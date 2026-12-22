@@ -747,6 +747,13 @@ class TUIApp(SessionMixin, RailMixin, ProviderMixin, GusMixin, AuthorityMixin, R
         # A saved preference is not an Authority grant, approval, or Sentinel decision.
         self._bridge_enabled = False
 
+    def run(self, *args, **kwargs):
+        from isycode import startup_picture
+
+        if not (kwargs.get("headless") or kwargs.get("inline")):
+            startup_picture.probe()
+        return super().run(*args, **kwargs)
+
     async def on_unmount(self, event) -> None:
         """Stop every lane before releasing widgets and optional local services."""
         del event

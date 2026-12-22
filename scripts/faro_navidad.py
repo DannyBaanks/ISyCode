@@ -535,10 +535,10 @@ def sheets(phase=0.0, visitor=False):
     return list(p.pages())
 
 
-def frame(index):
+def frame(index, full=False):
     if index < FRAMES:
-        return scene_rgb(sheets(index / FRAMES))
-    return scene_rgb(sheets((FLYBY.start + index - FRAMES) / FRAMES, visitor=True))
+        return scene_rgb(sheets(index / FRAMES), full)
+    return scene_rgb(sheets((FLYBY.start + index - FRAMES) / FRAMES, visitor=True), full)
 
 
 if __name__ == "__main__":
