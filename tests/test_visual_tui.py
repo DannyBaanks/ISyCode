@@ -361,7 +361,9 @@ def test_splash_archived_before_its_first_measured_frame_still_paints(tmp_path, 
             await pilot.pause()
             board = app.query_one("#idle-board")
             assert board._painted_width == 0
-            app._mount_user_turn("hola")
+            # Taller than one line: whether a one-line turn overflows the chat
+            # depends on how many startup notices sit beside the board.
+            app._mount_user_turn("hola\n" + "\n".join(f"línea {n}" for n in range(1, 7)))
             chat = app.query_one(ChatArea)
             for _ in range(100):
                 await pilot.pause(0.05)
@@ -400,6 +402,12 @@ def test_splash_shows_its_first_frame_before_layout_measures_it(tmp_path, monkey
         async with app.run_test(size=(120, 40)) as pilot:
             await pilot.pause()
             board = app.query_one("#idle-board", IdleBoard)
+            # The first paint is queued; a slow host may not have run it yet.
+            # Nothing else can fill the board here, so waiting hides no bug.
+            for _ in range(100):
+                if board._painted_width:
+                    break
+                await pilot.pause(0.05)
             assert plain_text(board).strip(), "the splash must not stay blank"
 
     with capsys.disabled():

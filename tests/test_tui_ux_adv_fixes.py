@@ -421,6 +421,26 @@ def _hold_startup(monkeypatch) -> tuple:
     return gate, started
 
 
+async def _startup_parked(pilot, started) -> None:
+    """Wait for the worker thread to reach the held step: a busy runner starts it late."""
+    for _ in range(200):
+        if started.is_set():
+            return
+        await pilot.pause(0.05)
+    raise AssertionError("startup must be parked inside its first disk step")
+
+
+async def _startup_finished(app, pilot) -> None:
+    """Wait for startup itself, then give its last focus callbacks time to run."""
+    for _ in range(200):
+        if app.ready:
+            break
+        await pilot.pause(0.05)
+    assert app.ready is True
+    for _ in range(8):
+        await pilot.pause()
+
+
 async def _walk_to(pilot, options, app, value: str) -> None:
     """Move the highlight to ``value`` with arrow keys only."""
     target = next(i for i, e in enumerate(app._menu_filtered) if e.get("value") == value)
@@ -487,8 +507,7 @@ def test_providers_keeps_focus_while_startup_is_still_running(tmp_path, monkeypa
         app = TUIApp()
         async with app.run_test(size=(120, 40)) as pilot:
             await pilot.pause()
-            await pilot.pause()
-            assert started.is_set(), "startup must be parked inside its first disk step"
+            await _startup_parked(pilot, started)
             app._open_provider_menu()
             await pilot.pause()
             await pilot.pause()
@@ -500,9 +519,7 @@ def test_providers_keeps_focus_while_startup_is_still_running(tmp_path, monkeypa
             # Startup finishing used to pull the keyboard back to the composer,
             # so the next Enter went to an empty prompt and selected nothing.
             gate.set()
-            for _ in range(8):
-                await pilot.pause()
-            assert app.ready is True
+            await _startup_finished(app, pilot)
             assert app.focused is options, type(app.focused).__name__
             assert options.highlighted == walked, (options.highlighted, walked)
             await _walk_to(pilot, options, app, "lmstudio")
@@ -526,15 +543,13 @@ def test_startup_never_takes_focus_from_an_open_menu_or_modal(tmp_path, monkeypa
         app = TUIApp()
         async with app.run_test(size=(120, 40)) as pilot:
             await pilot.pause()
-            await pilot.pause()
-            assert started.is_set()
+            await _startup_parked(pilot, started)
             app.push_screen(QuickStartScreen(tmp_path, provider_ready=False))
             await pilot.pause()
             await pilot.pause()
             modal_focus = app.focused
             gate.set()
-            for _ in range(8):
-                await pilot.pause()
+            await _startup_finished(app, pilot)
             assert isinstance(app.screen, QuickStartScreen)
             assert app.focused is modal_focus, type(app.focused).__name__
             app.pop_screen()
@@ -551,9 +566,7 @@ def test_startup_never_takes_focus_from_an_open_menu_or_modal(tmp_path, monkeypa
             assert app.query_one("#action-menu").display is True
             assert app.focused is options, type(app.focused).__name__
             gate.set()
-            for _ in range(8):
-                await pilot.pause()
-            assert app.ready is True
+            await _startup_finished(app, pilot)
             assert app.focused is options, type(app.focused).__name__
             # Closing the menu hands the keyboard back to the composer, and the
             # finished startup leaves it there.
