@@ -98,7 +98,20 @@ def test_steer_recovers_from_a_transient_dns_failure(tmp_path, monkeypatch, fail
 
     monkeypatch.setattr(continuity_recovery, "wait_fixed", no_wait)
     if failure == "timeout":
-        monkeypatch.setattr(ProviderNetworkOwner, "DESTINATION_TIMEOUT_S", 0.05)
+        class OnlyTheSecondLookupIsShort:
+            """The held lookup expires; the others keep the product's own limit.
+
+            With one short limit for all, a busy runner also expired the retry,
+            and the turn went on to a second retry that nobody caused.
+            """
+            normal, reads = ProviderNetworkOwner.DESTINATION_TIMEOUT_S, 0
+
+            def __get__(self, owner, owner_type=None):
+                self.reads += 1
+                return 1.0 if self.reads == 2 else self.normal
+
+        monkeypatch.setattr(ProviderNetworkOwner, "DESTINATION_TIMEOUT_S",
+                            OnlyTheSecondLookupIsShort())
 
     reviews = []
     release_timeout = threading.Event()
@@ -110,7 +123,7 @@ def test_steer_recovers_from_a_transient_dns_failure(tmp_path, monkeypatch, fail
                 raise EgressDenied("provider host did not resolve")
             # Hold this lookup until the retry starts so a slow event loop
             # cannot let the worker finish before the destination timeout.
-            release_timeout.wait(5)
+            release_timeout.wait(30)
         if failure == "timeout" and len(reviews) >= 3:
             release_timeout.set()
         return ReviewedDestination("api.openai.com", 443, ("93.184.216.34",), "https")
@@ -137,10 +150,10 @@ def test_steer_recovers_from_a_transient_dns_failure(tmp_path, monkeypatch, fail
             await pilot.pause()
             prompt = app.query_one("#prompt-input")
             app._accept_prompt(prompt, "First instruction")
-            await asyncio.wait_for(ready.wait(), 5)
+            await asyncio.wait_for(ready.wait(), 30)
             task = app._loop_task
             app._accept_prompt(prompt, "/steer New steering instruction")
-            await asyncio.wait_for(task, 5)
+            await asyncio.wait_for(task, 30)
             await pilot.pause()
             assert len(reviews) == 3, "the steered request should be retried once"
             assert len(waits) == 1 and waits[0] == 3.0

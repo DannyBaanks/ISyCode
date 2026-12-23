@@ -43,9 +43,8 @@ async def _until_clickable(pilot, target, offset) -> None:
         try:
             widget = target if isinstance(target, Widget) else screen.query_one(target)
             region = widget.region
-            point = ((region.x + offset[0], region.y + offset[1]) if tuple(offset) != (0, 0)
-                     else tuple(region.center))
-            under, _region = pilot.app.get_widget_at(int(point[0]), int(point[1]))
+            # The pilot clicks the top-left corner plus the offset, not the centre.
+            under, _region = pilot.app.get_widget_at(region.x + offset[0], region.y + offset[1])
             ready = bool(region.area) and widget in under.ancestors_with_self
         except (NoMatches, NoWidget):
             region, ready = None, False
