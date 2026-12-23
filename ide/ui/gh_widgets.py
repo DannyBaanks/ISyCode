@@ -154,14 +154,14 @@ class RowDelegate(QStyledItemDelegate):
             painter.setBrush(QColor(data["dot"]))
             painter.drawEllipse(QPointF(left + 5, area.center().y() - 9), 5, 5)
             left += 20
-        metrics = QFontMetrics(small)
+        metrics = QFontMetrics(small, option.widget) if option.widget is not None else QFontMetrics(small)
         middle = area.center().y()
         if data.get("right"):
             width = metrics.horizontalAdvance(data["right"])
             painter.setFont(small)
             painter.setPen(QColor(theme.TEXT_FAINT))
-            painter.drawText(QRect(right - width, area.top(), width + 1, area.height()),
-                             Qt.AlignmentFlag.AlignVCenter, data["right"])
+            painter.drawText(QRect(left, area.top(), right - left + 1, area.height()),
+                             Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignRight, data["right"])
             right -= width + 14
         for symbol, color in reversed(data.get("marks", ())):
             icon(symbol, color, 16).paint(painter, right - 16, middle - 8, 16, 16)

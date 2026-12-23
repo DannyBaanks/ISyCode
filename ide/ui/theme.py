@@ -620,6 +620,11 @@ def apply_theme(app: QApplication) -> None:
     font.setPixelSize(FONT_MD)
     font.setHintingPreference(QFont.HintingPreference.PreferNoHinting)
     app.setFont(font)
+    # GNOME and KDE set their own font for some classes, and those win over the one of the application.
+    for name in ("QLabel", "QAbstractButton", "QPushButton", "QToolButton", "QCheckBox", "QRadioButton", "QAbstractItemView",
+                 "QListView", "QTreeView", "QHeaderView", "QMenu", "QMenuBar", "QMessageBox", "QStatusBar",
+                 "QTabBar", "QTipLabel", "QDockWidgetTitle", "QMdiSubWindowTitleBar", "QTitleBar"):
+        app.setFont(font, name)
     app.setStyleSheet(STYLESHEET)
     global _POLISHER
     if _POLISHER is None:

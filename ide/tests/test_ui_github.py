@@ -338,3 +338,18 @@ def test_the_year_rests_after_its_beam(qtbot):
 def test_ages_are_short_and_bad_dates_are_empty():
     from tests.github_fixture import past
     assert ago(past(minutes=5)) == "hace 5 min" and ago(past(days=3)) == "hace 3 d" and ago("mañana") == ""
+
+
+def test_the_letters_are_ours_even_where_the_desktop_sets_its_own(qtbot):
+    from PySide6.QtGui import QFont
+    from PySide6.QtWidgets import QApplication, QLabel, QListWidget, QPushButton
+    from ui.theme import UI_FONT, apply_theme
+    app = QApplication.instance()
+    for name in ("QLabel", "QPushButton", "QListView"):  # what GNOME does
+        app.setFont(QFont("Sans"), name)
+    apply_theme(app)
+    for kind in (QLabel, QPushButton, QListWidget):
+        widget = kind()
+        qtbot.addWidget(widget)
+        widget.ensurePolished()
+        assert widget.font().family() == UI_FONT
