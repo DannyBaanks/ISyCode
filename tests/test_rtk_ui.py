@@ -30,16 +30,25 @@ async def test_settings_enable_pins_displayed_binary_then_disable(tmp_path, monk
     monkeypatch.setattr(Settings, 'inspect', lambda self: identity)
     app = TUIApp()
     async with app.run_test(size=(120, 42)) as pilot:
+        async def until(reached):
+            """Inspecting and saving run in a worker thread; a busy runner is slower."""
+            for _ in range(200):
+                if reached():
+                    return
+                await pilot.pause(0.05)
+
         app.push_screen(RTKSettingsScreen())
         await pilot.pause(0.1)
         screen = app.screen
-        assert str(screen.query_one('#rtk-identity', Static).render()).find('0.51.0') >= 0
+        shown = lambda: str(screen.query_one('#rtk-identity', Static).render())
+        await until(lambda: '0.51.0' in shown())
+        assert '0.51.0' in shown()
         assert Settings().load()['enabled'] is False
         await pilot.click('#rtk-enable')
-        await pilot.pause(0.1)
+        await until(lambda: Settings().load()['enabled'])
         assert Settings().load()['sha256'] == identity['sha256']
         await pilot.click('#rtk-disable')
-        await pilot.pause(0.1)
+        await until(lambda: not Settings().load()['enabled'])
         assert Settings().load() == {'enabled': False}
 
 
