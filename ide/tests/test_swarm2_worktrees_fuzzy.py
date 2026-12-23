@@ -219,17 +219,15 @@ def test_workspace_git_watcher_emits_debounced_signal(qtbot, git_repo: Path):
 
 def test_github_auto_discover_uses_async_subprocess():
     import ast
-    src = Path(__file__).resolve().parent.parent.joinpath("ui", "panels", "github.py").read_text(encoding="utf-8")
-    tree = ast.parse(src)
-    calls = [
-        f"{node.func.value.id}.{node.func.attr}"
-        for node in ast.walk(tree)
-        if isinstance(node, ast.Call)
-        and isinstance(node.func, ast.Attribute)
-        and isinstance(node.func.value, ast.Name)
-    ]
-    assert "subprocess.run" not in calls
-    assert "asyncio.create_subprocess_exec" in calls
+    root = Path(__file__).resolve().parent.parent
+    used = {}
+    for parts in (("ui", "panels", "github.py"), ("core", "github_local.py"), ("core", "github_hub.py")):
+        tree = ast.parse(root.joinpath(*parts).read_text(encoding="utf-8"))
+        used[parts[-1]] = {ast.unparse(node.func) for node in ast.walk(tree) if isinstance(node, ast.Call)}
+        assert not any(name.startswith("subprocess.") or name.startswith("os.system") for name in used[parts[-1]])
+    # The search for folders lives in the core and waits for Git without holding the interface.
+    assert "github_local.discover" in used["github.py"]
+    assert "capture_process" in used["github_local.py"]
 
 
 # ---------------------------------------------------------------------------

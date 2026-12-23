@@ -513,6 +513,7 @@ class MainWindow(QMainWindow):
         self.github_panel = GitHubPanel(self.controller, busy_guard=lambda: self._agent_busy() or self._host_tool_busy())
         self.github_panel.folder_open_requested.connect(self._switch_workspace)
         self.github_panel.project_status_changed.connect(self._project_git_status)
+        self.github_panel.prompt_requested.connect(self._take_github_prompt)
         self.panel_bar.add_panel("GitHub", self.github_panel, status="")
 
         # Editor panel
@@ -1069,7 +1070,21 @@ class MainWindow(QMainWindow):
             self.editor_panel.open_file(str(self.editor_panel.current_path))
 
     def _github_busy(self) -> bool:
+        """Only what writes holds the agent; the queries of the GitHub view run next to it."""
         return self.github_panel._worker is not None and self.github_panel._worker.isRunning()
+
+    def _take_github_prompt(self, text: str, folder: str) -> None:
+        """Leave a request in the composer. It was made with text from GitHub, so the user reads it and sends it."""
+        if folder and Path(folder).resolve() != self.controller.working_dir.resolve():
+            self._switch_workspace(folder)
+        draft = self.chat.input.toPlainText().strip()
+        self.chat.input.setPlainText(draft + "\n\n" + text if draft else text)
+        self.panel_bar.show_title("Conversaciones")
+        self.chat.input.setFocus()
+        if folder and Path(folder).resolve() == self.controller.working_dir.resolve():
+            self.chat.add_system_message("Te dejé el texto listo abajo. Revísalo y envíalo cuando quieras.")
+        else:
+            self.chat.add_system_message("Te dejé el texto listo abajo, pero este proyecto no es la carpeta de ese repositorio. Ábrela antes de enviarlo.")
 
     def _refresh_project_selector(self) -> None:
         if not hasattr(self, "project_combo"):
@@ -1628,7 +1643,7 @@ class MainWindow(QMainWindow):
             if worker is not None and worker not in candidates:
                 candidates.append(worker)
         from ui.panels.config import _INSPECTIONS
-        candidates.extend(w for w in list(_INSPECTIONS) if w not in candidates)
+        candidates.extend(w for w in [*_INSPECTIONS, *self.github_panel.running_jobs()] if w not in candidates)
         running = []
         for worker in candidates:
             try:

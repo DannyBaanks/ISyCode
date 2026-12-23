@@ -82,28 +82,29 @@ def test_recent_sample_limit_is_explicit_and_unknown_counters_preserved(monkeypa
     assert report["sections"]["pulls"]["limited"]
 
 
-def test_activity_panel_loads_on_selection_without_enabling_pull(qtbot, tmp_path, monkeypatch):
+def test_panel_shows_a_repository_without_a_folder_and_offers_nothing_local(qtbot, tmp_path, monkeypatch):
+    """What other people wrote is shown as text, links go to GitHub and Pull needs a folder."""
     from ui.app import AppController
     from ui.panels.github import GitHubPanel
-    from PySide6.QtCore import Qt
+    from tests.github_fixture import FakeGh
+    monkeypatch.setenv("ISYCODE_IDE_HOME", str(tmp_path / "state"))
     panel = GitHubPanel(AppController(tmp_path))
     qtbot.addWidget(panel)
+    monkeypatch.setattr(panel.service, "_run", FakeGh())
     panel.show()
-    monkeypatch.setattr(panel.service, "_gh", fake_api(fixture_responses(), []))
-    panel._catalog_ready({"verified": True, "login": "Fixture", "may_have_more": False,
-                          "repositories": [{"name": "Fixture/project", "private": True}]})
-    qtbot.waitUntil(lambda: panel.metrics["stars"].text() == "8", timeout=3000)
-    qtbot.waitUntil(lambda: panel._worker is None)
+    panel.load_catalog()
+    qtbot.waitUntil(lambda: len(panel._repos) == 7 and not panel._readers, timeout=5000)
+    panel.open_repo("Fixture/faro")
+    qtbot.waitUntil(lambda: not panel._readers, timeout=5000)
+    assert panel.repo_page.lists["pulls"].count() == 3
     assert panel._selected_folder == ""
-    assert not panel.pull_button.isEnabled() and not panel.refresh_button.isEnabled()
-    assert "<script>not executable</script>" in panel.activity_views["pulls"].toPlainText()
-    assert "https://evil.invalid" not in panel.activity_views["pulls"].toHtml()
-    assert "private full body" not in panel.activity_views["commits"].toPlainText()
-    panel.search.setText("fixture/project")
-    assert not panel.tree.topLevelItem(0).isHidden()
-    assert panel.tree.topLevelItem(0).data(0, Qt.ItemDataRole.UserRole) == ("Fixture/project", "")
-    panel._selected_repo = "Fixture/other"
-    report = asyncio.run(panel.service.repository_details("Fixture/project"))
-    panel.metrics["stars"].setText("unchanged")
-    panel._show_activity(report)
-    assert panel.metrics["stars"].text() == "unchanged"
+    local = panel.repo_page.local.buttons
+    assert not local["clone"].isHidden() and local["pull"].isHidden() and local["push"].isHidden() and local["check"].isHidden()
+    panel.open_pull("Fixture/faro", 42)
+    qtbot.waitUntil(lambda: bool(panel.pull_page.data) and not panel._readers, timeout=5000)
+    assert "<script>no se ejecuta</script>" in panel.pull_page.talk.toPlainText()
+    assert "evil.invalid" not in panel.pull_page.talk.toHtml()
+    # The answer of another repository never lands on the page that is open.
+    panel.open_repo("Fixture/marea")
+    qtbot.waitUntil(lambda: not panel._readers, timeout=5000)
+    assert panel.repo_page.title.text() == "Fixture/marea" and panel.repo_page.lists["pulls"].count() == 0

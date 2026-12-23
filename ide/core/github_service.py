@@ -10,7 +10,7 @@ import re
 import shlex
 import shutil
 import uuid
-from dataclasses import asdict, dataclass
+from dataclasses import dataclass
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -117,15 +117,19 @@ class GitHubService:
     def __init__(self):
         self.links = RepoLinkStore()
 
-    async def _gh(self, arguments):
+    async def _run(self, arguments, *, timeout=40, limit=2_000_000):
+        """The only place that starts gh. No token is read, printed or exported."""
         binary = shutil.which("gh")
         if not binary:
             raise GitHubError("gh no está instalado. Instala GitHub CLI e inicia sesión con gh auth login.")
-        env = dict(os.environ, GH_HOST="github.com", GH_PROMPT_DISABLED="1", GH_PAGER="cat")
+        env = dict(os.environ, GH_HOST="github.com", GH_PROMPT_DISABLED="1", GH_PAGER="cat", NO_COLOR="1")
         try:
-            output = await capture_process([binary, *arguments], env=env, timeout=40)
+            return await capture_process([binary, *arguments], env=env, timeout=timeout, limit=limit)
         except (OSError, TimeoutError, ValueError):
             raise GitHubError("No se pudo consultar GitHub. Revisa gh, la red y la sesión.") from None
+
+    async def _gh(self, arguments):
+        output = await self._run(arguments)
         if output.returncode:
             raise GitHubError("GitHub rechazó la consulta. Revisa la sesión o los permisos con gh auth status.")
         try:
@@ -364,7 +368,8 @@ class GitSyncService:
             if not repo or not remote_branch:
                 raise GitHubError("Selecciona una rama con upstream de GitHub antes de comprobarla.")
             account = await GitHubService()._gh(["api", "--hostname", "github.com", "user"])
-            if not isinstance(account, dict) or str(account.get("login", "")).lower() != repo.split("/", 1)[0].lower():
+            login = str(account.get("login", "")) if isinstance(account, dict) else ""
+            if login.lower() != repo.split("/", 1)[0].lower() and not await self._readable(repo):
                 raise GitHubError("La cuenta activa de gh cambió. Vuelve a verificar la sesión y cargar sus repositorios.")
             # One explicit branch, no prune, force, tags, auto maintenance or FETCH_HEAD merge.
             await self._git(["fetch", "--no-tags", "--no-recurse-submodules", "--no-write-fetch-head",
@@ -396,6 +401,15 @@ class GitSyncService:
         return GitStatus(str(self.folder), repo, branch, upstream, remote, remote_branch, head, target,
                          ahead, behind, len(entries), staged, unstaged, untracked, conflicts, shallow,
                          self._last["checked"] if fresh else None, fresh, state)
+
+    async def _readable(self, repo) -> bool:
+        """Repositories of an organization or of someone else that the active account can read."""
+        try:
+            data = await GitHubService()._gh(["api", "--hostname", "github.com", "repos/" + repo])
+        except GitHubError:
+            return False
+        return (isinstance(data, dict) and str(data.get("full_name", "")).lower() == repo.lower()
+                and (data.get("permissions") or {}).get("pull") is True)
 
     async def link(self, expected_repo):
         status = await self.inspect(expected_repo=expected_repo)

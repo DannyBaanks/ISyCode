@@ -99,7 +99,10 @@ class Motion(QObject):
     def stop(self, widget) -> None:
         self._clients.pop(widget, None)
         if not self._clients:
-            self._timer.stop()
+            try:
+                self._timer.stop()
+            except RuntimeError:  # the application is closing and took the timer first
+                pass
 
     def running(self) -> bool:
         return self._timer.isActive()

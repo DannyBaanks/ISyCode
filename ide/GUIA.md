@@ -232,34 +232,67 @@ Los recibos indican ejecución y aplicación; no prueban que el código sea corr
 
 ## GitHub y carpetas locales
 
-La vista **GitHub** consulta la sesión de GitHub CLI al pulsar **Verificar gh y
-cargar repositorios**. Debe existir una sesión válida de `gh` para github.com;
-la presencia del ejecutable no muestra una cuenta como verificada. La lista
-consulta repositorios propios accesibles, incluidos privados, por páginas.
-No copia ni exporta tokens de gh. Tiene un límite visible de 10 000 repositorios.
+La vista **Git** trabaja con la sesión de GitHub CLI (`gh`) de esta PC. No consulta nada
+hasta que pulsas **Conectar con GitHub**; si dejas marcada la casilla, se conecta sola al abrirla. Muestra la cuenta de gh
+en uso y permite cambiarla si hay varias. No lee, copia ni exporta tokens de gh.
 
-1. Selecciona un repositorio y pulsa **Vincular carpeta local**. Elige la raíz
-   de su checkout o worktree. El vínculo se comprueba por el remoto, no por el
-   nombre de la carpeta. No se escanea todo tu home.
-2. Pulsa **Comprobar remoto**, o **Comprobar todas las carpetas vinculadas**.
-   Se consulta GitHub y se descargan objetos/referencias de la rama con upstream;
-   los archivos de trabajo siguen intactos. Se muestra la hora de comprobación.
-3. Revisa los commits detrás/por delante y, por separado, staged, sin preparar
-   y sin seguimiento. Tener cero commits pendientes no significa no tener
-   cambios locales. **Ver diferencias** compara las dos revisiones.
-4. Para actualizar, pulsa **Actualizar carpeta · Pull** y revisa su manifiesto:
-   A = nuevo, M = modificado, D = eliminado. Solo **Aplicar actualización revisada**
-   aplica esos cambios; Cancelar conserva la carpeta. Se vuelve a consultar la
-   base y el remoto antes de aplicar. Un cambio desde el preview requiere otra revisión.
+### Encontrar tus carpetas
 
-La operación usa avance directo (`--ff-only`), sin reset, stash, rebase, cambio
+Al conectar, o con **Buscar otra vez**, eliges en qué carpetas se puede buscar. Dentro de ellas
+se leen nombres de carpetas y el archivo `config` de cada Git, para saber a qué repositorio
+apunta su remoto. No se abre tu código, no se siguen enlaces simbólicos ni `include` de Git y se
+omiten carpetas ocultas y dependencias (`node_modules`, entornos…). La lista queda en
+`~/.isycode-ide/github-map.json`. **Quitar permiso** la borra. También puedes vincular a mano
+una carpeta que esté en otro sitio. Una carpeta vinculada que ya no existe se cambia por la
+encontrada; si no hay reemplazo, el vínculo se conserva.
+
+Los estados junto a cada repositorio (↑ por subir, ↓ por traer, Δ sin commit) salen de tu copia sin
+usar la red. Una ↓ sin número significa que GitHub tiene en la rama principal un commit que tu carpeta
+aún no conoce. **Traer novedades** actualiza solo esa referencia remota: tus archivos y tus ramas quedan
+igual.
+
+### Qué se puede hacer
+
+- **Inicio**: tu año de contribuciones, lo que espera tu revisión, tus PRs, issues, CI en rojo, avisos sin
+  leer y carpetas con algo pendiente. Los avisos solo se leen; no se marcan como vistos.
+- **Repositorio**: PRs, issues, ejecuciones de CI, commits, versiones y README. Se muestran los
+  más recientes de cada sección, no el total.
+- **PR**: conversación, archivos con diferencias y pruebas. Puedes comentar, revisar, unir, unir cuando
+  pase el CI, marcar como listo, cerrar o reabrir, y abrirlo en una copia aparte (`carpeta-pr-N`, un worktree)
+  sin tocar tu carpeta.
+- **CI**: trabajos, pasos y el registro del fallo. Puedes repetir lo que falló o detener una ejecución.
+- **Crear**: issues y PRs. Para un PR primero se sube tu rama.
+- **Carpeta**: clonar, subir la rama, comprobar el remoto, ver diferencias y bajar cambios.
+
+Todo lo que escribe en GitHub o cambia una carpeta pide confirmación y nombra el repositorio, la acción y la
+cuenta. Unir un PR queda atado al commit que viste: si cambió, GitHub lo rechaza. Subir usa siempre el mismo
+nombre de rama y nunca fuerza. Un clon incompleto se descarta.
+
+Los botones que piden ayuda al agente (arreglar el CI, revisar un PR, resolver un issue) preparan un mensaje en el compositor con el contexto del PR,
+issue o fallo. No se envía solo. El texto escrito por otros va delimitado y marcado como datos; aun así,
+léelo antes de enviarlo. El texto de GitHub se muestra sin HTML activo ni imágenes remotas.
+
+Mientras un CI que estás mirando corre, la página se actualiza cada pocos segundos; se detiene al
+terminar o al salir de la vista.
+
+### Actualizar una carpeta
+
+1. **Comprobar remoto** descarga objetos y referencias de la rama con upstream; los archivos de trabajo
+   siguen intactos. Muestra commits delante y detrás y cambios locales.
+2. **Ver diferencias** compara las dos revisiones.
+3. **Bajar cambios** enseña cada archivo y si es nuevo, cambia o se borra. Solo **Bajar estos cambios**
+   los aplica. Se vuelve a consultar la base y el remoto antes de aplicar. Un cambio
+   desde el preview requiere otra revisión.
+
+El Pull usa avance directo (`--ff-only`), sin reset, stash, rebase, cambio
 automático de rama, push o limpieza. Cambios locales, divergencia, conflictos,
 HEAD separado, historia shallow y upstream ausente bloquean el pull automático.
 También se bloquea si una adición del remoto coincide con contenido local
 ignorado. Se conservan sus bytes; la operación usa `--no-overwrite-ignore`.
 Filtros Git personalizados/LFS, URLs reescritas, submódulos y metadatos privados
 versionados requieren revisión manual en esta versión. Los hooks de Git se
-deshabilitan en las operaciones del panel; no cambia la configuración global.
+deshabilitan en las operaciones del panel, también al subir (`pre-push` no corre);
+no cambia la configuración global.
 
 El agente y las operaciones Git del panel esperan mutuamente dentro de esta
 ventana. Otros programas pueden cambiar la carpeta; las guardas vuelven a
@@ -268,10 +301,9 @@ espera a que termine una actualización ya iniciada. Un fallo deja un recibo
 `review_required` en `~/.isycode-ide/git-sync/`; conserva la carpeta y revísala
 manualmente. Nunca se intenta arreglar un fallo con `reset`.
 
-Las guardas y el avance directo se probaron con Git real en repos locales de
-prueba y una frontera de red simulada. Cuentas/repos reales: NO PROBADOS. El diseño
-`docs/design/mockups/github-sync.png` usa datos ficticios. Comportamiento de CLI:
-[autenticación gh](https://cli.github.com/manual/gh_auth_status),
+Las guardas, el avance directo, subir, traer referencias y las copias de PR se prueban con Git real en repos
+locales y una frontera de red simulada; las consultas y escrituras de GitHub, con una cuenta inventada. Las capturas de
+la vista usan esa cuenta. Comportamiento de CLI: [gh api](https://cli.github.com/manual/gh_api),
 [avance directo Git](https://git-scm.com/docs/git-merge).
 
 ## Referencia de estados
@@ -359,8 +391,8 @@ El build se hizo en Ubuntu 24.04; otras distribuciones: NOT_DEMONSTRATED.
   no ofrece la frontera de aislamiento de los comandos Linux.
 - OpenAI, Anthropic, Google y Ollama tienen eventos estructurados. Sus modelos,
   credenciales y compatibilidad real deben comprobarse con la cuenta elegida.
-- Las pruebas GitHub usan Git real con red/gh de prueba. No se consultaron ni
-  actualizaron los repos reales del usuario.
+- Las pruebas GitHub usan Git real con red/gh de prueba. Ninguna escribe en
+  una cuenta real.
 - Las capturas son renders Qt con datos de ejemplo; los PNG de
   `docs/design/mockups/` son las referencias aprobadas. Ninguno demuestra una cuenta.
 - MCP externo, navegador, Git avanzado y marketplace quedan fuera de v1.
@@ -407,23 +439,6 @@ Los recursos originales y sus atribuciones se incluyen en
 El proyecto upstream distingue código MIT, iconos CC BY-SA e iconos de marcas
 bajo sus licencias de copyright. Los iconos de navegación son Tabler (MIT),
 con licencia y procedencia en `ui/assets/tabler/`. El logo del gato se conserva.
-
-## Información de GitHub
-
-Abre **GitHub** y verifica `gh`. Al elegir un repositorio propio se consulta
-su descripción, visibilidad, rama principal, lenguaje, estrellas y forks.
-Las pestañas muestran muestras recientes de PRs abiertos, issues abiertos,
-commits de la rama principal y ejecuciones de Actions (todas las ramas), hasta
-30 entradas por sección. Esto no representa un total de PRs/issues. Si una
-sección falla o faltan permisos, aparece como no disponible; no significa cero
-resultados ni CI correcta. **Actualizar actividad** vuelve a consultar estos datos.
-
-La tarjeta **Carpeta local** mantiene la sincronización separada: vincula una
-carpeta y pulsa **Comprobar remoto** para conocer rama/upstream, commits delante
-y detrás, y cambios locales. **Ver commits que llegarán** despliega los entrantes.
-**Revisar Pull** conserva la revisión y los controles existentes antes de un
-avance directo. La actividad remota por sí sola nunca habilita Pull. Los filtros
-de carpetas pendientes usan la última comprobación local y no hacen fetch solos.
 
 Tras actualizar el ejecutable, guarda tu trabajo y vuelve a abrir ISyCode IDE.
 

@@ -13,9 +13,17 @@ NAMES = {"chat": "message-circle", "code": "code", "folder": "folder",
          "menu": "menu-2", "search": "search", "plus": "plus",
          "mcp": "plug-connected", "send": "arrow-up", "attach": "paperclip",
          "stop": "player-stop", "close": "x", "chevron": "chevron-down",
-         "advanced": "adjustments-horizontal", "more": "dots"}
+         "advanced": "adjustments-horizontal", "more": "dots",
+         "pull": "git-pull-request", "pull-closed": "git-pull-request-closed", "pull-draft": "git-pull-request-draft",
+         "merge": "git-merge", "branch": "git-branch", "commit": "git-commit", "compare": "git-compare",
+         "ok": "circle-check", "err": "circle-x", "run": "loader-2", "none": "circle-minus", "dot": "circle-dot",
+         "star": "star", "fork": "git-fork", "laptop": "device-laptop", "clone": "cloud-download",
+         "push": "upload", "pull-down": "download", "refresh": "refresh", "external": "external-link",
+         "bell": "bell", "home": "home", "tag": "tag", "book": "book", "eye": "eye", "alert": "alert-triangle",
+         "play": "player-play", "back": "chevron-left", "check": "check", "lock": "lock", "copy": "copy",
+         "sparkles": "sparkles", "find-folder": "folder-search", "comment": "message", "user": "user"}
 
-@lru_cache(maxsize=128)
+@lru_cache(maxsize=512)
 def icon(name, color="#a9abb2", size=24):  # theme.TEXT_DIM
     path = Path(__file__).parent / "assets" / "tabler" / (NAMES.get(name, "folder") + ".svg")
     source = path.read_bytes().replace(b"currentColor", color.encode("ascii"))

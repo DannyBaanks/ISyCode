@@ -117,6 +117,181 @@
       "file": "dots.svg",
       "url": "https://api.github.com/repos/tabler/tabler-icons/contents/icons/outline/dots.svg?ref=a4ce1404bc6d24d3c365afe7b258d6bf6f48d62d",
       "sha256": "798ff2bd35fdb045535872ed5d5e93e39a289c6fd0faaf01639ae84180e54dae"
+    },
+    {
+      "file": "git-pull-request.svg",
+      "url": "https://cdn.jsdelivr.net/npm/@tabler/icons@3.61.0/icons/outline/git-pull-request.svg",
+      "sha256": "a72bba78e0d8df365fdf51a3a8c4bd41ed8e7d03666272d4ce2e139f72796253"
+    },
+    {
+      "file": "git-pull-request-closed.svg",
+      "url": "https://cdn.jsdelivr.net/npm/@tabler/icons@3.61.0/icons/outline/git-pull-request-closed.svg",
+      "sha256": "b6bd271e2bcf11f79a12e59ea1d49628bbcc955cca62296e28d3524af5c353ef"
+    },
+    {
+      "file": "git-pull-request-draft.svg",
+      "url": "https://cdn.jsdelivr.net/npm/@tabler/icons@3.61.0/icons/outline/git-pull-request-draft.svg",
+      "sha256": "238f456e59dadbc339c166c7879937a03801664200972346bdf87be1d8498280"
+    },
+    {
+      "file": "git-merge.svg",
+      "url": "https://cdn.jsdelivr.net/npm/@tabler/icons@3.61.0/icons/outline/git-merge.svg",
+      "sha256": "2e0632885274c2e2b00feac217256ed7eafd09b23b698ca0c06a1cfa8b821b9d"
+    },
+    {
+      "file": "circle-check.svg",
+      "url": "https://cdn.jsdelivr.net/npm/@tabler/icons@3.61.0/icons/outline/circle-check.svg",
+      "sha256": "321fb0a26939c8bb1674e8a62c90d0538db23cbb9c46d4c1cce25e0ea313d5bd"
+    },
+    {
+      "file": "circle-x.svg",
+      "url": "https://cdn.jsdelivr.net/npm/@tabler/icons@3.61.0/icons/outline/circle-x.svg",
+      "sha256": "b335229a55cd1029a3f6b320a24f40005985c912b5924e4330107fdec3d504a4"
+    },
+    {
+      "file": "circle-dot.svg",
+      "url": "https://cdn.jsdelivr.net/npm/@tabler/icons@3.61.0/icons/outline/circle-dot.svg",
+      "sha256": "44b5b6f22bd53a7422198ae011439d8121ec764f5ddf58f501c3f364dc638230"
+    },
+    {
+      "file": "circle-dashed.svg",
+      "url": "https://cdn.jsdelivr.net/npm/@tabler/icons@3.61.0/icons/outline/circle-dashed.svg",
+      "sha256": "8338e335c7cb7e950118a0d342f7bbfca6037c93fd38361844a828a9e76e9656"
+    },
+    {
+      "file": "loader-2.svg",
+      "url": "https://cdn.jsdelivr.net/npm/@tabler/icons@3.61.0/icons/outline/loader-2.svg",
+      "sha256": "334442673d4063d87ff80316a97fcf49c578600c0ac9213c84267e0a9bda9a15"
+    },
+    {
+      "file": "star.svg",
+      "url": "https://cdn.jsdelivr.net/npm/@tabler/icons@3.61.0/icons/outline/star.svg",
+      "sha256": "9903f4359966f48225710d78088db8fdfbc30eb82596a4bb28bc49b56399465d"
+    },
+    {
+      "file": "git-fork.svg",
+      "url": "https://cdn.jsdelivr.net/npm/@tabler/icons@3.61.0/icons/outline/git-fork.svg",
+      "sha256": "c0b7c178fa7571d6ffce6d83abeff5185579935e5cca5402954e0fd0e775f44f"
+    },
+    {
+      "file": "device-laptop.svg",
+      "url": "https://cdn.jsdelivr.net/npm/@tabler/icons@3.61.0/icons/outline/device-laptop.svg",
+      "sha256": "ee2e8cb5bd3037acb91ddcafdf4eb1b75a229ed247d77b14afa0f1f9d74728e9"
+    },
+    {
+      "file": "cloud-download.svg",
+      "url": "https://cdn.jsdelivr.net/npm/@tabler/icons@3.61.0/icons/outline/cloud-download.svg",
+      "sha256": "722cd8d90a6acfc55a5d46e9646eec8d19ee06c0ac53bd4308ace7189f42932d"
+    },
+    {
+      "file": "upload.svg",
+      "url": "https://cdn.jsdelivr.net/npm/@tabler/icons@3.61.0/icons/outline/upload.svg",
+      "sha256": "7f0524e0eb36c694dda24352199d1b2b4609b98a0096d10cf1eb0f82cf8084d8"
+    },
+    {
+      "file": "download.svg",
+      "url": "https://cdn.jsdelivr.net/npm/@tabler/icons@3.61.0/icons/outline/download.svg",
+      "sha256": "cbd1714bda2ebd0fa70ab725a6845be0853ba908b2c05a7cadf2ba4fef41cbdf"
+    },
+    {
+      "file": "refresh.svg",
+      "url": "https://cdn.jsdelivr.net/npm/@tabler/icons@3.61.0/icons/outline/refresh.svg",
+      "sha256": "9fc98696bf2fbdd64e4f258c615aec25462761c673a66ca88e9ce4f0184cab42"
+    },
+    {
+      "file": "external-link.svg",
+      "url": "https://cdn.jsdelivr.net/npm/@tabler/icons@3.61.0/icons/outline/external-link.svg",
+      "sha256": "21623891fb11b028b31ad59e8f864592ea1fcb3900607e70366f9157dc107b7a"
+    },
+    {
+      "file": "bell.svg",
+      "url": "https://cdn.jsdelivr.net/npm/@tabler/icons@3.61.0/icons/outline/bell.svg",
+      "sha256": "789a6c831d146674d2cd6c75623988bc57ff0f3af85e718cb01b6b963ff01c58"
+    },
+    {
+      "file": "home.svg",
+      "url": "https://cdn.jsdelivr.net/npm/@tabler/icons@3.61.0/icons/outline/home.svg",
+      "sha256": "cb742a3b1aa0007ec0c3f26f898e5833c6e67476e136b8eae3c52e2f2c751b5c"
+    },
+    {
+      "file": "tag.svg",
+      "url": "https://cdn.jsdelivr.net/npm/@tabler/icons@3.61.0/icons/outline/tag.svg",
+      "sha256": "4309c8b8115bfd5bebb59e18cd45df5b385a43c65176ab0952445a050a630ff4"
+    },
+    {
+      "file": "book.svg",
+      "url": "https://cdn.jsdelivr.net/npm/@tabler/icons@3.61.0/icons/outline/book.svg",
+      "sha256": "4dabc6cd2e625790912e4e77d39488fdb9a13a7bd18f87e0b50c45f4f5d10dd5"
+    },
+    {
+      "file": "eye.svg",
+      "url": "https://cdn.jsdelivr.net/npm/@tabler/icons@3.61.0/icons/outline/eye.svg",
+      "sha256": "d74739aaa5c3e99e9b6519cd70089e550593b9495d39ac586de601c49ceaa9a6"
+    },
+    {
+      "file": "alert-triangle.svg",
+      "url": "https://cdn.jsdelivr.net/npm/@tabler/icons@3.61.0/icons/outline/alert-triangle.svg",
+      "sha256": "92a951d8e90c1b1d986449e74a8b2e1c52982dc3dbe09b141ac11990420408f4"
+    },
+    {
+      "file": "git-commit.svg",
+      "url": "https://cdn.jsdelivr.net/npm/@tabler/icons@3.61.0/icons/outline/git-commit.svg",
+      "sha256": "feb108e6ccaf133a14c08eedd9a68c2254d50700e79ed1a7a02d69414ddea539"
+    },
+    {
+      "file": "player-play.svg",
+      "url": "https://cdn.jsdelivr.net/npm/@tabler/icons@3.61.0/icons/outline/player-play.svg",
+      "sha256": "9726d5358929fbfe4a4cbd08131a5f1b4246ca01125f5108e7221b9c73e101ff"
+    },
+    {
+      "file": "circle-minus.svg",
+      "url": "https://cdn.jsdelivr.net/npm/@tabler/icons@3.61.0/icons/outline/circle-minus.svg",
+      "sha256": "11985a79d2d26f817fcb29c178c8b6b5a8baefbcd7083a993a41f3479268562f"
+    },
+    {
+      "file": "chevron-left.svg",
+      "url": "https://cdn.jsdelivr.net/npm/@tabler/icons@3.61.0/icons/outline/chevron-left.svg",
+      "sha256": "55836d95fec17c6eaafa376b1c203c79fd04baf32fe1cd528a6df6884e16e866"
+    },
+    {
+      "file": "check.svg",
+      "url": "https://cdn.jsdelivr.net/npm/@tabler/icons@3.61.0/icons/outline/check.svg",
+      "sha256": "012d69548a769f4287e0af4c535b2cdf6e40457651de8078c4e588f0488952d6"
+    },
+    {
+      "file": "git-compare.svg",
+      "url": "https://cdn.jsdelivr.net/npm/@tabler/icons@3.61.0/icons/outline/git-compare.svg",
+      "sha256": "dadc6f273748a415d84c3d362a8f3e068aedaacbe748167b458b473b79dceca5"
+    },
+    {
+      "file": "lock.svg",
+      "url": "https://cdn.jsdelivr.net/npm/@tabler/icons@3.61.0/icons/outline/lock.svg",
+      "sha256": "748ef36a7e3b7a4dc2b44a16576dc60123968a6c8184155015f85cfa442ce7d7"
+    },
+    {
+      "file": "copy.svg",
+      "url": "https://cdn.jsdelivr.net/npm/@tabler/icons@3.61.0/icons/outline/copy.svg",
+      "sha256": "01da13d33d6163f37ee81f397e567832068d836af0307118156370716357be07"
+    },
+    {
+      "file": "sparkles.svg",
+      "url": "https://cdn.jsdelivr.net/npm/@tabler/icons@3.61.0/icons/outline/sparkles.svg",
+      "sha256": "ffafcb1ef22c839851ebcda13a9c73c62b36615acc458faa2f158254edadf3b6"
+    },
+    {
+      "file": "folder-search.svg",
+      "url": "https://cdn.jsdelivr.net/npm/@tabler/icons@3.61.0/icons/outline/folder-search.svg",
+      "sha256": "6c9e7dc45ca23399ec4e4ac209157bc37396743987dc5b32ecc4aaf19fd05d74"
+    },
+    {
+      "file": "message.svg",
+      "url": "https://cdn.jsdelivr.net/npm/@tabler/icons@3.61.0/icons/outline/message.svg",
+      "sha256": "de96c172cfdd0bf7b7e83759f54dd30acec8b4dd85bd6794c5f917fe91d77143"
+    },
+    {
+      "file": "user.svg",
+      "url": "https://cdn.jsdelivr.net/npm/@tabler/icons@3.61.0/icons/outline/user.svg",
+      "sha256": "89eb991dd629ba6ad556608bf70528de1e1ca7801a3c9d5566d4f1506e4404c6"
     }
   ]
 }
