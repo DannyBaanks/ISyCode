@@ -21,6 +21,7 @@ from isycode.security import ACTION_BY_ID, ActionRequest, AuthorityDecision
 from isycode.approvals import ActionApproval, ActionApprovalStore
 from isycode.workspace_setup import state_root
 from isycode.platform_storage import storage
+from isycode.winfs import replace_when_free
 
 AUTHORITY_GRANT_ALIASES = {
     "workspace.config.read": "workspace.files.read",
@@ -571,7 +572,7 @@ class WorkspaceAuthority:
                 stream.write(payload)
                 stream.flush()
                 os.fsync(stream.fileno())
-            os.replace(temporary, self.policy_path)
+            replace_when_free(temporary, self.policy_path)
             if os.name == "posix":
                 self.policy_path.chmod(0o600)
         finally:

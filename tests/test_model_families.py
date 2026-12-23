@@ -4,6 +4,8 @@ Provider -> family (child) -> variant (grandchild): the picker shows
 family folders instead of a flat ~100-model list. Variant ids reach
 _select_provider untouched.
 """
+import asyncio
+
 import pytest
 
 from isycode.model_presentation import OTHER_FAMILY, model_display_name, model_family
@@ -209,3 +211,46 @@ async def test_models_screen_click_after_immediate_open_does_not_crash(tmp_path,
         await pilot.click("#models-search")
         await pilot.pause()
         assert isinstance(app.screen, ModelsScreen)
+
+
+@pytest.mark.asyncio
+async def test_click_on_a_row_the_catalog_refresh_just_removed_does_not_crash(tmp_path, monkeypatch):
+    """The refresh detaches the old controls before the screen map forgets them."""
+    from textual import events
+    from test_daily_tui import configure
+    configure(tmp_path, monkeypatch)
+    from isycode.tui import TUIApp, ModelsScreen
+
+    async def no_catalog(self, name=None):
+        return None
+
+    # Only the refresh below may rebuild the screen.
+    monkeypatch.setattr(TUIApp, "_load_account_models", no_catalog)
+    app = TUIApp()
+    async with app.run_test(size=(120, 40)) as pilot:
+        await pilot.pause()
+        app._render_menu("model_account", "Models · account catalog", app._branch_entries("models"))
+        for _ in range(200):
+            await pilot.pause(0.05)
+            found = app.screen.query("#models-search")
+            if found and found.first().region.area:
+                break
+        screen = app.screen
+        assert isinstance(screen, ModelsScreen)
+        x, y = screen.query_one("#models-search").region.offset
+        clicked = 0
+        screen.refresh(recompose=True)
+        for _ in range(4000):
+            await asyncio.sleep(0)
+            under, _region = app.get_widget_at(x, y)
+            if under.is_attached:
+                if clicked:
+                    break  # Laid out again: the gap is over.
+                continue
+            for kind in (events.MouseMove, events.MouseDown, events.MouseUp):
+                screen._forward_event(kind(under, x, y, 0, 0, 1, False, False, False, x, y))
+            clicked += 1
+        assert clicked, "the refresh never left a removed control under the pointer"
+        await pilot.pause()
+        assert await pilot.click("#models-search")
+        assert app.focused is screen.query_one("#models-search")

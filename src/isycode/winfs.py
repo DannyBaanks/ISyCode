@@ -21,6 +21,7 @@ from __future__ import annotations
 import os
 import secrets
 import stat
+import time
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable
@@ -70,6 +71,24 @@ def is_link(path: Path) -> bool:
         return False
     return (stat.S_ISLNK(info.st_mode)
             or bool(getattr(info, "st_file_attributes", 0) & FILE_ATTRIBUTE_REPARSE_POINT))
+
+
+def replace_when_free(source: Path, target: Path, timeout_s: float = 2.0) -> None:
+    """``os.replace`` that waits out a reader of ``target`` on Windows.
+
+    Windows refuses to replace a file while anyone has it open, even just to
+    read it: another ISyCode thread, the antivirus or the search index. Those
+    reads last milliseconds. A refusal that outlives ``timeout_s`` is raised.
+    """
+    deadline = time.monotonic() + timeout_s
+    while True:
+        try:
+            os.replace(source, target)
+            return
+        except PermissionError:
+            if os.name != "nt" or time.monotonic() >= deadline:
+                raise
+            time.sleep(0.01)
 
 
 @dataclass(frozen=True)
