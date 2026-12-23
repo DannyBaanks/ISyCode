@@ -5,8 +5,10 @@ Moved verbatim from tui.py. isycode.tui re-exports these names.
 from __future__ import annotations
 
 from typing import Any
+from textual import events
 from textual.binding import Binding
 from textual.css.query import NoMatches
+from textual.errors import NoWidget
 from textual.widgets import Button, Input, Static
 from isycode.harness_graph import CATALOG_IDS, SEED_OPTIONS, gap_status
 from textual.app import ComposeResult
@@ -335,6 +337,23 @@ class ModelsScreen(ModalScreen):
         # The row is registered during compose, before nested containers finish
         # mounting. Querying it here crashes the screen.
         self.call_after_refresh(self._reveal_current)
+
+    def _forward_event(self, event: events.Event) -> None:
+        """Ignore the pointer over a control that a catalog refresh just removed.
+
+        A refresh takes every widget out of the tree and mounts new ones, but
+        the screen map keeps the old ones until the next layout. Textual starts
+        a text selection from the parent of the widget under the pointer, and a
+        removed widget has none: a click in that gap closed the whole app.
+        """
+        if isinstance(event, (events.MouseDown, events.MouseMove)) and not self.app.mouse_captured:
+            try:
+                under, _region = self.get_widget_at(event.x, event.y)
+            except NoWidget:
+                under = None
+            if under is not None and under is not self and not under.is_attached:
+                return
+        super()._forward_event(event)
 
     def _reveal_current(self, attempt: int = 0) -> None:
         """Show the model already in use, without arming it for a click.
