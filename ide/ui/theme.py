@@ -619,13 +619,14 @@ def apply_theme(app: QApplication) -> None:
     font = QFont(UI_FONT)
     font.setPixelSize(FONT_MD)
     font.setHintingPreference(QFont.HintingPreference.PreferNoHinting)
+    # A style sheet brings back the fonts of the desktop, so it goes first. GNOME and KDE set their own
+    # font for some classes, and those win over the one of the application.
+    app.setStyleSheet(STYLESHEET)
     app.setFont(font)
-    # GNOME and KDE set their own font for some classes, and those win over the one of the application.
     for name in ("QLabel", "QAbstractButton", "QPushButton", "QToolButton", "QCheckBox", "QRadioButton", "QAbstractItemView",
                  "QListView", "QTreeView", "QHeaderView", "QMenu", "QMenuBar", "QMessageBox", "QStatusBar",
                  "QTabBar", "QTipLabel", "QDockWidgetTitle", "QMdiSubWindowTitleBar", "QTitleBar"):
         app.setFont(font, name)
-    app.setStyleSheet(STYLESHEET)
     global _POLISHER
     if _POLISHER is None:
         _POLISHER = _TablePolisher(app)
