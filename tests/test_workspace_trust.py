@@ -336,6 +336,15 @@ def test_a_linked_trust_file_is_not_rewritten_into_trust(project, tmp_path):
     assert trust.trusted(authority)
 
 
+async def _wait_until(pilot, reached) -> bool:
+    """Startup and saving use worker threads: wait for the result, not for a few frames."""
+    for _ in range(200):
+        if reached():
+            return True
+        await pilot.pause(0.05)
+    return False
+
+
 def test_escape_remembers_the_decline_and_a_later_yes_trusts(tmp_path, monkeypatch, capsys):
     project_dir = tmp_path / "project"
     project_dir.mkdir()
@@ -351,15 +360,12 @@ def test_escape_remembers_the_decline_and_a_later_yes_trusts(tmp_path, monkeypat
     async def once(keys):
         app = TUIApp()
         async with app.run_test(size=(120, 40)) as pilot:
-            for _ in range(8):
-                await pilot.pause()
-                if isinstance(app.screen, ConfirmScreen):
-                    break
-            else:
+            if not await _wait_until(pilot, lambda: isinstance(app.screen, ConfirmScreen)):
                 raise AssertionError(type(app.screen).__name__)
             for key in keys:
                 await pilot.press(key)
-            await pilot.pause()
+            authority = WorkspaceAuthority(project_dir.resolve())
+            await _wait_until(pilot, lambda: WorkspaceTrust().declined(authority))
         return app
 
     with capsys.disabled():
@@ -394,14 +400,11 @@ def test_yes_on_the_trust_screen_records_trust(tmp_path, monkeypatch, capsys):
     async def accept():
         app = TUIApp()
         async with app.run_test(size=(120, 40)) as pilot:
-            for _ in range(8):
-                await pilot.pause()
-                if isinstance(app.screen, ConfirmScreen):
-                    break
-            else:
+            if not await _wait_until(pilot, lambda: isinstance(app.screen, ConfirmScreen)):
                 raise AssertionError(type(app.screen).__name__)
             await pilot.press("y")
-            await pilot.pause()
+            authority = WorkspaceAuthority(project_dir.resolve())
+            await _wait_until(pilot, lambda: WorkspaceTrust().trusted(authority))
 
     with capsys.disabled():
         asyncio.run(accept())

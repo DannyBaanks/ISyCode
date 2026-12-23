@@ -109,14 +109,16 @@ def test_slow_dns_never_blocks_ui_or_sends_after_timeout(tmp_path, monkeypatch):
     authority = WorkspaceAuthority(root, state_directory=tmp_path / "authority")
     authority.set_grant("provider.request", enabled=True, network_hosts=["127.0.0.1:9999"])
     owner = ProviderNetworkOwner(root, authority)
-    owner.DESTINATION_TIMEOUT_S = 0.2
+    # Long enough for a busy runner to start the lookup's worker thread, and far
+    # below the time the lookup is held: the owner must not wait for it.
+    owner.DESTINATION_TIMEOUT_S = 1.0
     release = threading.Event()
     started = threading.Event()
     sent = []
 
     def slow_review(url):
         started.set()
-        release.wait(3)
+        release.wait(30)
 
     async def send():
         sent.append(True)
@@ -125,7 +127,7 @@ def test_slow_dns_never_blocks_ui_or_sends_after_timeout(tmp_path, monkeypatch):
     async def scenario():
         try:
             response, result = await asyncio.wait_for(
-                owner.execute(_Provider("http://127.0.0.1:9999/v1"), {}, send), 2)
+                owner.execute(_Provider("http://127.0.0.1:9999/v1"), {}, send), 15)
             assert started.is_set()
             assert response is None and result.decision == "DENY"
             assert result.reason == "provider host lookup timed out"

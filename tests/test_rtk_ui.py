@@ -40,15 +40,17 @@ async def test_settings_enable_pins_displayed_binary_then_disable(tmp_path, monk
         app.push_screen(RTKSettingsScreen())
         await pilot.pause(0.1)
         screen = app.screen
-        shown = lambda: str(screen.query_one('#rtk-identity', Static).render())
-        await until(lambda: '0.51.0' in shown())
-        assert '0.51.0' in shown()
+        # Read the screen, not the settings file: opening it while the worker
+        # replaces it is a sharing violation on Windows.
+        shown = lambda name: str(screen.query_one(name, Static).render())
+        await until(lambda: '0.51.0' in shown('#rtk-identity'))
+        assert '0.51.0' in shown('#rtk-identity')
         assert Settings().load()['enabled'] is False
         await pilot.click('#rtk-enable')
-        await until(lambda: Settings().load()['enabled'])
+        await until(lambda: shown('#rtk-state').startswith('ON'))
         assert Settings().load()['sha256'] == identity['sha256']
         await pilot.click('#rtk-disable')
-        await until(lambda: not Settings().load()['enabled'])
+        await until(lambda: shown('#rtk-state').startswith('OFF'))
         assert Settings().load() == {'enabled': False}
 
 
