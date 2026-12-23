@@ -55,10 +55,16 @@ class LocalState:
     changed: int
     untracked: int
     conflicts: int
+    news: bool = False      # GitHub's main branch is not where this folder last saw it
 
     @property
     def dirty(self) -> int:
         return self.changed + self.untracked + self.conflicts
+
+    @property
+    def published(self) -> bool:
+        """The branch follows its own copy on GitHub, not just the branch it started from."""
+        return bool(self.branch) and self.upstream.partition("/")[2] == self.branch
 
 
 class LocalMap:
@@ -234,8 +240,12 @@ def copies_of(repo: str, copies) -> list[LocalCopy]:
     return sorted((copy for copy in copies if copy.matches(repo)), key=rank)
 
 
-async def local_state(folder: str) -> LocalState | None:
-    """Offline status. It writes nothing, not even the index of the checkout."""
+async def local_state(folder: str, main: tuple[str, str] | None = None) -> LocalState | None:
+    """Offline status. It writes nothing, not even the index of the checkout.
+
+    ``main`` is the name and commit of the main branch according to GitHub. Comparing it with the
+    remote reference of the folder tells that there is something new without a fetch.
+    """
     git = shutil.which("git")
     if not git or not Path(folder).is_dir():
         return None
@@ -272,20 +282,28 @@ async def local_state(folder: str) -> LocalState | None:
             conflicts += 1
         elif row.startswith(b"? "):
             untracked += 1
+    news = False
+    if main and main[0] and main[1]:
+        try:
+            seen = await capture_process([git, "for-each-ref", "--format=%(objectname)", "refs/remotes/*/" + main[0]],
+                                         cwd=folder, env=env, timeout=5, limit=20_000)
+            known = seen.stdout.decode(errors="replace").split()
+            news = bool(known) and main[1] not in known
+        except (OSError, TimeoutError, ValueError):
+            pass
     return LocalState(folder, "" if branch == "(detached)" else branch, upstream, ahead, behind,
-                      changed, untracked, conflicts)
+                      changed, untracked, conflicts, news)
 
 
-async def local_states(folders, ready=lambda state: None) -> dict[str, LocalState]:
+async def local_states(folders, mains: dict | None = None) -> dict[str, LocalState]:
     limit = asyncio.Semaphore(6)
     states: dict[str, LocalState] = {}
 
     async def one(folder):
         async with limit:
-            state = await local_state(folder)
+            state = await local_state(folder, (mains or {}).get(folder))
         if state is not None:
             states[folder] = state
-            ready(state)
 
     await asyncio.gather(*(one(folder) for folder in dict.fromkeys(folders)))
     return states
@@ -332,10 +350,11 @@ class LocalActions(GitSyncService):
         if state is None or not state.branch:
             raise GitHubError("La carpeta no está en una rama. Cambia a una rama antes de subir.")
         remote = await self._remote_for(expected_repo, state.branch)
-        name = await self._remote_branch(state.branch, remote)
-        await self._git(["check-ref-format", "refs/heads/" + name])
-        result = await self._git(["push", "--set-upstream", remote,
-                                  f"refs/heads/{state.branch}:refs/heads/{name}"], network=True, allow_failure=True)
+        # Always the same name on both sides: a branch that merely follows ``main`` must never land on it.
+        reference = "refs/heads/" + state.branch
+        await self._git(["check-ref-format", reference])
+        result = await self._git(["push", "--set-upstream", remote, f"{reference}:{reference}"],
+                                 network=True, allow_failure=True)
         if result.returncode:
             detail = result.stderr.decode(errors="replace")
             if "non-fast-forward" in detail or "fetch first" in detail:
@@ -345,28 +364,28 @@ class LocalActions(GitSyncService):
             raise GitHubError("GitHub rechazó la subida. Tu carpeta sigue igual.")
         return await local_state(str(self.folder))
 
-    async def _remote_branch(self, branch: str, remote: str) -> str:
-        """A branch that already tracks another name on this remote keeps that name."""
-        tracked = await self._git(["config", "--get", f"branch.{branch}.remote"], allow_failure=True)
-        merge = await self._git(["config", "--get", f"branch.{branch}.merge"], allow_failure=True)
-        reference = merge.stdout.decode().strip()
-        if tracked.stdout.decode().strip() == remote and reference.startswith("refs/heads/"):
-            return reference.removeprefix("refs/heads/")
-        return branch
+    async def fetch_branch(self, repo: str, branch: str) -> None:
+        """Update only the remote reference of one branch. The files and the branches stay as they are."""
+        await self._supported()
+        remote = await self._remote_for(repo, branch, push=False)
+        await self._git(["check-ref-format", "refs/heads/" + branch])
+        await self._git(["fetch", "--no-tags", "--no-recurse-submodules", "--no-write-fetch-head",
+                         "https://github.com/" + github_identity("https://github.com/" + repo) + ".git",
+                         f"+refs/heads/{branch}:refs/remotes/{remote}/{branch}"], network=True)
 
-    async def _remote_for(self, repo: str, branch: str) -> str:
+    async def _remote_for(self, repo: str, branch: str, *, push=True) -> str:
         names = (await self._git(["remote"])).stdout.decode().split()
         tracked = await self._git(["config", "--get", f"branch.{branch}.remote"], allow_failure=True)
         preferred = tracked.stdout.decode().strip()
         for name in sorted(names, key=lambda item: (item != preferred, item != "origin", item)):
             # What matters is where a push goes, which can differ from the fetch address.
-            url = await self._git(["remote", "get-url", "--push", "--", name], allow_failure=True)
+            url = await self._git(["remote", "get-url", *(["--push"] if push else []), "--", name], allow_failure=True)
             try:
                 if url.returncode == 0 and github_identity(url.stdout.decode().strip()).casefold() == repo.casefold():
                     return name
             except GitHubError:
                 continue
-        raise GitHubError("Esta carpeta no tiene un remoto que suba a " + repo + ".")
+        raise GitHubError("Esta carpeta no tiene un remoto que apunte a " + repo + ".")
 
     async def branch_commits(self, base: str, limit: int = 30) -> list[str]:
         """Subjects of the commits of the current branch that ``base`` does not have yet."""

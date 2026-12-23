@@ -349,27 +349,40 @@ QHeaderView::section {{
 }}
 QTableWidget {{ gridline-color: {BORDER_SOFT}; }}
 
-QFrame#githubMetric, QFrame#githubLocalCard {{ background: {SURFACE}; border: 1px solid {BORDER}; border-radius: 10px; }}
+/* GitHub */
+QFrame#ghCard {{ background: {SURFACE}; border: 1px solid {BORDER_SOFT}; border-radius: 12px; }}
+QFrame#ghWelcome {{ background: {SURFACE}; border: 1px solid {BORDER}; border-radius: 16px; }}
+QScrollArea#ghScroll, QScrollArea#ghScroll > QWidget > QWidget {{ background: transparent; }}
+QLabel#ghCardTitle, QLabel#githubSectionTitle {{ font-size: 16px; font-weight: 600; }}
+QLabel#ghHello {{ font-size: 20px; font-weight: 600; }}
 QLabel#repoTitle {{ font-size: 20px; font-weight: 600; }}
 QLabel#repoDescription {{ color: {TEXT_DIM}; font-size: 14px; }}
 QLabel#repoMetadata {{ color: {TEXT_FAINT}; font-size: 12px; }}
-QLabel#metricCaption {{ color: {TEXT_FAINT}; font-size: 12px; font-weight: 500; }}
-QLabel#metricValue {{ color: {TEXT}; font-size: 16px; font-weight: 600; }}
-QLabel#githubSectionTitle {{ font-size: 16px; font-weight: 600; }}
-QLabel#githubAccount {{ color: {TEXT_DIM}; font-size: 14px; }}
-QLabel#githubAccount[verified="true"] {{ color: {OK}; }}
-QLabel#githubNotice {{
-    background: {SURFACE_2}; border: 1px solid {BORDER_SOFT}; border-radius: 6px;
-    padding: 8px 10px;
-}}
-QLabel#githubNotice[state="loading"] {{ color: {ACCENT}; border-color: {ACCENT_DIM}; }}
-QLabel#githubNotice[state="success"] {{ color: {OK}; border-color: #2f6b40; }}
-QLabel#githubNotice[state="error"] {{ color: {ERR}; border-color: #6b2f33; background: #2a1517; }}
-QPushButton#githubRetryButton {{ border-color: {WARN}; color: {WARN}; }}
-QPushButton#githubRetryButton:hover {{ background: #3b2f12; }}
-QLabel#syncCount {{ color: {WARN}; font-size: 16px; font-weight: 600; }}
-QTreeWidget#githubRepositories::item {{ padding: 10px; border-bottom: 1px solid {BORDER_SOFT}; border-radius: 8px; }}
-QTextBrowser#githubActivity {{ background: {SURFACE}; border: none; padding: 14px; }}
+QLabel#ghFact {{ color: {TEXT_DIM}; font-size: 13px; }}
+QLabel#ghError {{ color: {ERR}; font-size: 13px; }}
+QLabel#ghNotice {{ color: {TEXT_DIM}; font-size: 13px; }}
+QLabel#ghNotice[state="success"] {{ color: {OK}; }}
+QLabel#ghNotice[state="error"] {{ color: {ERR}; }}
+QLabel#ghPill {{ background: {SURFACE_3}; color: {TEXT_DIM}; border-radius: 9px; padding: 2px 9px; font-size: 12px; font-weight: 500; }}
+QLabel#ghPill[tone="ok"] {{ background: {DIFF_ADD_BG}; color: {OK}; }}
+QLabel#ghPill[tone="err"] {{ background: {DIFF_DEL_BG}; color: {ERR}; }}
+QLabel#ghPill[tone="warn"] {{ background: #2e2716; color: {WARN}; }}
+QLabel#ghPill[tone="run"] {{ background: {ACCENT_DIM}; color: {ACCENT}; }}
+QLabel#ghPill[tone="merged"] {{ background: #2a2338; color: #b48cf2; }}
+QPushButton#githubAccount {{ background: transparent; border: 1px solid {BORDER}; border-radius: 12px; padding: 4px 12px; color: {TEXT_DIM}; font-size: 13px; }}
+QPushButton#githubAccount:hover {{ background: {SURFACE_2}; color: {TEXT}; }}
+QPushButton#githubAccount[verified="true"] {{ color: {TEXT}; }}
+QPushButton#ghHome {{ text-align: left; padding: 7px 10px; background: transparent; border: none; border-radius: 8px; color: {TEXT_DIM}; }}
+QPushButton#ghHome:hover {{ background: {SURFACE_2}; color: {TEXT}; }}
+QPushButton#ghHome:checked {{ background: {SURFACE_3}; color: {TEXT}; font-weight: 500; }}
+QPushButton#ghChip {{ background: transparent; border: 1px solid {BORDER}; border-radius: 10px; padding: 3px 8px; font-size: 12px; color: {TEXT_DIM}; }}
+QPushButton#ghChip:hover {{ background: {SURFACE_2}; color: {TEXT}; }}
+QPushButton#ghChip:checked {{ background: {SURFACE_3}; border-color: {SURFACE_3}; color: {TEXT}; font-weight: 500; }}
+QListWidget#ghRows {{ background: transparent; border: none; outline: none; }}
+QListWidget#ghRows:focus {{ border: none; }}
+QListWidget#ghFolders {{ background: {BG}; border: 1px solid {BORDER_SOFT}; border-radius: 8px; padding: 4px; }}
+QTabWidget#ghTabs::pane {{ background: transparent; border: none; border-top: 1px solid {BORDER_SOFT}; }}
+QTextBrowser#ghProse {{ background: transparent; border: none; padding: 8px 4px; }}
 
 /* drawer tabs */
 QTabWidget::pane {{ border: none; border-top: 1px solid {BORDER_SOFT}; background: {SURFACE}; }}

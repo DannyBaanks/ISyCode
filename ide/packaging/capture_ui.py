@@ -38,25 +38,24 @@ def main():
         window = MainWindow(controller)
         window._open_file(str(project / "app.py"))
         window.show()
-        # These fixtures never call gh; screenshots exercise the real widgets.
-        from core.github_service import GitHubService
-        from tests.test_ide_github_activity import fake_api, fixture_responses
-        fixture = fixture_responses()
-        fixture["pulls"] = [
-            {"number": 42, "title": "Separar Conversación de Archivos", "user": {"login": "Fixture"}, "updated_at": "2026-10-11T03:00:00Z"},
-            {"number": 41, "title": "Mejorar selección de providers", "draft": True, "user": {"login": "Fixture"}, "updated_at": "2026-10-10T23:00:00Z"}]
-        window.github_panel.service._gh = fake_api(fixture, [])
-        window.github_panel.service.links.add("Fixture/project", str(project))
-        window.github_panel._catalog_ready({"verified": True, "login": "Fixture", "may_have_more": False,
-            "repositories": [{"name": "Fixture/project", "private": True,
-                              "description": "Native IDE · visual fixture"}]})
+        # An invented account answers instead of gh; screenshots exercise the real widgets.
         from PySide6.QtTest import QTest
-        for _ in range(60):
-            app.processEvents()
-            if window.github_panel._worker is None and window.github_panel.metrics["stars"].text() == "8":
-                break
-            QTest.qWait(20)
-        assert window.github_panel.metrics["stars"].text() == "8"
+        from tests.github_fixture import FakeGh
+        github = window.github_panel
+        github.service._run = FakeGh()
+
+        def settle():
+            for _ in range(250):
+                QTest.qWait(20)
+                if not github._readers:
+                    return
+            raise RuntimeError("GitHub fixture did not answer")
+
+        github.service.links.add("Fixture/faro", str(project))
+        window.panel_bar.show_title("GitHub")
+        github.load_catalog()
+        settle()
+        assert len(github._repos) == 7
         from PySide6.QtWidgets import QLabel
         window.statusBar().addPermanentWidget(QLabel("Vista real · datos de ejemplo"))
         window._set_mode("coder")
@@ -88,21 +87,25 @@ def main():
                 window.panel_bar.show_title(title)
                 save(f"{symbol}-{width}")
                 if title == "GitHub":
-                    for key in ("issues", "commits", "actions"):
-                        window.github_panel.activity_tabs.setCurrentWidget(window.github_panel.activity_views[key])
+                    github.show_home()
+                    save(f"github-home-{width}")
+                    github.open_repo("Fixture/faro")
+                    settle()
+                    for key in ("pulls", "issues", "runs", "commits", "releases", "readme"):
+                        github.repo_page.show_tab(key)
+                        settle()
                         save(f"github-{key}-{width}")
-                    window.github_panel.activity_tabs.setCurrentIndex(0)
-                    from core.github_service import GitStatus
-                    status = GitStatus(str(project), "Fixture/project", "main", "origin/main", "origin", "main",
-                                       "a" * 40, "b" * 40, 0, 5, 0, 0, 0, 0, False, False,
-                                       "2026-10-11T03:00:00Z", True, "behind")
-                    window.github_panel._statuses[str(project)] = (status, [
-                        "b7b2910 Corregir streaming del chat", "e1c5d4a Mejorar selector de providers",
-                        "9b7e2c Ajustar permisos de herramientas"])
-                    item = window.github_panel.tree.topLevelItem(0)
-                    window.github_panel.tree.setCurrentItem(item.child(0))
-                    save(f"github-linked-{width}")
-                    window.github_panel.tree.setCurrentItem(item)
+                    github.open_pull("Fixture/faro", 42)
+                    settle()
+                    for index, key in enumerate(("talk", "files", "checks")):
+                        github.pull_page.tabs.setCurrentIndex(index)
+                        settle()
+                        save(f"github-pull-{key}-{width}")
+                    github.pull_page.tabs.setCurrentIndex(0)
+                    github.open_run("Fixture/faro", 91)
+                    settle()
+                    save(f"github-run-{width}")
+                    github.show_home()
             window.panel_bar.show_title("Config")
             window.config_panel.tabs.setCurrentWidget(window.config_panel.subscriptions)
             save(f"subscriptions-{width}")

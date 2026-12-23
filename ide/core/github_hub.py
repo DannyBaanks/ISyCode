@@ -58,7 +58,7 @@ query($after: String) { viewer { login repositories(
     affiliations: [OWNER, COLLABORATOR, ORGANIZATION_MEMBER], orderBy: {field: PUSHED_AT, direction: DESC}) {
   totalCount pageInfo { hasNextPage endCursor }
   nodes { nameWithOwner description isPrivate isArchived isFork pushedAt stargazerCount
-    primaryLanguage { name color } defaultBranchRef { name }
+    primaryLanguage { name color } defaultBranchRef { name target { oid } }
     pullRequests(states: OPEN) { totalCount } issues(states: OPEN) { totalCount } }
 } } }"""
 
@@ -257,16 +257,10 @@ def _rows(nodes, build) -> list[dict]:
     return [row for row in (build(node) for node in nodes) if row]
 
 
-def log_tail(text: str, limit: int = 240) -> str:
+def log_tail(text: str, limit: int = 160) -> str:
     """Last lines of a CI log, without its repeated timestamps and colour codes."""
     text = re.sub(r"\x1b\[[0-9;?]*[ -/]*[@-~]", "", text)
-    rows = []
-    for row in text.splitlines():
-        parts = row.split("\t", 2)
-        if len(parts) == 3:
-            stamp = re.sub(r"^\ufeff?\d{4}-\d\d-\d\dT[\d:.]+Z ?", "", parts[2])
-            row = f"{parts[0]} › {stamp}"
-        rows.append(row.rstrip()[:600])
+    rows = [re.sub(r"^\ufeff?\d{4}-\d\d-\d\dT[\d:.]+Z ?", "", row).rstrip()[:600] for row in text.splitlines()]
     # The runner's own cleanup comes last and hides the failure: end at the last error instead.
     errors = [index for index, row in enumerate(rows) if "##[error]" in row]
     if errors:
@@ -412,12 +406,14 @@ class GitHubHub(GitHubService):
                 except (KeyError, TypeError, ValueError):
                     continue
                 language = node.get("primaryLanguage") or {}
+                head = str(((node.get("defaultBranchRef") or {}).get("target") or {}).get("oid") or "")
                 batch.append({"name": name, "description": line(node.get("description"), 1000),
                               "private": bool(node.get("isPrivate")), "archived": bool(node.get("isArchived")),
                               "fork": bool(node.get("isFork")), "pushed": line(node.get("pushedAt")),
                               "stars": count(node.get("stargazerCount")), "language": line(language.get("name"), 40),
                               "color": _color(language.get("color")),
                               "branch": line((node.get("defaultBranchRef") or {}).get("name")),
+                              "sha": head if SHA.fullmatch(head) else "",
                               "pulls": count((node.get("pullRequests") or {}).get("totalCount")),
                               "issues": count((node.get("issues") or {}).get("totalCount")), "ci": ""})
             repos += batch
@@ -613,13 +609,20 @@ class GitHubHub(GitHubService):
         return run
 
     async def failed_log(self, repo: str, number: int) -> str:
-        repo = github_identity("https://github.com/" + repo)
-        output = await self._run(["run", "view", str(int(number)), "--repo", "github.com/" + repo, "--log-failed"],
-                                 limit=40_000_000, timeout=120)
-        text = log_tail(output.stdout.decode("utf-8", errors="replace"))
-        if output.returncode or not text:
-            raise GitHubError("GitHub no tiene el registro de esta falla. Puede haber caducado o la ejecución sigue corriendo.")
-        return text
+        """End of the log of the first jobs that failed. The jobs API works with every version of gh."""
+        run = await self.run(repo, number)
+        failed = [job for job in run["jobs"] if tone_of(job["state"]) == "err" and job["id"]][:3]
+
+        async def one(job):
+            output = await self._run(["api", "--hostname", "github.com", f"repos/{run['repo']}/actions/jobs/{job['id']}/logs"],
+                                     limit=60_000_000, timeout=120)
+            return "" if output.returncode else log_tail(output.stdout.decode("utf-8", errors="replace"))
+
+        parts = [f"── {job['name']} ──\n{text}" for job, text in
+                 zip(failed, await asyncio.gather(*(one(job) for job in failed))) if text]
+        if not parts:
+            raise GitHubError("GitHub no tiene el registro de esta falla. Puede haber caducado o no llegó a arrancar.")
+        return "\n\n".join(parts)
 
     # --- writes, one confirmed action each ---------------------------------------------------
     async def merge(self, repo: str, number: int, sha: str, method: str, *, operator_approved=False):

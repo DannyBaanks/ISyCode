@@ -1,43 +1,50 @@
-"""GitHub repository catalog and explicit local synchronization in Qt."""
+"""GitHub inside the IDE: account, repositories, pull requests, issues and CI through gh.
+
+The panel owns the queries and the confirmations; ``ui/gh_views.py`` paints the pages.
+Reads run side by side and never hold the agent. Anything that writes, here or on GitHub,
+goes through ``_job``: one at a time, after a dialog that says what will change.
+"""
 
 from __future__ import annotations
 
 import asyncio
-import html
-from datetime import datetime
+import threading
 from pathlib import Path
 
-from PySide6.QtCore import QThread, Qt, Signal, QTimer, QSize
-from PySide6.QtGui import QDesktopServices
-from PySide6.QtCore import QUrl
-from PySide6.QtWidgets import (QDialog, QDialogButtonBox,
-                               QFileDialog, QHBoxLayout, QLabel, QLineEdit,
-                               QPlainTextEdit, QPushButton,
-                               QSplitter, QTreeWidget, QTreeWidgetItem,
-                               QVBoxLayout, QWidget, QFrame, QScrollArea,
-                               QTabWidget, QTextBrowser, QComboBox)
+from PySide6.QtCore import Qt, QThread, QTimer, QUrl, Signal
+from PySide6.QtGui import QDesktopServices, QKeySequence, QShortcut
+from PySide6.QtWidgets import (QDialog, QDialogButtonBox, QFileDialog, QHBoxLayout, QLabel, QMenu, QPlainTextEdit,
+                               QPushButton, QSplitter, QStackedWidget, QVBoxLayout, QWidget)
 
-from core.github_service import GitHubError, GitHubService, GitSyncService
-from ui.icons import icon
+from core import github_local
+from core.github_hub import GitHubHub, prompt_fix_ci, prompt_issue, prompt_review, tone_of
+from core.github_local import LocalActions, LocalCopy, LocalMap, copies_of, suggested_roots
+from core.github_service import GitHubError
 from ui import theme
-from ui.widgets import button_row
+from ui.gh_views import (CommitPage, Compose, Confirm, Home, IssuePage, PullPage, ReleasePage, RepoPage, RepoRail, RunPage,
+                         ScanDialog, Welcome, commit_row, issue_row, many, pull_row, run_row)
+from ui.gh_widgets import Spinner, button, full_date, plain
+from ui.icons import icon
+
+LIVE_EVERY = 20_000     # ms between looks at a CI that is running, only while its page is on screen
 
 
 class GitHubJob(QThread):
     ready = Signal(object)
     failed = Signal(str)
+    progress = Signal(object)
 
     def __init__(self, operation, *, mutating=False, parent=None):
         super().__init__(parent)
         self.operation = operation
         self.mutating = mutating
+        self.stopped = threading.Event()
         self._loop = self._task = None
-        self._cancelled = False
 
     def cancel(self):
         if self.mutating:
             return  # Finish the Git transaction before destroying its worker.
-        self._cancelled = True
+        self.stopped.set()
         if self._loop is not None and self._task is not None:
             try:
                 self._loop.call_soon_threadsafe(self._task.cancel)
@@ -48,18 +55,20 @@ class GitHubJob(QThread):
         loop = asyncio.new_event_loop()
         self._loop = loop
         try:
-            if self._cancelled:
+            if self.stopped.is_set():
                 return
             self._task = loop.create_task(self.operation())
             result = loop.run_until_complete(self._task)
-            if not self._cancelled:
+            if not self.stopped.is_set():
                 self.ready.emit(result)
         except asyncio.CancelledError:
             pass
         except GitHubError as exc:
-            self.failed.emit(str(exc))
+            if not self.stopped.is_set():
+                self.failed.emit(str(exc))
         except Exception:
-            self.failed.emit("No se pudo completar la operación de GitHub. Revisa la sesión, la carpeta y sus permisos.")
+            if not self.stopped.is_set():
+                self.failed.emit("No se pudo completar la operación de GitHub. Revisa la sesión, la carpeta y sus permisos.")
         finally:
             self._loop = self._task = None
             loop.close()
@@ -68,284 +77,197 @@ class GitHubJob(QThread):
 class GitHubPanel(QWidget):
     folder_open_requested = Signal(str)
     project_status_changed = Signal(object)
+    prompt_requested = Signal(str, str)     # text for the composer, folder it is about
 
     def __init__(self, controller, *, busy_guard=None, parent=None):
         super().__init__(parent)
         self.controller = controller
         self.busy_guard = busy_guard or (lambda: False)
-        self.service = GitHubService()
-        self._worker = None
-        self._repos = []
-        self._syncs = {}
-        self._status = None
-        self._statuses = {}
-        self._catalog_loading = False
+        self.service = GitHubHub()
+        self.map = LocalMap()
+        self._worker = None                 # the write in progress, local or remote
+        self._readers: dict[str, GitHubJob] = {}
+        self._old_jobs: set = set()         # cancelled threads that have not ended yet
         self._account_verified = False
+        self._login = ""
+        self._repos: dict[str, dict] = {}
+        self._total = 0
+        self._home: dict | None = None
+        self._overviews: dict[str, dict] = {}
+        self._loaded: dict[tuple[str, str], str] = {}   # (repo, tab) -> state shown there
+        self._found = self.map.load()
+        self._states: dict[str, object] = {}
+        self._statuses: dict[str, tuple] = {}
+        self._status = None
         self._selected_repo = self._selected_folder = ""
+        self._scanning = ""
+        self._diff_of: tuple | None = None
+        self._auto_verify_prompted = False
         self.setMinimumWidth(520)
-        self._details = {}
-        self._detail_pending = ""
-        layout = QVBoxLayout(self)
-        layout.setContentsMargins(24, 22, 24, 22)
-        layout.setSpacing(18)
-        header = QHBoxLayout()
-        title = QLabel("GitHub")
-        title.setObjectName("pageTitle")
-        header.addWidget(title)
-        header.addStretch(1)
-        self.account = QLabel("gh · sin verificar")
-        self.account.setObjectName("githubAccount")
-        header.addWidget(self.account)
-        self.catalog_button = QPushButton("Conectar gh · cargar repos")
-        self.catalog_button.setIcon(icon("github"))
-        self.catalog_button.clicked.connect(self.load_catalog)
-        header.addWidget(self.catalog_button)
-        self.cancel_button = QPushButton("Cancelar consulta")
-        self.cancel_button.clicked.connect(self.cancel)
-        header.addWidget(self.cancel_button)
-        self.retry_button = QPushButton("Reintentar")
-        self.retry_button.setAccessibleName("Reintentar consulta de GitHub")
-        self.retry_button.clicked.connect(self._retry_check)
-        self.retry_button.hide()
-        header.addWidget(self.retry_button)
-        layout.addLayout(header)
-        self.notice = QLabel("Conecta tu cuenta para consultar repositorios y actividad.")
-        self.notice.setWordWrap(True)
-        self.notice.setObjectName("githubNotice")
-        self.notice.setProperty("state", "idle")
-        layout.addWidget(self.notice)
-        # Non-blocking opt-in banner for automatic gh verification
-        from PySide6.QtWidgets import QCheckBox
-        self.auto_verify_banner = QFrame()
-        self.auto_verify_banner.setObjectName("statusCard")
-        av_lay = QHBoxLayout(self.auto_verify_banner)
-        av_lay.setContentsMargins(12, 8, 12, 8)
-        av_lay.setSpacing(10)
-        av_lbl = QLabel("¿Verificar gh y cargar tus repositorios automáticamente al abrir GitHub?")
-        av_lbl.setWordWrap(True)
-        av_lay.addWidget(av_lbl, 1)
-        self.auto_verify_remember = QCheckBox("No volver a mostrar")
-        av_lay.addWidget(self.auto_verify_remember)
-        av_yes = QPushButton("Sí, verificar ahora")
-        av_yes.setProperty("variant", "primary")
-        av_yes.clicked.connect(lambda: self._answer_auto_verify(True))
-        av_lay.addWidget(av_yes)
-        av_no = QPushButton("Ahora no")
-        av_no.clicked.connect(lambda: self._answer_auto_verify(False))
-        av_lay.addWidget(av_no)
-        self.auto_verify_banner.hide()
-        layout.addWidget(self.auto_verify_banner)
-        split = QSplitter(Qt.Orientation.Horizontal)
-        split.setChildrenCollapsible(False)
-        layout.addWidget(split, 1)
-        left = QWidget()
-        left.setMinimumWidth(260)
-        left_box = QVBoxLayout(left)
-        left_box.setContentsMargins(0, 0, 18, 0)
-        left_box.setSpacing(12)
-        self.search = QLineEdit()
-        self.search.setPlaceholderText("Buscar en tus repositorios…")
-        self.search.textChanged.connect(self._filter)
-        left_box.addWidget(self.search)
-        self.repo_filter = QComboBox()
-        self.repo_filter.addItem("Todos los repositorios", "all")
-        self.repo_filter.addItem("Repos públicos ISyCo", "public")
-        self.repo_filter.addItem("Con carpeta vinculada", "linked")
-        self.repo_filter.addItem("Con commits pendientes de Pull", "behind")
-        self.repo_filter.currentIndexChanged.connect(lambda _: self._filter(self.search.text()))
-        left_box.addWidget(self.repo_filter)
-        self.tree = QTreeWidget()
-        self.tree.setObjectName("githubRepositories")
-        self.tree.setHeaderHidden(True)
-        self.tree.setColumnCount(2)
-        self.tree.setColumnHidden(1, True)
-        self.tree.setIndentation(18)
-        self.tree.currentItemChanged.connect(self._select)
-        left_box.addWidget(self.tree, 1)
-        self.link_button = QPushButton("Vincular carpeta local…")
-        self.link_button.setIcon(icon("folder"))
-        self.link_button.clicked.connect(self.link_folder)
-        self.auto_link_button = QPushButton("Autodetectar")
-        self.auto_link_button.setToolTip("Escanea ~/Development y vincula automáticamente cada carpeta con su repositorio remoto de GitHub")
-        self.auto_link_button.clicked.connect(self.auto_discover_folders)
-        self.auto_link_button.setProperty("variant", "ghost")
-        self.check_all_button = QPushButton("Comprobar vinculadas")
-        self.check_all_button.setToolTip("Consulta el estado remoto de todas las carpetas vinculadas")
-        self.check_all_button.clicked.connect(self.refresh_all)
-        self.check_all_button.setProperty("variant", "ghost")
-        left_box.addLayout(button_row(self.link_button, self.auto_link_button, self.check_all_button, align="left"))
-        split.addWidget(left)
-        scroll = QScrollArea()
-        scroll.setWidgetResizable(True)
-        scroll.setFrameShape(QFrame.Shape.NoFrame)
-        right = QWidget()
-        right.setObjectName("githubDetail")
-        right.setMinimumWidth(390)
-        scroll.setWidget(right)
-        box = QVBoxLayout(right)
-        box.setContentsMargins(18, 0, 4, 4)
-        box.setSpacing(16)
-        heading = QHBoxLayout()
-        self.repo_title = QLabel("Elige un repositorio")
-        self.repo_title.setTextFormat(Qt.TextFormat.PlainText)
-        self.repo_title.setObjectName("repoTitle")
-        self.repo_title.setWordWrap(True)
-        heading.addWidget(self.repo_title, 1)
-        self.web_button = QPushButton("Abrir en GitHub")
-        self.web_button.clicked.connect(self.open_web)
-        heading.addWidget(self.web_button)
-        box.addLayout(heading)
-        self.repo_description = QLabel("La actividad remota está disponible aunque todavía no vincules una carpeta.")
-        self.repo_description.setTextFormat(Qt.TextFormat.PlainText)
-        self.repo_description.setWordWrap(True)
-        self.repo_description.setObjectName("repoDescription")
-        box.addWidget(self.repo_description)
-        self.repo_meta = QLabel("Sin consulta remota")
-        self.repo_meta.setTextFormat(Qt.TextFormat.PlainText)
-        self.repo_meta.setWordWrap(True)
-        self.repo_meta.setObjectName("repoMetadata")
-        box.addWidget(self.repo_meta)
-        metrics = QHBoxLayout()
-        self.metrics = {}
-        for key, caption in (("branch", "RAMA PRINCIPAL"), ("language", "LENGUAJE"), ("stars", "ESTRELLAS"), ("forks", "FORKS")):
-            card = QFrame()
-            card.setObjectName("githubMetric")
-            cell = QVBoxLayout(card)
-            cell.setContentsMargins(12, 12, 12, 12)
-            label = QLabel(caption)
-            label.setObjectName("metricCaption")
-            cell.addWidget(label)
-            value = QLabel("—")
-            value.setObjectName("metricValue")
-            value.setTextFormat(Qt.TextFormat.PlainText)
-            value.setWordWrap(True)
-            cell.addWidget(value)
-            self.metrics[key] = value
-            metrics.addWidget(card, 1)
-        box.addLayout(metrics)
-        activity_header = QHBoxLayout()
-        activity_title = QLabel("Actividad en GitHub")
-        activity_title.setObjectName("githubSectionTitle")
-        activity_header.addWidget(activity_title, 1)
-        self.activity_button = QPushButton("Actualizar actividad")
-        self.activity_button.clicked.connect(self.refresh_activity)
-        activity_header.addWidget(self.activity_button)
-        box.addLayout(activity_header)
-        self.activity_tabs = QTabWidget()
-        self.activity_tabs.setDocumentMode(True)
-        self.activity_tabs.setMinimumHeight(230)
-        self.activity_tabs.setMaximumHeight(290)
-        self.activity_views = {}
-        for key, caption in (("pulls", "Pull requests"), ("issues", "Issues"), ("commits", "Commits"), ("actions", "CI · Actions")):
-            view = QTextBrowser()
-            view.setObjectName("githubActivity")
-            view.setOpenExternalLinks(True)
-            view.setHtml("<p>Selecciona un repositorio para consultar su actividad.</p>")
-            self.activity_tabs.addTab(view, caption)
-            self.activity_views[key] = view
-        box.addWidget(self.activity_tabs, 1)
-        self.activity_stamp = QLabel("Listas recientes · los commits remotos no indican cuánto falta en tu carpeta.")
-        self.activity_stamp.setObjectName("repoMetadata")
-        self.activity_stamp.setWordWrap(True)
-        box.addWidget(self.activity_stamp)
-        local_card = QFrame()
-        local_card.setObjectName("githubLocalCard")
-        local_box = QVBoxLayout(local_card)
-        local_box.setContentsMargins(18, 16, 18, 16)
-        local_box.setSpacing(10)
-        local_title = QLabel("Tu carpeta local")
-        local_title.setObjectName("githubSectionTitle")
-        local_box.addWidget(local_title)
-        self.folder_label = QLabel("Vincula la raíz del proyecto para comparar rama y commits.")
-        self.folder_label.setWordWrap(True)
-        self.folder_label.setTextFormat(Qt.TextFormat.PlainText)
-        local_box.addWidget(self.folder_label)
-        self.counters = QLabel("Sin carpeta vinculada")
-        self.counters.setObjectName("syncCount")
-        self.counters.setWordWrap(True)
-        local_box.addWidget(self.counters)
-        self.local_label = QLabel()
-        self.local_label.setWordWrap(True)
-        local_box.addWidget(self.local_label)
-        self.commits = QPlainTextEdit()
-        self.commits.setReadOnly(True)
-        self.commits.setMaximumHeight(130)
-        self.commits.setPlaceholderText("Comprueba el remoto para ver los commits entrantes en esta rama.")
-        self.commits.hide()
-        local_box.addWidget(self.commits)
-        self.incoming_button = QPushButton("Ver commits que llegarán")
-        self.incoming_button.clicked.connect(lambda: self.commits.setVisible(not self.commits.isVisible()))
-        self.incoming_button.hide()
-        local_box.addWidget(self.incoming_button)
-        actions = QHBoxLayout()
-        self.refresh_button = QPushButton("Comprobar remoto")
-        self.refresh_button.clicked.connect(self.refresh_remote)
-        actions.addWidget(self.refresh_button)
-        self.pull_button = QPushButton("Revisar Pull…")
-        self.pull_button.setToolTip("Inspecciona los archivos que cambiarán y aplica un pull fast-forward (solo avance directo; no comenta ni aprueba PRs)")
-        self.pull_button.setProperty("variant", "primary")
-        self.pull_button.clicked.connect(self.preview_pull)
-        actions.addWidget(self.pull_button)
-        self.diff_button = QPushButton("Ver diferencias")
-        self.diff_button.clicked.connect(self.show_differences)
-        actions.addWidget(self.diff_button)
-        local_box.addLayout(actions)
-        self.open_folder_button = QPushButton("Abrir carpeta en IDE")
-        self.open_folder_button.clicked.connect(self.open_folder)
-        local_box.addWidget(self.open_folder_button)
-        note = QLabel("Pull revisa los archivos y usa avance directo. Cambios locales o divergencia requieren revisión manual.")
-        note.setObjectName("repoMetadata")
-        note.setWordWrap(True)
-        local_box.addWidget(note)
-        box.addWidget(local_card)
-        box.insertWidget(4, local_card)
-        split.addWidget(scroll)
-        split.setStretchFactor(1, 1)
-        split.setSizes([440, 1000])
+        outer = QVBoxLayout(self)
+        outer.setContentsMargins(0, 0, 0, 0)
+        outer.setSpacing(0)
+        self.front = QStackedWidget()
+        outer.addWidget(self.front)
+        self.welcome = Welcome(self._found["roots"] or suggested_roots())
+        self.welcome.connect_requested.connect(self._connect)
+        self.front.addWidget(self.welcome)
+        self.front.addWidget(self._build_main())
+        self._live = QTimer(self)
+        self._live.setInterval(LIVE_EVERY)
+        self._live.timeout.connect(self._look_again)
+        QShortcut(QKeySequence("F5"), self, self.refresh_current, context=Qt.ShortcutContext.WidgetWithChildrenShortcut)
         self._controls()
 
+    def _build_main(self) -> QWidget:
+        page = QWidget()
+        box = QVBoxLayout(page)
+        box.setContentsMargins(20, 14, 0, 0)
+        box.setSpacing(10)
+        head = QHBoxLayout()
+        head.setContentsMargins(0, 0, 24, 0)
+        head.setSpacing(10)
+        title = QLabel("GitHub")
+        title.setObjectName("pageTitle")
+        head.addWidget(title)
+        self.spinner = Spinner()
+        head.addWidget(self.spinner)
+        self.notice = plain("", "ghNotice")
+        self.notice.setProperty("state", "idle")
+        self.notice.hide()
+        head.addWidget(self.notice, 1)
+        self.cancel_button = button("Cancelar", action=self.cancel, variant="ghost")
+        head.addWidget(self.cancel_button)
+        self.retry_button = button("Reintentar", "refresh", self.refresh_current, variant="ghost")
+        self.retry_button.setAccessibleName("Reintentar consulta de GitHub")
+        self.retry_button.hide()
+        head.addWidget(self.retry_button)
+        head.addStretch(0)
+        self.account = QPushButton("gh sin verificar")
+        self.account.setObjectName("githubAccount")
+        self.account.setIcon(icon("github"))
+        self.account.setToolTip("Cuenta activa de gh")
+        self.account.clicked.connect(self._account_menu)
+        head.addWidget(self.account)
+        box.addLayout(head)
+        split = QSplitter(Qt.Orientation.Horizontal)
+        split.setChildrenCollapsible(False)
+        box.addWidget(split, 1)
+        self.rail = RepoRail()
+        self.rail.chosen.connect(self.open_repo)
+        self.rail.home.connect(self.show_home)
+        self.rail.refresh.connect(self.load_catalog)
+        rail = QWidget()
+        inner = QVBoxLayout(rail)
+        inner.setContentsMargins(0, 0, 14, 14)
+        inner.addWidget(self.rail)
+        split.addWidget(rail)
+        self.pages = QStackedWidget()
+        split.addWidget(self.pages)
+        split.setStretchFactor(1, 1)
+        split.setSizes([340, 1200])
+        self.home = Home()
+        self.home.row_opened.connect(self.open_row)
+        self.home.scan_requested.connect(self.ask_scan)
+        self.home.fetch_requested.connect(self.fetch_news)
+        self.repo_page = RepoPage()
+        self.repo_page.row_opened.connect(self.open_row)
+        self.repo_page.tab_needed.connect(self._load_tab)
+        self.repo_page.state_chosen.connect(lambda key, _state: self._load_tab(key))
+        self.repo_page.new_issue.connect(self.new_issue)
+        self.repo_page.web.connect(self._open_web)
+        self.repo_page.local.action.connect(self._local_action)
+        self.repo_page.local.copy_chosen.connect(self._choose_copy)
+        self.pull_page = PullPage()
+        self.pull_page.action.connect(self._pull_action)
+        self.pull_page.check_opened.connect(lambda run: self.open_run(self.pull_page.data["repo"], run))
+        self.pull_page.diff_needed.connect(self._load_pull_diff)
+        self.issue_page = IssuePage()
+        self.issue_page.action.connect(self._issue_action)
+        self.run_page = RunPage()
+        self.run_page.action.connect(self._run_action)
+        self.commit_page = CommitPage()
+        self.commit_page.action.connect(lambda key: key == "web" and self._open_web(self.commit_page.data["url"]))
+        self.release_page = ReleasePage()
+        self.release_page.action.connect(
+            lambda key: key == "web" and self._open_web(f"https://github.com/{self._selected_repo}/releases"))
+        for view in (self.home, self.repo_page, self.pull_page, self.issue_page, self.run_page, self.commit_page, self.release_page):
+            self.pages.addWidget(view)
+            if hasattr(view, "back"):
+                view.back.connect(self._back)
+        return page
+
+    # --- jobs --------------------------------------------------------------------------------------
     def _set_notice(self, text: str, state: str = "idle") -> None:
         self.notice.setText(text)
+        self.notice.setVisible(bool(text))
         self.notice.setProperty("state", state)
         theme.repolish(self.notice)
+        if state == "success":
+            QTimer.singleShot(9000, self, lambda: self._set_notice("") if self.notice.text() == text else None)
 
-    def _retry_check(self) -> None:
-        if self._selected_repo and self._account_verified:
-            self.refresh_activity()
+    def _controls(self) -> None:
+        writing = self._writing()
+        self.cancel_button.setVisible(bool(self._readers) and not writing and bool(self._scanning))
+        self.repo_page.local.set_enabled(not writing)
+        for page in (self.pull_page, self.issue_page, self.run_page):
+            page.set_busy(writing)
+        self.rail.refresh_button.setEnabled("repos" not in self._readers)
+        if self._readers or writing:
+            self.spinner.start()
         else:
-            self.load_catalog()
+            self.spinner.stop()
 
-    def _controls(self):
-        running = self._worker is not None and self._worker.isRunning()
-        self.catalog_button.setEnabled(not running)
-        self.tree.setEnabled(not running)
-        self.link_button.setEnabled(not running and bool(self._selected_repo) and self._account_verified)
-        if hasattr(self, "auto_link_button"):
-            self.auto_link_button.setEnabled(not running and self._account_verified)
-        self.check_all_button.setEnabled(not running and self._account_verified)
-        self.refresh_button.setEnabled(not running and bool(self._selected_folder) and self._account_verified)
-        self.pull_button.setEnabled(not running and self._account_verified and self._status is not None and self._status.can_update)
-        self.diff_button.setEnabled(not running and self._status is not None and bool(self._status.target))
-        self.open_folder_button.setEnabled(not running and bool(self._selected_folder))
-        self.web_button.setEnabled(bool(self._selected_repo))
-        self.activity_button.setEnabled(not running and self._account_verified and bool(self._selected_repo))
-        for button in (self.refresh_button, self.pull_button, self.diff_button, self.open_folder_button):
-            button.setVisible(bool(self._selected_folder))
-        self.cancel_button.setVisible(running and not self._worker.mutating if running else False)
-        self.retry_button.setEnabled(not running)
+    def _writing(self) -> bool:
+        return self._worker is not None and self._worker.isRunning()
 
-    def _job(self, operation, ready, *, mutating=False, failed=None):
-        if self._worker is not None and self._worker.isRunning():
+    def running_jobs(self) -> list:
+        """Every thread of the panel, so that the window can wait for them when it closes."""
+        return [job for job in (self._worker, *self._readers.values(), *self._old_jobs) if job is not None]
+
+    def _read(self, slot: str, operation, ready, failed=None, progress=None) -> GitHubJob:
+        """One query per slot. A newer one replaces the older, whose answer is dropped."""
+        old = self._readers.pop(slot, None)
+        if old is not None:
+            self._old_jobs.add(old)
+            old.cancel()
+        job = GitHubJob(operation, parent=self)
+        if progress is not None:
+            job.operation = lambda: operation(job)  # it reports through the job it runs in
+        self._readers[slot] = job
+
+        def current(call):
+            return lambda value: call(value) if self._readers.get(slot) is job else None
+
+        job.ready.connect(current(ready))
+        job.failed.connect(current(failed or self._failed))
+        if progress is not None:
+            job.progress.connect(current(progress))
+        job.finished.connect(lambda: self._read_finished(slot, job))
+        job.start()
+        self._controls()
+        return job
+
+    def _read_finished(self, slot: str, job: GitHubJob) -> None:
+        if self._readers.get(slot) is job:
+            del self._readers[slot]
+        self._old_jobs.discard(job)
+        job.deleteLater()
+        self._controls()
+
+    def _job(self, operation, ready, *, mutating=False, failed=None, notice=""):
+        """Local Git and every write. The agent and these operations wait for each other."""
+        if self._writing():
             return False
         if self.busy_guard():
-            self._set_notice("Detén el turno del agente antes de modificar o consultar este checkout desde GitHub.", "error")
+            self._set_notice("Detén el turno del agente antes de cambiar esta carpeta desde GitHub.", "error")
             return False
         worker = GitHubJob(operation, mutating=mutating, parent=self)
         self._worker = worker
         worker.ready.connect(ready)
-        worker.failed.connect(failed or self._failed)
+        worker.failed.connect(failed or self._write_failed)
         worker.finished.connect(lambda w=worker: self._finished(w))
-        self._busy_notice = "Actualizando carpeta; espera a que Git termine…" if mutating else "Consultando…"
+        self._busy_notice = notice or ("Actualizando carpeta; espera a que Git termine…" if mutating else "Consultando…")
         self._set_notice(self._busy_notice, "loading")
         self.retry_button.hide()
         worker.start()
@@ -355,524 +277,1035 @@ class GitHubPanel(QWidget):
     def _finished(self, worker):
         if self._worker is worker:
             self._worker = None
-            self._catalog_loading = False
             if self.notice.text() == getattr(self, "_busy_notice", None):
-                self._set_notice("", "idle")
+                self._set_notice("")
             self._controls()
-            if self._detail_pending:
-                QTimer.singleShot(0, self._load_pending_activity)
         worker.deleteLater()
 
+    def _write_failed(self, text: str) -> None:
+        self._set_notice(text, "error")
+
     def _failed(self, text):
+        """A query of the account failed: nothing of what was known counts as checked any more."""
         self._set_notice(text, "error")
         self.retry_button.show()
-        if self._catalog_loading:
+        self._forget_status()
+
+    def _forget_status(self) -> None:
+        self._status = None
+        if self._selected_folder:
+            self._statuses.pop(self._selected_folder, None)
+            if Path(self._selected_folder).resolve() == self.controller.working_dir.resolve():
+                self.project_status_changed.emit(None)
+
+    def cancel(self):
+        for slot, job in list(self._readers.items()):
+            self._readers.pop(slot)
+            self._old_jobs.add(job)
+            job.cancel()
+        if self._scanning:
+            self._scanning = ""
+            self._show_folders()
+        self._set_notice("Consulta cancelada.")
+        self._controls()
+
+    # --- connection -----------------------------------------------------------------------------------
+    def maybe_auto_verify(self):
+        """The first visit explains the view; after that it connects by itself if the user said so."""
+        if self._account_verified or self._readers or self._auto_verify_prompted:
+            return
+        self._auto_verify_prompted = True
+        from core.ui_preferences import UiPreferences
+        try:
+            allowed = UiPreferences().load().get("github_auto_verify")
+        except (OSError, ValueError):
+            allowed = None
+        if allowed is True:
+            self.load_catalog()
+
+    def _connect(self, remember: bool, folders: list) -> None:
+        from core.ui_preferences import UiPreferences
+        try:
+            UiPreferences().save(github_auto_verify=True if remember else None)
+        except (OSError, ValueError):
+            pass
+        self._roots_to_scan = folders
+        self.load_catalog()
+
+    def load_catalog(self):
+        """Verify the account first; the repositories, their CI and the folders arrive after it."""
+        self.retry_button.hide()
+        self.welcome.set_busy(True)
+        self._set_notice("")
+
+        def failed(text):
+            self.welcome.set_busy(False, text)
             self._account_verified = False
             self.account.setText("gh sin verificar")
             self.account.setProperty("verified", False)
             theme.repolish(self.account)
-        self._status = None
-        if self._selected_folder:
-            self._statuses.pop(self._selected_folder, None)
-            if Path(self._selected_folder).resolve() == self.controller.working_dir.resolve():
-                self.project_status_changed.emit(None)
-        self.counters.setText("Estado remoto desconocido · vuelve a comprobar")
-        self._controls()
+            self._failed(text)
 
-    def cancel(self):
-        self._detail_pending = ""
-        if self._worker is not None:
-            if self._worker.mutating:
-                return
-            self._worker.cancel()
-        self.notice.setText("Consulta cancelada; vuelve a comprobar antes de actualizar.")
-        self._status = None
-        if self._selected_folder:
-            self._statuses.pop(self._selected_folder, None)
-            if Path(self._selected_folder).resolve() == self.controller.working_dir.resolve():
-                self.project_status_changed.emit(None)
+        self._read("home", self.service.home, self._home_ready, failed)
 
-    def load_catalog(self):
-        self.auto_verify_banner.hide()
-        self.retry_button.hide()
-        if self._job(self.service.catalog, self._catalog_ready):
-            self._catalog_loading = True
-            self._account_verified = False
-            self._statuses.clear()
-            self.project_status_changed.emit(None)
-            self.account.setText("Verificando gh…")
-            self.account.setProperty("verified", False)
-            theme.repolish(self.account)
-            self._empty_activity("Verificando la cuenta activa…")
-            self._details.clear()
-
-    def _catalog_ready(self, report):
-        self.auto_verify_banner.hide()
-        self._account_verified = report["verified"]
-        self.account.setProperty("verified", self._account_verified)
+    def _home_ready(self, report: dict) -> None:
+        first = not self._account_verified or self._login != report["login"]
+        if self._login and self._login != report["login"]:
+            self._forget_account()
+        self._account_verified = True
+        self._login = self.rail.login = report["login"]
+        self._home = report
+        self.account.setText(report["login"])
+        self.account.setProperty("verified", True)
         theme.repolish(self.account)
-        self.account.setText(report["login"] + " · gh verificado")
-        self.catalog_button.setText("Actualizar catálogo")
-        self._repos = report["repositories"]
-        self.tree.clear()
-        try:
-            links = self.service.links.list()
-        except (ValueError, OSError):
-            links = []
-            self.notice.setText("No se pudo leer el registro de carpetas; puedes volver a vincularlas.")
-        for repo in self._repos:
-            matched = [link for link in links if str(link.get("repo", "")).lower() == repo["name"].lower()]
-            visibility = "Privado" if repo["private"] else "Público"
-            if repo.get("archived"):
-                visibility += " · Archivado"
-            item = QTreeWidgetItem([repo["name"].split("/", 1)[1] + "\n" + visibility + " · " + repo["name"].split("/", 1)[0], visibility])
-            item.setIcon(0, icon("github"))
-            item.setSizeHint(0, QSize(260, 64))
-            item.setToolTip(0, repo["name"] + "\n" + repo.get("description", ""))
-            item.setData(0, Qt.ItemDataRole.UserRole, (repo["name"], ""))
-            self.tree.addTopLevelItem(item)
-            for link in matched:
-                child = QTreeWidgetItem([Path(link["folder"]).name + "\nSin comprobar", "Sin comprobar"])
-                child.setToolTip(0, link["folder"])
-                child.setSizeHint(0, QSize(260, 58))
-                child.setData(0, Qt.ItemDataRole.UserRole, (repo["name"], link["folder"]))
-                item.addChild(child)
-            item.setExpanded(True)
-        self._set_notice("Repositorios propios consultados. Vincula o selecciona una carpeta local." +
-                         (" Se alcanzó el límite de 10 000 repositorios; la cuenta puede tener más." if report["may_have_more"] else ""), "success")
-        self.retry_button.hide()
-        self._filter(self.search.text())
-        if self.tree.topLevelItemCount():
-            self.tree.setCurrentItem(self.tree.topLevelItem(0))
+        self.welcome.set_busy(False)
+        self.front.setCurrentIndex(1)
+        self.home.show_account(report, play=first)
+        if report["partial"]:
+            self._set_notice("GitHub no respondió una parte de tu bandeja. Actualiza en un momento.", "error")
+        if self.pages.currentWidget() is self.home:
+            self.rail.mark("")
+        folders = getattr(self, "_roots_to_scan", None)
+        self._roots_to_scan = None
+        if folders:
+            self.scan(folders)
+        self._load_repositories()
 
-    def _filter(self, text):
-        mode = self.repo_filter.currentData()
-        for index in range(self.tree.topLevelItemCount()):
-            item = self.tree.topLevelItem(index)
-            linked = item.childCount() > 0
-            behind = any((self._statuses.get(item.child(child).data(0, Qt.ItemDataRole.UserRole)[1]) or (None,))[0] is not None
-                         and (self._statuses[item.child(child).data(0, Qt.ItemDataRole.UserRole)[1]][0].behind or 0) > 0
-                         for child in range(item.childCount()))
-            item.setHidden(text.casefold() not in item.data(0, Qt.ItemDataRole.UserRole)[0].casefold()
-                           or (mode == "public" and "Privado" in item.text(1))
-                           or (mode == "linked" and not linked) or (mode == "behind" and not behind))
-
-    def _select(self, current, previous=None):
-        self._status = None
+    def _forget_account(self) -> None:
+        """Another account sees other things: none of the old ones may stay on screen."""
+        self._repos.clear()
+        self._overviews.clear()
+        self._loaded.clear()
+        self.rail.clear()
         self._selected_repo = self._selected_folder = ""
-        self.commits.clear()
-        self.commits.hide()
-        self.incoming_button.hide()
-        self._detail_pending = ""
-        if current is None:
-            self.repo_meta.clear()
-            self.folder_label.clear()
-            self.local_label.clear()
-            self.counters.setText("Sin repositorio seleccionado")
-            self.repo_title.setText("Elige un repositorio")
-            self.repo_description.setText("Conecta gh y selecciona un repositorio del catálogo.")
-            self._empty_activity("Sin repositorio seleccionado")
-            self._controls()
-            return
-        self._selected_repo, self._selected_folder = current.data(0, Qt.ItemDataRole.UserRole)
-        self.repo_title.setText(self._selected_repo)
-        self.folder_label.setText(self._selected_folder or "Repositorio sin carpeta vinculada. Elige Vincular carpeta local.")
-        self.counters.setText("Sin comprobar" if self._selected_folder else "Sin carpeta vinculada")
-        self.local_label.clear()
-        metadata = next((repo for repo in self._repos if repo["name"].casefold() == self._selected_repo.casefold()), {})
-        self.repo_description.setText(metadata.get("description") or "Este repositorio no tiene descripción.")
-        self._empty_activity("Consultando actividad…")
-        self.repo_meta.setText(("Privado" if metadata.get("private") else "Público") + (" · Archivado" if metadata.get("archived") else ""))
-        if self._selected_repo in self._details:
-            self._show_activity(self._details[self._selected_repo])
-        else:
-            self._detail_pending = self._selected_repo
-            QTimer.singleShot(0, self._load_pending_activity)
-        if self._selected_folder in self._statuses:
-            self._show_status(*self._statuses[self._selected_folder])
-        self._controls()
+        self.pages.setCurrentWidget(self.home)
 
-    def _empty_activity(self, message):
-        loading = message.startswith(("Consultando", "Verificando"))
-        for value in self.metrics.values():
-            value.setText("…" if loading else "—")
-        self.activity_stamp.setText("Actividad sin consultar · no describe la sincronización local.")
-        for view in self.activity_views.values():
-            view.setHtml("<p>" + html.escape(message) + "</p>")
+    def _load_repositories(self) -> None:
+        async def query(job):
+            return await self.service.repositories(lambda rows, total: job.progress.emit((rows, total)))
 
-    def _load_pending_activity(self):
-        if self._detail_pending != self._selected_repo or not self._selected_repo:
-            return
-        if self._worker is not None:
-            return
-        self._detail_pending = ""
-        self.refresh_activity()
+        def page(value):
+            rows, self._total = value
+            for repo in rows:
+                self._put_repo(repo)
+            self.rail.count(self._total)
+            self._read_states([repo["name"] for repo in rows])
 
-    def refresh_activity(self):
-        if not self._account_verified or not self._selected_repo:
-            return
-        repo = self._selected_repo
-        def ready(report):
-            self._details[repo] = report
-            if self._selected_repo == repo:
-                self._show_activity(report)
-        def failed(message):
-            if self._selected_repo == repo:
-                self._details.pop(repo, None)
-                self._empty_activity("Actividad no disponible. " + message)
-                self._set_notice(message, "error")
-                self.retry_button.show()
-                self._account_verified = False
-                self.account.setText("gh · vuelve a verificar")
-                self.account.setProperty("verified", False)
-                theme.repolish(self.account)
-                self._controls()
-        if self._job(lambda: self.service.repository_details(repo), ready, failed=failed):
-            self._empty_activity("Consultando GitHub…")
-        else:
-            self._empty_activity("Termina la operación activa y pulsa Actualizar actividad.")
+        def ready(repos):
+            for gone in set(self._repos) - {repo["name"] for repo in repos}:
+                self._repos.pop(gone)
+                item = self.rail.items.pop(gone, None)
+                self.rail.repos.pop(gone, None)
+                if item is not None:
+                    self.rail.list.takeItem(self.rail.list.row(item))
+            self._total = len(repos)
+            self.rail.count(self._total)
+            self._load_health()
 
-    def _show_activity(self, report):
-        if report["repo"] != self._selected_repo:
-            return
-        self.repo_description.setText(report["description"] or "Este repositorio no tiene descripción.")
-        self.repo_meta.setText(("Privado" if report["private"] else "Público") +
-                              (" · Archivado" if report["archived"] else "") +
-                              " · Último push: " + self._date(report["pushed"]))
-        for key, value in self.metrics.items():
-            data = report.get(key)
-            value.setText(str(data) if data is not None and data != "" else "—")
-        names = {"pulls": "PRs abiertos", "issues": "Issues abiertos", "commits": "Commits recientes · rama principal", "actions": "Ejecuciones recientes · todas las ramas"}
-        for key, view in self.activity_views.items():
-            section = report["sections"][key]
-            if not section["available"]:
-                view.setHtml("<p>" + html.escape(section["error"]) + "</p>")
-                continue
-            rows = section["rows"]
-            content = f'<h3>{names[key]}</h3><p style="color:{theme.TEXT_DIM}">Muestra reciente · {len(rows)} elementos' + (" · puede haber más" if section["limited"] else "") + "</p>"
-            if not rows:
-                content += "<p>No hay elementos en esta muestra.</p>"
-            for row in rows:
-                tag = ("#" + str(row["number"]) + (" · Borrador" if row.get("draft") else "")) if "number" in row else row.get("sha", "")[:8]
-                state = row.get("conclusion") or row.get("status", "")
-                detail = " · ".join(filter(None, [tag, row.get("author", ""), row.get("branch", ""), state, self._date(row.get("updated", ""))]))
-                url = html.escape(row["url"], quote=True)
-                title = html.escape(row["title"] or "Sin título")
-                content += f'<p><a href="{url}" style="color:{theme.TEXT};text-decoration:none"><b>{title}</b></a><br><span style="color:{theme.TEXT_DIM}">{html.escape(detail)}</span></p><hr>'
-            view.setHtml(content)
-        self.activity_stamp.setText("Consultado: " + self._date(report["checked"]) + " · muestras de hasta 30 elementos")
-        self.notice.setText("Actividad remota disponible. La sincronización local se comprueba por separado.")
+        self._read("repos", query, ready, self._catalog_failed, page)
 
-    @staticmethod
-    def _date(value):
+    def _catalog_failed(self, text: str) -> None:
+        self._set_notice(text, "error")
+        self.retry_button.show()
+
+    def _put_repo(self, repo: dict) -> None:
+        known = self._repos.get(repo["name"], {})
+        repo["ci"] = known.get("ci", "")
+        self._repos[repo["name"]] = repo
+        self._place(repo)
+        self.rail.show_repo(repo)
+
+    def _load_health(self) -> None:
+        async def query(job):
+            return await self.service.health(job.progress.emit)
+
+        def page(states):
+            for name, state in states.items():
+                if name in self._repos:
+                    self._repos[name]["ci"] = state
+                    self.rail.show_repo(self._repos[name])
+            self.home.show_red([repo for repo in self._repos.values() if tone_of(repo["ci"]) == "err" and not repo["archived"]])
+
+        # Without it there are no lights in the list, and the rest works the same.
+        self._read("health", query, lambda _states: None, lambda _text: None, page)
+
+    def refresh_current(self) -> None:
+        self.retry_button.hide()
+        self._set_notice("")
+        page = self.pages.currentWidget()
+        if not self._account_verified or page is self.home:
+            self.load_catalog()
+        elif page is self.repo_page:
+            self._loaded = {key: value for key, value in self._loaded.items() if key[0] != self._selected_repo}
+            self.open_repo(self._selected_repo, keep_tab=True)
+        elif page is self.pull_page:
+            self._load_pull()
+        elif page is self.issue_page:
+            self._load_issue()
+        elif page is self.run_page:
+            self._load_run()
+
+    def _account_menu(self) -> None:
+        def ready(accounts):
+            menu = QMenu(self)
+            for account in accounts:
+                action = menu.addAction(account["login"] + ("  (activa)" if account["active"] else ""))
+                action.setEnabled(not account["active"])
+                action.triggered.connect(lambda _checked=False, login=account["login"]: self._switch_account(login))
+            menu.addSeparator()
+            menu.addAction("Carpetas donde busco…", self.ask_scan)
+            menu.addAction("Abrir mi perfil en GitHub", lambda: self._open_web("https://github.com/" + self._login))
+            menu.popup(self.account.mapToGlobal(self.account.rect().bottomLeft()))
+            self._menu = menu
+        self._read("accounts", self.service.accounts, ready, self._write_failed)
+
+    def _switch_account(self, login: str) -> None:
+        dialog = Confirm("Cambiar a " + login, ["gh va a usar esta cuenta en toda tu PC, también en la terminal y para tus otros agentes."],
+                         "Cambiar de cuenta", parent=self)
+        if dialog.exec() == QDialog.DialogCode.Accepted:
+            self._job(lambda: self.service.switch_account(login, operator_approved=True), lambda _r: self.load_catalog(),
+                      mutating=True, notice="Cambiando de cuenta…")
+
+    # --- folders of this computer ---------------------------------------------------------------------------
+    def _copies(self, repo: str) -> list[LocalCopy]:
+        """Folders linked by hand first, then the ones found in the allowed folders."""
         try:
-            return datetime.fromisoformat(value.replace("Z", "+00:00")).strftime("%d %b %Y · %H:%M UTC")
-        except (ValueError, TypeError, AttributeError):
-            return "sin fecha"
+            linked = [LocalCopy(link["folder"], (("origin", link["repo"]),)) for link in self.service.links.list()
+                      if link["repo"].casefold() == repo.casefold() and Path(link["folder"]).is_dir()]
+        except (ValueError, OSError):
+            linked = []
+        known = {copy.folder for copy in linked}
+        return linked + [copy for copy in copies_of(repo, self._found["copies"])
+                         if copy.folder not in known and Path(copy.folder).is_dir()]
 
-    def _sync(self, folder=None):
+    def _place(self, repo: dict) -> None:
+        copies = self._copies(repo["name"])
+        # The project that is open is the copy the user is thinking about.
+        active = str(self.controller.working_dir.resolve())
+        folder = next((copy.folder for copy in copies if copy.folder == active), copies[0].folder if copies else "")
+        repo["folder"] = folder
+        repo["state"] = self._states.get(folder)
+
+    def _missing_links(self) -> list[dict]:
+        try:
+            return [link for link in self.service.links.list() if not Path(link["folder"]).is_dir()]
+        except (ValueError, OSError):
+            return []
+
+    def ask_scan(self) -> None:
+        dialog = ScanDialog(self._found["roots"] or suggested_roots(), self)
+        dialog.forget.setVisible(bool(self._found["roots"]))
+        dialog.forget.clicked.connect(lambda: (self._forget_folders(), dialog.reject()))
+        if dialog.exec() == QDialog.DialogCode.Accepted and dialog.picker.folders():
+            self.scan(dialog.picker.folders())
+
+    def _forget_folders(self) -> None:
+        self.map.forget()
+        self._found = self.map.load()
+        self._replace_all()
+        self._set_notice("Quité el permiso. Las carpetas que vinculaste a mano siguen ahí.", "success")
+
+    def scan(self, folders: list[str]) -> None:
+        async def query(job):
+            return await github_local.discover(folders, stopped=job.stopped.is_set,
+                                               progress=lambda seen, found: job.progress.emit((seen, found)))
+
+        def progress(value):
+            self._scanning = f"Buscando… {value[0]} carpetas revisadas, {many(value[1], 'copia', 'copias')} de Git"
+            self._show_folders()
+
+        def ready(result):
+            copies, complete = result
+            self._scanning = ""
+            self._found = self.map.save(folders, copies)
+            repaired = self._repair_links()
+            self._replace_all()
+            names = {copy.repo.casefold() for copy in copies}
+            self._set_notice(f"Encontré {many(len(names), 'repositorio', 'repositorios')} de GitHub en {many(len(copies), 'carpeta', 'carpetas')}."
+                             + (f" Reparé {many(repaired, 'vínculo roto', 'vínculos rotos')}." if repaired else "")
+                             + ("" if complete else " Hay demasiadas carpetas y no alcancé a verlas todas: elige unas más concretas."), "success")
+
+        def failed(text):
+            self._scanning = ""
+            self._show_folders()
+            self._write_failed(text)
+
+        self._scanning = "Buscando…"
+        self._show_folders()
+        self._read("scan", query, ready, failed, progress)
+
+    def _repair_links(self) -> int:
+        """A linked folder that moved gets its new place. One without a replacement stays as it is."""
+        repaired = 0
+        for link in self._missing_links():
+            copies = copies_of(link["repo"], self._found["copies"])
+            if copies:
+                self.service.links.unlink(link["folder"])
+                self.service.links.add(link["repo"], copies[0].folder)
+                repaired += 1
+        return repaired
+
+    def _replace_all(self) -> None:
+        for repo in self._repos.values():
+            self._place(repo)
+            self.rail.show_repo(repo)
+        self.rail.count(self._total)
+        self._read_states(list(self._repos))
+        if self._selected_repo:
+            self._selected_folder = self._repos.get(self._selected_repo, {}).get("folder", "")
+            self._show_local()
+        self._show_folders()
+
+    def _read_states(self, names: list[str]) -> None:
+        folders = [self._repos[name]["folder"] for name in names if self._repos.get(name, {}).get("folder")]
+        if not folders:
+            self._show_folders()
+            return
+
+        def ready(states):
+            self._states.update(states)
+            for name in names:
+                repo = self._repos.get(name)
+                if repo is not None and repo["folder"] in states:
+                    repo["state"] = states[repo["folder"]]
+                    self.rail.show_repo(repo)
+            self._show_folders()
+            if self._selected_folder in states:
+                self._show_local()
+
+        mains = self._mains(names)
+        # Each page of the catalog has its own slot: a new page must not cancel the previous one.
+        self._read("states:" + names[0], lambda: github_local.local_states(folders, mains), ready, lambda _text: None)
+
+    def _mains(self, names) -> dict[str, tuple[str, str]]:
+        """Folder -> main branch and commit that GitHub reported in the catalog."""
+        return {repo["folder"]: (repo["branch"], repo["sha"]) for repo in (self._repos.get(name) for name in names)
+                if repo is not None and repo.get("folder")}
+
+    def fetch_news(self) -> None:
+        """Bring the main branch of every folder that is behind GitHub, without touching files or local branches."""
+        waiting = [repo for repo in self._repos.values() if repo.get("state") is not None and repo["state"].news]
+        if not waiting:
+            return
+        limit = asyncio.Semaphore(3)
+
+        async def bring():
+            async def one(repo):
+                async with limit:
+                    try:
+                        await self._sync(repo["folder"]).fetch_branch(repo["name"], repo["branch"])
+                        return True
+                    except GitHubError:
+                        return False
+            return await asyncio.gather(*(one(repo) for repo in waiting))
+
+        def ready(results):
+            missed = results.count(False)
+            self._read_states([repo["name"] for repo in waiting])
+            self._set_notice(f"Consulté {many(len(results), 'carpeta', 'carpetas')}. Tus archivos siguen igual."
+                             + (f" {many(missed, 'no respondió', 'no respondieron')}: ábrela para ver por qué." if missed else ""), "error" if missed else "success")
+        self._job(bring, ready, notice=f"Trayendo novedades de {many(len(waiting), 'carpeta', 'carpetas')}…")
+
+    def _show_folders(self) -> None:
+        pending = [repo for repo in self._repos.values() if repo.get("state") is not None
+                   and (repo["state"].ahead or repo["state"].dirty or repo["state"].conflicts or repo["state"].news)]
+        pending.sort(key=lambda repo: (-repo["state"].conflicts, -(repo["state"].ahead or 0), -repo["state"].dirty))
+        self.home.show_folders(pending, allowed=bool(self._found["roots"]), scanning=self._scanning, missing=len(self._missing_links()))
+
+    # --- navigation --------------------------------------------------------------------------------------------
+    def show_home(self) -> None:
+        self.pages.setCurrentWidget(self.home)
+        self.rail.mark("")
+        self._watch()
+
+    def _back(self) -> None:
+        self.pages.setCurrentWidget(self.repo_page)
+        if self.repo_page.repo != self._selected_repo or (self._selected_repo, "overview") not in self._loaded:
+            self.open_repo(self._selected_repo)
+        self._watch()
+
+    def open_row(self, target) -> None:
+        if not isinstance(target, tuple):
+            return
+        kind, repo, value = target
+        if kind == "pull":
+            self.open_pull(repo, value)
+        elif kind == "issue":
+            self.open_issue(repo, value)
+        elif kind == "run":
+            self.open_run(repo, value)
+        elif kind == "commit":
+            self.open_commit(repo, value)
+        elif kind == "release":
+            self._select_repo(repo)
+            self.release_page.start(repo, value)
+            self.pages.setCurrentWidget(self.release_page)
+        elif kind == "ci":
+            self.open_repo(repo)
+            self.repo_page.show_tab("runs")
+        else:
+            self.open_repo(repo)
+
+    def _select_repo(self, repo: str) -> None:
+        if repo != self._selected_repo:
+            self._selected_repo = repo
+            self._selected_folder = self._repos.get(repo, {}).get("folder", "") if repo in self._repos else next(
+                (copy.folder for copy in self._copies(repo)), "")
+            self._status = self._statuses.get(self._selected_folder, (None,))[0]
+        self.rail.mark(repo)
+
+    def open_repo(self, repo: str, *, keep_tab=False) -> None:
+        if not repo or not self._account_verified:
+            return
+        changed = self.repo_page.repo != repo
+        self._select_repo(repo)
+        self.pages.setCurrentWidget(self.repo_page)
+        if changed or keep_tab or (repo, "overview") not in self._loaded:
+            self.repo_page.start(self._repos.get(repo) or {"name": repo})
+            self._loaded = {key: value for key, value in self._loaded.items() if key[0] != repo}
+            if not keep_tab:
+                self.repo_page.show_tab("pulls")
+            self._load_overview()
+            if self.repo_page.tab() not in {"pulls", "issues"}:
+                self._load_tab(self.repo_page.tab())
+        self._show_local()
+        self._refresh_state()
+        self._watch()
+
+    def _load_overview(self) -> None:
+        repo = self._selected_repo
+
+        def ready(data):
+            self._overviews[repo] = data
+            self._loaded[(repo, "overview")] = "OPEN"
+            known = self._repos.get(repo)
+            if known is not None:
+                known.update(ci=data["ci"], pulls=data["pull_total"], issues=data["issue_total"])
+                self.rail.show_repo(known)
+            if self.repo_page.repo != repo:
+                return
+            self.repo_page.show_overview(data)
+            if self.repo_page.filters["pulls"].currentData() == "OPEN":
+                self.repo_page.show_rows("pulls", [pull_row(pull) for pull in data["pulls"]], "No hay PRs abiertos.")
+                self._loaded[(repo, "pulls")] = "OPEN"
+            if self.repo_page.filters["issues"].currentData() == "OPEN":
+                self.repo_page.show_rows("issues", [issue_row(issue) for issue in data["issues"]], "No hay issues abiertos.")
+                self._loaded[(repo, "issues")] = "OPEN"
+            self._show_local()
+            self._watch()
+
+        def failed(text):
+            for key in ("pulls", "issues"):
+                self.repo_page.fail(key, text)
+            self._catalog_failed(text)
+
+        self._read("repo", lambda: self.service.overview(repo), ready, failed)
+
+    def _load_tab(self, key: str) -> None:
+        repo = self._selected_repo
+        if not repo or self.repo_page.repo != repo:
+            return
+        choice = self.repo_page.filters.get(key)
+        state = choice.currentData() if choice else ""
+        if self._loaded.get((repo, key)) == state:
+            self._watch()
+            return
+        if key in {"pulls", "issues"} and state == "OPEN" and (repo, "overview") not in self._loaded:
+            return  # it is already on its way with the rest of the repository
+        self.repo_page.wait(key)
+        empty = {"pulls": "Sin PRs con ese filtro.", "issues": "Sin issues con ese filtro.", "commits": "Esta rama no tiene commits.",
+                 "runs": "Este repositorio no tiene ejecuciones de Actions.", "releases": "Este repositorio no tiene versiones publicadas."}
+        query, show = {
+            "pulls": (lambda: self.service.pulls(repo, state), lambda rows: [pull_row(row) for row in rows]),
+            "issues": (lambda: self.service.issues(repo, state), lambda rows: [issue_row(row) for row in rows]),
+            "runs": (lambda: self.service.runs(repo), lambda rows: [run_row(repo, row) for row in rows]),
+            "commits": (lambda: self.service.commits(repo), self._commit_rows),
+            "releases": (lambda: self.service.releases(repo), self._release_rows),
+            "readme": (lambda: self.service.readme(repo), None)}[key]
+
+        def ready(result):
+            if self.repo_page.repo != repo:
+                return
+            self._loaded[(repo, key)] = state
+            if key == "readme":
+                self.repo_page.show_readme(result)
+            else:
+                self.repo_page.show_rows(key, show(result), empty[key])
+            if key == "runs":
+                self._runs = result
+            self._watch()
+
+        self._read("tab:" + key, query, ready, lambda text: self.repo_page.fail(key, text))
+
+    def _commit_rows(self, commits: list) -> list:
+        self._commits = {commit["sha"]: commit for commit in commits}
+        return [commit_row(self._selected_repo, commit) for commit in commits]
+
+    def _release_rows(self, releases: list) -> list:
+        return [(("release", self._selected_repo, release), {
+            "symbol": "tag", "title": release["title"], "sub": f"{release['tag']} · {release['author']}", "right": full_date(release["updated"]),
+            "pills": [("Última", "ok")] if release["latest"] else [("Borrador", "none")] if release["draft"] else [("Prueba", "warn")] if release["prerelease"] else []})
+            for release in releases]
+
+    # --- CI that is still running ------------------------------------------------------------------------------------
+    def _is_live(self) -> bool:
+        page = self.pages.currentWidget()
+        if page is self.pull_page:
+            return tone_of(self.pull_page.data.get("ci", "")) == "run"
+        if page is self.run_page:
+            return bool(self.run_page.data) and not self.run_page.data.get("done", True)
+        if page is self.repo_page and self.repo_page.tab() == "runs":
+            return any(not run["done"] for run in getattr(self, "_runs", []))
+        if page is self.repo_page and self.repo_page.tab() == "pulls":
+            return any(tone_of(pull["ci"]) == "run" for pull in self._overviews.get(self._selected_repo, {}).get("pulls", []))
+        return False
+
+    def _watch(self) -> None:
+        """Look again only at what is running and only while it can be seen."""
+        if self.isVisible() and self._is_live():
+            if not self._live.isActive():
+                self._live.start()
+        else:
+            self._live.stop()
+
+    def _look_again(self) -> None:
+        if not self.isVisible() or self.window().isMinimized() or not self._is_live():
+            self._watch()
+            return
+        page = self.pages.currentWidget()
+        if page is self.pull_page and "pull" not in self._readers:
+            self._load_pull()
+        elif page is self.run_page and "run" not in self._readers:
+            self._load_run()
+        elif page is self.repo_page and self.repo_page.tab() == "pulls" and "repo" not in self._readers:
+            self._load_overview()
+        elif page is self.repo_page and self.repo_page.tab() == "runs" and "tab:runs" not in self._readers:
+            repo = self._selected_repo
+
+            def ready(runs):
+                if self.repo_page.repo == repo:
+                    self._runs = runs
+                    self.repo_page.show_rows("runs", [run_row(repo, run) for run in runs], "")
+                self._watch()
+            self._read("tab:runs", lambda: self.service.runs(repo), ready, lambda _text: None)
+
+    def showEvent(self, event) -> None:  # noqa: N802 (Qt API)
+        super().showEvent(event)
+        self._watch()
+
+    def hideEvent(self, event) -> None:  # noqa: N802 (Qt API)
+        super().hideEvent(event)
+        self._live.stop()
+
+    # --- the local copy of the chosen repository ------------------------------------------------------------------------
+    def _show_local(self) -> None:
+        folder = self._selected_folder
+        self.repo_page.local.show_copy(folder, self._copies(self._selected_repo), self._states.get(folder), self._status,
+                                       self._overviews.get(self._selected_repo), looked=bool(self._found["roots"]),
+                                       active=bool(folder) and folder == str(self.controller.working_dir.resolve()))
+
+    def _refresh_state(self) -> None:
+        folder, repo = self._selected_folder, self._selected_repo
+        if not folder:
+            return
+
+        def ready(states):
+            self._states.update(states)
+            known = self._repos.get(repo)
+            if known is not None and known.get("folder") == folder:
+                known["state"] = states.get(folder)
+                self.rail.show_repo(known)
+                self._show_folders()
+            if self._selected_folder == folder:
+                self._show_local()
+        mains = {folder: self._mains([repo]).get(self._repos.get(repo, {}).get("folder", ""))}
+        self._read("state", lambda: github_local.local_states([folder], mains), ready, lambda _text: None)
+
+    def _choose_copy(self, folder: str) -> None:
+        self._selected_folder = folder
+        self._status = self._statuses.get(folder, (None,))[0]
+        self._show_local()
+        self._refresh_state()
+
+    def _sync(self, folder: str = "") -> LocalActions:
         folder = folder or self._selected_folder
-        return self._syncs.setdefault(folder, GitSyncService(folder))
+        syncs = self.__dict__.setdefault("_syncs", {})
+        return syncs.setdefault(folder, LocalActions(folder))
+
+    def _local_action(self, key: str) -> None:
+        {"open": self.open_folder, "clone": self.clone, "link": self.link_folder, "check": self.refresh_remote,
+         "pull": self.preview_pull, "push": self.push_branch, "diff": self.show_differences, "create": self.create_pull,
+         "current": lambda: self.open_pull(self._selected_repo, int(self.repo_page.local.buttons["current"].property("number") or 0))}[key]()
 
     def link_folder(self):
-        folder = QFileDialog.getExistingDirectory(self, "Vincular raíz del checkout o worktree", str(self.controller.working_dir))
+        folder = QFileDialog.getExistingDirectory(self, "Carpeta de " + self._selected_repo, str(self.controller.working_dir))
         if not folder:
             return
         repo = self._selected_repo
-        async def link():
-            return await self._sync(folder).link(repo)
+
         def ready(status):
+            self._remember_status(status)
             self._selected_folder = status.folder
-            self._show_status(status)
-            self.notice.setText("Carpeta vinculada por su identidad remota. Comprueba el remoto para habilitar Pull.")
-            item = self.tree.currentItem()
-            if item is not None:
-                while item.parent() is not None:
-                    item = item.parent()
-                child = QTreeWidgetItem([Path(status.folder).name + "\nSin comprobar", "Sin comprobar"])
-                child.setToolTip(0, status.folder)
-                child.setSizeHint(0, QSize(260, 58))
-                child.setData(0, Qt.ItemDataRole.UserRole, (repo, status.folder))
-                item.addChild(child)
-                item.setExpanded(True)
-                self.tree.setCurrentItem(child)
-        self._job(link, ready)
+            if repo in self._repos:
+                self._place(self._repos[repo])
+            self._show_local()
+            self._refresh_state()
+            self._set_notice("Carpeta vinculada: su remoto es " + repo + ".", "success")
+        self._job(lambda: self._sync(folder).link(repo), ready)
 
     def refresh_remote(self):
-        repo = self._selected_repo
-        sync = self._sync()
+        repo, sync = self._selected_repo, self._sync()
+
         async def refresh():
             status = await sync.inspect(refresh=True, expected_repo=repo)
             return status, await sync.incoming(status)
-        self._job(refresh, lambda result: self._show_status(*result))
 
-    def refresh_all(self):
-        owned = {repo["name"].casefold() for repo in self._repos}
-        try:
-            links = [link for link in self.service.links.list() if link["repo"].casefold() in owned]
-        except (ValueError, OSError):
-            self._failed("No se pudo leer el registro de carpetas vinculadas.")
-            return
-        semaphore = asyncio.Semaphore(2)
-        async def refresh():
-            async def one(link):
-                async with semaphore:
-                    try:
-                        sync = self._sync(link["folder"])
-                        status = await sync.inspect(refresh=True, expected_repo=link["repo"])
-                        return link["folder"], status, await sync.incoming(status), None
-                    except GitHubError as exc:
-                        return link["folder"], None, [], str(exc)
-            return await asyncio.gather(*(one(link) for link in links))
-        def ready(results):
-            failures = 0
-            for folder, status, commits, error in results:
-                if status is not None:
-                    self._statuses[folder] = (status, commits)
-                else:
-                    failures += 1
-                    self._statuses.pop(folder, None)
-                    if Path(folder).resolve() == self.controller.working_dir.resolve():
-                        self.project_status_changed.emit(None)
-                for index in range(self.tree.topLevelItemCount()):
-                    item = self.tree.topLevelItem(index)
-                    for child_index in range(item.childCount()):
-                        child = item.child(child_index)
-                        if child.data(0, Qt.ItemDataRole.UserRole)[1] == folder:
-                            child.setText(1, self._count_text(status) if status else "Desconocido")
-                            child.setText(0, Path(folder).name + "\n" + (self._count_text(status) if status else "Desconocido"))
-                            child.setToolTip(1, error or ("Comprobado: " + status.checked))
-            if self._selected_folder in self._statuses:
-                self._show_status(*self._statuses[self._selected_folder])
-            elif self._selected_folder:
-                self._status = None
-                self.counters.setText("Estado remoto desconocido")
-            self.notice.setText(f"{len(results)} carpetas consultadas · {failures} sin comprobar. Ninguna carpeta se actualiza automáticamente.")
-            self._filter(self.search.text())
-        self._job(refresh, ready)
+        def ready(result):
+            self._show_status(*result)
+            self._set_notice("Comprobado con GitHub: " + (f"{many(result[0].behind, 'commit', 'commits')} por bajar." if result[0].behind else "no falta bajar nada."), "success")
+        self._job(refresh, ready, failed=self._check_failed)
 
-    @staticmethod
-    def _count_text(status):
-        if status.behind is None:
-            return "Historia incompleta o upstream desconocido"
-        return f"{status.behind} commits detrás · {status.ahead} por delante"
+    def _check_failed(self, text: str) -> None:
+        self._write_failed(text)
+        self._forget_status()
+        self._show_local()
 
-    def _show_status(self, status, commits=None):
-        self._status = status
+    def _remember_status(self, status, commits=None) -> None:
         self._statuses[status.folder] = (status, commits or [])
-        self.folder_label.setText(f"{status.folder}\n{status.branch or 'HEAD separado'} → {status.upstream or 'sin upstream'}")
-        counts = self._count_text(status)
-        self.counters.setText(counts + ("" if status.fresh else " · información sin refrescar"))
-        self.local_label.setText(f"{status.staged} staged · {status.unstaged} sin preparar · {status.untracked} sin seguimiento" +
-                                 (" · CONFLICTOS" if status.conflicts else ""))
-        self.commits.setPlainText("Cambios que llegarán\n\n" + "\n".join(commits or []))
-        self.incoming_button.setVisible(bool(commits))
-        self.notice.setText("Última comprobación local: " + self._date(status.checked) + ". " +
-                            ("Comparación verificada." if status.fresh else "Comprueba el remoto para actualizar la información."))
-        current = self.tree.currentItem()
-        if current is not None and current.data(0, Qt.ItemDataRole.UserRole)[1]:
-            current.setText(1, counts)
-            current.setText(0, Path(status.folder).name + "\n" + counts)
-            current.setToolTip(0, status.folder + "\n" + counts)
-        self._filter(self.search.text())
-        self._controls()
         if Path(status.folder).resolve() == self.controller.working_dir.resolve():
             self.project_status_changed.emit(status)
+
+    def _show_status(self, status, commits=None):
+        self._remember_status(status, commits)
+        if status.folder == self._selected_folder:
+            self._status = status
+            self._show_local()
+            self._refresh_state()
 
     def show_differences(self):
         status = self._status
         if status is None:
             return
+
         def ready(diff):
+            from ui.gh_views import DiffPane
             dialog = QDialog(self)
-            dialog.setWindowTitle("Diferencias locales → GitHub")
-            dialog.resize(1000, 700)
+            dialog.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
+            dialog.setWindowTitle(f"{status.repo} · tu carpeta frente a GitHub")
+            dialog.resize(1100, 720)
             layout = QVBoxLayout(dialog)
-            label = QLabel(f"{status.repo} · {status.branch}\n{status.head[:12]} → {status.target[:12]}")
-            label.setTextFormat(Qt.TextFormat.PlainText)
-            layout.addWidget(label)
-            view = QPlainTextEdit()
-            view.setReadOnly(True)
-            view.setObjectName("monoView")
-            view.setPlainText(diff or "Sin diferencias de archivos entre estas revisiones.")
-            layout.addWidget(view)
+            layout.addWidget(plain(f"{status.branch} {status.head[:7]}  →  {status.upstream} {status.target[:7]}", "repoDescription"))
+            pane = DiffPane()
+            pane.set_diff(diff)
+            layout.addWidget(pane, 1)
             dialog.show()
         self._job(lambda: self._sync(status.folder).differences(status), ready)
 
     def preview_pull(self):
-        sync = self._sync()
-        repo = self._selected_repo
+        sync, repo = self._sync(), self._selected_repo
         self._job(lambda: sync.preview_pull(repo), self._review_pull)
 
     def _review_pull(self, preview):
         dialog = QDialog(self)
-        dialog.setWindowTitle("Revisar actualización de carpeta")
+        dialog.setWindowTitle("Bajar cambios de GitHub")
         dialog.resize(800, 620)
         box = QVBoxLayout(dialog)
-        label = QLabel(f"{preview.status.repo}\nRama: {preview.status.branch}\n{preview.status.head[:12]} → {preview.status.target[:12]}\n{len(preview.files)} archivos afectados")
-        label.setTextFormat(Qt.TextFormat.PlainText)
-        label.setWordWrap(True)
-        box.addWidget(label)
+        box.setContentsMargins(24, 20, 24, 18)
+        box.setSpacing(12)
+        box.addWidget(plain(f"Bajar {many(preview.status.behind or 0, 'commit', 'commits')} a {preview.status.branch}", "ghCardTitle"))
+        box.addWidget(plain(f"{preview.status.repo} · {many(len(preview.files), 'archivo', 'archivos')} · {preview.status.head[:7]}  →  {preview.status.target[:7]}\n{preview.status.folder}", "repoDescription"))
         manifest = QPlainTextEdit()
+        manifest.setObjectName("monoView")
         manifest.setReadOnly(True)
-        manifest.setPlainText("\n".join(f"{change}\t{path}" for change, path in preview.files))
+        words = {"A": "nuevo", "M": "cambia", "D": "se borra", "T": "cambia de tipo"}
+        manifest.setPlainText("\n".join(f"{words.get(change[:1], change):<9} {path}" for change, path in preview.files))
         box.addWidget(manifest, 1)
-        note = QLabel("A = nuevo · M = modificado · D = eliminado. Actualizar aplica exactamente este manifiesto; se comprobarán de nuevo rama, base, remoto y cambios locales.")
-        note.setWordWrap(True)
-        box.addWidget(note)
+        box.addWidget(plain("Se aplican justo estos archivos, sin forzar nada. Antes vuelvo a revisar la rama, el remoto y tus cambios locales.", "repoMetadata"))
         buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Cancel | QDialogButtonBox.StandardButton.Ok)
-        buttons.button(QDialogButtonBox.StandardButton.Ok).setText("Aplicar actualización revisada")
+        buttons.button(QDialogButtonBox.StandardButton.Ok).setText("Bajar estos cambios")
+        buttons.button(QDialogButtonBox.StandardButton.Cancel).setText("Cancelar")
         buttons.button(QDialogButtonBox.StandardButton.Cancel).setDefault(True)
         buttons.accepted.connect(dialog.accept)
         buttons.rejected.connect(dialog.reject)
         box.addWidget(buttons)
-        # Defer until this preview worker finishes before starting another.
-        from PySide6.QtCore import QTimer
+
         def review():
-            if self._worker is not None and self._worker.isRunning():
-                QTimer.singleShot(20, review)
+            if self._writing():
+                QTimer.singleShot(20, self, review)   # let the preview finish before another operation
                 return
             if dialog.exec() != QDialog.DialogCode.Accepted:
-                self.notice.setText("Actualización rechazada; la carpeta se conserva.")
+                self._set_notice("No se bajó nada; tu carpeta sigue igual.")
                 return
             sync = self._sync(preview.status.folder)
-            self._job(lambda: sync.apply_pull(preview.id, operator_approved=True),
-                      lambda result: self._show_status(result[0]), mutating=True)
-        QTimer.singleShot(0, review)
+            self._job(lambda: sync.apply_pull(preview.id, operator_approved=True), self._pull_applied, mutating=True)
+        QTimer.singleShot(0, self, review)
 
-    def maybe_auto_verify(self):
-        """Non-blocking opt-in automatic gh verification with 'No volver a mostrar' persistence."""
-        if self._account_verified or self._catalog_loading or (self._worker is not None and self._worker.isRunning()):
+    def _pull_applied(self, result) -> None:
+        self._show_status(result[0])
+        self._set_notice("Tu carpeta ya tiene los cambios de GitHub.", "success")
+
+    def push_branch(self) -> None:
+        state, repo, folder = self._states.get(self._selected_folder), self._selected_repo, self._selected_folder
+        if state is None or not state.branch:
             return
-        if getattr(self, "_auto_verify_prompted", False):
+        default = self._overviews.get(repo, {}).get("branch", "")
+        what = (many(state.ahead, "commit", "commits") + " de " if state.ahead and state.published else "la rama ") + state.branch
+        lines = [f"Subir {what} a {repo}, a la rama del mismo nombre.", folder]
+        if state.branch == default:
+            lines.append(f"{default} es la rama principal: lo que subas queda ahí directo, sin PR.")
+        if state.dirty:
+            lines.append(f"{many(state.dirty, 'cambio sin commit no sube', 'cambios sin commit no suben')}.")
+        if Confirm("Subir a GitHub", lines, "Subir", who=self._login, parent=self).exec() != QDialog.DialogCode.Accepted:
             return
-        from core.ui_preferences import UiPreferences
-        try:
-            pref = UiPreferences().load().get("github_auto_verify")
-        except (OSError, ValueError):
-            pref = None
-        if pref is True:
-            self._auto_verify_prompted = True
-            self.auto_verify_banner.hide()
-            self.load_catalog()
+        sync = self._sync(folder)
+
+        def ready(fresh):
+            if fresh is not None:
+                self._states[folder] = fresh
+            self._statuses.pop(folder, None)
+            self._status = None
+            self._set_notice(f"{state.branch} ya está en GitHub.", "success")
+            self._load_overview()
+            self._show_local()
+            self._refresh_state()
+        self._job(lambda: sync.push_branch(repo, operator_approved=True), ready, mutating=True, notice="Subiendo a GitHub…")
+
+    def clone(self) -> None:
+        repo = self._selected_repo
+        start = (self._found["roots"] or suggested_roots() or [str(Path.home())])[0]
+        parent = QFileDialog.getExistingDirectory(self, "Dónde guardar " + repo, start)
+        if not parent:
             return
-        if pref is False:
-            self._auto_verify_prompted = True
-            self.auto_verify_banner.hide()
+        lines = [f"Descargar {repo} con todo su historial.", str(Path(parent) / repo.split("/", 1)[1])]
+        if Confirm("Clonar en esta PC", lines, "Clonar", parent=self).exec() != QDialog.DialogCode.Accepted:
             return
-        self._auto_verify_prompted = True
-        self.auto_verify_banner.show()
 
-    def _answer_auto_verify(self, accepted: bool) -> None:
-        self.auto_verify_banner.hide()
-        if self.auto_verify_remember.isChecked():
-            from core.ui_preferences import UiPreferences
-            try:
-                UiPreferences().save(github_auto_verify=accepted)
-            except (OSError, ValueError):
-                pass
-        if accepted:
-            self.load_catalog()
-
-    def auto_discover_folders(self):
-        """Scan local Development folders and auto-link every git checkout matching a catalog repo."""
-        import re
-        if not self._account_verified or not self._repos:
-            self.notice.setText("Primero carga el catálogo de repositorios para autodetectar carpetas.")
-            return
-        owned_map = {repo["name"].casefold(): repo["name"] for repo in self._repos}
-
-        def _parse_remote(url: str) -> str:
-            m = re.search(r"github\.com[:/]([^/\s]+/[^/\s]+?)(?:\.git)?$", url.strip(), re.IGNORECASE)
-            return m.group(1) if m else ""
-
-        async def _origin_remote(folder: Path) -> str:
-            """Non-blocking ``git remote get-url origin``; empty string when absent.
-
-            P1-6: the previous ``subprocess.run`` blocked the worker's event loop for up
-            to 2 s per candidate (and cancelled nothing), stalling every other GitHub
-            job; the async child process is awaited and cancellable.
-            """
-            try:
-                proc = await asyncio.create_subprocess_exec(
-                    "git", "-C", str(folder), "remote", "get-url", "origin",
-                    stdin=asyncio.subprocess.DEVNULL, stdout=asyncio.subprocess.PIPE,
-                    stderr=asyncio.subprocess.DEVNULL, start_new_session=True,
-                )
-            except (OSError, ValueError):
-                return ""
-            try:
-                stdout, _ = await asyncio.wait_for(proc.communicate(), timeout=2)
-            except asyncio.CancelledError:
-                try:
-                    proc.kill()
-                    await proc.wait()
-                except (OSError, ProcessLookupError):
-                    pass
-                raise
-            except (asyncio.TimeoutError, OSError):
-                try:
-                    proc.kill()
-                    await proc.wait()
-                except (OSError, ProcessLookupError):
-                    pass
-                return ""
-            return stdout.decode(errors="replace").strip() if proc.returncode == 0 else ""
-
-        async def scan():
-            roots = []
-            for base in (Path.home() / "Development", Path("/home/danny/Development")):
-                if base.is_dir() and str(base.resolve()) not in {str(r) for r in roots}:
-                    roots.append(base.resolve())
-            candidates: list[Path] = []
-            for base in roots:
-                for sub in sorted(base.iterdir()):
-                    if not sub.is_dir() or sub.name.startswith("."):
-                        continue
-                    if (sub / ".git").exists():
-                        candidates.append(sub)
-                    else:
-                        try:
-                            for nested in sorted(sub.iterdir()):
-                                if nested.is_dir() and not nested.name.startswith(".") and (nested / ".git").exists():
-                                    candidates.append(nested)
-                        except OSError:
-                            continue
-            linked = []
-            existing = {(l.get("repo", "").casefold(), str(Path(l.get("folder", "")).resolve()))
-                        for l in self.service.links.list() if l.get("folder")}
-            for folder in candidates:
-                try:
-                    remote_repo = _parse_remote(await _origin_remote(folder))
-                    if not remote_repo:
-                        continue
-                    canonical = owned_map.get(remote_repo.casefold())
-                    if not canonical:
-                        continue
-                    resolved = str(folder.resolve())
-                    if (canonical.casefold(), resolved) in existing:
-                        continue
-                    await self._sync(resolved).link(canonical)
-                    existing.add((canonical.casefold(), resolved))
-                    linked.append((canonical, resolved))
-                except Exception:
-                    continue
-            return linked
-
-        def ready(linked):
-            if linked:
-                self.notice.setText(f"Autodetección completada: {len(linked)} carpeta(s) nueva(s) vinculada(s) automáticamente.")
-                # Refresh tree with newly linked folders
-                self._catalog_ready({"verified": True, "login": self.account.text().split(" · ")[0], "repositories": self._repos, "may_have_more": False})
-            else:
-                self.notice.setText("Autodetección completada: no se encontraron carpetas locales nuevas sin vincular en ~/Development.")
-
-        self._job(scan, ready)
+        def ready(folder):
+            self.service.links.add(repo, folder)
+            if repo in self._repos:
+                self._place(self._repos[repo])
+                self.rail.show_repo(self._repos[repo])
+                self.rail.count(self._total)
+            if self._selected_repo == repo:
+                self._selected_folder = folder
+                self._show_local()
+                self._refresh_state()
+            self._set_notice(f"{repo} ya está en {folder}.", "success")
+        self._job(lambda: github_local.clone(repo, parent, operator_approved=True), ready, mutating=True, notice=f"Clonando {repo}…")
 
     def open_folder(self):
         if self._selected_folder and not self.busy_guard():
             self.folder_open_requested.emit(self._selected_folder)
+            self._show_local()
 
-    def open_web(self):
-        if self._selected_repo:
-            QDesktopServices.openUrl(QUrl("https://github.com/" + self._selected_repo))
+    def create_pull(self) -> None:
+        repo, folder = self._selected_repo, self._selected_folder
+        state, overview = self._states.get(folder), self._overviews.get(repo)
+        if state is None or overview is None:
+            return
+        sync = self._sync(folder)
+
+        def ready(commits):
+            def ask():
+                if self._writing():
+                    QTimer.singleShot(20, self, ask)
+                    return
+                push = not state.published or bool(state.ahead)
+                lines = [f"{state.branch}  →  {overview['branch']}, en {repo}."]
+                if push:
+                    lines.append("Primero subo tu rama, y luego abro el PR.")
+                if state.dirty:
+                    lines.append(f"{many(state.dirty, 'cambio sin commit no entra', 'cambios sin commit no entran')} en el PR.")
+                body = "\n".join("- " + commit for commit in commits) if len(commits) > 1 else ""
+                dialog = Compose("Crear PR", lines, "Subir y crear" if push else "Crear PR", subject=commits[0] if commits else state.branch,
+                                 text=body, who=self._login, draft=True, parent=self)
+                if dialog.exec() != QDialog.DialogCode.Accepted:
+                    return
+                title, text, draft = dialog.subject.text(), dialog.text(), dialog.draft.isChecked()
+
+                async def create():
+                    if push:
+                        await sync.push_branch(repo, operator_approved=True)
+                    return await self.service.create_pull(repo, state.branch, overview["branch"], title, text, draft, operator_approved=True)
+
+                def created(number):
+                    self._set_notice(f"PR #{number} abierto.", "success")
+                    self._loaded.pop((repo, "overview"), None)
+                    self._refresh_state()
+                    if number:
+                        self.open_pull(repo, number)
+                self._job(create, created, mutating=True, notice="Creando el PR…")
+            QTimer.singleShot(0, self, ask)
+        self._job(lambda: sync.branch_commits(overview["branch"]), ready)
+
+    # --- pull requests -----------------------------------------------------------------------------------------------------
+    def open_pull(self, repo: str, number: int) -> None:
+        if not number:
+            return
+        self._select_repo(repo)
+        same = self.pull_page.data.get("repo") == repo and self.pull_page.data.get("number") == number
+        if not same:
+            self.pull_page.start(repo, number)
+            self.pull_page.tabs.setCurrentIndex(0)
+            self._diff_of = None
+        self._pull_target = (repo, number)
+        self.pages.setCurrentWidget(self.pull_page)
+        self._load_pull()
+
+    def _load_pull(self) -> None:
+        repo, number = self._pull_target
+
+        def ready(pull):
+            if self._pull_target != (repo, number):
+                return
+            before = self.pull_page.data.get("sha")
+            self.pull_page.show_pull(pull)
+            if before and before != pull["sha"]:
+                self._diff_of = None
+            if self.pull_page.tabs.currentIndex() == 1:
+                self._load_pull_diff()
+            self._watch()
+        self._read("pull", lambda: self.service.pull(repo, number), ready, self._catalog_failed)
+
+    def _load_pull_diff(self) -> None:
+        target = self._pull_target
+        if self._diff_of == target or "diff" in self._readers and self._diff_asked == target:
+            return
+        self._diff_asked = target
+        self.pull_page.diff.wait()
+
+        def ready(diff):
+            if self._pull_target == target:
+                self._diff_of = target
+                self.pull_page.diff.set_diff(diff)
+        self._read("diff", lambda: self.service.pull_diff(*target), ready, self.pull_page.diff.fail)
+
+    def _write(self, operation, done: str, after) -> None:
+        def ready(_result):
+            self._set_notice(done, "success")
+            after()
+        self._job(operation, ready, mutating=True, notice="Enviando a GitHub…")
+
+    def _ask(self, *args, **options) -> Confirm | None:
+        dialog = Confirm(*args, who=self._login, parent=self, **options)
+        return dialog if dialog.exec() == QDialog.DialogCode.Accepted else None
+
+    def _pull_changed(self) -> None:
+        repo = self._pull_target[0]
+        self._loaded.pop((repo, "overview"), None)
+        self._load_pull()
+        self._read("home", self.service.home, self._home_quiet, lambda _text: None)
+
+    def _home_quiet(self, report: dict) -> None:
+        if report["login"] == self._login:
+            self._home = report
+            self.home.show_account(report, play=False)
+
+    def _pull_action(self, key: str) -> None:
+        pull = self.pull_page.data
+        repo, number = self._pull_target
+        if key == "refresh":
+            self._load_pull()
+            return
+        if key == "web":
+            self._open_web(f"https://github.com/{repo}/pull/{number}")
+            return
+        if not pull:
+            return
+        name, sha = f"#{number} {pull['title']}", pull["sha"]
+        methods = [(method, {"merge": "Commit de unión (conserva los commits)", "squash": "Squash (todo en un commit)", "rebase": "Rebase (commits en fila)"}[method])
+                   for method in ("merge", "squash", "rebase") if method in pull["methods"]]
+        if key in {"merge", "auto"}:
+            waits = key == "auto"
+            dialog = self._ask("Unir cuando pase la CI" if waits else "Unir PR",
+                               [name, f"{pull['head']}  →  {pull['base']}, en {repo}. " + ("GitHub lo une solo cuando todas las pruebas exigidas pasen." if waits else pull["verdict"][0] + ".")],
+                               "Programar" if waits else "Unir", choices=methods)
+            if dialog:
+                method, call = dialog.chosen(), self.service.merge_when_green if waits else self.service.merge
+                self._write(lambda: call(repo, number, sha, method, operator_approved=True),
+                            "GitHub lo unirá cuando pase la CI." if waits else f"PR #{number} unido a {pull['base']}.", self._pull_changed)
+        elif key == "ready":
+            if self._ask("Marcar listo para revisar", [name, "Deja de ser borrador y avisa a quien deba revisarlo."], "Marcar listo"):
+                self._write(lambda: self.service.mark_ready(repo, number, operator_approved=True), "Ya no es borrador.", self._pull_changed)
+        elif key == "comment":
+            self._comment(repo, number, name, self._pull_changed)
+        elif key == "review":
+            dialog = self._ask("Revisar PR", [name], "Enviar revisión", text="", placeholder="Tu revisión (obligatoria si pides cambios o comentas)",
+                               choices=[("APPROVE", "Aprobar"), ("REQUEST_CHANGES", "Pedir cambios"), ("COMMENT", "Solo comentar")])
+            if dialog:
+                event, text = dialog.chosen(), dialog.text()
+                self._write(lambda: self.service.review(repo, number, sha, event, text, operator_approved=True), "Revisión enviada.", self._pull_changed)
+        elif key == "state":
+            self._set_state(repo, number, name, pull["state"] == "OPEN", self._pull_changed)
+        elif key == "copy":
+            self._pull_copy(repo, number)
+        elif key == "ai-review":
+            folder = self._selected_folder
+            self._read("prompt", lambda: self.service.pull_diff(repo, number),
+                       lambda diff: self.prompt_requested.emit(prompt_review(pull, diff), folder), self._write_failed)
+        elif key == "fix":
+            failed = [check for check in pull["checks"] if tone_of(check["state"]) == "err"]
+            run = next((check["run"] for check in failed if check["run"]), 0)
+            self._fix_ci(repo, run, f"el PR #{number}, rama {pull['head']}", [check["name"] for check in failed])
+
+    def _pull_copy(self, repo: str, number: int) -> None:
+        folder = self._selected_folder
+        if not folder:
+            self._set_notice("Primero clona este repositorio o elige su carpeta.", "error")
+            return
+        target = Path(folder).parent / f"{Path(folder).name}-pr-{number}"
+        lines = [f"Traer el PR #{number} a una carpeta nueva y abrirla en el IDE.", str(target), "Tu carpeta de ahora no cambia."]
+        if Confirm("Abrir en una copia aparte", lines, "Crear y abrir", parent=self).exec() != QDialog.DialogCode.Accepted:
+            return
+        sync = self._sync(folder)
+
+        def opened(path):
+            self._set_notice(f"PR #{number} en {path}.", "success")
+            # The window refuses to change project while a write is running, and this one is ending.
+            self._after_write(lambda: self.folder_open_requested.emit(path))
+        self._job(lambda: sync.pull_copy(repo, number, operator_approved=True), opened, mutating=True, notice="Trayendo el PR…")
+
+    def _after_write(self, call) -> None:
+        if self._writing():
+            QTimer.singleShot(20, self, lambda: self._after_write(call))
+        else:
+            call()
+
+    def _comment(self, repo: str, number: int, name: str, after) -> None:
+        dialog = self._ask("Comentar", [name, f"Lo verá quien pueda ver {repo}."], "Comentar", text="", placeholder="Escribe en Markdown")
+        if dialog and dialog.text():
+            text = dialog.text()
+            self._write(lambda: self.service.comment(repo, number, text, operator_approved=True), "Comentario publicado.", after)
+
+    def _set_state(self, repo: str, number: int, name: str, close: bool, after) -> None:
+        word = "Cerrar" if close else "Reabrir"
+        if self._ask(word, [name, f"En {repo}." + (" Lo puedes reabrir después." if close else "")], word, danger=close):
+            self._write(lambda: self.service.set_state(repo, number, "closed" if close else "open", operator_approved=True),
+                        "Cerrado." if close else "Abierto otra vez.", after)
+
+    def _fix_ci(self, repo: str, run: int, where: str, names: list[str]) -> None:
+        """Bring the end of the log to the composer. The user reads it and sends it, or not."""
+        folder = self._selected_folder
+        if not run:
+            self.prompt_requested.emit(prompt_fix_ci(repo, where, names, "GitHub no guarda el registro de esta prueba externa."), folder)
+            return
+        self._set_notice("Leyendo por qué falló…", "loading")
+
+        def ready(log):
+            self._set_notice("")
+            self.prompt_requested.emit(prompt_fix_ci(repo, where, names, log), folder)
+        self._read("prompt", lambda: self.service.failed_log(repo, run), ready, self._write_failed)
+
+    # --- issues ----------------------------------------------------------------------------------------------------------------
+    def open_issue(self, repo: str, number: int) -> None:
+        self._select_repo(repo)
+        self._issue_target = (repo, number)
+        if self.issue_page.data.get("repo") != repo or self.issue_page.data.get("number") != number:
+            self.issue_page.start(repo, number)
+        self.pages.setCurrentWidget(self.issue_page)
+        self._watch()
+        self._load_issue()
+
+    def _load_issue(self) -> None:
+        target = self._issue_target
+
+        def ready(issue):
+            if self._issue_target == target:
+                self.issue_page.show_issue(issue)
+        self._read("issue", lambda: self.service.issue(*target), ready, self._catalog_failed)
+
+    def _issue_changed(self) -> None:
+        self._loaded.pop((self._issue_target[0], "overview"), None)
+        self._load_issue()
+
+    def _issue_action(self, key: str) -> None:
+        issue = self.issue_page.data
+        repo, number = self._issue_target
+        if key == "refresh":
+            self._load_issue()
+        elif key == "web":
+            self._open_web(f"https://github.com/{repo}/issues/{number}")
+        elif not issue:
+            return
+        elif key == "work":
+            self.prompt_requested.emit(prompt_issue(issue), self._selected_folder)
+        elif key == "comment":
+            self._comment(repo, number, f"#{number} {issue['title']}", self._issue_changed)
+        elif key == "state":
+            self._set_state(repo, number, f"#{number} {issue['title']}", issue["state"] == "OPEN", self._issue_changed)
+
+    def new_issue(self) -> None:
+        repo = self._selected_repo
+        dialog = Compose("Nuevo issue", [f"Se publica en {repo}."], "Crear issue", subject="", text="", who=self._login, parent=self)
+        if dialog.exec() != QDialog.DialogCode.Accepted:
+            return
+        title, text = dialog.subject.text(), dialog.text()
+
+        def created(number):
+            self._set_notice(f"Issue #{number} creado.", "success")
+            self._loaded.pop((repo, "overview"), None)
+            if number:
+                self.open_issue(repo, number)
+        self._job(lambda: self.service.create_issue(repo, title, text, operator_approved=True), created, mutating=True, notice="Creando el issue…")
+
+    # --- CI and commits ------------------------------------------------------------------------------------------------------------
+    def open_run(self, repo: str, number: int) -> None:
+        self._select_repo(repo)
+        self._run_target = (repo, number)
+        if self.run_page.data.get("repo") != repo or self.run_page.data.get("id") != number:
+            self.run_page.start(repo, number)
+        self.pages.setCurrentWidget(self.run_page)
+        self._load_run()
+
+    def _load_run(self) -> None:
+        target = self._run_target
+
+        def ready(run):
+            if self._run_target != target:
+                return
+            self.run_page.show_run(run)
+            if tone_of(run["state"]) == "err" and self.run_page.log.isHidden():
+                self._read("log", lambda: self.service.failed_log(*target),
+                           lambda text: self.run_page.show_log(text) if self._run_target == target else None,
+                           lambda text: self.run_page.show_log(text) if self._run_target == target else None)
+            self._watch()
+        self._read("run", lambda: self.service.run(*target), ready, self._catalog_failed)
+
+    def _run_action(self, key: str) -> None:
+        run = self.run_page.data
+        repo, number = self._run_target
+        if key == "refresh":
+            self._load_run()
+        elif key == "web":
+            self._open_web(f"https://github.com/{repo}/actions/runs/{number}")
+        elif not run:
+            return
+        elif key == "fix":
+            names = [job["name"] for job in run["jobs"] if tone_of(job["state"]) == "err"]
+            self._fix_ci(repo, number, f"la rama {run['branch']}", names)
+        elif key in {"rerun", "again"}:
+            only = key == "rerun"
+            if self._ask("Repetir CI", [run["title"], "Se repite solo lo que falló." if only else "Se repite completa.", "Usa minutos de Actions de la cuenta."], "Repetir"):
+                self.run_page.log.hide()
+                self._write(lambda: self.service.rerun(repo, number, only_failed=only, operator_approved=True), "GitHub la está repitiendo.",
+                            lambda: QTimer.singleShot(1500, self, self._load_run))
+        elif key == "cancel":
+            if self._ask("Detener CI", [run["title"], "Lo que ya corrió se conserva."], "Detener", danger=True):
+                self._write(lambda: self.service.cancel_run(repo, number, operator_approved=True), "GitHub la está deteniendo.",
+                            lambda: QTimer.singleShot(1500, self, self._load_run))
+
+    def open_commit(self, repo: str, sha: str) -> None:
+        commit = getattr(self, "_commits", {}).get(sha)
+        if commit is None:
+            return
+        self._select_repo(repo)
+        self.commit_page.start(repo, commit)
+        self.pages.setCurrentWidget(self.commit_page)
+        self._watch()
+        self._read("diff", lambda: self.service.commit_diff(repo, sha),
+                   lambda diff: self.commit_page.diff.set_diff(diff) if self.commit_page.data.get("sha") == sha else None,
+                   self.commit_page.diff.fail)
+
+    def _open_web(self, url: str) -> None:
+        if url.startswith("https://github.com/"):
+            QDesktopServices.openUrl(QUrl(url))
