@@ -46,7 +46,7 @@ def folder(tmp_path):
 
 
 def settle(qtbot, panel):
-    qtbot.waitUntil(lambda: not panel._readers and not panel._writing(), timeout=8000)
+    qtbot.waitUntil(lambda: not panel._readers and panel._worker is None, timeout=8000)
 
 
 def connect(qtbot, window, folders=()):
@@ -213,7 +213,8 @@ def test_new_issue_opens_when_it_exists(qtbot, window, monkeypatch):
     panel.new_issue()
     settle(qtbot, panel)
     assert "title=Falta la luna" in window.gh.writes()[0]
-    assert panel.pages.currentWidget() is panel.issue_page
+    qtbot.waitUntil(lambda: panel.pages.currentWidget() is panel.issue_page, timeout=3000)
+    settle(qtbot, panel)
 
 
 def test_red_ci_goes_to_the_composer_and_waits_there(qtbot, window, folder):
@@ -345,11 +346,17 @@ def test_the_letters_are_ours_even_where_the_desktop_sets_its_own(qtbot):
     from PySide6.QtWidgets import QApplication, QLabel, QListWidget, QPushButton
     from ui.theme import UI_FONT, apply_theme
     app = QApplication.instance()
+    sheet, font, palette = app.styleSheet(), app.font(), app.palette()
     for name in ("QLabel", "QPushButton", "QListView"):  # what GNOME does
         app.setFont(QFont("Sans"), name)
-    apply_theme(app)
-    for kind in (QLabel, QPushButton, QListWidget):
-        widget = kind()
-        qtbot.addWidget(widget)
-        widget.ensurePolished()
-        assert widget.font().family() == UI_FONT
+    try:
+        apply_theme(app)
+        for kind in (QLabel, QPushButton, QListWidget):
+            widget = kind()
+            qtbot.addWidget(widget)
+            widget.ensurePolished()
+            assert widget.font().family() == UI_FONT
+    finally:
+        app.setStyleSheet(sheet)
+        app.setPalette(palette)
+        app.setFont(font)
