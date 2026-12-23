@@ -123,6 +123,31 @@ La TUI se comprobó con el driver local de Textual y un proyecto de prueba:
 isycode-ide tui chat --dir /ruta/al/proyecto
 ```
 
+## Animaciones
+
+El IDE usa el faro, la aldea y el gato de ISyCode para enseñar qué está pasando.
+Ninguna animación concede un permiso ni prueba un resultado: el texto de estado, las
+tarjetas y el diff siguen siendo la referencia.
+
+| Dónde | Qué significa |
+| --- | --- |
+| Portada | La aldea en la pantalla de inicio. Navideña del 1 de diciembre al 6 de enero. Se detiene a los 45 segundos sin actividad. |
+| Bahía del proyecto | Una casa por carpeta. El faro alumbra la que toca el agente. Una ventana se enciende solo cuando un cambio quedó aplicado ahí, y se apaga con una conversación nueva. |
+| Líneas que vuelan | Un cambio aprobado va a su casa cuando de verdad se aplicó. Uno rechazado cae y desaparece. |
+| Gato | Camina mientras espera al modelo, olfatea al leer, teclea al escribir, corre con un comando, levanta la pata si espera tu permiso y duerme en reposo. |
+| Marea | El borde de la caja de texto sube con el texto que llega del modelo. Quieto significa que no llega nada. |
+| Haz | El faro barre la ventana al cambiar de proyecto. |
+| Constelación | En **Pruebas**, una estrella por prueba y una constelación por archivo; roja si falló. Lee salidas de pytest y unittest. Con otras no aparece. Pasados 400 resultados muestra todos los fallos y una muestra del resto. |
+
+En **Ajustes → Animaciones** eliges **Según tu sistema**, **Completas**, **Sin
+movimiento** (los mismos dibujos, quietos) o **Apagadas**. La primera respeta la opción
+de reducir movimiento del sistema operativo con Qt 6.12 o posterior.
+
+Todas comparten un reloj (`ui/motion.py`). Se detiene cuando nada se mueve y cuando la
+ventana se minimiza, se oculta o pierde el foco. Si la máquina va lenta, dibuja menos
+cuadros. En ventanas bajas o angostas la bahía cede su lugar a la conversación. Para ver
+la otra temporada, arranca con `ISYCODE_SEASON=on` u `off`.
+
 ## Migrar desde IsyVM
 
 La migración es explícita, aditiva y conserva los archivos antiguos. No copia

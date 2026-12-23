@@ -30,7 +30,9 @@ from .panels.changes import ChangesPanel
 from .panels.isymcp import ISyMCPControlPanel
 from .panels.workspace import WorkspacePanel
 from .shell import DesktopShell
+from .effects import BeamWipe, LandingLines
 from .icons import icon, provider_icon
+from .motion import motion
 from .panels.settings import SettingsPanel
 import os
 from core.provider_service import ModelPingStore, PingResult, ProviderService
@@ -131,6 +133,7 @@ class MainWindow(QMainWindow):
         super().__init__()
         self.controller = controller or AppController()
         self._worker: AgentWorker | None = None
+        self._flight = None     # an approved diff whose change has not been applied yet
         self._stream_active = False
         self._tool_cards: dict[str, object] = {}
         self.panel_windows: dict[str, QDialog] = {}
@@ -189,6 +192,7 @@ class MainWindow(QMainWindow):
             24, 24, Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation))
         logo.setToolTip("ISyCode IDE")
         toolbar.addWidget(logo)
+        self._logo = logo
         brand = QLabel("ISyCode")
         brand.setObjectName("ideBrand")
         toolbar.addWidget(brand)
@@ -467,6 +471,7 @@ class MainWindow(QMainWindow):
         self.chat.input.escape_pressed.connect(self._stop_agent)
         self.workspace = WorkspacePanel()
         self.workspace.set_root(self.controller.working_dir)
+        self.chat.bay.set_project(self.controller.working_dir)
         self.workspace.file_open.connect(self._open_file)
         self.workspace.hide_requested.connect(self._toggle_workspace)
         self.panel_bar.build_workspace(self.chat, self.workspace, self.conversations_panel,
@@ -648,6 +653,7 @@ class MainWindow(QMainWindow):
             self.chat.add_system_message("No se pudieron leer los ajustes de interfaz; se conserva el archivo existente.")
 
     def _apply_appearance(self, values) -> None:
+        motion().set_level(values.get("animations", "auto"))
         font = self.editor_panel.editor.font()
         font.setPointSize(values["editor_font_size"])
         self.editor_panel.editor.setFont(font)
@@ -1153,7 +1159,10 @@ class MainWindow(QMainWindow):
             return
         if Path(chosen).resolve() == self.controller.working_dir.resolve():
             return
+        before = self.grab() if motion().moves() and self.isVisible() else None
         self.controller.set_workspace(chosen)
+        if before is not None:
+            BeamWipe(self, before, self._logo.mapTo(self, self._logo.rect().center())).begin()
         resolved = self.controller.working_dir.resolve()
         if resolved not in {Path.home().resolve(), Path("/")}:
             try:
@@ -1190,6 +1199,7 @@ class MainWindow(QMainWindow):
         self.chat.clear_log()
         self.conversations_panel.refresh()
         self.workspace.set_root(str(chosen))
+        self.chat.bay.set_project(chosen)
         if getattr(self, "worktrees_panel", None) is not None:
             self.worktrees_panel.set_repo(str(chosen))
         self._refresh_project_selector()
@@ -1361,6 +1371,8 @@ class MainWindow(QMainWindow):
         if self._session_id is None:
             self._session_id = self.controller.conversations.create()
             self.conversations_panel.set_current(self._session_id)
+        self.chat.live = True
+        self._flight = None
         self.chat.set_status_working()
         self._stream_active = False
         self._tool_cards.clear()
@@ -1428,10 +1440,47 @@ class MainWindow(QMainWindow):
             lambda approved, aid=approval_id: self._worker.resolve_approval(aid, approved)
             if self._worker is not None else None
         )
+        # Drawn after the answer is on its way: the scenery can never hold a decision.
+        card.decision_made.connect(lambda approved, c=card: self._approval_answered(c, approved))
+        self.chat.bay.show_state("approval", self._event_path(args))
+
+    @staticmethod
+    def _event_path(arguments: dict) -> str:
+        paths = arguments.get("paths") or []
+        return str(arguments.get("path") or arguments.get("source") or (paths[0] if paths else "") or "")
+
+    def _approval_answered(self, card, approved) -> None:
+        self._flight = None
+        if card.arguments.get("approval_kind") == "command" or not motion().moves():
+            return
+        if approved:  # the lines only fly once the change was really applied
+            self._flight = (card.diff, card.last_place)
+        else:
+            LandingLines(self, card.diff, card.last_place, None).begin()
+
+    def _land_change(self, path: str) -> None:
+        flight, self._flight = self._flight, None
+        bay = self.chat.bay
+        if flight is None:
+            bay.light_up(path)
+            return
+        if bay.isVisible():
+            bay.show_state("editing", path)
+            target = bay.mapTo(self, bay.door(path))
+        else:
+            tabs = self.panel_bar.inspector
+            target = tabs.mapTo(self, tabs.rect().topLeft()) if tabs.isVisible() else self._logo.mapTo(
+                self, self._logo.rect().center())
+        LandingLines(self, flight[0], flight[1], target, on_land=lambda: bay.light_up(path)).begin()
 
     def _on_tool_call(self, event: dict) -> None:
         tool_name = event.get("tool", "?")
         arguments = event.get("arguments", {})
+        path = self._event_path(arguments)
+        if path:  # a command has no place of its own: the beam keeps searching
+            self.chat.bay.show_state("editing" if tool_name in {"write", "edit"} else "reading", path)
+        else:
+            self.chat.bay.show_state("thinking")
         call_id = event.get("id", "")
         card = self.chat.add_tool_call(tool_name, arguments)
         self._stream_active = True
@@ -1463,11 +1512,15 @@ class MainWindow(QMainWindow):
 
         # Refresh editor/workspace if file was written
         tool_name = event.get("tool", "")
+        if not event.get("success") and tool_name in {"write", "edit"}:
+            self._flight = None  # approved, but it could not be applied: nothing lands
         if event.get("success") and tool_name in {"write", "edit", "run_command"}:
             self.workspace.refresh_git_status()
             args = event.get("arguments", {})
             p = (evidence or {}).get("proposal", {}).get("path") or args.get("path")
             paths = [p] if p else (evidence or {}).get("changeset", {}).get("paths", [])
+            for path in paths[:8]:
+                self._land_change(str(path))
             if self.editor_panel.current_path and any((self.controller.working_dir / path).resolve() == self.editor_panel.current_path.resolve() for path in paths) and not self.editor_panel.dirty():
                 self.editor_panel.open_file(str(self.editor_panel.current_path))
                 self._refresh_diff()
@@ -1476,6 +1529,7 @@ class MainWindow(QMainWindow):
         self.chat.end_assistant_stream()
         self._stream_active = False
         cancelled = self._worker is not None and self._worker._cancelled
+        self.chat.finish_turn(not cancelled)
         if cancelled:  # a normal finish is already shown by the status line; only flag the exception
             self.chat.add_system_message("Turno detenido · respuesta parcial conservada")
         self._update_statusbar()
@@ -1495,6 +1549,7 @@ class MainWindow(QMainWindow):
 
     def _on_agent_error(self, message: str) -> None:
         self.chat.end_assistant_stream()
+        self.chat.finish_turn(False)
         self._stream_active = False
         self.chat.set_status_error(message)
         actions = []

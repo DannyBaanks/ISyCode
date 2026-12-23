@@ -20,7 +20,7 @@ import time
 from pathlib import Path
 
 import markdown
-from PySide6.QtCore import QBuffer, QIODevice, QSize, Qt, QTimer, Signal
+from PySide6.QtCore import QBuffer, QIODevice, QPoint, QRect, QSize, Qt, QTimer, Signal
 from PySide6.QtGui import QGuiApplication, QImage, QKeySequence, QShortcut, QTextCursor, QPixmap
 from PySide6.QtWidgets import (
     QApplication,
@@ -41,7 +41,10 @@ from PySide6.QtWidgets import (
 )
 
 from .. import theme
+from ..cat import ComposerLife
 from ..icons import icon
+from ..motion import motion
+from ..scenery import FaroCover, ProjectBay
 from ..tool_presentation import present_tool
 
 
@@ -502,6 +505,8 @@ class ApprovalCard(QFrame):
         if self._decided:
             return
         self._decided = True
+        # Where the diff was, so its lines can leave from there.
+        self.last_place = QRect(self.detail_view.mapTo(self.window(), QPoint(0, 0)), self.detail_view.size())
         for shortcut in self._approval_shortcuts:
             shortcut.setEnabled(False)
         self.approve_button.setEnabled(False)
@@ -882,6 +887,8 @@ class EmptyState(QWidget):
     def __init__(self, parent=None):
         super().__init__(parent)
         self.setObjectName("emptyState")
+        self.setMouseTracking(True)
+        self.cover = FaroCover(self)
         layout = QVBoxLayout(self)
         layout.setContentsMargins(24, 24, 24, 18)
         layout.setSpacing(10)
@@ -939,6 +946,15 @@ class EmptyState(QWidget):
         footer.addWidget(keys)
         footer.addStretch(1)
 
+    def resizeEvent(self, event) -> None:  # noqa: N802 (Qt API)
+        super().resizeEvent(event)
+        self.cover.setGeometry(0, 0, self.width(), max(0, self.title.y() - 6))
+        self.cover.lower()
+
+    def mouseMoveEvent(self, event) -> None:  # noqa: N802 (Qt API)
+        self.cover.stir()
+        super().mouseMoveEvent(event)
+
     def set_project_name(self, name: str) -> None:
         self.title.setText(f"¿En qué trabajamos hoy en {name}?" if name else "¿En qué trabajamos hoy?")
 
@@ -990,6 +1006,14 @@ class ChatPanel(QWidget):
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(0)
+
+        self.bay_slot = QWidget()
+        bay_row = QVBoxLayout(self.bay_slot)
+        bay_row.setContentsMargins(24, 2, 24, 6)
+        self.bay = ProjectBay()
+        bay_row.addWidget(self.bay)
+        self.bay_slot.hide()
+        layout.addWidget(self.bay_slot)
 
         self.stack = QStackedWidget()
         self.empty_state = EmptyState()
@@ -1067,6 +1091,7 @@ class ChatPanel(QWidget):
         self.input = PromptComposer(self)
         self.input.submit_requested.connect(self._submit)
         self.input.textChanged.connect(self._update_stats)
+        self.input.textChanged.connect(self.empty_state.cover.stir)
         self.input.image_pasted.connect(self.attach_image_bytes)
         self.input.files_dropped.connect(self.attach_files)
         self.input.focus_changed.connect(self._on_input_focus)
@@ -1113,6 +1138,10 @@ class ChatPanel(QWidget):
         layout.addWidget(composer)
         layout.addWidget(self.empty_state.footer, stretch=1)
         self.empty_state.suggestion_chosen.connect(self._use_suggestion)
+        self.live = False   # a real turn is running, as opposed to replaying a saved one
+        self.life = ComposerLife(self.composer_box, self, self.status_label,
+                                 (self.composer_notices_container, self.attachments_strip))
+        motion().level_changed.connect(self._sync_empty_layout)
         self._sync_empty_layout()
 
         self._set_state("ready", "Listo")
@@ -1132,8 +1161,13 @@ class ChatPanel(QWidget):
         """While empty, the question sits right above a centred composer and the suggestions below it."""
         empty = self.stack.currentWidget() is self.empty_state
         self.empty_state.footer.setVisible(empty)
+        # In a short or narrow window the conversation needs the room more.
+        roomy = self.height() >= self.BAY_MIN_HEIGHT and self.width() >= 360
+        self.bay_slot.setVisible(not empty and motion().shows() and roomy)
         self.stack.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Expanding)
-        self.layout().setStretchFactor(self.stack, 1)
+        # The cover needs more room above the question than the suggestions need below.
+        self.layout().setStretchFactor(self.stack, 5 if empty and motion().shows() else 1)
+        self.layout().setStretchFactor(self.empty_state.footer, 3 if motion().shows() else 1)
 
     def _open_project_from_empty_state(self) -> None:
         """Reuse MainWindow's existing workspace action when hosted there."""
@@ -1161,6 +1195,7 @@ class ChatPanel(QWidget):
         self.input.setPlaceholderText("Pide un cambio o haz una pregunta…")
 
     READING_WIDTH = 760
+    BAY_MIN_HEIGHT = 520
 
     def _apply_reading_width(self) -> None:
         """Keep transcript and composer in one centered reading column."""
@@ -1174,6 +1209,7 @@ class ChatPanel(QWidget):
     def resizeEvent(self, event) -> None:
         super().resizeEvent(event)
         self._apply_reading_width()
+        self._sync_empty_layout()
 
     def _show_conversation(self) -> None:
         if self.stack.currentWidget() is not self.scroll:
@@ -1417,12 +1453,16 @@ class ChatPanel(QWidget):
                 self._streaming_bubble.collapse_tools()
             self.start_assistant_stream()
         self._streaming_bubble.append_chunk(chunk)
+        if self.live:
+            self.life.fed(len(chunk))
         self._scroll_to_bottom()
 
     def append_reasoning(self, text: str) -> None:
         if self._streaming_bubble is None:
             self.start_assistant_stream()
         self._streaming_bubble.append_reasoning(text)
+        if self.live:
+            self.life.fed(len(text))
         self._scroll_to_bottom()
 
     def add_tool_call(self, tool_name: str, arguments: dict) -> ToolCard | None:
@@ -1523,6 +1563,13 @@ class ChatPanel(QWidget):
         self.stop_button.setVisible(True)
         self.input.setReadOnly(True)
 
+    def finish_turn(self, happy: bool = True) -> None:
+        """The real turn ended; only then does the scenery celebrate or rest."""
+        if self.live:
+            self.live = False
+            self.life.finish(happy)
+            self.bay.show_state("done" if happy else "failed")
+
     def set_status_ready(self) -> None:
         self._progress_timer.stop()
         self._progress_phase = ""
@@ -1559,6 +1606,10 @@ class ChatPanel(QWidget):
         self._progress_max_steps = event.get("max_steps", self._progress_max_steps)
         self._progress_timer.start()
         self._render_progress()
+        if self.live:
+            self.life.set_phase(phase, tool)
+            if phase not in {"tool", "approval", "stopping"}:  # those come with the path they touch
+                self.bay.show_state("thinking")
 
     def _render_progress(self) -> None:
         labels = {"provider_wait": "Esperando respuesta del modelo",
@@ -1596,5 +1647,6 @@ class ChatPanel(QWidget):
                 item.widget().deleteLater()
         self._streaming_bubble = None
         self._active_approval_card = None
+        self.bay.rest()
         self.stack.setCurrentWidget(self.empty_state)
         self._sync_empty_layout()

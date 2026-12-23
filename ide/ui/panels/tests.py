@@ -12,6 +12,7 @@ from PySide6.QtWidgets import (QHBoxLayout, QLabel, QLineEdit, QPlainTextEdit,
 from core.runtime.base import ToolCall
 from ..thread import HostToolWorker
 from ..approval_dialog import request_decision
+from ..constellation import Constellation
 from ..widgets import format_command, mono_font, parse_command
 
 
@@ -118,6 +119,8 @@ class TestsPanel(QWidget):
         theme.set_role(self.last_run_label, "muted")
         layout.addWidget(self.last_run_label)
 
+        self.sky = Constellation()
+        layout.addWidget(self.sky)
         self.output = QPlainTextEdit()
         self.output.setReadOnly(True)
         self.output.setFont(mono_font(11))
@@ -150,6 +153,7 @@ class TestsPanel(QWidget):
             self.output.appendPlainText("Introduce un comando, por ejemplo: python3 -m pytest -q")
             return
         self.output.clear()
+        self.sky.begin()
         self.run_button.setEnabled(False)
         service, mode = self.controller.tool_execution, self.controller.mode()
         async def operation(approve):
@@ -174,6 +178,7 @@ class TestsPanel(QWidget):
     def _result(self, result):
         stamp = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
         self.last_run_label.setText(f"Última ejecución: {stamp} · exit {result.returncode} · {result.error_code or 'OK'}")
+        self.sky.show_results((result.stdout or "") + "\n" + (result.stderr or ""))
         self.output.appendPlainText(result.stdout)
         self.output.appendPlainText(result.stderr)
         self.output.appendPlainText(f"\nResultado ({stamp}): exit {result.returncode} · {result.error_code or 'sin error del host'}")
@@ -188,6 +193,8 @@ class TestsPanel(QWidget):
     def _finished(self, worker) -> None:
         if self._worker is worker:
             self._worker = None
+            if self.sky.running:  # it ended without a result
+                self.sky.show_results("")
             self.run_button.setEnabled(True)
             self.stop_button.setEnabled(False)
             self.stop_button.setVisible(False)
