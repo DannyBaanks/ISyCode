@@ -1,0 +1,376 @@
+"""The cat from the logo, walking on the composer, over a line that moves with the model's text."""
+
+from __future__ import annotations
+
+import math
+
+from PySide6.QtCore import QEvent, QPoint, QPointF, QRectF, Qt
+from PySide6.QtGui import QColor, QFont, QLinearGradient, QPainter, QPainterPath, QPen
+from PySide6.QtWidgets import QWidget
+
+from . import theme
+from .motion import FAST, motion
+
+READ = {"read", "list", "glob", "grep", "search", "tree", "find", "query", "scan", "git", "recall"}
+WRITE = {"write", "edit", "patch", "multi_edit", "apply_patch"}
+
+
+def pose_for(phase: str, tool: str = "") -> str:
+    if phase == "approval":
+        return "ask"
+    if phase == "tool":
+        base = tool.lower()
+        if any(word in base for word in WRITE):
+            return "type"
+        if any(word in base for word in READ):
+            return "sniff"
+        return "run"
+    if phase == "text":
+        return "type"
+    if phase in {"stopping", ""}:
+        return "sit"
+    return "walk"
+
+
+def _path(*points) -> QPainterPath:
+    path = QPainterPath(QPointF(*points[0]))
+    for point in points[1:]:
+        if len(point) == 2:
+            path.lineTo(*point)
+        else:
+            path.cubicTo(*point)
+    return path
+
+
+def draw_cat(p: QPainter, x: float, y: float, facing: int, pose: str, t: float, height: float = 30) -> None:
+    """``x, y`` is the ground under the middle of the cat. Drawn facing right on a 60 x 40 grid."""
+    p.save()
+    p.translate(x, y)
+    k = height / 40
+    p.scale(k * facing, k)
+    p.translate(-30, -40)
+    ink = QLinearGradient(2, 0, 58, 0)
+    ink.setColorAt(0, QColor("#2aa7ff"))
+    ink.setColorAt(0.5, QColor("#4cc9f0"))
+    ink.setColorAt(0.8, QColor("#dff6ff"))
+    ink.setColorAt(1, QColor("#ffffff"))
+    line = QPen(ink, 2.9, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap, Qt.PenJoinStyle.RoundJoin)
+    body_fill = QColor("#0a1420")
+
+    if pose == "sleep":
+        breath = 0.6 * math.sin(t * 1.6)
+        p.setPen(line)
+        p.setBrush(body_fill)
+        p.drawPath(_path((9, 38), (4, 24 - breath, 22, 19 - breath, 34, 24 - breath), (46, 27, 48, 36, 44, 38), (9, 38)))
+        p.drawPath(_path((34, 38), (30, 27, 34, 26, 36, 25), (36, 19), (41, 23), (48, 23), (53, 19), (53, 26),
+                         (58, 30, 56, 38, 50, 38), (34, 38)))
+        p.setPen(QPen(ink, 1.7, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
+        p.setBrush(Qt.BrushStyle.NoBrush)
+        for u in (41, 49):
+            p.drawPath(_path((u - 2, 30), (u - 1, 32, u + 1, 32, u + 2, 30)))
+        p.restore()
+        return
+
+    moving = pose in {"walk", "run", "sniff"}
+    speed = {"walk": 7.5, "run": 15, "sniff": 5}.get(pose, 0)
+    stride = {"walk": 6, "run": 10, "sniff": 3.5}.get(pose, 0)
+    beat = t * speed
+    bounce = abs(math.sin(beat)) * (2.4 if pose == "run" else 0.9) if moving else 0
+    sitting = pose in {"sit", "ask", "type"}
+    joy = pose == "joy"
+    if joy:
+        jump = abs(math.sin(t * 5.2)) * 15
+        p.translate(0, -jump)
+        bounce = 0
+
+    # Tail
+    wag = math.sin(t * (9 if joy else 3.4 if sitting else speed * 0.5)) * (5 if sitting or joy else 3)
+    p.setPen(line)
+    p.setBrush(Qt.BrushStyle.NoBrush)
+    if sitting:
+        p.drawPath(_path((15, 37), (4, 38, 2, 28, 5 + wag * 0.5, 21), (7 + wag, 15, 2 + wag, 14, 1 + wag, 17)))
+    else:
+        p.drawPath(_path((12, 24 - bounce), (3, 24, 3, 14, 6 + wag * 0.4, 9), (8 + wag, 4, 1 + wag, 4, 1 + wag, 8)))
+
+    # Legs
+    if sitting:
+        p.setBrush(body_fill)
+        p.drawPath(_path((15, 38), (10, 24, 22, 16, 36, 18), (40, 24, 38, 34, 38, 38), (15, 38)))
+        p.drawPath(_path((15, 38), (25, 38)))
+        if pose == "ask":
+            lift = 2.4 * math.sin(t * 5)
+            p.drawPath(_path((36, 27), (43, 27, 47, 24, 49, 18 + lift)))
+            p.drawPath(_path((33, 28), (33, 38), (37, 38)))
+        elif pose == "type":
+            for u, phase in ((34, 0), (39, math.pi)):
+                tap = 3.6 * max(0, math.sin(t * 15 + phase))
+                p.drawPath(_path((u - 3, 27), (u + 2, 38 - tap), (u + 6, 38 - tap)))
+        else:
+            p.drawPath(_path((34, 27), (35, 38), (39, 38)))
+    else:
+        for u, phase in ((15, 0), (20, math.pi), (35, math.pi * 0.9), (40, 0.1)):
+            swing = math.sin(beat + phase) * stride
+            lift = max(0, math.cos(beat + phase)) * (stride * 0.6)
+            if joy:
+                swing, lift = (-6 if u < 25 else 7), 5
+            hip = (u, 27 - bounce)
+            foot = (u + swing, 38.5 - lift)
+            p.drawPath(_path(hip, ((hip[0] + foot[0]) / 2 - 1.2, 33 - bounce, foot[0], 36 - lift, *foot)))
+        p.setBrush(body_fill)
+        p.drawPath(_path((12, 24 - bounce), (12, 15 - bounce, 20, 15 - bounce, 38, 16 - bounce),
+                         (44, 22 - bounce, 42, 30 - bounce, 38, 29 - bounce), (18, 29 - bounce),
+                         (13, 29 - bounce, 12, 27 - bounce, 12, 24 - bounce)))
+
+    # >_ on the side, like the logo
+    p.setPen(QPen(QColor("#35c8ff"), 2.1, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap, Qt.PenJoinStyle.RoundJoin))
+    p.setBrush(Qt.BrushStyle.NoBrush)
+    sx, sy = (20, 24) if sitting else (19, 19 - bounce)
+    p.drawPath(_path((sx, sy), (sx + 3.6, sy + 3.2), (sx, sy + 6.4)))
+    if int(t * 2) % 2 == 0 or not sitting:
+        p.drawPath(_path((sx + 6.4, sy + 6.6), (sx + 11, sy + 6.6)))
+
+    # Head
+    hx, hy = 37, 4 - bounce
+    if pose == "sniff":
+        hx, hy = 41, 13 + math.sin(t * 6)
+    elif sitting:
+        hx, hy = 32, 2 + (0.8 * math.sin(t * 15) if pose == "type" else 0)
+    p.translate(hx, hy)
+    p.setPen(line)
+    p.setBrush(body_fill)
+    p.drawPath(_path((1, 8), (0.5, 0), (6, 4), (14, 4), (19.5, 0), (19, 8), (21, 13, 19, 19, 13, 19), (7, 19),
+                     (1, 19, -1, 13, 1, 8)))
+    p.setPen(Qt.PenStyle.NoPen)
+    p.setBrush(QColor("#6fd6ff"))
+    blink = (t % 3.7) < 0.12
+    for u in (5.6, 12.4):
+        p.drawRoundedRect(QRectF(u, 8.4 + (2 if blink else 0), 2.4, 0.9 if blink else 5), 1.1, 1.1)
+    p.restore()
+
+
+class ComposerLife(QWidget):
+    """A transparent strip over the composer's top edge: the cat, and the tide under its paws.
+
+    The tide only rises when text really arrives, so a flat line means the
+    model has sent nothing.
+    """
+
+    RISE = 38       # room above the composer's border, for the cat
+    DEPTH = 22      # how far the light of the tide reaches into the box
+    GESTURE = 0.6   # seconds each gesture lasts at least: real tools finish in milliseconds
+
+    def __init__(self, box: QWidget, parent: QWidget, status: QWidget | None = None, shelves=()):
+        super().__init__(parent)
+        self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+        self.setAttribute(Qt.WidgetAttribute.WA_NoSystemBackground)
+        self.box = box
+        self.status = status
+        self.shelves = list(shelves)
+        self.step = 0           # height of a notice above the box, when there is one
+        self.pose = "sleep"
+        self.queue: list[str] = []
+        self.hold = 0.0
+        self.clock = 0.0
+        self.x = -1.0
+        self.facing = -1
+        self.energy = 0.0       # letters received lately
+        self.level = 0.0        # height of the tide, 0 to 1
+        self.phase = 0.0
+        self.busy = False
+        watched = box
+        while watched is not None and watched is not parent:  # any of them moving moves the edge
+            watched.installEventFilter(self)
+            watched = watched.parentWidget()
+        parent.installEventFilter(self)
+        for shelf in self.shelves:
+            shelf.installEventFilter(self)
+        motion().level_changed.connect(self.sync)
+
+    def eventFilter(self, _obj, event) -> bool:  # noqa: N802 (Qt API)
+        if event.type() in {QEvent.Type.Resize, QEvent.Type.Move, QEvent.Type.Show, QEvent.Type.Hide}:
+            self.place()
+        return False
+
+    def place(self) -> None:
+        corner = self.box.mapTo(self.parentWidget(), QPoint(0, 0))
+        # A notice above the box is higher ground: the cat walks there, never over its buttons.
+        self.step = 0
+        for shelf in self.shelves:
+            if shelf.isVisible():
+                self.step = max(self.step, corner.y() - shelf.mapTo(self.parentWidget(), QPoint(0, 0)).y())
+        self.setGeometry(corner.x(), corner.y() - self.RISE - self.step, self.box.width(),
+                         self.RISE + self.step + self.DEPTH)
+        self.raise_()
+
+    # --- events -----------------------------------------------------------
+    def set_phase(self, phase: str, tool: str = "") -> None:
+        self.busy = True
+        pose = pose_for(phase, tool)
+        if pose == "ask" or not motion().running():
+            self.queue.clear()
+            self._turn_to(pose)
+        elif self.hold > 0 or self.queue:
+            if pose != (self.queue[-1] if self.queue else self.pose):
+                self.queue = [p for p in self.queue if p != "walk"][-1:] + [pose]
+        elif pose != self.pose:
+            self._turn_to(pose)
+        self.sync()
+
+    def fed(self, characters: int) -> None:
+        """Text arrived from the model."""
+        self.energy = min(260.0, self.energy + characters)
+        self.sync()
+
+    def finish(self, happy: bool = True) -> None:
+        self.busy = False
+        self.queue.clear()
+        if not motion().running():
+            self._turn_to("sleep")
+        elif happy:
+            self._turn_to("joy", 1.25)
+            self.queue.append("home")
+        else:
+            self._turn_to("home")
+        self.sync()
+
+    def _turn_to(self, pose: str, seconds: float | None = None) -> None:
+        self.pose = pose
+        self.hold = 0.0 if pose in {"walk", "sleep", "home"} else self.GESTURE if seconds is None else seconds
+
+    # --- clock ------------------------------------------------------------
+    def sync(self) -> None:
+        self.setVisible(motion().shows())
+        alive = self.busy or self.queue or self.pose in {"joy", "home"} or self.level > 0.02 or self.energy > 1
+        if alive and motion().moves():
+            motion().start(self, FAST)
+        else:
+            motion().stop(self)
+        self.update()
+
+    def advance(self, dt: float) -> None:
+        self.clock += dt
+        self.hold = max(0.0, self.hold - dt)
+        if self.hold == 0 and self.queue:
+            self._turn_to(self.queue.pop(0))
+        # Letters received lately become the height of the tide.
+        self.energy *= math.exp(-dt * 2.2)
+        self.level += (min(1.0, self.energy / 70) - self.level) * (1 - math.exp(-dt * 5))
+        self.phase += dt * (1.6 + 5 * self.level)
+        before = self._cat_rect()
+        pace = {"walk": 34, "run": 92, "sniff": 16, "home": 70}.get(self.pose, 0)
+        if pace:
+            left, right = self._track()
+            if self.pose == "home":
+                self.facing = 1
+            self.x += pace * dt * self.facing
+            if self.x < left:
+                self.x, self.facing = left, 1
+            elif self.x >= right:
+                self.x, self.facing = right, -1
+                if self.pose == "home":
+                    self._turn_to("sleep")
+        if self.level > 0.02:
+            self.update()
+        else:  # only the cat moved
+            self.level = 0.0
+            self.update(before.united(self._cat_rect()).adjusted(-2, 0, 2, 0))
+        if not self.busy:
+            self.sync()
+
+    def _cat_rect(self):
+        return QRectF(self.x - 38, 0, 76, self.RISE + 10).toAlignedRect()
+
+    def _text_end(self) -> float:
+        """Where the status text over the box ends."""
+        if self.status is None or not self.status.isVisible():
+            return 0.0
+        return self.status.fontMetrics().horizontalAdvance(self.status.text()) + 12.0
+
+    def _track(self) -> tuple[float, float]:
+        right = self.width() - 38.0
+        return min(right, 34.0 if self.step else max(34.0, self._text_end() + 40)), right
+
+    def _wave(self, x: float, back: bool = False) -> float:
+        """Height of the water at ``x``, below zero towards the chat."""
+        if self.level <= 0.02:
+            return 0.0
+        edge = min(1.0, max(0.0, min(x - 14, self.width() - 14 - x) / 60))
+        if back:
+            swell = 6.5 * math.sin(x * 0.023 + self.phase * 1.3 + 1) + 2.5 * math.sin(x * 0.052 - self.phase * 2)
+        else:
+            swell = 6.0 * math.sin(x * 0.031 - self.phase * 1.7) + 3.0 * math.sin(x * 0.067 + self.phase * 2.3)
+        # It stays low under the status text, and grows past it.
+        calm = min(1.0, max(0.0, (self._calm + 50 - x) / 50)) if self._calm else 0.0
+        swell += (math.sqrt(swell * swell + 4) * 0.8 - swell) * calm
+        return edge * self.level * (swell + 1.5)
+
+    _calm = 0.0
+
+    def _paint_tide(self, p: QPainter) -> None:
+        width = self.width()
+        self._calm = self._text_end()
+        ground = self.RISE + 0.5
+        clear = QColor(theme.ACCENT)
+        clear.setAlpha(0)
+        for back, color, alpha in ((True, "#7a7cff", 120), (False, theme.ACCENT, 150)):
+            crest = QPainterPath(QPointF(14, ground))
+            x = 14.0
+            while x < width - 14:
+                x = min(width - 14.0, x + 12)
+                crest.lineTo(x, ground + self._wave(x, back))
+            water = QPainterPath(crest)
+            foot = ground + self.DEPTH - 1
+            water.quadTo(width - 24, foot, width - 80, foot)
+            water.lineTo(80, foot)
+            water.quadTo(24, foot, 14, ground)
+            fill = QLinearGradient(0, ground - 9, 0, ground + self.DEPTH - 1)
+            tone = QColor(color)
+            tone.setAlpha(round(alpha * self.level))
+            fill.setColorAt(0, tone)
+            fill.setColorAt(1, clear)
+            p.fillPath(water, fill)
+            if not back:
+                line = QLinearGradient(0, 0, width, 0)
+                for stop, shade, opacity in ((0, theme.ACCENT, 0), (0.1, theme.ACCENT, 255), (0.5, "#b7c2ff", 255),
+                                             (0.9, theme.ACCENT, 255), (1, theme.ACCENT, 0)):
+                    tone = QColor(shade)
+                    tone.setAlpha(round(opacity * min(1, self.level * 1.8)))
+                    line.setColorAt(stop, tone)
+                p.setPen(QPen(line, 2))
+                p.setBrush(Qt.BrushStyle.NoBrush)
+                p.drawPath(crest)
+
+    def paintEvent(self, _event) -> None:  # noqa: N802 (Qt API)
+        if not motion().running():
+            motion().wake()
+        left, right = self._track()
+        if self.x < 0 or self.pose == "sleep":
+            self.x, self.facing = right, -1
+        self.x = max(left, min(right, self.x))
+        p = QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        if self.level > 0.02 and motion().moves():
+            p.save()
+            p.translate(0, self.step)
+            self._paint_tide(p)
+            p.restore()
+        y = self.RISE + 0.5 + (0 if self.step else self._wave(self.x))
+        if not self.step and self._text_end() > right - 26:  # no room beside the text, which says the same
+            p.end()
+            return
+        draw_cat(p, self.x, y, self.facing, "walk" if self.pose == "home" else self.pose, self.clock)
+        if self.pose in {"sleep", "ask"}:
+            font = QFont(theme.UI_FONT)
+            font.setPixelSize(10 if self.pose == "sleep" else 11)
+            p.setFont(font)
+            if self.pose == "sleep":
+                p.setPen(QColor(theme.TEXT_FAINT))
+                p.drawText(QPointF(self.x - 34, y - 22), "z z")
+            else:
+                side = self.x - 26 * self.facing
+                p.setPen(Qt.PenStyle.NoPen)
+                p.setBrush(QColor(theme.WARN))
+                p.drawEllipse(QPointF(side, y - 28), 6.5, 6.5)
+                p.setPen(QColor(theme.BG))
+                p.drawText(QRectF(side - 7, y - 36, 14, 16), Qt.AlignmentFlag.AlignCenter, "?")
+        p.end()

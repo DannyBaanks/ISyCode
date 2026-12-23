@@ -37,6 +37,8 @@ include = ["bridge*", "core*", "engine*", "isycode_ide*", "isyvm*", "sandbox*", 
 ui = [
     "assets/*.png",
     "assets/*.svg",
+    "assets/escena/*.md",
+    "assets/escena/*.webp",
     "assets/fonts/*.otf",
     "assets/fonts/*.ttf",
     "assets/fonts/LICENSE-*.txt",

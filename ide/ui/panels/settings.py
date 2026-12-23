@@ -53,6 +53,14 @@ class SettingsPanel(QWidget):
         self.font_size.setRange(9, 24)
         self.font_size.setSuffix(" pt")
         form.addRow("Fuente del editor", self.font_size)
+        self.animations = QComboBox()
+        for label, level in (("Según tu sistema", "auto"), ("Completas", "full"),
+                             ("Sin movimiento", "still"), ("Apagadas", "off")):
+            self.animations.addItem(label, level)
+        self.animations.setMaximumWidth(320)
+        self.animations.setToolTip("El faro, la bahía del proyecto, el gato y las pruebas.\n"
+                                   "«Sin movimiento» conserva los dibujos y su estado, quietos.")
+        form.addRow("Animaciones", self.animations)
         self.limit_turns = QCheckBox("Limitar pasos máximos por turno (desactivado = libre / sin límite)")
         self.max_turns_spin = QSpinBox()
         self.max_turns_spin.setRange(1, 1000)
@@ -141,6 +149,7 @@ class SettingsPanel(QWidget):
         self.view.setCurrentIndex(self.view.findData(values["view"]))
         self.remember.setChecked(values["remember_view"])
         self.font_size.setValue(values["editor_font_size"])
+        self.animations.setCurrentIndex(max(0, self.animations.findData(values.get("animations", "auto"))))
         saved_turns = int(values.get("max_turns", 0) or 0)
         self.limit_turns.setChecked(saved_turns > 0)
         self.max_turns_spin.setValue(saved_turns if saved_turns > 0 else 20)
@@ -198,6 +207,7 @@ class SettingsPanel(QWidget):
                 view=self.view.currentData(),
                 remember_view=self.remember.isChecked(),
                 editor_font_size=self.font_size.value(),
+                animations=self.animations.currentData(),
                 max_turns=configured_turns,
             )
         except (OSError, ValueError):
