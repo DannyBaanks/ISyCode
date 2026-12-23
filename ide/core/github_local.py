@@ -13,6 +13,7 @@ import os
 import shutil
 import tempfile
 import time
+from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 from dataclasses import asdict, dataclass
 from pathlib import Path
 
@@ -24,6 +25,7 @@ from core.resident.store import utc_now
 SKIP = frozenset({"node_modules", "target", "venv", "env", "__pycache__", "site-packages", "zig-out",
                   "zig-cache", "DerivedData", "Pods", "vendor", "lost+found"})
 MAX_DEPTH = 7
+WALKERS = 8
 MAX_FOLDERS = 250_000
 MAX_SECONDS = 90
 
@@ -121,28 +123,10 @@ def suggested_roots() -> list[str]:
     return found
 
 
-def walk(roots, *, stopped=lambda: False, progress=lambda folders, found: None):
-    """Every checkout below ``roots``, including those nested in another checkout."""
-    found: list[tuple[str, bool]] = []
-    visited = 0
-    started = time.monotonic()
-    complete = True
-    seen: set[str] = set()
-    pending = [(str(Path(root).resolve()), 0) for root in reversed(list(roots))]
-    while pending:
-        if stopped():
-            return found, False
-        if visited >= MAX_FOLDERS or time.monotonic() - started > MAX_SECONDS:
-            complete = False
-            break
-        folder, depth = pending.pop()
-        if folder in seen:
-            continue
-        seen.add(folder)
-        visited += 1
-        if visited % 400 == 0:
-            progress(visited, len(found))
-        children = []
+def _look(folders):
+    """One batch of folders: which ones are checkouts and where to continue."""
+    found, children = [], []
+    for folder, depth in folders:
         try:
             with os.scandir(folder) as entries:
                 for entry in entries:
@@ -150,10 +134,55 @@ def walk(roots, *, stopped=lambda: False, progress=lambda folders, found: None):
                         found.append((folder, entry.is_file(follow_symlinks=False)))
                     elif (depth < MAX_DEPTH and not entry.name.startswith(".") and entry.name not in SKIP
                           and entry.is_dir(follow_symlinks=False)):
-                        children.append(entry.path)
+                        children.append((entry.path, depth + 1))
         except OSError:
             continue
-        pending.extend((child, depth + 1) for child in sorted(children, reverse=True))
+    return found, children
+
+
+def walk(roots, *, stopped=lambda: False, progress=lambda folders, found: None):
+    """Every checkout below ``roots``, including those nested in another checkout.
+
+    Nearly all the time goes in waiting for the disk, so a few threads look at the same time.
+    """
+    found: list[tuple[str, bool]] = []
+    visited = told = 0
+    deadline = time.monotonic() + MAX_SECONDS
+    complete = True
+    seen: set[str] = set()
+    pending = [(str(Path(root).resolve()), 0) for root in roots]
+    running: set = set()
+    with ThreadPoolExecutor(WALKERS, thread_name_prefix="isycode-scan") as pool:
+        while pending or running:
+            if stopped():
+                complete = False
+                break
+            if visited >= MAX_FOLDERS or time.monotonic() > deadline:
+                complete = False
+                break
+            while pending and len(running) < WALKERS * 2:
+                batch = []
+                while pending and len(batch) < 24:
+                    item = pending.pop()
+                    if item[0] not in seen:
+                        seen.add(item[0])
+                        batch.append(item)
+                if batch:
+                    visited += len(batch)
+                    running.add(pool.submit(_look, batch))
+            if not running:
+                break
+            done, running = wait(running, timeout=0.2, return_when=FIRST_COMPLETED)
+            for job in done:
+                more, children = job.result()
+                found.extend(more)
+                pending.extend(children)
+            if visited - told >= 400:
+                told = visited
+                progress(visited, len(found))
+        for job in running:
+            job.cancel()
+    found.sort()
     progress(visited, len(found))
     return found, complete
 
