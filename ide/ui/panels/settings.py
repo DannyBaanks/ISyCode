@@ -1,8 +1,8 @@
 """Native appearance settings and explicit additive legacy migration."""
 
 from .. import theme
-from PySide6.QtCore import Qt, Signal
-from PySide6.QtWidgets import (QCheckBox, QComboBox, QFormLayout, QGroupBox,
+from PySide6.QtCore import Qt, QThread, Signal
+from PySide6.QtWidgets import (QCheckBox, QComboBox, QFormLayout, QGroupBox, QMessageBox,
                                QLabel, QPushButton, QScrollArea,
                                QSpinBox, QTreeWidget, QTreeWidgetItem,
                                QVBoxLayout, QWidget)
@@ -131,6 +131,21 @@ class SettingsPanel(QWidget):
         project_button.clicked.connect(lambda: self.migrate(True))
         box.addLayout(button_row(global_button, project_button, align="left"))
         sections.addWidget(migration)
+        update_group = QGroupBox("Actualización de ISyCode")
+        update_box = QVBoxLayout(update_group)
+        update_box.setContentsMargins(18, 12, 18, 16)
+        update_hint = QLabel("El mismo actualizador de la terminal (isycode update): primero comprueba sin instalar y solo actualiza si aceptas.")
+        update_hint.setWordWrap(True)
+        update_box.addWidget(update_hint)
+        self.update_button = QPushButton("Buscar actualizaciones")
+        self.update_button.setProperty("variant", "primary")
+        self.update_button.clicked.connect(self.check_update)
+        update_box.addLayout(button_row(self.update_button, align="left"))
+        self.update_status = QLabel("")
+        self.update_status.setWordWrap(True)
+        self.update_status.setTextFormat(Qt.TextFormat.PlainText)
+        update_box.addWidget(self.update_status)
+        sections.addWidget(update_group)
         self.notice = QLabel("")
         self.notice.setWordWrap(True)
         self.notice.setTextFormat(Qt.TextFormat.PlainText)
@@ -228,3 +243,50 @@ class SettingsPanel(QWidget):
         self.notice.setText("Migración: " + report["status"] + "\nImportados: " + ", ".join(report["imported"]) +
                             "\nConflictos conservados: " + ", ".join(report["conflicts"]))
         self.migration_done.emit()
+
+
+    # --- self update, same engine as the terminal ----------------------
+
+    def _run_updater(self, args, done):
+        class _UpdateWorker(QThread):
+            finished_report = Signal(int, str)
+            def run(self):
+                import shutil, subprocess
+                exe = shutil.which("isycode")
+                if not exe:
+                    self.finished_report.emit(127, "No encontré el comando isycode en PATH.")
+                    return
+                try:
+                    proc = subprocess.run([exe, "update", *args], capture_output=True,
+                                          text=True, timeout=600)
+                    self.finished_report.emit(proc.returncode,
+                                              (proc.stdout + proc.stderr).strip())
+                except (OSError, subprocess.TimeoutExpired):
+                    self.finished_report.emit(1, "La actualización no pudo terminar; revisa el estado con isycode update --check.")
+        worker = _UpdateWorker(self)
+        self._update_worker = worker
+        worker.finished_report.connect(done)
+        worker.finished.connect(worker.deleteLater)
+        worker.start()
+
+    def check_update(self):
+        if self.busy_guard():
+            self.update_status.setText("Espera a que termine el agente antes de actualizar.")
+            return
+        self.update_button.setEnabled(False)
+        self.update_status.setText("Comprobando actualizaciones…")
+        def checked(code, report):
+            self.update_button.setEnabled(True)
+            self.update_status.setText(report or "Sin novedades.")
+            if code != 0:
+                return
+            if QMessageBox.question(self, "Actualizar ISyCode",
+                    "¿Actualizar ahora con el mismo actualizador de la terminal?\n\n" + (report or "")) != QMessageBox.StandardButton.Yes:
+                return
+            self.update_button.setEnabled(False)
+            self.update_status.setText("Actualizando…")
+            def updated(code2, report2):
+                self.update_button.setEnabled(True)
+                self.update_status.setText(report2 or ("Actualizado." if code2 == 0 else "La actualización no terminó."))
+            self._run_updater(["--yes"], updated)
+        self._run_updater(["--check"], checked)
