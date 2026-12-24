@@ -34,6 +34,7 @@ from .effects import BeamWipe, LandingLines
 from .icons import icon, model_icon, provider_icon
 from .motion import motion
 from .panels.settings import SettingsPanel
+from .panels.modelo import ModeloPanel
 from .panels.systems import SystemsPanel
 import os
 from core.desktop_tools import talks_to_github
@@ -678,6 +679,9 @@ class MainWindow(QMainWindow):
             QTimer.singleShot(250, self._trigger_active_provider_discovery)
         self.config_collapsible = self.panel_bar.add_panel(
             "Config", self.config_panel, status="")
+
+        self.modelo_panel = ModeloPanel(self.controller)
+        self.panel_bar.add_panel("Modelo", self.modelo_panel, status="")
 
         # Terminal panel
         self.terminal_panel = TerminalPanel(self.controller)
