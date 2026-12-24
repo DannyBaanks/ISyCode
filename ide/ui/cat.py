@@ -3,9 +3,10 @@
 from __future__ import annotations
 
 import math
+from pathlib import Path
 
-from PySide6.QtCore import QEvent, QPoint, QPointF, QRectF, Qt
-from PySide6.QtGui import QColor, QFont, QLinearGradient, QPainter, QPainterPath, QPen
+from PySide6.QtCore import QEvent, QPoint, QPointF, QRect, QRectF, Qt
+from PySide6.QtGui import QColor, QFont, QImage, QLinearGradient, QPainter, QPainterPath, QPen
 from PySide6.QtWidgets import QWidget
 
 from . import theme
@@ -18,6 +19,12 @@ WRITE = {"write", "edit", "patch", "multi_edit", "apply_patch"}
 def pose_for(phase: str, tool: str = "") -> str:
     if phase == "approval":
         return "ask"
+    if phase in {"error", "failed"}:
+        return "error"
+    if phase in {"provider_wait", "provider_activity", "tool_arguments", "reasoning", "finalizing"}:
+        return "think"
+    if phase == "project":
+        return "sniff"
     if phase == "tool":
         base = tool.lower()
         if any(word in base for word in WRITE):
@@ -148,6 +155,47 @@ def draw_cat(p: QPainter, x: float, y: float, facing: int, pose: str, t: float, 
     p.restore()
 
 
+# Companion's MIT-licensed Malbolgato atlas, packed as 8 × 11 frames.
+_MALBOLGATO_SHEET = QImage(str(Path(__file__).parent / "assets" / "malbolgato" / "spritesheet.webp"))
+_CELL_W, _CELL_H, _FLOOR = 192, 208, 203
+_ANIMATIONS = {
+    "sleep": (5, tuple(range(8)), 2.5),
+    "sit": (0, (0, 2, 4, 6), 2.0),
+    "think": (9, tuple(range(8)), 3.2),
+    "sniff": (9, tuple(range(8)), 5.2),
+    "type": (8, tuple(range(6)), 6.0),
+    "ask": (3, (0, 1, 2, 3), 3.0),
+    "joy": (6, tuple(range(6)), 7.0),
+    "error": (10, tuple(range(8)), 4.2),
+}
+
+
+def draw_malbolgato(p: QPainter, x: float, y: float, facing: int, pose: str,
+                    t: float, height: float = 44, jump_progress: float | None = None) -> None:
+    """Paint Companion's atlas frame on the composer's ground line."""
+    if _MALBOLGATO_SHEET.isNull():
+        draw_cat(p, x, y, facing, "run" if jump_progress is not None else pose, t, height * 0.75)
+        return
+    if jump_progress is not None:
+        row, frames = 4, tuple(range(5))
+        index = min(len(frames) - 1, int(max(0.0, min(1.0, jump_progress)) * len(frames)))
+    elif pose in {"walk", "run", "home"}:
+        row = 1 if facing >= 0 else 2
+        frames = tuple(range(8))
+        fps = 11.0 if pose == "run" else 7.0
+        index = int(t * fps) % len(frames)
+    else:
+        row, frames, fps = _ANIMATIONS.get(pose, _ANIMATIONS["sit"])
+        index = int(t * fps) % len(frames)
+    source = QRect(frames[index] * _CELL_W, row * _CELL_H, _CELL_W, _CELL_H)
+    width = height * _CELL_W / _CELL_H
+    target = QRectF(x - width / 2, y - height * _FLOOR / _CELL_H, width, height)
+    p.save()
+    p.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform, True)
+    p.drawImage(target, _MALBOLGATO_SHEET, source)
+    p.restore()
+
+
 class ComposerLife(QWidget):
     """A transparent strip over the composer's top edge: the cat, and the tide under its paws.
 
@@ -155,8 +203,9 @@ class ComposerLife(QWidget):
     model has sent nothing.
     """
 
-    RISE = 38       # room above the composer's border, for the cat
+    RISE = 80       # keeps the full jump arc inside the transparent overlay
     DEPTH = 22      # how far the light of the tide reaches into the box
+    JUMP_HEIGHT = 36
     GESTURE = 0.6   # seconds each gesture lasts at least: real tools finish in milliseconds
 
     def __init__(self, box: QWidget, parent: QWidget, status: QWidget | None = None, shelves=()):
@@ -176,6 +225,12 @@ class ComposerLife(QWidget):
         self.energy = 0.0       # letters received lately
         self.level = 0.0        # height of the tide, 0 to 1
         self.phase = 0.0
+        self._jumping = False
+        self._jump_elapsed = 0.0
+        self._jump_duration = 0.6
+        self._jump_start = 0.0
+        self._jump_target = 0.0
+        self._last_text_end: float | None = None
         self.busy = False
         watched = box
         while watched is not None and watched is not parent:  # any of them moving moves the edge
@@ -205,6 +260,7 @@ class ComposerLife(QWidget):
     # --- events -----------------------------------------------------------
     def set_phase(self, phase: str, tool: str = "") -> None:
         self.busy = True
+        self._notice_text_growth()
         pose = pose_for(phase, tool)
         if pose == "ask" or not motion().running():
             self.queue.clear()
@@ -230,7 +286,8 @@ class ComposerLife(QWidget):
             self._turn_to("joy", 1.25)
             self.queue.append("home")
         else:
-            self._turn_to("home")
+            self._turn_to("error", 0.95)
+            self.queue.append("home")
         self.sync()
 
     def _turn_to(self, pose: str, seconds: float | None = None) -> None:
@@ -240,7 +297,10 @@ class ComposerLife(QWidget):
     # --- clock ------------------------------------------------------------
     def sync(self) -> None:
         self.setVisible(motion().shows())
-        alive = self.busy or self.queue or self.pose in {"joy", "home"} or self.level > 0.02 or self.energy > 1
+        alive = (
+            self.busy or self.queue or self._jumping or self.pose in {"joy", "home"}
+            or self.level > 0.02 or self.energy > 1
+        )
         if alive and motion().moves():
             motion().start(self, FAST)
         else:
@@ -248,6 +308,7 @@ class ComposerLife(QWidget):
         self.update()
 
     def advance(self, dt: float) -> None:
+        self._notice_text_growth()
         self.clock += dt
         self.hold = max(0.0, self.hold - dt)
         if self.hold == 0 and self.queue:
@@ -257,18 +318,28 @@ class ComposerLife(QWidget):
         self.level += (min(1.0, self.energy / 70) - self.level) * (1 - math.exp(-dt * 5))
         self.phase += dt * (1.6 + 5 * self.level)
         before = self._cat_rect()
-        pace = {"walk": 34, "run": 92, "sniff": 16, "home": 70}.get(self.pose, 0)
-        if pace:
-            left, right = self._track()
-            if self.pose == "home":
-                self.facing = 1
-            self.x += pace * dt * self.facing
-            if self.x < left:
-                self.x, self.facing = left, 1
-            elif self.x >= right:
-                self.x, self.facing = right, -1
+        if self._jumping:
+            self._jump_elapsed += dt
+            progress = min(1.0, self._jump_elapsed / self._jump_duration)
+            eased = progress * progress * (3 - 2 * progress)
+            self.x = self._jump_start + (self._jump_target - self._jump_start) * eased
+            self.facing = 1
+            if progress >= 1.0:
+                self._jumping = False
+                self.x = self._jump_target
+        else:
+            pace = {"walk": 34, "run": 92, "sniff": 16, "home": 70}.get(self.pose, 0)
+            if pace:
+                left, right = self._track()
                 if self.pose == "home":
-                    self._turn_to("sleep")
+                    self.facing = 1
+                self.x += pace * dt * self.facing
+                if self.x < left:
+                    self.x, self.facing = left, 1
+                elif self.x >= right:
+                    self.x, self.facing = right, -1
+                    if self.pose == "home":
+                        self._turn_to("sleep")
         if self.level > 0.02:
             self.update()
         else:  # only the cat moved
@@ -285,6 +356,36 @@ class ComposerLife(QWidget):
         if self.status is None or not self.status.isVisible():
             return 0.0
         return self.status.fontMetrics().horizontalAdvance(self.status.text()) + 12.0
+
+    def _notice_text_growth(self) -> None:
+        end = self._text_end()
+        previous, self._last_text_end = self._last_text_end, end
+        if previous is None or end <= previous + 1.0 or not self.busy or self.x < 0 or self.step:
+            return
+        if end + 40.0 < self.x:
+            return
+        right = max(34.0, self.width() - 38.0)
+        target = min(right, max(self.x + 45.0, end + 48.0))
+        if not motion().moves():
+            self.x = target
+            self.facing = 1
+            self.update()
+            return
+        if self._jumping:
+            self._jump_target = max(self._jump_target, target)
+            return
+        self._jumping = True
+        self._jump_elapsed = 0.0
+        self._jump_start = self.x
+        self._jump_target = target
+        self._jump_duration = 0.48 + min(0.36, abs(target - self.x) / 700.0)
+        self.facing = 1
+        self.update()
+
+    def _jump_progress(self) -> float | None:
+        if not self._jumping:
+            return None
+        return max(0.0, min(1.0, self._jump_elapsed / self._jump_duration))
 
     def _track(self) -> tuple[float, float]:
         right = self.width() - 38.0
@@ -340,14 +441,18 @@ class ComposerLife(QWidget):
                 p.setBrush(Qt.BrushStyle.NoBrush)
                 p.drawPath(crest)
 
-    def paintEvent(self, _event) -> None:  # noqa: N802 (Qt API)
+    def paintEvent(self, event) -> None:  # noqa: N802 (Qt API)
         if not motion().running():
             motion().wake()
         left, right = self._track()
         if self.x < 0 or self.pose == "sleep":
             self.x, self.facing = right, -1
-        self.x = max(left, min(right, self.x))
+        if not self._jumping:
+            self.x = max(left, min(right, self.x))
         p = QPainter(self)
+        p.setCompositionMode(QPainter.CompositionMode.CompositionMode_Source)
+        p.fillRect(event.rect(), QColor(0, 0, 0, 0))
+        p.setCompositionMode(QPainter.CompositionMode.CompositionMode_SourceOver)
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
         if self.level > 0.02 and motion().moves():
             p.save()
@@ -355,10 +460,14 @@ class ComposerLife(QWidget):
             self._paint_tide(p)
             p.restore()
         y = self.RISE + 0.5 + (0 if self.step else self._wave(self.x))
-        if not self.step and self._text_end() > right - 26:  # no room beside the text, which says the same
+        if not self.step and self._text_end() > right - 26 and not self._jumping:
             p.end()
             return
-        draw_cat(p, self.x, y, self.facing, "walk" if self.pose == "home" else self.pose, self.clock)
+        jump_progress = self._jump_progress()
+        if jump_progress is not None:
+            y -= math.sin(jump_progress * math.pi) * self.JUMP_HEIGHT
+        draw_malbolgato(p, self.x, y, self.facing, "walk" if self.pose == "home" else self.pose,
+                        self.clock, jump_progress=jump_progress)
         if self.pose in {"sleep", "ask"}:
             font = QFont(theme.UI_FONT)
             font.setPixelSize(10 if self.pose == "sleep" else 11)

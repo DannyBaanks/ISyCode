@@ -223,7 +223,13 @@ ejecutarlo. Sus cambios son inmediatos. El límite es 120 segundos.
 Git. Usa origin para listar ejecuciones y un identificador para consultar
 trabajos o registros fallidos. El IDE pide revisar la salida de Bash y los datos
 de Actions antes de enviarlos al proveedor, incluso en Auto. Rechazar la salida
-no revierte un comando. El permiso de Bash del sistema se confirma por separado.
+no revierte un comando. En **Auto**, el primer aviso de Bash tiene un interruptor
+independiente **Permitir Bash automáticamente durante esta conversación**. Si lo
+activas, la llamada actual y las siguientes de esa conversación se ejecutan sin
+otro aviso de Bash. **Ejecutar una vez** autoriza solo la llamada mostrada.
+El permiso de conversación se borra al iniciar o reanudar otra conversación,
+cambiar de proyecto o cerrar el IDE. La salida de Bash conserva su propia
+aprobación antes de compartirse con el modelo.
 
 ### Catálogo del proyecto
 

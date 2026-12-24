@@ -4,9 +4,9 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from PySide6.QtCore import Qt, QTimer, QSize
-from PySide6.QtGui import QKeySequence, QShortcut, QPixmap
-from PySide6.QtWidgets import (QComboBox, QDialog, QFileDialog, QFrame, QHBoxLayout, QLabel, QLineEdit,
+from PySide6.QtCore import Qt, QTimer, QSize, QRectF
+from PySide6.QtGui import QKeySequence, QShortcut, QPixmap, QPainter, QPen, QColor
+from PySide6.QtWidgets import (QCheckBox, QComboBox, QDialog, QFileDialog, QFrame, QHBoxLayout, QLabel, QLineEdit,
                                 QListWidget, QListWidgetItem, QMainWindow, QMenu, QMessageBox,
                                 QPushButton, QSizePolicy, QToolBar,
                                 QToolButton, QVBoxLayout, QWidget)
@@ -50,6 +50,39 @@ _STATUS_ES = {"completed": "completo", "complete": "completo", "applied": "aplic
 
 def _status_es(status: str) -> str:
     return _STATUS_ES.get(str(status).lower(), str(status))
+
+
+class ConversationBashSwitch(QCheckBox):
+    """Accessible, keyboard-operable iOS-style switch for a conversation-only grant."""
+
+    def __init__(self, label: str, parent=None):
+        super().__init__(label, parent)
+        self.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.setMinimumHeight(34)
+        self.setMinimumWidth(self.fontMetrics().horizontalAdvance(label) + 54)
+
+    def sizeHint(self):
+        return QSize(self.fontMetrics().horizontalAdvance(self.text()) + 54, 34)
+
+    def paintEvent(self, _event) -> None:  # noqa: N802 (Qt API)
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        track = QRectF(1, (self.height() - 22) / 2, 38, 22)
+        track_color = QColor(theme.ACCENT if self.isChecked() else "#39434d")
+        border = QColor(theme.ACCENT if self.isChecked() else "#687684")
+        painter.setPen(QPen(border, 1))
+        painter.setBrush(track_color)
+        painter.drawRoundedRect(track, 11, 11)
+        knob_x = track.right() - 19 if self.isChecked() else track.left() + 2
+        painter.setPen(Qt.PenStyle.NoPen)
+        painter.setBrush(QColor(theme.BG))
+        painter.drawEllipse(QRectF(knob_x, track.top() + 2, 18, 18))
+        painter.setPen(QColor(theme.TEXT))
+        painter.drawText(
+            QRectF(48, 0, max(0, self.width() - 48), self.height()),
+            Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter,
+            self.text(),
+        )
 
 
 class CommandPaletteDialog(QDialog):
@@ -141,6 +174,7 @@ class MainWindow(QMainWindow):
         self._last_prompt: str = ""
         self._discovered_models: dict[str, list[str]] = {}
         self._session_id: str | None = None
+        self._host_bash_allow_session: tuple[str, str] | None = None
         self._provider_replacement_required = False
         self._pending_new_session = False
         self._close_retries = 0
@@ -373,7 +407,9 @@ class MainWindow(QMainWindow):
                 f"Proyecto: {self.controller.working_dir}\n\n"
                 "El agente podrá modificar y borrar archivos, ejecutar comandos permitidos, "
                 "consultar MCP y compartir memoria con el proveedor sin pedirte confirmación. "
-                "Puede haber pérdida de datos o consumo de tokens. Bash del sistema y compartir salidas privadas se confirman aparte. Siguen vigentes las políticas del proyecto.\n\n"
+                "Puede haber pérdida de datos o consumo de tokens. Bash del sistema se activa aparte con un "
+                "interruptor en su aviso y solo para esta conversación; compartir salidas privadas sigue pidiendo "
+                "confirmación. Siguen vigentes las políticas del proyecto.\n\n"
                 "Se desactiva al cambiar de conversación, de proyecto o al cerrar el IDE. ¿Continuar?",
                 QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.Cancel,
                 QMessageBox.StandardButton.Cancel)
@@ -733,6 +769,7 @@ class MainWindow(QMainWindow):
             self._stop_agent()
             return
         self._set_permissions("normal")
+        self._host_bash_allow_session = None
         self._session_id = None
         self.conversations_panel.set_current(self._session_id)
         self._provider_replacement_required = False
@@ -770,6 +807,7 @@ class MainWindow(QMainWindow):
         if session_id not in {item["id"] for item in self.controller.conversations.list()}:
             return
         self._set_permissions("normal")
+        self._host_bash_allow_session = None
         self._session_id = session_id
         self.conversations_panel.set_current(self._session_id)
         selected = next(item for item in self.controller.conversations.list() if item["id"] == session_id)
@@ -1259,6 +1297,7 @@ class MainWindow(QMainWindow):
             self.terminal_panel.on_workspace_changed()
         self.status_panel.refresh()
         self._set_permissions("normal")
+        self._host_bash_allow_session = None
         self._session_id = None
         self.conversations_panel.set_current(self._session_id)
         self._provider_replacement_required = False
@@ -1478,6 +1517,8 @@ class MainWindow(QMainWindow):
             session_id=self._session_id,
             attachments=staged_attachments or None)
         self._worker.approval_mode = self._permissions
+        session_key = (self._session_id, str(self.controller.working_dir.resolve()))
+        self._worker.allow_host_bash_session = self._host_bash_allow_session == session_key
         self.permissions.setEnabled(False)
         self._worker.text_chunk.connect(self._on_chunk)
         self._worker.reasoning_chunk.connect(self._on_reasoning)
@@ -1510,11 +1551,32 @@ class MainWindow(QMainWindow):
             worker = self._worker
             if not worker or self.sender() is not worker:
                 return
-            from PySide6.QtWidgets import QPlainTextEdit
+            from PySide6.QtWidgets import QCheckBox, QPlainTextEdit
             dialog = QDialog(self)
-            dialog.resize(700, 450)
-            dialog.setWindowTitle("Bash del sistema" if kind == "host_bash" else "Revisar salida privada")
+            dialog.resize(720, 500 if kind == "host_bash" else 450)
+            dialog.setWindowTitle(
+                "Bash del sistema · acceso amplio" if kind == "host_bash" else "Revisar salida privada"
+            )
             layout = QVBoxLayout(dialog)
+            session_switch = None
+            if kind == "host_bash":
+                warning = QLabel(
+                    "Bash corre con tus permisos normales: puede cambiar archivos, acceder a la red y leer "
+                    "lo que tu cuenta pueda leer. El resultado solo se comparte con el modelo tras otra aprobación."
+                )
+                warning.setWordWrap(True)
+                warning.setStyleSheet(f"color: {theme.WARN}; font-weight: 600; padding: 6px;")
+                layout.addWidget(warning)
+                if getattr(worker, "approval_mode", "normal") == "auto":
+                    session_switch = ConversationBashSwitch(
+                        "Permitir Bash automáticamente durante esta conversación"
+                    )
+                    session_switch.setObjectName("hostBashSessionSwitch")
+                    session_switch.setToolTip(
+                        "Autoriza futuras llamadas Bash del agente solo en esta conversación. "
+                        "Una conversación nueva o reanudada empieza sin este permiso."
+                    )
+                    layout.addWidget(session_switch)
             preview = QPlainTextEdit()
             preview.setReadOnly(True)
             preview.setPlainText(diff)
@@ -1528,13 +1590,25 @@ class MainWindow(QMainWindow):
             allow = QPushButton("Ejecutar una vez" if kind == "host_bash" else "Compartir con el modelo")
             allow.setAutoDefault(False)
             allow.clicked.connect(dialog.accept)
+            if session_switch is not None:
+                session_switch.toggled.connect(
+                    lambda enabled: allow.setText(
+                        "Permitir esta conversación y ejecutar" if enabled else "Ejecutar una vez"
+                    )
+                )
             buttons.addWidget(reject)
             buttons.addWidget(allow)
             worker.finished.connect(dialog.reject)
-            answer = dialog.exec() == QDialog.DialogCode.Accepted
+            accepted = dialog.exec() == QDialog.DialogCode.Accepted
+            allow_for_session = accepted and session_switch is not None and session_switch.isChecked()
             dialog.deleteLater()
             if worker is self._worker and worker.isRunning():
-                worker.resolve_approval(approval_id, answer)
+                decision = "conversation" if allow_for_session else accepted
+                if allow_for_session:
+                    session_key = (self._session_id, str(self.controller.working_dir.resolve()))
+                    self._host_bash_allow_session = session_key
+                    worker.allow_host_bash_session = True
+                worker.resolve_approval(approval_id, decision)
             return
         self.changes_panel.refresh()
         card = self.chat.add_approval_card(approval_id, tool_name, args, diff)

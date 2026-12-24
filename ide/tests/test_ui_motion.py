@@ -313,7 +313,8 @@ def test_bay_gives_its_room_back_in_a_short_window(window):
 
 
 @pytest.mark.parametrize(("phase", "tool", "pose"), [
-    ("provider_wait", "", "walk"), ("tool", "read", "sniff"), ("tool", "project_tree", "sniff"),
+    ("provider_wait", "", "think"), ("reasoning", "", "think"),
+    ("tool", "read", "sniff"), ("tool", "project_tree", "sniff"),
     ("tool", "edit", "type"), ("tool", "run_command", "run"), ("text", "", "type"), ("approval", "edit", "ask"),
 ])
 def test_cat_gesture_for_each_moment(phase, tool, pose):

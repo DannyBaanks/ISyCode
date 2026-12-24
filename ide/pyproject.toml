@@ -36,6 +36,9 @@ include = ["bridge*", "core*", "engine*", "isycode_ide*", "isyvm*", "sandbox*", 
 [tool.setuptools.package-data]
 ui = [
     "assets/*.png",
+    "assets/malbolgato/*.webp",
+    "assets/malbolgato/*.md",
+    "assets/malbolgato/LICENSE",
     "assets/*.svg",
     "assets/escena/*.md",
     "assets/escena/*.webp",

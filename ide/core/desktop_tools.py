@@ -127,7 +127,8 @@ async def bash(workspace, args, call_id, recipient, approve, recheck):
     preview.approval_kind = "host_bash"
     preview.prepared_diff = (f"Bash sin aislamiento en {workspace}\nAcceso a red, credenciales y archivos "
                              "con tus permisos. Los cambios son inmediatos.\n\n" + command)
-    if not approve or await approve(preview) is not True:
+    answer = await approve(preview) if approve else False
+    if answer is not True and answer != "conversation":
         return denied("No se autorizó Bash.")
     if not recheck():
         return denied("El permiso de Bash cambió.", "POLICY_DENIED")

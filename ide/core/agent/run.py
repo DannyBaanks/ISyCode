@@ -6,6 +6,7 @@ from typing import AsyncIterator, Optional
 import uuid
 import json
 import hashlib
+import shutil
 from pathlib import Path
 
 from ..policy import PolicyEngine, PolicyDecision, ActionType, RuntimeLayer
@@ -501,6 +502,17 @@ class Agent:
             "tool_guide": build_tool_guide(getattr(self, "_hub_summary", None)),
         }
         mode_context["project_view"] = getattr(self, "_project_snapshot", None)
+        searcher = next((name for name in ("ziggrep", "zigrep") if shutil.which(name)), None)
+        mode_context["search_policy"] = (
+            f"ZiGrep is installed as {searcher}. Use it for every file-content search, including one-file logs; "
+            "do not call the built-in grep tool or use grep/rg in Bash. Use -nE for alternatives. "
+            "When a shell is needed, call the installed ZiGrep directly through host_bash; keep the approved "
+            "command exact. RTK may wrap that same ZiGrep command only when its opt-in is enabled. "
+            "If ZiGrep is unavailable, use read for known files and say so instead of falling back to grep/rg."
+            if searcher else
+            "Do not use grep or rg for file-content searches. If ZiGrep is unavailable, use read for known files "
+            "and tell the user that ZiGrep is not installed."
+        )
         if self.tool_execution.desktop_enabled:
             mode_context["desktop"] = (
                 "For GitHub Actions use isycode_github_ci first. It shares the Git panel gh account. "
