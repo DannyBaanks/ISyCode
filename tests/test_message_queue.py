@@ -208,12 +208,20 @@ def test_queue_preview_is_readable_before_the_box_has_a_size(tmp_path, monkeypat
         async with app.run_test(size=(120, 40)) as pilot:
             await pilot.pause()
             queue = app.query_one('#queued-box', QueuedBox)
+            # The collapsed box may already carry a laid-out width by the time
+            # this runs: the Windows runner resolved the layout before the
+            # first pause returned, while Linux kept it at 0. Both are valid
+            # starting points for _paint_preview, so pin the width explicitly.
+            queue.styles.width = 0
+            await pilot.pause()
+            assert queue.content_size.width == 0
             app._queued_messages = ['Use smaller batches']
             app._paint_queued_messages()
-            assert queue.content_size.width == 0
             assert 'Use smaller batches' in queue.title
             app._queued_messages = ['payload ' * 60]
             app._paint_queued_messages()
+            await pilot.pause()
+            queue.styles.width = '1fr'
             await pilot.pause()
             assert queue.content_size.width > 0
             assert queue.title.endswith('…') and len(queue.title) <= queue.content_size.width

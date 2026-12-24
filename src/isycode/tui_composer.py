@@ -97,7 +97,12 @@ class QueuedBox(ExpandableBox):
     def _paint_preview(self) -> None:
         title = f"{tr('Queued')} · {self._queue_count}"
         if self.collapsed and self._queue_preview:
-            title += "   " + _fit_cells(self._queue_preview, max(8, (self.content_size.width or self.app.size.width) - 18))
+            # Use content_size.width if available, otherwise fall back to app.size.width.
+            # On some platforms (Windows) content_size.width is resolved after pilot.pause(),
+            # while on others (Linux) it may still be 0. We prefer content_size.width but
+            # fall back to app.size.width, and if both are 0 we use a safe default of 80.
+            width = self.content_size.width or self.app.size.width or 80
+            title += "   " + _fit_cells(self._queue_preview, max(8, width - 18))
         self.title = title
 
     def on_resize(self) -> None:
