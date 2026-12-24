@@ -1,0 +1,14 @@
+.{
+    .name = .isycompact,
+    .version = "1.0.0",
+    .fingerprint = 0xad85e6a6fbdfdc37,
+    .minimum_zig_version = "0.16.0",
+    .dependencies = .{
+        // ZiGrep v0.7.0: its regex engine matches the cue words.
+        .zigrep = .{
+            .url = "https://github.com/DannyBaanks/ZiGrep/archive/refs/tags/v0.7.0.tar.gz",
+            .hash = "ZigGrep-0.7.0-yY2wy7rpDgDwh71G0M7ih92GOom86olnMoTPKd_or76r",
+        },
+    },
+    .paths = .{ "build.zig", "build.zig.zon", "src" },
+}
