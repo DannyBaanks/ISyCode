@@ -17,6 +17,14 @@ WRITE = {"write", "edit", "patch", "multi_edit", "apply_patch"}
 
 
 def pose_for(phase: str, tool: str = "") -> str:
+    if tool:
+        try:
+            from core.malbolgato_states import state_for
+            pose, system, _label = state_for(phase, tool)
+            if system:
+                return pose
+        except Exception:
+            pass
     if phase == "approval":
         return "ask"
     if phase in {"error", "failed"}:

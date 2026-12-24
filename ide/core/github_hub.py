@@ -858,7 +858,12 @@ def quoted(text: str, kind: str, limit: int = 40_000) -> str:
 def prompt_fix_ci(repo: str, where: str, names: list[str], log: str) -> str:
     failed = ", ".join(line(name, 80) for name in names[:6]) or "una ejecución"
     return (f"La CI de {repo} falló en {where}. Falló: {failed}.\n\n"
-            "Encuentra la causa en este proyecto y propón el arreglo. No te saltes ni desactives pruebas.\n\n"
+            "Investígalo como sistema de primera clase: recupera el historial de regresiones "
+            "con gh (primer paso que falla, desde cuándo viene la racha), consulta ISyMem "
+            "(isymem recall) por contexto previo, busca código con zgrep y prepara la "
+            "corrección en una copia aparte. Preséntame diagnóstico y arreglo para mi "
+            "aprobación antes de cualquier push o PR; credenciales siempre negadas. "
+            "No te saltes ni desactives pruebas.\n\n"
             + quoted(log, "el final del registro", 30_000))
 
 
