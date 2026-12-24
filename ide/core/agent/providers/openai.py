@@ -104,7 +104,8 @@ class OpenAIProvider(BaseProvider):
         total, terminal, saw_choice = 0, False, False
         splitter = _ThinkStreamSplitter()
         async with self.client.stream("POST", self.config.url_for("/chat/completions"),
-                                      headers=self._build_headers(), json=payload) as response:
+                                      headers=self._build_headers(), json=payload) as response, \
+                aclosing(response.aiter_lines()) as lines:
             await self.ensure_ok(response)
             routed = response.headers.get("x-routed-via", "").strip()
             if routed and len(routed) <= 120 and all(ord(c) >= 32 for c in routed):
@@ -112,7 +113,7 @@ class OpenAIProvider(BaseProvider):
                 # surface the alias, never any credential.
                 yield ProviderEvent("activity", "provider_activity",
                                     note=f"Respondió {routed} vía la cadena")
-            async for line in response.aiter_lines():
+            async for line in lines:
                 if not line.startswith("data:"):
                     continue
                 raw = line[5:].strip()
@@ -160,16 +161,16 @@ class OpenAIProvider(BaseProvider):
                         else:
                             text.append(piece)
                             yield ProviderEvent("text", piece)
-                for fragment in delta.get("tool_calls", []):
+                for position, fragment in enumerate(delta.get("tool_calls") or []):  # some send null
                     yield ProviderEvent("activity", "tool_arguments",
                                         size=len((fragment.get("function") or {}).get("arguments") or ""))
-                    index = fragment["index"]
+                    index = fragment.get("index", position)
                     if not isinstance(index, int) or not 0 <= index < 128:
                         raise ProviderError("PROVIDER_TOOL_ARGUMENTS", "Índice de herramienta inválido.")
                     call = calls.setdefault(index, {"id": "", "type": "function", "function": {"name": "", "arguments": ""}})
                     if fragment.get("id"):
                         call["id"] = fragment["id"]
-                    function = fragment.get("function", {})
+                    function = fragment.get("function") or {}
                     for field in ("name", "arguments"):
                         if function.get(field):
                             if not isinstance(function[field], str):

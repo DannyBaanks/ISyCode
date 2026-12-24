@@ -140,7 +140,7 @@ class BaseProvider(ABC):
         self.client = httpx.AsyncClient(timeout=httpx.Timeout(
             connect=15.0, read=max(float(config.timeout), self.SILENCE), write=60.0, pool=15.0))
 
-    SILENCE = 180.0
+    SILENCE = 120.0
 
     async def ensure_ok(self, response) -> None:
         """Raise a classified, explainable failure instead of a bare status code."""

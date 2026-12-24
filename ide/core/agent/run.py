@@ -715,7 +715,9 @@ class Agent:
                 if first_failure is None:
                     first_failure = now
                 elapsed = now - first_failure
-                wait = retry_wait(exc, elapsed)
+                # A model that never sent a byte is not there: asking again only doubles the silence.
+                silent = kind == "timeout" and first is None
+                wait = None if silent else retry_wait(exc, elapsed)
                 snapshot = PACE.snapshot(config) if config else {}
                 self.retry_state = {
                     "kind": kind, "attempts": attempts, "elapsed": round(elapsed),

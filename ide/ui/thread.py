@@ -261,6 +261,8 @@ class AgentWorker(QThread):
             for fut in pending:
                 if not fut.done():
                     fut.cancel()
+            # A stream left half read closes its connection here, not on a loop that is gone.
+            loop.run_until_complete(loop.shutdown_asyncgens())
             loop.close()
 
     async def _amain(self) -> None:
@@ -380,4 +382,6 @@ class HostToolWorker(QThread):
             for fut in pending:
                 if not fut.done():
                     fut.cancel()
+            # A stream left half read closes its connection here, not on a loop that is gone.
+            loop.run_until_complete(loop.shutdown_asyncgens())
             loop.close()

@@ -45,7 +45,9 @@ def agent_failure(exc: Exception, agent=None) -> dict:
         failure = http_failure(_config(agent), exc.response.status_code, exc.response.headers, _body(exc.response))
         code, message = failure.code, failure.public_message
     elif isinstance(exc, httpx.TimeoutException):
-        code, message = "PROVIDER_TIMEOUT", f"{_config(agent).name} no contestó a tiempo. Lo que ya había escrito se conserva."
+        code, message = "PROVIDER_TIMEOUT", (
+            f"{_config(agent).name} aceptó la petición, pero {_config(agent).model} dejó de contestar. "
+            "Prueba con otro modelo; lo que ya había escrito se conserva.")
     elif isinstance(exc, httpx.TransportError):
         code, message = "PROVIDER_TRANSPORT", f"Se cortó la conexión con {_config(agent).name}. Lo que ya había escrito se conserva."
     elif isinstance(exc, json.JSONDecodeError):
