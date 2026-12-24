@@ -223,6 +223,18 @@ class GitHubPanel(QWidget):
     def _writing(self) -> bool:
         return self._worker is not None and self._worker.isRunning()
 
+    def _guarded(self, folder: str | None = None) -> bool:
+        """The agent guard blocks only the folder that agent is working in.
+
+        Agents run in isolated processes for their own workspace; a commit or
+        pull in another repo touches different files and does not wait on them.
+        """
+        target = folder if folder is not None else self._selected_folder
+        try:
+            return bool(self.busy_guard(target))
+        except TypeError:
+            return bool(self.busy_guard())
+
     def running_jobs(self) -> list:
         """Every thread of the panel, so that the window can wait for them when it closes."""
         return [job for job in (self._worker, *self._readers.values(), *self._old_jobs) if job is not None]
@@ -261,7 +273,7 @@ class GitHubPanel(QWidget):
         """Local Git and every write. The agent and these operations wait for each other."""
         if self._writing():
             return False
-        if self.busy_guard():
+        if self._guarded():
             self._set_notice("Detén el turno del agente antes de cambiar esta carpeta desde GitHub.", "error")
             return False
         worker = GitHubJob(operation, mutating=mutating, parent=self)
@@ -1059,7 +1071,7 @@ class GitHubPanel(QWidget):
         self._job(lambda: github_local.clone(repo, parent, operator_approved=True), ready, mutating=True, notice=f"Clonando {repo}…")
 
     def open_folder(self):
-        if self._selected_folder and not self.busy_guard():
+        if self._selected_folder and not self._guarded():
             self.folder_open_requested.emit(self._selected_folder)
             self._show_local()
 
