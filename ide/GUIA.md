@@ -107,6 +107,46 @@ keyring, memoria de sesión o ausencia de clave. Si indica memoria, tendrás
 que introducirla de nuevo al reiniciar. Importar `auth.json` copia solo
 registros API; no configura automáticamente los endpoints ni importa OAuth.
 
+### Traer claves de otros programas
+
+En **Conexiones**, **Traer claves de otros programas…** muestra dos listas: los
+programas de esta computadora (OpenISy, ISyCode terminal, opencode, Kilo Code,
+Crush, Qwen Code, Pi, ISyMotron, Codex y Claude Code) y los proveedores que cada
+uno tiene. Solo se ven nombres. Al pulsar **Traer claves**, las de los
+proveedores marcados se copian al llavero del sistema: si ya tienes esa conexión
+se actualiza su clave; si no, se crea con un modelo que el proveedor ofrece. Las
+sesiones con cuenta (OAuth) no son claves y no se copian.
+
+### Cuando el proveedor falla
+
+El error dice la causa: límite de uso, saldo, clave, permiso, modelo que ya no
+existe o conversación que no cabe. Un límite de uso, una caída o un corte se
+reintentan solos: el contador muestra cuánto falta y **Detener** funciona durante
+la espera. Lo que el modelo ya había escrito y los pasos que ya hizo se conservan.
+Algunos proveedores limitan los tokens por minuto de toda la cuenta; cuando el IDE
+recibe ese aviso aprende el tope, espacia los pasos y acorta los resultados viejos
+de herramientas. Nunca acorta lo que escribiste tú.
+
+### Actualizar el IDE
+
+**Ajustes → Actualizar ISyCode IDE** busca cambios para la copia desde la que
+corre este IDE (no la terminal), los enseña y solo los instala si aceptas. Si esa
+copia tiene commits propios se conservan con un commit de unión. Al terminar
+ofrece reabrir el IDE.
+
+## Contador de tokens
+
+Sobre la caja de texto, una onda muestra lo que el modelo escribe en los últimos
+12 segundos. A la izquierda, el contexto ocupado y la ventana del modelo; a la
+derecha, la velocidad y el total de la conversación con su costo. Un clic abre el
+detalle por modelo. `~` es una estimación local, `≥` dice que alguna respuesta llegó
+sin conteo del proveedor, y el precio sale solo cuando se conoce. La barra de abajo
+se pone amarilla al 60 % y roja al 85 %. Sin un turno en marcha no se mueve nada.
+
+La ventana y los precios salen de la lista del proveedor, que se lee al descubrir
+sus modelos. En **Modelo** puedes fijar los tuyos: lo que dejes sin definir usa lo
+que dice el proveedor.
+
 ## Conversaciones
 
 La navegación izquierda abre pantallas completas. **Conversación** conserva
@@ -120,8 +160,7 @@ En ventanas pequeñas la navegación usa iconos con tooltip.
 políticas y memoria local. **Ajustes** configura la vista inicial, si se recuerda
 la última vista y la fuente del editor; también ofrece migración explícita.
 Los paneles siguen pudiendo abrirse en una ventana desde el menú: se mueve el
-mismo widget y se devuelve al cerrarla. El contexto mostrado es una estimación
-por longitud de texto, sin inventar un límite de tokens para el modelo.
+mismo widget y se devuelve al cerrarla.
 
 La distribución y sus pantallas se capturaron a 1024×768, 1366×768 y
 1920×1080, también con escala 2. Las capturas usan datos de ejemplo.
@@ -691,11 +730,12 @@ con Nemotron y revisión visual. Sin nuevas pruebas automatizadas ni llamadas de
 
 La barra muestra el logo del proveedor identificado junto al nombre de la conexión.
 El catálogo, **Mis conexiones**, el encabezado de conexión y el selector de
-suscripciones usan los mismos SVG. Incluye NVIDIA, OpenAI/ChatGPT, Anthropic,
-Claude, Gemini, Grok, Groq, Ollama, LM Studio, Mistral, DeepSeek y OpenRouter.
+suscripciones usan los mismos SVG. Los modelos llevan el logo de quien los hizo,
+aunque lleguen por otro servicio (`spur-glm-5-3` lleva el de Z.AI). Las marcas son
+datos: un SVG en `ui/assets/providers` y sus familias en `brands.json`.
 
 Los logos de color mantienen su identidad y los monocromos usan un tono claro.
-Un endpoint compatible desconocido conserva el icono genérico. El logo identifica
+Lo que no tiene logo lleva una ficha con su inicial. El logo identifica
 la marca; el estado de conexión se consulta por separado. Los SVG y su licencia
 MIT de Lobe Icons están incluidos en el paquete, sin descargas al abrir el IDE.
 

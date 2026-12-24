@@ -164,3 +164,12 @@ def test_completing_the_dialog_registers_the_provider_and_selects_it(
             remove_custom_provider(key)
         except ValueError:
             PRESETS.pop(key, None)
+
+
+def test_an_endpoint_with_credentials_or_query_is_refused():
+    """The address is saved in plain preferences: a key inside it would be too."""
+    from isycode.providers import _valid_base_url
+    assert _valid_base_url("https://example.invalid/v1")
+    for url in ("https://user:pass@example.invalid/v1", "https://example.invalid/v1?key=x",
+                "https://example.invalid/v1#x", "https:///v1", "ftp://example.invalid"):
+        assert not _valid_base_url(url)

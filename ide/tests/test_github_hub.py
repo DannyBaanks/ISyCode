@@ -179,7 +179,6 @@ def test_unreadable_protection_never_invents_bypass(hub):
 
 
 def test_ruleset_bypass_actor_for_admins(hub):
-    hub.gh.protection["enforce_admins"] = {"enabled": True}
     hub.gh.rulesets = [{"id": 7, "enforcement": "active",
                         "conditions": {"ref_name": {"include": ["~DEFAULT_BRANCH"], "exclude": []}},
                         "rules": [{"type": "required_status_checks", "parameters": {
@@ -187,6 +186,18 @@ def test_ruleset_bypass_actor_for_admins(hub):
                         "bypass_actors": [{"actor_id": 5, "actor_type": "RepositoryRole", "bypass_mode": "pull_request"}]}]
     gate = asyncio.run(hub.pull("Fixture/faro", 42))["gate"]
     assert gate["bypass"] is True and "ruleset" in gate["bypass_reason"]
+    # The classic protection covers the same branch: passing one rule does not lift the other.
+    hub.gh.protection["enforce_admins"] = {"enabled": True}
+    gate = asyncio.run(hub.pull("Fixture/faro", 42))["gate"]
+    assert gate["bypass"] is False and "protección" in gate["bypass_reason"]
+
+
+def test_one_ruleset_that_binds_wins_over_another_that_lets_admins_pass(hub):
+    covers = {"enforcement": "active", "conditions": {"ref_name": {"include": ["~ALL"], "exclude": []}}, "rules": []}
+    hub.gh.rulesets = [
+        {"id": 7, **covers, "bypass_actors": []},
+        {"id": 8, **covers, "bypass_actors": [{"actor_id": 5, "actor_type": "RepositoryRole", "bypass_mode": "always"}]}]
+    assert asyncio.run(hub.pull("Fixture/faro", 42))["gate"]["bypass"] is False
 
 
 def test_merge_sends_commit_title_and_message(hub):

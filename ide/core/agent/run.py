@@ -273,11 +273,11 @@ AVAILABLE_TOOLS = [
         "type": "function",
         "function": {
             "name": "isycode_mcp_discover",
-            "description": "Discover live MCP tools in ISyMCP Hub (requires user approval because it consumes context tokens). NEVER guess server names: use query='<keyword>' with a small limit, or use an exact server name from tool_guide.isymcp_hub.servers. Do not call twice in one turn.",
+            "description": "Discover live MCP tools in ISyMCP Hub (requires user approval because it consumes context tokens). NEVER guess server names: use query='<keyword>' with a small limit, or an exact server name that a previous result named. Do not call twice in one turn.",
             "parameters": {
                 "type": "object",
                 "properties": {
-                    "server": {"type": "string", "description": "Optional exact MCP server name from tool_guide.isymcp_hub.servers"},
+                    "server": {"type": "string", "description": "Optional exact MCP server name taken from a previous result"},
                     "query": {"type": "string", "description": "Keyword search across MCP tools (preferred over guessing server)"},
                     "include_idle": {"type": "boolean", "default": False},
                     "limit": {"type": "integer", "minimum": 1, "maximum": 50, "default": 12}

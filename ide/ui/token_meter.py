@@ -17,7 +17,7 @@ import time
 from collections import deque
 
 from PySide6.QtCore import QPointF, QRectF, Qt, QTimer
-from PySide6.QtGui import QColor, QFont, QFontMetricsF, QLinearGradient, QPainter, QPainterPath, QPen
+from PySide6.QtGui import QColor, QFont, QFontMetricsF, QLinearGradient, QPainter, QPainterPath, QPen, QRadialGradient
 from PySide6.QtWidgets import QDialog, QFrame, QGridLayout, QLabel, QSizePolicy, QVBoxLayout, QWidget
 
 from core.token_usage import UsageBook, UsageBucket, compact_tokens, estimated_cost_usd, prices
@@ -253,7 +253,7 @@ class TokenMeter(QWidget):
                 blend = blend * blend * (3 - 2 * blend)
                 height = heights[left] * (1 - blend) + heights[right] * blend
             swell = math.sin(along * 15 + phase) * 0.6 + math.sin(along * 27 - phase * 1.4) * 0.4
-            level = height * (0.84 + 0.10 * swell * self._energy) * lift + 0.05 * (1 + swell) * self._energy
+            level = height * (0.80 + 0.16 * swell * self._energy) * lift + 0.06 * (1 + swell) * self._energy
             points.append(QPointF(box.left() + along * box.width(), box.bottom() - max(0.0, min(1.0, level)) * box.height()))
         path = QPainterPath(points[0])
         for before, after in zip(points, points[1:]):
@@ -272,9 +272,10 @@ class TokenMeter(QWidget):
 
         percent = self.percent()
         tone = QColor(theme.ERR if (percent or 0) >= 85 else theme.WARN if (percent or 0) >= 60 or self._note else theme.ACCENT)
-        self._paint_wave(painter, frame.adjusted(0, 9, 0, -4), tone)
+        left, right = self._paint_words(painter, frame, percent, tone)
+        self._paint_wave(painter, QRectF(left, frame.top() + 9, max(1.0, right - left), frame.height() - 14), tone)
+        self._paint_note(painter, frame, left, right)
         self._paint_rail(painter, frame, percent, tone)
-        self._paint_words(painter, frame, percent, tone)
 
         painter.setClipping(False)
         painter.setPen(QPen(QColor(theme.ACCENT if self.hasFocus() else theme.BORDER), 1))
@@ -286,30 +287,44 @@ class TokenMeter(QWidget):
         heights = self._heights()
         if not heights and not self._energy:
             return
-        rest = 0.55 + 0.45 * self._energy
-        for phase, lift, fill, stroke in ((self._phase * 1.1 + 1.7, 0.72, 26, 0), (self._phase * 2.2, 1.0, 74, 235)):
+        if box.width() < 60:
+            return
+        rest = 0.30 if self._note else 0.55 + 0.45 * self._energy
+        for phase, lift, fill, stroke in ((self._phase * 1.1 + 1.7, 0.72, 34, 0), (self._phase * 2.2, 1.0, 96, 235)):
             path = self._wave(box, heights, phase, lift)
             body = QPainterPath(path)
-            body.lineTo(box.right(), box.bottom() + 6)
-            body.lineTo(box.left(), box.bottom() + 6)
+            body.lineTo(box.right(), box.bottom() + 2)
+            body.lineTo(box.left(), box.bottom() + 2)
             body.closeSubpath()
-            shade = QLinearGradient(0, box.top(), 0, box.bottom())
-            top, bottom = QColor(tone), QColor(tone)
-            top.setAlpha(int(fill * rest))
-            bottom.setAlpha(int(fill * rest * 0.12))
-            shade.setColorAt(0, top)
-            shade.setColorAt(1, bottom)
+            shade = QLinearGradient(box.left(), 0, box.right(), 0)
+            for at, alpha in ((0.0, 0.0), (0.25, 0.45), (1.0, 1.0)):
+                color = QColor(tone)
+                color.setAlpha(int(fill * rest * alpha))
+                shade.setColorAt(at, color)
             painter.fillPath(body, shade)
             if stroke:
                 # The oldest part fades out, the newest shines.
                 line = QLinearGradient(box.left(), 0, box.right(), 0)
-                for at, alpha in ((0.0, 0.10), (0.6, 0.55), (1.0, 1.0)):
+                for at, alpha in ((0.0, 0.0), (0.25, 0.35), (1.0, 1.0)):
                     color = QColor(tone)
                     color.setAlpha(int(stroke * rest * alpha))
                     line.setColorAt(at, color)
                 painter.setPen(QPen(line, 1.8))
                 painter.setBrush(Qt.BrushStyle.NoBrush)
                 painter.drawPath(path)
+                if self._energy and not self._note:  # the point being written now
+                    tip = path.currentPosition()
+                    glow = QRadialGradient(tip, 9)
+                    halo = QColor(tone)
+                    halo.setAlpha(int(150 * self._energy))
+                    glow.setColorAt(0, halo)
+                    halo.setAlpha(0)
+                    glow.setColorAt(1, halo)
+                    painter.setPen(Qt.PenStyle.NoPen)
+                    painter.setBrush(glow)
+                    painter.drawEllipse(tip, 9, 9)
+                    painter.setBrush(QColor(theme.TEXT))
+                    painter.drawEllipse(tip, 2.2, 2.2)
 
     def _paint_rail(self, painter: QPainter, frame: QRectF, percent: int | None, tone: QColor) -> None:
         """How full the context is, along the bottom edge."""
@@ -324,19 +339,16 @@ class TokenMeter(QWidget):
         font.setWeight(QFont.Weight.DemiBold if bold else QFont.Weight.Normal)
         return font
 
-    def _paint_words(self, painter: QPainter, frame: QRectF, percent: int | None, tone: QColor) -> None:
+    def _paint_words(self, painter: QPainter, frame: QRectF, percent: int | None, tone: QColor) -> tuple[float, float]:
+        """The figures at both ends; returns the stretch between them, which is the wave's."""
         big, small = self._font(17, True), self._font(theme.FONT_XS)
         top, low = frame.top() + 24, frame.top() + 42
 
         def put(x, y, text, font, color, right=False):
             width = QFontMetricsF(font).horizontalAdvance(text)
-            # A dark halo keeps the figures readable over the crest of the wave.
-            path = QPainterPath()
-            path.addText(QPointF(x - width if right else x, y), font, text)
-            halo = QColor(theme.SIDEBAR)
-            halo.setAlpha(215)
-            painter.strokePath(path, QPen(halo, 4, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap, Qt.PenJoinStyle.RoundJoin))
-            painter.fillPath(path, QColor(color))
+            painter.setFont(font)
+            painter.setPen(QColor(color))
+            painter.drawText(QPointF(x - width if right else x, y), text)
             return width
 
         left, right = frame.left() + 14, frame.right() - 14
@@ -355,12 +367,16 @@ class TokenMeter(QWidget):
             total += f" · {'' if complete else '≥'}{_money(cost)}"
         foot = put(right, low, total, small, theme.TEXT_DIM, right=True) if conv.requests or conv.unknown_requests else 0
 
-        # The middle belongs to the wave, unless the turn is waiting for something.
-        room = right - left - max(used, label) - max(speed + unit, foot) - 48
-        if self._note and room > 80:
-            note = QFontMetricsF(small).elidedText(self._note, Qt.TextElideMode.ElideRight, room)
-            width = QFontMetricsF(small).horizontalAdvance(note)
-            put(left + max(used, label) + 24 + (room - width) / 2, frame.top() + 32, note, small, theme.WARN)
+        # Whole steps, so the wave does not shake when a figure gains a digit.
+        return left + math.ceil(max(used, label) / 24) * 24 + 16, right - math.ceil(max(speed + unit, foot) / 24) * 24 - 16
+
+    def _paint_note(self, painter: QPainter, frame: QRectF, left: float, right: float) -> None:
+        """Why the turn is waiting, over the resting wave."""
+        if self._note and right - left > 80:
+            painter.setFont(self._font(theme.FONT_SM))
+            painter.setPen(QColor(theme.WARN))
+            note = painter.fontMetrics().elidedText(self._note, Qt.TextElideMode.ElideRight, int(right - left))
+            painter.drawText(QRectF(left, frame.top(), right - left, frame.height() - 3), Qt.AlignmentFlag.AlignCenter, note)
 
     # -- interaction --------------------------------------------------------------
     def mouseReleaseEvent(self, event) -> None:  # noqa: N802 (Qt API)
