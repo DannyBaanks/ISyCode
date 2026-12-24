@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 from typing import AsyncIterator
-import anthropic
 import inspect
 from .base import BaseProvider, ProviderConfig, CompletionResponse, ProviderEvent, ToolCall
 
@@ -40,6 +39,7 @@ class AnthropicProvider(BaseProvider):
             key = self.secret_broker.get(self.config.name)
             if not key:
                 raise ValueError(f"No API key for {self.config.name}")
+            import anthropic  # lazy: SDK import dominates IDE startup
             self._client = anthropic.AsyncAnthropic(
                 api_key=key,
                 base_url=self.config.base_url("/v1") if self.config.endpoint else None,
