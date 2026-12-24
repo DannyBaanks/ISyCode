@@ -6,9 +6,10 @@ const compact = @import("compact.zig");
 pub const parte_pedidos = 35;
 pub const parte_errores = 8;
 pub const parte_tareas = 10;
+pub const parte_pruebas = 7;
 pub const parte_archivos = 16;
 
-pub const pedido_ultimo = 1500;
+pub const pedido_ultimo = 2500;
 pub const pedido_reciente = 420;
 pub const pedido_minimo = 90;
 
@@ -78,6 +79,10 @@ pub const cue_fallo = [_][]const u8{
 pub const cue_salida = [_][]const u8{
     "^\\[[^ \\]]+( \\([^)]*\\))? [0-9a-f]{7,12}\\] ",
     "\\b[0-9]+ (passed|failed|tests? (passed|failed)|pruebas? pas)",
-    "^(error|fatal|panic|FAIL|FAILED|Error|TypeError|ValueError|AssertionError)\\b",
     "https://github\\.com/[^ ]+/pull/[0-9]+",
+};
+
+/// Commands whose verdict matters more than their text.
+pub const cue_prueba = [_][]const u8{
+    "\\b(pytest|tests?|build|check|lint|typecheck|tsc|clippy|mypy|ruff|verify[a-z_]*|xcodebuild|ctest|smoke)\\b",
 };

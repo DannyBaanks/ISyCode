@@ -726,6 +726,7 @@ const Cues = struct {
     narra: zigrep.Searcher,
     fallo: zigrep.Searcher,
     salida: zigrep.Searcher,
+    prueba: zigrep.Searcher,
 
     fn init(a: Allocator) Error!Cues {
         return .{
@@ -735,6 +736,7 @@ const Cues = struct {
             .narra = try zigrep.build(a, &pesos.cue_narra, .{ .icase = true }),
             .fallo = try zigrep.build(a, &pesos.cue_fallo, .{ .icase = true }),
             .salida = try zigrep.build(a, &pesos.cue_salida, .{}),
+            .prueba = try zigrep.build(a, &pesos.cue_prueba, .{}),
         };
     }
 
@@ -872,6 +874,7 @@ pub fn summarize(a: Allocator, evs: []const Event, total_lines: u32, opt: Option
     try tasks(&b, lists.getPtr(.siguiente), lists.getPtr(.hecho), budget * pesos.parte_tareas / 100);
     try requests(&b, &objetivo, lists.getPtr(.requisitos), budget * pesos.parte_pedidos / 100);
     try openErrors(&b, lists.getPtr(.bloqueado), budget * pesos.parte_errores / 100);
+    try checks(&b, lists.getPtr(.activo), budget * pesos.parte_pruebas / 100);
     try files(&b, &archivos, budget * pesos.parte_archivos / 100);
 
     // Greedy cover: the best gain per character goes first. A line's gain only
@@ -942,7 +945,8 @@ fn requests(b: *Builder, goal: *List(Line), out: *List(Line), share: usize) Allo
         const g = try seen.getOrPut(a, std.hash.Wyhash.hash(0, one));
         if (age > 0 and (g.found_existing or (age > 3 and ackOnly(one)))) continue;
         if (age == 0) {
-            const t = try clip(a, one, @min(@max(left / 2, 200), pesos.pedido_ultimo));
+            const room = if (k == 0) left -| 40 else left / 2;
+            const t = try clip(a, one, @min(@max(room, 200), pesos.pedido_ultimo));
             const line = try std.fmt.allocPrint(a, "- Último pedido (L{d}): {s}", .{ e.line, t });
             if (try b.emit(goal, e.line, line)) left -|= chars(line) + 1;
             continue;
@@ -1005,6 +1009,31 @@ fn openErrors(b: *Builder, out: *List(Line), share: usize) Allocator.Error!void 
         const n = chars(line) + 1;
         if (n > left) break;
         if (try b.emit(out, e.line, line)) left -= n;
+    }
+}
+
+/// How the last run of each test, build or check command ended.
+fn checks(b: *Builder, out: *List(Line), share: usize) Allocator.Error!void {
+    const a = b.a;
+    var runs: std.StringArrayHashMapUnmanaged(u32) = .empty;
+    for (b.evs, 0..) |e, i| {
+        const c = if (e.kind == .resultado and e.call != null) b.evs[e.call.?] else continue;
+        if (!c.is_command) continue;
+        const core = try commandCore(a, c.target);
+        if (chars(core) > 200 or !Cues.hit(&b.cues.prueba, core)) continue;
+        const key = prefix(core, 80);
+        _ = runs.orderedRemove(key);
+        try runs.put(a, key, @intCast(i));
+    }
+    var left = share;
+    var k = runs.count();
+    while (k > 0) {
+        k -= 1;
+        const e = b.evs[runs.values()[k]];
+        const line = try std.fmt.allocPrint(a, "- {s} `{s}` (L{d})", .{ if (e.failed) "falló:" else "corrió bien:", runs.keys()[k], e.line });
+        const n = chars(line) + 1;
+        if (n > left) break;
+        if (try b.emit(out, @as(u64, runs.values()[k]) << 8, line)) left -= n;
     }
 }
 
@@ -1176,6 +1205,8 @@ fn candidates(b: *Builder) Allocator.Error![]Candidate {
                 try addCandidate(b, &list, ev, 0, if (rec >= 85) .activo else .contexto, pesos.comando * (pesos.recencia_piso + rec) / 100, body);
             },
             .resultado => {
+                // What failed and stayed so is already under Blocked.
+                if (e.failed) continue;
                 var it = std.mem.splitScalar(u8, e.text, '\n');
                 while (it.next()) |raw| {
                     const l = trim(raw);
