@@ -132,6 +132,7 @@ class RuntimeLayer(str, Enum):
     LAYER_A = "layer_a"      # Python sandbox (best effort, NO security boundary)
     LAYER_B = "layer_b"      # WASM (real boundary)
     LAYER_C = "layer_c"      # Hyper-V VM (real boundary)
+    HOST_BASH = "host_bash"
     LINUX_ISOLATED = "linux_isolated"  # Mandatory Linux namespaces, offline tmpfs
 
 
@@ -140,6 +141,7 @@ class ActionType(str, Enum):
     WRITE = "write"
     EXECUTE = "execute"
     NETWORK = "network"
+    HOST_BASH = "host_bash"
     ASK_MODEL = "ask_model"
     VERIFY = "verify"
 
@@ -164,6 +166,9 @@ class PolicyRule:
 
 
 DEFAULT_RULES = [
+    PolicyRule(action=ActionType.HOST_BASH, condition="context.get('desktop_coder', False)",
+               runtime=RuntimeLayer.HOST_BASH, allowed=True,
+               reason="Local Bash requires explicit desktop authorization"),
     # Network access - always deny by default
     PolicyRule(
         action=ActionType.NETWORK,

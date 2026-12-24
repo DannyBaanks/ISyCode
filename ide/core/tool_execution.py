@@ -7,6 +7,7 @@ import copy
 import json
 from pathlib import Path
 
+from core import desktop_tools as desktop
 from core.policy import RuntimeLayer
 from core.proposals import ProposalError, ProposalService
 from core.resident import ResidentReader, SelfScanner
@@ -34,6 +35,7 @@ class ToolExecutionService:
         self.workspace = Path(workspace).resolve()
         self.policy = policy
         self.runtimes = runtimes
+        self.desktop_enabled = False
         self.settings = ToolSettings(self.workspace)
         self.proposals = ProposalService(self.workspace)
         self.on_event = None
@@ -140,6 +142,11 @@ class ToolExecutionService:
         )
 
     def _gate(self, name, arguments, mode, actor, plan):
+        if name in {desktop.CI, desktop.BASH} or name.startswith("local_"):
+            if not self.desktop_enabled or actor != "AGENT" or mode not in {"plan", "coder"}:
+                return self._deny("UNAVAILABLE_TOOL", "Disponible solo en el IDE.")
+            if mode != "coder" and name != desktop.CI:
+                return self._deny("PLAN_MODE_WRITE_DENIED", "Bash y las herramientas locales requieren Coder.")
         if actor == "AGENT":
             if mode not in {"plan", "coder"}:
                 return self._deny("INVALID_MODE", "El modo del agente no es válido.")
@@ -149,6 +156,11 @@ class ToolExecutionService:
             return self._deny("UNAVAILABLE_TOOL", "Esta herramienta no tiene un runtime habilitado.")
         if actor == "AGENT" and not self.settings.enabled(name):
             return self._deny("TOOL_DISABLED", "La herramienta está desactivada en este proyecto.")
+        if name == desktop.BASH:
+            decision = self.policy.evaluate("host_bash", name, {"desktop_coder": mode == "coder", "actor": actor})
+            if not decision.allowed or decision.runtime != RuntimeLayer.HOST_BASH:
+                return self._deny("POLICY_DENIED", "Bash no está permitido.")
+            return decision
         if actor == "AGENT" and name in {"write", "edit"}:
             path = self.proposals._path(arguments.get("path"))
             relative = str(path.relative_to(self.workspace))
@@ -299,11 +311,27 @@ class ToolExecutionService:
         name, arguments, call_id = call.name, copy.deepcopy(call.arguments), str(call.id)
         proposal = None
         try:
+            preset = name if name.startswith("local_") else None
+            if preset:
+                if arguments or not self.desktop_enabled or not self.settings.enabled(preset):
+                    return self._deny("TOOL_DISABLED", "La herramienta local no admite parámetros o está desactivada.")
+                row = self.settings.presets.load()[preset]
+                if row["kind"] == "mcp":
+                    name, arguments = "isycode_mcp_execute", desktop.parse_mcp(row["command"])
+                else:
+                    name, arguments = desktop.BASH, {"command": row["command"]}
             decision = self._gate(name, arguments, mode, actor, plan)
             if isinstance(decision, ExecutionResult):
                 return decision
             self._emit("tool_started", tool=name, call_id=call_id)
-            if name == "run_command":
+            if name == desktop.CI:
+                result = await desktop.ci(self.workspace, arguments, call_id, provider_recipient, approve)
+            elif name == desktop.BASH:
+                def recheck():
+                    return ((not preset or self.settings.enabled(preset))
+                            and not isinstance(self._gate(name, arguments, mode, actor, plan), ExecutionResult))
+                result = await desktop.bash(self.workspace, arguments, call_id, provider_recipient, approve, recheck)
+            elif name == "run_command":
                 result = await self._command(arguments, call_id, mode, actor, plan, approve, decision)
             elif name in {"write", "edit"}:
                 proposal = self.proposals.prepare(name, arguments)
