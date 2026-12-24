@@ -3,10 +3,12 @@
 from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import AsyncIterator, Optional
+import asyncio
 import uuid
 import json
 import hashlib
 import shutil
+import time
 from pathlib import Path
 
 from ..policy import PolicyEngine, PolicyDecision, ActionType, RuntimeLayer
@@ -18,7 +20,14 @@ from .providers.base import ProviderError
 from ..resident import ResidentRecorder
 from ..resident import ResidentReader
 from ..tool_execution import ToolExecutionService
-from ..mincmd import compact_history, compact_payload, root_schemas, translate as translate_root
+from ..mincmd import (compact_history, compact_payload, context_budget, estimate_tokens, page_lines, root_schemas,
+                      translate as translate_root)
+from ..token_usage import compact_tokens, normalize_usage
+from .providers.failures import RETRIES, failure_kind, retry_wait, wait_text
+from .providers.pace import PACE
+
+#: How each protocol says that the answer ran out of output tokens.
+OUTPUT_LIMIT_REASONS = {"length", "max_tokens", "MAX_TOKENS"}
 
 
 VISION_FOLLOWUP_TOOLS = {"isycode_mcp_discover", "isycode_mcp_describe", "isycode_mcp_execute", "isycode_motor"}
@@ -56,11 +65,13 @@ AVAILABLE_TOOLS = [
         "type": "function",
         "function": {
             "name": "read",
-            "description": "Read file contents",
+            "description": "Read file contents. A long file comes in pages of whole lines; ask for the next one with offset.",
             "parameters": {
                 "type": "object",
                 "properties": {
-                    "path": {"type": "string", "description": "File path relative to working directory"}
+                    "path": {"type": "string", "description": "File path relative to working directory"},
+                    "offset": {"type": "integer", "minimum": 1, "description": "First line to read, from 1"},
+                    "limit": {"type": "integer", "minimum": 1, "description": "How many lines"}
                 },
                 "required": ["path"]
             }
@@ -494,6 +505,8 @@ class Agent:
         self.on_progress = None
         self.on_reasoning = None
         self.on_usage = None
+        self._tight_budget = None
+        self._writing_seconds = 0.0
         self.phase = "initializing"
         self.tool_execution = ToolExecutionService(context.working_dir, policy_engine, runtime_registry)
     
@@ -532,7 +545,13 @@ class Agent:
                 "In Coder use bash for git, gh, the network and anything that needs the user's own terminal environment. "
                 "It runs in the project with immediate effects. The IDE handles permission prompts. "
                 "Never ask for secrets or retry a denied disclosure. " + SIGNATURE_GUIDE)
-        system = compose_system_prompt(self.ctx.working_dir) + "\n\nISYCODE CONTEXT:\n" + json.dumps(mode_context, ensure_ascii=False)
+        system = compose_system_prompt(self.ctx.working_dir)
+        # The three documents replace the old default prompt, not what the turn adds to it
+        # (the note that tells the model which files the user attached).
+        extra = self.ctx.system_prompt.removeprefix(DEFAULT_SYSTEM_PROMPT)
+        if extra != self.ctx.system_prompt and extra.strip():
+            system += "\n\n" + extra.strip()
+        system += "\n\nISYCODE CONTEXT:\n" + json.dumps(mode_context, ensure_ascii=False)
         return [
             {"role": "system", "content": system},
             *(self.ctx.history or []),
@@ -553,11 +572,81 @@ class Agent:
         # Superficie mínima: el modelo ve raíces, no 29 schemas.
         return root_schemas(allowed)
 
-    def _report_progress(self, phase: str) -> None:
+    def _report_progress(self, phase: str, **extra) -> None:
         self.phase = phase
         if self.on_progress is not None:
             self.on_progress({"phase": phase, "step": self.turn + 1,
-                              "max_steps": self._turn_limit or 0})
+                              "max_steps": self._turn_limit or 0, **extra})
+
+    async def _pause(self, seconds: float, note: str) -> None:
+        """Wait in sight of the user; stopping the turn cancels it at once."""
+        deadline = time.monotonic() + seconds
+        while (left := deadline - time.monotonic()) > 0:
+            self._report_progress("retrying", note=f"{note} · sigo en {wait_text(left)}")
+            await asyncio.sleep(min(1.0, left))
+
+    def _fit_context(self, config, tools) -> int:
+        """Shorten old tool output when the context is over its budget; returns the size to send."""
+        extra = estimate_tokens(tools or [])
+        budget = context_budget(config)
+        limits = [value for value in (self._tight_budget, PACE.budget(config) if config else None) if value]
+        self.messages, report = compact_history(self.messages, max(4000, min([budget, *limits]) - extra))
+        if report:
+            self._report_progress("compacting", note=(
+                f"Acorté {report['messages_compacted']} resultados viejos: de ~{compact_tokens(report['before_tokens_est'])} "
+                f"a ~{compact_tokens(report['after_tokens_est'])} tokens"))
+        return estimate_tokens(self.messages) + extra
+
+    async def _ask_model(self, final_only: bool):
+        """The events of one answer. A temporary failure waits and tries again instead of
+        ending the turn; text already received is kept and the model continues from it."""
+        chosen = self.ctx.provider_config or getattr(self._get_provider(), "config", None)
+        tools = None if final_only or getattr(chosen, "supports_tools", True) is False else self._available_tools()
+        attempts, shortened = {}, False
+        while True:
+            provider = self._get_provider()
+            config = getattr(provider, "config", None)
+            size = self._fit_context(config, tools)
+            delay = PACE.delay(config, size) if config else 0.0
+            if delay:
+                await self._pause(delay, f"{config.name} deja unos {compact_tokens(PACE.ceiling(config))} tokens por minuto")
+            self._report_progress("finalizing" if final_only else "provider_wait")
+            said, first, self._writing_seconds = [], None, 0.0
+            stream = provider.stream_completion(self.messages, tools)
+            try:
+                async for event in stream:
+                    if first is None and event.kind != "completed":
+                        first = time.monotonic()
+                    if event.kind == "text":
+                        said.append(event.text)
+                    elif event.kind == "completed":
+                        self._writing_seconds = time.monotonic() - first if first is not None else 0.0
+                        if config:
+                            usage = normalize_usage(getattr(event.response, "usage", None))
+                            PACE.sent(config, usage.total if usage else size)
+                    yield event
+                return
+            except Exception as exc:
+                kind = failure_kind(exc)
+                if kind == "context" and not shortened:
+                    shortened, self._tight_budget = True, max(4000, size // 2)
+                    continue
+                if kind == "rate" and config:
+                    PACE.refused(config, size)
+                wait = retry_wait(exc, attempts.get(kind, 0))
+                if wait is None:
+                    raise
+                attempts[kind] = attempts.get(kind, 0) + 1
+                if "".join(said).strip():
+                    self.messages.append({"role": "assistant", "content": "".join(said)[-12000:]})
+                    self.messages.append({"role": "user", "content": "[host] La conexión se cortó a media respuesta. Continúa exactamente desde ahí, sin repetir lo ya dicho."})
+                reason = {"rate": "llegó a su límite de uso", "server": "falló", "timeout": "no contestó"}.get(kind, "cortó la conexión")
+                who = config.name if config else "El proveedor"
+                await self._pause(wait, f"{who} {reason}; reintento {attempts[kind]} de {RETRIES[kind]}")
+            finally:
+                close = getattr(stream, "aclose", None)
+                if close is not None:
+                    await close()
 
     async def run(self, user_input: str) -> AsyncIterator[str]:
         """Own the provider client for this asyncio loop, including cancellation."""
@@ -585,6 +674,7 @@ class Agent:
         # discovery enablement and operator approval (M06).
         self._hub_summary = None
         self.messages = self._build_initial_messages(user_input)
+        self._tight_budget = None
         if self.resident_recorder and not self._session_started:
             self.resident_recorder.session_start(self.session_id, user_input[:200])
             self._session_started = True
@@ -603,13 +693,7 @@ class Agent:
                 break
             # 1. Get model response
             response = None
-            self.messages, compaction = compact_history(self.messages)
-            if compaction:
-                yield (f"\n🧹 Contexto compactado: {compaction['messages_compacted']} mensajes viejos, "
-                       f"~{compaction['before_tokens_est']} -> ~{compaction['after_tokens_est']} tokens estimados "
-                       f"(presupuesto {compaction['budget_tokens']}).\n")
-            self._report_progress("finalizing" if final_only else "provider_wait")
-            async for event in self._get_provider().stream_completion(self.messages, None if final_only else self._available_tools()):
+            async for event in self._ask_model(final_only):
                 if event.kind == "text":
                     self._report_progress("text")
                     yield event.text
@@ -618,16 +702,17 @@ class Agent:
                     if self.on_reasoning is not None:
                         self.on_reasoning(event.text)
                 elif event.kind == "activity":
-                    self._report_progress(event.text)
+                    self._report_progress(event.text, size=event.size)
                 elif event.kind == "completed":
                     response = event.response
                     if self.on_usage is not None:
                         self.on_usage({"provider": self.ctx.provider_name,
                                        "model": self.ctx.model or "",
-                                       "usage": getattr(response, "usage", None)})
+                                       "usage": getattr(response, "usage", None),
+                                       "seconds": round(self._writing_seconds, 3)})
             if response is None:
                 raise ValueError("El provider no completó la respuesta.")
-            if getattr(response, "finish_reason", "") == "length":
+            if getattr(response, "finish_reason", "") in OUTPUT_LIMIT_REASONS:
                 # Murió pensando/escribiendo: conservar el parcial y
                 # reintentar continuando, con razonamiento breve, en vez
                 # de perder el turno entero con PROVIDER_TOKEN_LIMIT.
@@ -638,7 +723,7 @@ class Agent:
                 if partial:
                     self.messages.append({"role": "assistant", "content": partial[-12000:]})
                 self.messages.append({"role": "user", "content": "[host] Tu respuesta anterior se cortó por límite de salida (max_tokens). Continúa desde ahí sin repetir lo ya dicho, con razonamiento muy breve: emite la siguiente llamada a herramienta o la respuesta final directamente, en pasos chicos."})
-                yield f"\n⚠️ Salida cortada por max_tokens; conservé el parcial y reintento {length_retries}/2 continuando con razonamiento breve.\n"
+                self._report_progress("retrying", note=f"Se acabó la salida del modelo; sigo desde donde quedó ({length_retries} de 2)")
                 continue
             
             # 2. Handle tool calls
@@ -721,9 +806,12 @@ class Agent:
                                 "verified" if result.success else "failed",
                                 ["IDE built-in formal contracts; not project tests"],
                             )
+                    shown = result.stdout
+                    if result.success and tool_call.name == "read":
+                        shown = page_lines(shown, tool_call.arguments.get("offset"), tool_call.arguments.get("limit"))
                     payload = compact_payload({
                         "success": result.success,
-                        "stdout": result.stdout,
+                        "stdout": shown,
                         "stderr": result.stderr,
                         "returncode": result.returncode,
                         "error_code": result.error_code,

@@ -13,8 +13,17 @@ from pathlib import Path
 import psutil
 
 from core.agent.diagnostics import agent_failure
+from core.agent.providers.base import sanitize_openai_messages
 from core.ide_state import project_state
 from core.resident.store import utc_now
+
+
+OPENAI_WIRE = "openai"
+
+
+def wire_family(protocol: str) -> str:
+    """Connections with the same message format can continue each other's tool history."""
+    return OPENAI_WIRE if protocol in {"openai", "openai-compatible", "nvidia"} else protocol
 
 
 class ConversationStore:
@@ -146,12 +155,11 @@ class ConversationStore:
 
 
     @staticmethod
-    def _clean_wire(history):
-        try:
-            from core.agent.providers.base import sanitize_openai_messages
+    def _clean_wire(history, family=OPENAI_WIRE):
+        """History ready to send. Only the OpenAI wire refuses unknown fields: Gemini and
+        Ollama need the tool name and the original parts that this would remove."""
+        if family == OPENAI_WIRE:
             history = sanitize_openai_messages(history)
-        except Exception:
-            pass
         deduped = []
         for message in history:
             if (deduped and message.get("role") == "user"
@@ -162,17 +170,36 @@ class ConversationStore:
         return deduped
 
     def wire_history(self, session: str, protocol: str, exclude_turn: str = "") -> list[dict]:
+        """What the model already saw, tool results included.
+
+        A turn that failed or was stopped keeps its finished steps: "continúa" goes on from
+        them instead of reading and editing everything again. Connections that share a wire
+        format share this history, so changing model or provider midway loses nothing."""
+        family = wire_family(protocol)
         with self._connection() as db:
-            row = db.execute("SELECT id,wire,protocol FROM turns WHERE session=? AND status='completed' ORDER BY created DESC LIMIT 1", (session,)).fetchone()
-            if row and row["protocol"] == protocol:
+            rows = db.execute("SELECT id,wire,protocol,status FROM turns WHERE session=? AND id!=? AND status!='running' ORDER BY created DESC,rowid DESC",
+                              (session, exclude_turn)).fetchall()
+            for row in rows:
+                if wire_family(row["protocol"]) != family:
+                    if row["status"] == "completed":
+                        break  # newer finished work exists that this wire cannot carry
+                    continue
                 history = json.loads(row["wire"])
+                if not history:
+                    continue
                 last = db.execute("SELECT MAX(seq) FROM messages WHERE turn=?", (row["id"],)).fetchone()[0] or 0
+                if row["status"] != "completed" and history[-1].get("role") == "user" and isinstance(history[-1].get("content"), str) \
+                        and not history[-1]["content"].startswith("[host]"):
+                    # It ended before any tool: its partial text is only in the messages.
+                    partial = db.execute("SELECT content FROM messages WHERE turn=? AND role='assistant'", (row["id"],)).fetchone()
+                    if partial and partial["content"].strip():
+                        history.append({"role": "assistant", "content": partial["content"]})
                 history.extend({"role": item["role"], "content": item["content"]}
                                for item in db.execute("SELECT role,content FROM messages WHERE session=? AND seq>? AND turn!=? AND role IN ('user','assistant') ORDER BY seq", (session, last, exclude_turn)))
-                return self._clean_wire(history)
-            # A different wire protocol cannot reuse the old provider's tool blocks.
+                return self._clean_wire(history, family)
+            # A different wire format cannot reuse the old provider's tool blocks.
             return self._clean_wire([{"role": item["role"], "content": item["content"]}
-                    for item in db.execute("SELECT role,content FROM messages WHERE session=? AND turn!=? AND role IN ('user','assistant') ORDER BY seq", (session, exclude_turn))])
+                    for item in db.execute("SELECT role,content FROM messages WHERE session=? AND turn!=? AND role IN ('user','assistant') ORDER BY seq", (session, exclude_turn))], family)
 
     def begin(self, session: str, prompt: str, provider: str, model: str, protocol: str) -> str:
         identifier, now = uuid.uuid4().hex, utc_now()
@@ -277,7 +304,8 @@ class ConversationService:
                 self.store.append_event(agent.session_id, turn, {
                     "type": "usage", "provider": event.get("provider", ""),
                     "model": event.get("model", ""),
-                    "usage": usage if isinstance(usage, dict) else None})
+                    "usage": usage if isinstance(usage, dict) else None,
+                    "seconds": event.get("seconds", 0)})
             except Exception:
                 pass  # Accounting must never mask the turn outcome.
         agent.on_usage = receive_usage

@@ -1365,6 +1365,7 @@ class ChatPanel(QWidget):
         self._build()
         self._progress_phase = ""
         self._progress_tool = ""
+        self._progress_note = ""
         self._progress_step = 0
         self._progress_max_steps = 0
         self._activity_at = self._phase_at = time.monotonic()
@@ -1451,6 +1452,10 @@ class ChatPanel(QWidget):
         self.status_label.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
         status_row.addWidget(self.status_label, 1)
         c_layout.addLayout(status_row)
+        # MainWindow places the token counter here, over the box where the next message is written.
+        self.meter_slot = QVBoxLayout()
+        self.meter_slot.setContentsMargins(0, 0, 0, 2)
+        c_layout.addLayout(self.meter_slot)
 
         # One rounded box, like Claude or ChatGPT: text on top, tools and send below.
         self.composer_box = QFrame(composer)
@@ -1531,6 +1536,8 @@ class ChatPanel(QWidget):
         """While empty, the question sits right above a centred composer and the suggestions below it."""
         empty = self.stack.currentWidget() is self.empty_state
         self.empty_state.footer.setVisible(empty)
+        for index in range(self.meter_slot.count()):
+            self.meter_slot.itemAt(index).widget().setVisible(not empty)
         # In a short or narrow window the conversation needs the room more.
         roomy = self.height() >= self.BAY_MIN_HEIGHT and self.width() >= 360
         self.bay_slot.setVisible(not empty and motion().shows() and roomy)
@@ -2007,6 +2014,7 @@ class ChatPanel(QWidget):
         self._progress_phase, self._progress_tool = phase, tool
         self._progress_step = event.get("step", self._progress_step)
         self._progress_max_steps = event.get("max_steps", self._progress_max_steps)
+        self._progress_note = event.get("note", "")
         self._progress_timer.start()
         self._render_progress()
         if self.live:
@@ -2024,6 +2032,8 @@ class ChatPanel(QWidget):
                   "finalizing": "Solicitando respuesta final · descubrimiento repetido",
                   "tool": f"Ejecutando {self._progress_tool}",
                   "approval": "Esperando tu aprobación",
+                  "retrying": self._progress_note or "Reintentando",
+                  "compacting": self._progress_note or "Acortando el contexto",
                   "stopping": "Deteniendo el agente"}
         phase = self._progress_phase
         now = time.monotonic()
@@ -2035,7 +2045,10 @@ class ChatPanel(QWidget):
         )
         quiet = int(now - self._activity_at)
         waiting = f" · sin nuevos eventos {quiet}s" if quiet >= 15 and phase != "approval" else ""
-        self._set_state("working", f"{labels.get(phase, 'Preparando turno')} · {elapsed}s{step}{waiting}")
+        if phase == "retrying":  # its own countdown is the only clock that matters
+            self._set_state("working", labels[phase] + step)
+        else:
+            self._set_state("working", f"{labels.get(phase, 'Preparando turno')} · {elapsed}s{step}{waiting}")
         self.status_label.setToolTip("Este estado refleja eventos recibidos del agente. La ausencia de texto no demuestra que el modelo esté pensando ni que haya terminado.")
 
     def set_status_stopping(self) -> None:

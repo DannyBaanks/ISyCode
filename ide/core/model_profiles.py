@@ -128,7 +128,7 @@ class ModelProfileStore:
         """Lo que el agente/contador deben usar; None = sin ficha, usa default."""
         return {f: self.value(provider, model, f) for f in
                 ("context_window", "max_tokens", "temperature", "reasoning_effort",
-                 "price_input", "price_output")}
+                 "price_input", "price_output", "supports_tools")}
 
 
 def _digits_present(value, text: str) -> bool:

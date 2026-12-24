@@ -3,26 +3,32 @@ from __future__ import annotations
 
 import json
 import httpx
-from core.agent.providers.base import ProviderError
+from core.agent.providers.base import ProviderConfig, ProviderError
+from core.agent.providers.failures import http_failure
+
+
+def _config(agent) -> ProviderConfig:
+    known = getattr(getattr(agent, "ctx", None), "provider_config", None)
+    return known if isinstance(known, ProviderConfig) else ProviderConfig("El proveedor", "", "ese modelo", "")
+
+
+def _body(response) -> bytes:
+    try:
+        return response.content[:65536]
+    except httpx.StreamError:
+        return b""
 
 
 def agent_failure(exc: Exception, agent=None) -> dict:
     if isinstance(exc, ProviderError):
         code, message = exc.code, exc.public_message
     elif isinstance(exc, httpx.HTTPStatusError):
-        status = exc.response.status_code
-        code, message = f"PROVIDER_HTTP_{status}", f"El provider respondió HTTP {status}. Revisa su disponibilidad y configuración."
-        try:
-            error = exc.response.json().get("error", {})
-            param = error.get("param") if isinstance(error, dict) else None
-            if isinstance(param, str) and param and all(c.isalnum() or c in "_.-[]" for c in param):
-                message += f" Campo rechazado: {param}."
-        except Exception:
-            pass
+        failure = http_failure(_config(agent), exc.response.status_code, exc.response.headers, _body(exc.response))
+        code, message = failure.code, failure.public_message
     elif isinstance(exc, httpx.TimeoutException):
-        code, message = "PROVIDER_TIMEOUT", "Se agotó el tiempo de espera del provider. La salida recibida es parcial."
+        code, message = "PROVIDER_TIMEOUT", f"{_config(agent).name} no contestó a tiempo. Lo que ya había escrito se conserva."
     elif isinstance(exc, httpx.TransportError):
-        code, message = "PROVIDER_TRANSPORT", "Se interrumpió la conexión con el provider. La salida recibida es parcial."
+        code, message = "PROVIDER_TRANSPORT", f"Se cortó la conexión con {_config(agent).name}. Lo que ya había escrito se conserva."
     elif isinstance(exc, json.JSONDecodeError):
         code, message = "INVALID_JSON", "Se recibió JSON inválido. La operación no pudo completarse."
     else:

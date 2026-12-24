@@ -26,16 +26,7 @@ def _valid(value) -> bool:
 
 def estimate_tokens(text: str) -> int:
     """Same local estimate as the TUI context meter: (chars + 3) // 4."""
-    text = text or ""
-    if len(text) > 8192:
-        try:
-            from core.zigcore import estimate_tokens_zig
-            counted = estimate_tokens_zig(text)
-            if counted is not None:
-                return counted
-        except Exception:
-            pass
-    return (len(text) + 3) // 4
+    return (len(text or "") + 3) // 4
 
 
 @dataclass(frozen=True)
@@ -150,6 +141,10 @@ class UsageBook:
         self.by_model.setdefault((provider, model), UsageBucket()).record(usage)
         return usage
 
+    def missing(self) -> None:
+        """An answer from before the counter existed: the total is only a floor."""
+        self.conversation.unknown_requests += 1
+
     def reset(self) -> None:
         self.conversation = UsageBucket()
         self.turn = UsageBucket()
@@ -193,22 +188,52 @@ def catalog_entry(provider: str, model: str) -> dict | None:
     return matches[0] if len(matches) == 1 else None
 
 
+def _profile(provider: str, model: str, field: str):
+    """The value the user wrote (or approved) in the Modelo tab, if any."""
+    from core.model_profiles import ModelProfileStore
+    return ModelProfileStore().value(provider, model, field)
+
+
 def context_limit(provider: str, model: str) -> int | None:
-    entry = catalog_entry(provider, model)
-    context = entry.get("context") if entry else None
-    return context if type(context) is int and 0 < context <= 10**9 else None
+    """The model's window: what the user set, what its provider lists, or the snapshot."""
+    from core.model_facts import lookup
+    if not model:
+        return None
+    entry = catalog_entry(provider, model) or {}
+    for context in (_profile(provider, model, "context_window"), lookup(provider, model).get("context"), entry.get("context")):
+        if type(context) is int and 0 < context <= 10**9:
+            return context
+    return None
+
+
+def prices(provider: str, model: str) -> tuple[float, float, float | None, str] | None:
+    """(input, output, cached input or None, source) in USD per million tokens."""
+    from core.model_facts import lookup
+    facts, entry = lookup(provider, model), catalog_entry(provider, model) or {}
+    for cost_in, cost_out, cached, source in (
+            (_profile(provider, model, "price_input"), _profile(provider, model, "price_output"), None, "tu ficha"),
+            (facts.get("price_in"), facts.get("price_out"), facts.get("price_cache"), "lista del proveedor"),
+            (entry.get("cost_in"), entry.get("cost_out"), None, "models.dev")):
+        if all(isinstance(v, (int, float)) and not isinstance(v, bool) and v >= 0 for v in (cost_in, cost_out)):
+            return float(cost_in), float(cost_out), cached, source
+    return None
 
 
 def estimated_cost_usd(provider: str, model: str, bucket: UsageBucket) -> float | None:
-    """USD estimate from snapshot prices ($/1M), or None when unknown."""
-    entry = catalog_entry(provider, model)
-    if not entry:
+    """USD estimate from known prices ($/1M), or None when unknown.
+
+    Without a price for cached input it is charged in full, so the figure is a ceiling."""
+    known = prices(provider, model)
+    if known is None:
         return None
-    cost_in, cost_out = entry.get("cost_in"), entry.get("cost_out")
-    if not all(isinstance(v, (int, float)) and not isinstance(v, bool) and v >= 0
-               for v in (cost_in, cost_out)):
-        return None
-    return (bucket.input_tokens * cost_in + bucket.output_tokens * cost_out) / 1_000_000
+    cost_in, cost_out, cached, _source = known
+    fresh = bucket.input_tokens
+    total = bucket.output_tokens * cost_out
+    if cached is not None:
+        read = min(bucket.cache_read_tokens, fresh)
+        fresh -= read
+        total += read * cached
+    return (total + fresh * cost_in) / 1_000_000
 
 
 def compact_tokens(tokens: int) -> str:

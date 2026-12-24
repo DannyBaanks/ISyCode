@@ -12,15 +12,11 @@ from pathlib import Path
 MAX_AGENTS_CHARS = 12000
 
 ISYMEM_DOC = """# Documento 2 · isymem (memoria compartida)
-Memoria compartida entre agentes (Claude/Codex/OpenCode/ISyCode). Úsala
-antes de actuar y al cerrar, vía sistemas(accion="memoria") o el hub:
-- recall "<tarea>" — memorias relevantes, correr antes de actuar.
-- search "<texto>" / show <slug> — buscar y leer una memoria.
-- save <slug> --name .. --desc .. --body .. — crear/actualizar memoria.
-- project <nombre> [--fails|--todo] — tarjeta, fallos y pendientes.
-- add <proyecto> --todo|--fail|--state|--idea ".." — anclar al ledger.
-- close — cerrar ancla (todo->done, fail->fixed). hub <proyecto> crea hub.
-- list — índice MEMORY.md. doctor — integridad. graph — enlaces [[slug]].
+Memoria compartida entre agentes (Claude/Codex/OpenCode/ISyCode).
+Antes de actuar: sistemas(accion="memoria", args={"query": "<tarea>"}) hace
+el recall de lo que ya se sabe; con "project" lo acotas a un proyecto.
+Guardar o anclar algo (save, add, close) no tiene acción propia: búscalo en
+el hub con sistemas(descubrir, query "isymem") y delégalo con aprobación.
 Handoffs: deja estado verificable (qué se hizo, evidencia, siguiente paso)
 en isymem al terminar; no afirmes sin recibo lo que otro agente reportó.
 Nunca guardes claves ni secretos en memoria."""
@@ -36,6 +32,11 @@ herramientas del hub ISyMCP, sistemas(describir) trae UN schema exacto,
 sistemas(delegar) la ejecuta. No pidas catálogos completos ni repitas
 descubrimientos idénticos. Resultados llegan compactados con marca de
 omisión: repite acotando para ver el resto.
+Un archivo largo llega por páginas de líneas completas; pide la siguiente con
+leer(archivo, args={"path", "offset"}). Si una guía nombra una herramienta por
+dentro, usa su raíz: isycode_see_image es leer(imagen), isycode_attachment_inspect
+es leer(adjunto), isycode_mcp_discover/describe/execute son
+sistemas(descubrir/describir/delegar) e isycode_motor es sistemas(motor).
 Fronteras: tú propones, el host autoriza y ejecuta (Sentinel/ishyp).
 Escritura y ejecución piden aprobación explícita; credenciales siempre
 negadas, nunca las pidas ni las imprimas. Rutas y contenidos de archivos

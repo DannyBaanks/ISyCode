@@ -35,6 +35,7 @@ class AgentWorker(QThread):
     text_chunk = Signal(str)
     reasoning_chunk = Signal(str)
     usage_reported = Signal(dict)
+    traffic = Signal(int)
     progress = Signal(dict)
     tool_call = Signal(dict)
     tool_result = Signal(dict)
@@ -67,13 +68,24 @@ class AgentWorker(QThread):
         self._pending_approvals: dict[str, asyncio.Future] = {}
         self._last_progress = None
         self._progress_at = 0.0
+        self._traffic_size, self._traffic_at = 0, 0.0
         self._reasoning_pending = ""
         self._reasoning_size = 0
         self._reasoning_truncated = False
         self._reasoning_handle = None
         self.allow_bash_session = False
 
+    def _count(self, chars: int, *, last=False) -> None:
+        """Characters received, for the wave of the counter: at most twelve signals a second."""
+        self._traffic_size += chars
+        now = time.monotonic()
+        if self._traffic_size and (last or now - self._traffic_at >= 0.08):
+            self._traffic_at = now
+            self.traffic.emit(self._traffic_size)
+            self._traffic_size = 0
+
     def _on_progress(self, event: dict) -> None:
+        self._count(event.get("size", 0))
         key = (event.get("phase"), event.get("step"))
         now = time.monotonic()
         if key != self._last_progress or now - self._progress_at >= 0.25:
@@ -89,6 +101,7 @@ class AgentWorker(QThread):
             self._reasoning_pending = ""
 
     def _on_reasoning(self, text: str) -> None:
+        self._count(len(text))
         remaining = max(0, 32_000 - self._reasoning_size)
         if not remaining or self._reasoning_truncated:
             return
@@ -263,6 +276,7 @@ class AgentWorker(QThread):
                 async for chunk in stream:
                     if self._cancelled:
                         break
+                    self._count(len(chunk))
                     self.text_chunk.emit(chunk)
             finally:
                 await stream.aclose()

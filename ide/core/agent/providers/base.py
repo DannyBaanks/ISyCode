@@ -20,6 +20,8 @@ class ProviderConfig:
     temperature: float = 0.7
     extra_headers: dict = field(default_factory=dict)
     auth: str = "api_key"
+    reasoning_effort: str = ""
+    supports_tools: bool = True
 
     def url_for(self, path: str) -> str:
         """The URL to call, whether `endpoint` is a base or already complete.
@@ -89,6 +91,7 @@ class ProviderEvent:
     kind: str
     text: str = ""
     response: CompletionResponse | None = None
+    size: int = 0  # characters received without a text of their own (tool arguments)
 
 
 @dataclass
@@ -131,8 +134,28 @@ class BaseProvider(ABC):
     def __init__(self, config: ProviderConfig, secret_broker):
         self.config = config
         self.secret_broker = secret_broker
-        self.client = httpx.AsyncClient(timeout=config.timeout)
-    
+        # ``timeout`` is the longest silence allowed, and a reasoning model with a long
+        # conversation is silent for minutes before its first token: never below SILENCE.
+        self.client = httpx.AsyncClient(timeout=httpx.Timeout(
+            connect=15.0, read=max(float(config.timeout), self.SILENCE), write=60.0, pool=15.0))
+
+    SILENCE = 180.0
+
+    async def ensure_ok(self, response) -> None:
+        """Raise a classified, explainable failure instead of a bare status code."""
+        if response.status_code < 300:
+            return
+        from .failures import http_failure
+        body = bytearray()
+        try:
+            async for chunk in response.aiter_bytes():
+                body.extend(chunk)
+                if len(body) > 65536:
+                    break
+        except (httpx.HTTPError, httpx.StreamError):
+            pass  # The status alone still classifies it.
+        raise http_failure(self.config, response.status_code, response.headers, bytes(body))
+
     @abstractmethod
     async def complete(self, messages: list[dict], tools: list = None) -> CompletionResponse:
         pass

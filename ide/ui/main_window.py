@@ -733,14 +733,14 @@ class MainWindow(QMainWindow):
         self.status_label = QLabel()
         self.statusBar().addWidget(self.status_label, stretch=1)
         self.context_meter = TokenMeter()
-        self._turn_started_at = 0.0
-        self._turn_chars = 0
+        self._model_window: tuple = ("", "", None)
+        self.chat.meter_slot.addWidget(self.context_meter)
+        self.context_meter.setVisible(False)
         self.git_notice = QLabel("Git")
         theme.set_role(self.git_notice, "muted")
         self.git_notice.setCursor(Qt.CursorShape.PointingHandCursor)
         self.git_notice.mousePressEvent = lambda _e: self.panel_bar.show_title("GitHub")
         self.statusBar().addPermanentWidget(self.git_notice)
-        self.statusBar().addPermanentWidget(self.context_meter)
         self._update_statusbar()
 
     def _update_context_meter(self, tokens: int) -> None:
@@ -750,21 +750,28 @@ class MainWindow(QMainWindow):
         model = self.model_combo.currentText()
         book = self.context_meter.book
         reported = book.conversation.last_input_tokens
+        # This runs for every fragment of a stream: the window is looked up once per model.
+        if self._model_window[:2] != (provider, model):
+            self._model_window = (provider, model, context_limit(provider, model))
+        limit = self._model_window[2]
         if reported is not None:
-            self.context_meter.set_context(reported, context_limit(provider, model), False)
+            self.context_meter.set_context(reported, limit, False)
         else:
-            self.context_meter.set_context(tokens, context_limit(provider, model), True)
+            self.context_meter.set_context(tokens, limit, True)
+
+    def _refresh_model_window(self) -> None:
+        self._model_window = ("", "", None)
+        self._update_context_meter(self._total_tokens_estimated)
 
     def _on_usage_reported(self, event: dict) -> None:
-        usage = self.context_meter.book.record(
-            event.get("provider", ""), event.get("model", ""), event.get("usage"))
-        if usage is not None and self._turn_started_at:
-            import time as _time
-            elapsed = max(0.001, _time.monotonic() - self._turn_started_at)
-            self.context_meter.set_live_rate(
-                self.context_meter.book.turn.output_tokens / elapsed, estimated=False)
+        self.context_meter.answered(event)
         self._update_context_meter(self._total_tokens_estimated)
-        self.context_meter.refresh()
+
+    def _on_meter_progress(self, event: dict) -> None:
+        if event.get("phase") in {"retrying", "compacting"} and event.get("note"):
+            self.context_meter.pause(event["note"])
+        elif event.get("phase") in {"provider_wait", "tool"}:
+            self.context_meter.pause("")
 
     def _project_git_status(self, status) -> None:
         if status is None:
@@ -831,8 +838,7 @@ class MainWindow(QMainWindow):
         self.panel_bar.conversation_title.setText("Nueva conversación")
         self.chat.clear_log()
         self._total_tokens_estimated = 0
-        self.context_meter.book.reset()
-        self.context_meter.set_live_rate(None)
+        self.context_meter.reset()
         self._update_context_meter(0)
         self.chat.add_system_message("Nueva sesión iniciada.")
         self.controller.ui_state_bus.emit("session_changed", session=None)
@@ -889,14 +895,17 @@ class MainWindow(QMainWindow):
         except ValueError:
             self.chat.add_system_message("La conexión o el modelo guardados ya no están disponibles. Elige otros junto a la caja de texto antes de enviar; la conversación seguirá con los que elijas.")
         transcript = self.controller.conversations.transcript(session_id)
-        self.context_meter.book.reset()
-        self.context_meter.set_live_rate(None)
+        self.context_meter.reset()
         for event in self.controller.conversations.events(session_id):
             payload = event.get("payload") or {}
             if payload.get("type") == "usage":
                 self.context_meter.book.record(payload.get("provider", ""),
                                                payload.get("model", ""),
                                                payload.get("usage"))
+        counted = {event.get("turn") for event in self.controller.conversations.events(session_id)
+                   if (event.get("payload") or {}).get("type") == "usage"}
+        for turn in {item.get("turn") for item in transcript if item["role"] == "assistant"} - counted:
+            self.context_meter.book.missing()
         self.context_meter.book.begin_turn()
         status = self.controller.conversations.turn_status(session_id)
         # Events (saved reasoning, decisions, failures) belong to a turn: replay them inside
@@ -1451,8 +1460,7 @@ class MainWindow(QMainWindow):
         self.conversations_panel.set_current(self._session_id)
         self._provider_replacement_required = False
         self._total_tokens_estimated = 0
-        self.context_meter.book.reset()
-        self.context_meter.set_live_rate(None)
+        self.context_meter.reset()
         self._update_context_meter(0)
         self.panel_bar.conversation_title.setText("Nueva conversación")
         self.chat.clear_log()
@@ -1632,11 +1640,7 @@ class MainWindow(QMainWindow):
             self.conversations_panel.set_current(self._session_id)
         self.chat.live = True
         self._flight = None
-        import time as _time
-        self._turn_started_at = _time.monotonic()
-        self._turn_chars = 0
-        self.context_meter.book.begin_turn()
-        self.context_meter.set_live_rate(None)
+        self.context_meter.begin_turn()
         self.chat.set_status_working()
         self._stream_active = False
         self._tool_cards.clear()
@@ -1678,6 +1682,8 @@ class MainWindow(QMainWindow):
         self.permissions.setEnabled(False)
         self._worker.text_chunk.connect(self._on_chunk)
         self._worker.usage_reported.connect(self._on_usage_reported)
+        self._worker.traffic.connect(self.context_meter.feed)
+        self._worker.progress.connect(self._on_meter_progress)
         self._worker.reasoning_chunk.connect(self._on_reasoning)
         self._worker.progress.connect(self.chat.set_agent_progress)
         self._worker.tool_call.connect(self._on_tool_call)
@@ -1694,13 +1700,6 @@ class MainWindow(QMainWindow):
             self._stream_active = True
         self.chat.append_chunk(chunk)
         self._total_tokens_estimated += max(1, len(chunk) // 4)
-        self._turn_chars += len(chunk)
-        if self._turn_started_at and not self.context_meter.book.turn.requests:
-            import time as _time
-            from core.token_usage import estimate_tokens
-            elapsed = max(0.001, _time.monotonic() - self._turn_started_at)
-            self.context_meter.set_live_rate(
-                estimate_tokens("x" * self._turn_chars) / elapsed, estimated=True)
         self._update_context_meter(self._total_tokens_estimated)
 
     def _on_reasoning(self, chunk: str) -> None:
@@ -1881,6 +1880,7 @@ class MainWindow(QMainWindow):
         self.conversations_panel.refresh()
 
     def _worker_finished(self) -> None:
+        self.context_meter.end_turn()
         self.permissions.setEnabled(True)
         active_approval = self.chat.active_approval_card()
         if active_approval is not None:

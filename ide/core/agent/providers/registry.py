@@ -189,12 +189,13 @@ class ProviderRegistry:
                 config["max_tokens"] = limits["max_tokens"]
             if isinstance(limits.get("temperature"), (int, float)):
                 config["temperature"] = float(limits["temperature"])
-        except Exception:
-            pass
+        except (OSError, ValueError):
+            limits = {}  # An unreadable sheet leaves the connection's own values.
         return ProviderConfig(name=name, provider_type=config["provider"], model=config["model"],
                               endpoint=config["endpoint"], timeout=config["timeout"],
                               max_tokens=config["max_tokens"], temperature=config["temperature"],
-                              auth=config["auth"])
+                              auth=config["auth"], reasoning_effort=limits.get("reasoning_effort") or "",
+                              supports_tools=limits.get("supports_tools") is not False)
 
     def get(self, name: str, model: str | None = None) -> BaseProvider:
         # AsyncClient must not survive an asyncio loop or a changed configuration.
