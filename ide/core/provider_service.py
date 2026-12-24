@@ -39,6 +39,8 @@ PRESETS = (
     ProviderPreset("mistral", "Mistral", "openai-compatible", "https://api.mistral.ai/v1"),
     ProviderPreset("ollama", "Ollama", "ollama", "http://127.0.0.1:11434", "Local", "none"),
     ProviderPreset("lmstudio", "LM Studio", "openai-compatible", "http://127.0.0.1:1234/v1", "Local", "none"),
+    ProviderPreset("spur", "SPUR Compute", "openai-compatible", "https://ai.spuric.com/v1"),
+    ProviderPreset("adaption", "Adaption", "openai-compatible", "https://api.prod.adaptionlabs.ai/api/v1"),
     ProviderPreset("isyco-web", "ISyCo Web", "openai-compatible", "http://127.0.0.1:8792/v1", "Local", "none"),
 )
 
