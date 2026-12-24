@@ -373,7 +373,7 @@ class MainWindow(QMainWindow):
                 f"Proyecto: {self.controller.working_dir}\n\n"
                 "El agente podrá modificar y borrar archivos, ejecutar comandos permitidos, "
                 "consultar MCP y compartir memoria con el proveedor sin pedirte confirmación. "
-                "Puede haber pérdida de datos o consumo de tokens. Siguen vigentes las políticas del proyecto.\n\n"
+                "Puede haber pérdida de datos o consumo de tokens. Bash del sistema y compartir salidas privadas se confirman aparte. Siguen vigentes las políticas del proyecto.\n\n"
                 "Se desactiva al cambiar de conversación, de proyecto o al cerrar el IDE. ¿Continuar?",
                 QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.Cancel,
                 QMessageBox.StandardButton.Cancel)
@@ -577,6 +577,7 @@ class MainWindow(QMainWindow):
 
         # Tool calls panel
         self.tools_panel = ToolsPanel(controller=self.controller)
+        self.tools_panel.model_selection = lambda: (self.provider_combo.currentData(), self.model_combo.currentText())
         self.tools_collapsible = self.panel_bar.add_panel(
             "Tool calls", self.tools_panel, status="")
 
@@ -1504,6 +1505,37 @@ class MainWindow(QMainWindow):
         self.chat.append_reasoning(chunk)
 
     def _on_approval_requested(self, approval_id: str, tool_name: str, args: dict, diff: str) -> None:
+        kind = args.get("approval_kind")
+        if kind in {"host_bash", "share_output"}:
+            worker = self._worker
+            if not worker or self.sender() is not worker:
+                return
+            from PySide6.QtWidgets import QPlainTextEdit
+            dialog = QDialog(self)
+            dialog.resize(700, 450)
+            dialog.setWindowTitle("Bash del sistema" if kind == "host_bash" else "Revisar salida privada")
+            layout = QVBoxLayout(dialog)
+            preview = QPlainTextEdit()
+            preview.setReadOnly(True)
+            preview.setPlainText(diff)
+            layout.addWidget(preview)
+            buttons = QHBoxLayout()
+            layout.addLayout(buttons)
+            buttons.addStretch()
+            reject = QPushButton("Rechazar")
+            reject.setDefault(True)
+            reject.clicked.connect(dialog.reject)
+            allow = QPushButton("Ejecutar una vez" if kind == "host_bash" else "Compartir con el modelo")
+            allow.setAutoDefault(False)
+            allow.clicked.connect(dialog.accept)
+            buttons.addWidget(reject)
+            buttons.addWidget(allow)
+            worker.finished.connect(dialog.reject)
+            answer = dialog.exec() == QDialog.DialogCode.Accepted
+            dialog.deleteLater()
+            if worker is self._worker and worker.isRunning():
+                worker.resolve_approval(approval_id, answer)
+            return
         self.changes_panel.refresh()
         card = self.chat.add_approval_card(approval_id, tool_name, args, diff)
         card.decision_made.connect(

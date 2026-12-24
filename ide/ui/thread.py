@@ -151,7 +151,7 @@ class AgentWorker(QThread):
             if self._cancelled or self._loop is None or self._loop.is_closed():
                 return False
             mode = getattr(self, "approval_mode", "normal")
-            if mode == "auto":
+            if mode == "auto" and getattr(tool_call, "approval_kind", "") not in {"host_bash", "share_output"}:
                 return True
             if mode == "discover" and (
                 tool_call.name == "isycode_mcp_discover" or (
@@ -244,6 +244,7 @@ class AgentWorker(QThread):
                 on_event=self._on_agent_event,
                 on_approval=self._handle_approval,
             )
+            agent.tool_execution.desktop_enabled = True
             if self.approval_mode == "ask":
                 agent.tool_execution.grants = _AskEveryTime(self._working_dir)
             agent.on_progress = self._on_progress
