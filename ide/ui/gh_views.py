@@ -984,7 +984,7 @@ class RunPage(DetailPage):
         self.jobs.setMinimumWidth(160)
         split.addWidget(self.jobs)
         self.log = LogView()
-        self.log.setAccessibleName("Final del registro de lo que falló")
+        self.log.setAccessibleName("Pasos y salida del trabajo de CI")
         self.log.setMinimumWidth(180)
         split.addWidget(self.log)
         split.setStretchFactor(1, 1)
@@ -1009,21 +1009,24 @@ class RunPage(DetailPage):
         rows = []
         for job in run["jobs"]:
             symbol, color = state_symbol(job["state"])
-            rows.append((None, {"symbol": symbol, "color": color, "title": job["name"], "right": lasted(job["started"], job["finished"]),
-                                "sub": CHECK_WORDS.get(job["state"], job["state"].lower())}))
-            for step in job["steps"]:
-                if tone_of(step["state"]) in {"err", "run"} and step["state"] not in {"QUEUED", "PENDING"}:
-                    symbol, color = state_symbol(step["state"])
-                    rows.append((None, {"symbol": symbol, "color": color, "title": step["name"], "sub": f"paso de {job['name']}"}))
+            active = next((step["name"] for step in job["steps"] if step["state"] == "IN_PROGRESS"), "")
+            sub = CHECK_WORDS.get(job["state"], job["state"].lower())
+            rows.append((job["id"], {"symbol": symbol, "color": color, "title": job["name"],
+                                    "right": lasted(job["started"], job["finished"]),
+                                    "sub": sub + (" · " + active if active else ""), "tip": "Ver pasos y registro"}))
+        scroll = self.jobs.verticalScrollBar().value()
         self.jobs.set_rows(rows)
+        self.jobs.verticalScrollBar().setValue(scroll)
         for key, visible in {"fix": tone == "err", "rerun": tone == "err", "again": run["done"], "cancel": not run["done"], "web": True}.items():
             self.buttons[key].setVisible(visible)
 
-    def show_log(self, text: str) -> None:
+    def show_log(self, text: str, *, follow=True) -> None:
+        if self.log.toPlainText() == text and not self.log.isHidden():
+            return
         self.log.setPlainText(text)
         self.log.show()
         bar = self.log.verticalScrollBar()
-        bar.setValue(bar.maximum())
+        bar.setValue(bar.maximum() if follow else 0)
 
 
 class CommitPage(DetailPage):

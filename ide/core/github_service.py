@@ -265,7 +265,7 @@ class GitSyncService:
 
     def _env(self):
         env = {key: value for key, value in os.environ.items() if not key.startswith("GIT_")}
-        env.update(GIT_TERMINAL_PROMPT="0", GH_HOST="github.com", GH_PROMPT_DISABLED="1")
+        env.update(GIT_OPTIONAL_LOCKS="0", GIT_TERMINAL_PROMPT="0", GH_HOST="github.com", GH_PROMPT_DISABLED="1")
         return env
 
     async def _git(self, arguments, *, allow_failure=False, network=False, limit=2_000_000):
@@ -287,7 +287,12 @@ class GitSyncService:
         except (OSError, TimeoutError, ValueError):
             raise GitHubError("La operación Git no terminó. Revisa la carpeta, la red y sus permisos.") from None
         if result.returncode and not allow_failure:
-            raise GitHubError("Git rechazó la operación. El IDE conserva el trabajo local; consulta la carpeta en el terminal manual.")
+            if b"index.lock" in result.stderr:
+                raise GitHubError("Git no pudo bloquear el índice (index.lock). Espera a que termine la otra operación "
+                                  "y vuelve a intentarlo. Si persiste, revisa el bloqueo y los permisos de la carpeta.")
+            if b"Author identity unknown" in result.stderr:
+                raise GitHubError("Configura tu nombre y correo en Git antes de crear el commit.")
+            raise GitHubError(f"Git rechazó {arguments[0]} (código {result.returncode}). Revisa la carpeta antes de reintentar.")
         return result
 
     async def _supported(self):

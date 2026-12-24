@@ -57,9 +57,27 @@ query($after: String) { viewer { login repositories(
     first: 50, after: $after, ownerAffiliations: [OWNER, COLLABORATOR, ORGANIZATION_MEMBER],
     affiliations: [OWNER, COLLABORATOR, ORGANIZATION_MEMBER], orderBy: {field: PUSHED_AT, direction: DESC}) {
   totalCount pageInfo { hasNextPage endCursor }
-  nodes { nameWithOwner description isPrivate isArchived isFork pushedAt stargazerCount
+  nodes { nameWithOwner updatedAt description isPrivate isArchived isFork pushedAt stargazerCount
     primaryLanguage { name color } defaultBranchRef { name target { oid } }
     pullRequests(states: OPEN) { totalCount } issues(states: OPEN) { totalCount } }
+} } }"""
+
+# Warm starts reconcile the complete membership (including removals), but only
+# fetch the full metadata of new or changed nodes. Counts can change without a push.
+SUMMARY = """
+query($after: String) { viewer { login repositories(
+    first: 100, after: $after, ownerAffiliations: [OWNER, COLLABORATOR, ORGANIZATION_MEMBER],
+    affiliations: [OWNER, COLLABORATOR, ORGANIZATION_MEMBER], orderBy: {field: PUSHED_AT, direction: DESC}) {
+  totalCount pageInfo { hasNextPage endCursor }
+  nodes { id nameWithOwner updatedAt pushedAt defaultBranchRef { name target { oid } }
+    pullRequests(states: OPEN) { totalCount } issues(states: OPEN) { totalCount } }
+} } }"""
+
+DETAILS = """
+query($ids: [ID!]!) { viewer { login } nodes(ids: $ids) { ... on Repository {
+    nameWithOwner updatedAt description isPrivate isArchived isFork pushedAt stargazerCount
+    primaryLanguage { name color } defaultBranchRef { name target { oid } }
+    pullRequests(states: OPEN) { totalCount } issues(states: OPEN) { totalCount }
 } } }"""
 
 # The rollup is slow on GitHub's side: it goes apart and only for the most recent repositories.
@@ -257,16 +275,17 @@ def _rows(nodes, build) -> list[dict]:
     return [row for row in (build(node) for node in nodes) if row]
 
 
-def log_tail(text: str, limit: int = 160) -> str:
+def log_tail(text: str, limit: int = 160, *, stop_at_error=True) -> str:
     """Last lines of a CI log, without its repeated timestamps and colour codes."""
     text = re.sub(r"\x1b\[[0-9;?]*[ -/]*[@-~]", "", text)
     rows = [re.sub(r"^\ufeff?\d{4}-\d\d-\d\dT[\d:.]+Z ?", "", row).rstrip()[:600] for row in text.splitlines()]
     # The runner's own cleanup comes last and hides the failure: end at the last error instead.
     errors = [index for index, row in enumerate(rows) if "##[error]" in row]
-    if errors:
+    if stop_at_error and errors:
         rows = rows[:errors[-1] + 1]
-    return prose("\n".join(row.replace("##[error]", "ERROR: ").replace("##[group]", "▸ ")
-                           for row in rows[-limit:] if "##[endgroup]" not in row), 60_000)
+    clean = "\n".join(row.replace("##[error]", "ERROR: ").replace("##[group]", "▸ ")
+                      for row in rows[-limit:] if "##[endgroup]" not in row)
+    return prose(clean[-60_000:])
 
 
 class GitHubHub(GitHubService):
@@ -337,11 +356,13 @@ class GitHubHub(GitHubService):
         await self._write(["auth", "switch", "--hostname", "github.com", "--user", login], operator_approved,
                           "gh no pudo cambiar de cuenta.")
 
-    async def home(self) -> dict:
+    async def home(self, identified=None) -> dict:
         viewer = (await self._graphql(VIEWER)).get("viewer") or {}
         login = viewer.get("login")
         if not isinstance(login, str) or not LOGIN.fullmatch(login):
             raise GitHubError("No se pudo verificar la identidad activa de gh.")
+        if identified:
+            identified(login)
         calendar = (viewer.get("contributionsCollection") or {}).get("contributionCalendar") or {}
         levels = {"NONE": 0, "FIRST_QUARTILE": 1, "SECOND_QUARTILE": 2, "THIRD_QUARTILE": 3, "FOURTH_QUARTILE": 4}
         weeks = [[{"date": line(day.get("date"), 10), "count": count(day.get("contributionCount")),
@@ -393,21 +414,50 @@ class GitHubHub(GitHubService):
         return rows
 
     # --- repositories ------------------------------------------------------------
-    async def repositories(self, page=lambda rows, total: None) -> list[dict]:
+    async def repositories(self, page=lambda rows, total: None, *, login="", previous=None) -> list[dict]:
         """Every repository the account owns or collaborates on. ``page`` gets each batch as it arrives."""
         repos: list[dict] = []
         after = None
         for _ in range(100):
-            found = ((await self._graphql(REPOSITORIES, after=after)).get("viewer") or {}).get("repositories") or {}
+            viewer = (await self._graphql(SUMMARY if previous else REPOSITORIES, after=after)).get("viewer") or {}
+            if login and viewer.get("login") != login:
+                raise GitHubError("La cuenta cambió. Vuelve a conectar GitHub.")
+            found = viewer.get("repositories") or {}
+            if not isinstance(found.get("nodes"), list) or not isinstance(found.get("pageInfo"), dict):
+                raise GitHubError("GitHub no devolvió el catálogo completo.")
+            nodes = _nodes(found)
+            details = {}
+            if previous:
+                ids = [n["id"] for n in nodes if n.get("id") and
+                       (not n.get("updatedAt") or previous.get(n.get("nameWithOwner"), {}).get("updated") != n["updatedAt"])]
+                if ids:
+                    response = await self._graphql(DETAILS, ids=ids)
+                    if login and (response.get("viewer") or {}).get("login") != login:
+                        raise GitHubError("La cuenta cambió. Vuelve a conectar GitHub.")
+                    details = {n["nameWithOwner"]: n for n in response.get("nodes") or [] if n}
             batch = []
-            for node in _nodes(found):
+            for node in nodes:
                 try:
                     name = github_identity("https://github.com/" + node["nameWithOwner"])
                 except (KeyError, TypeError, ValueError):
                     continue
+                if previous and node.get("id"):
+                    if name in details:
+                        node = details[name]
+                    else:
+                        old = previous.get(name)
+                        if not old or not node.get("updatedAt") or old["updated"] != node["updatedAt"]:
+                            raise GitHubError("GitHub no devolvió los detalles de un repositorio. Actualiza de nuevo.")
+                        branch = node.get("defaultBranchRef") or {}
+                        head = str((branch.get("target") or {}).get("oid") or "")
+                        batch.append(dict(old, pushed=line(node.get("pushedAt")), branch=line(branch.get("name")),
+                                          sha=head if SHA.fullmatch(head) else "",
+                                          pulls=count((node.get("pullRequests") or {}).get("totalCount")),
+                                          issues=count((node.get("issues") or {}).get("totalCount"))))
+                        continue
                 language = node.get("primaryLanguage") or {}
                 head = str(((node.get("defaultBranchRef") or {}).get("target") or {}).get("oid") or "")
-                batch.append({"name": name, "description": line(node.get("description"), 1000),
+                batch.append({"name": name, "updated": line(node.get("updatedAt")), "description": line(node.get("description"), 1000),
                               "private": bool(node.get("isPrivate")), "archived": bool(node.get("isArchived")),
                               "fork": bool(node.get("isFork")), "pushed": line(node.get("pushedAt")),
                               "stars": count(node.get("stargazerCount")), "language": line(language.get("name"), 40),
@@ -420,8 +470,12 @@ class GitHubHub(GitHubService):
             page(batch, count(found.get("totalCount")))
             info = found.get("pageInfo") or {}
             after = info.get("endCursor")
-            if not info.get("hasNextPage") or not after:
+            if not info.get("hasNextPage"):
                 break
+            if not after:
+                raise GitHubError("Paginación incompleta. Actualiza de nuevo.")
+        if len({row["name"] for row in repos}) != found.get("totalCount"):
+            raise GitHubError("El catálogo cambió durante la consulta. Vuelve a actualizar.")
         return repos
 
     async def health(self, page=lambda states: None, pages: int = 3) -> dict[str, str]:
@@ -595,8 +649,10 @@ class GitHubHub(GitHubService):
         raw, jobs = await asyncio.gather(self._gh(["api", "--hostname", "github.com", prefix + "?exclude_pull_requests=true"]),
                                          self._gh(["api", "--hostname", "github.com", prefix + "/jobs?per_page=100"]))
         run = self._workflow_run(repo, raw) if isinstance(raw, dict) else None
-        if run is None:
+        if run is None or run["id"] != number:
             raise GitHubError("No se encontró esa ejecución.")
+        if not isinstance(jobs, dict) or not isinstance(jobs.get("jobs"), list):
+            raise GitHubError("No se pudieron leer los trabajos de CI.")
         run["repo"], run["checked"], run["jobs"] = repo, utc_now(), []
         for job in jobs.get("jobs") or [] if isinstance(jobs, dict) else []:
             done = job.get("status") == "completed"
@@ -604,19 +660,34 @@ class GitHubHub(GitHubService):
                 "name": line(job.get("name")), "id": count(job.get("id")),
                 "state": str((job.get("conclusion") if done else job.get("status")) or "").upper(),
                 "started": line(job.get("started_at")), "finished": line(job.get("completed_at")),
-                "steps": [{"name": line(step.get("name")), "state": str((step.get("conclusion") if step.get("status") == "completed"
+                "steps": [{"name": line(step.get("name")), "number": count(step.get("number")),
+                           "started": line(step.get("started_at")), "finished": line(step.get("completed_at")),
+                           "state": str((step.get("conclusion") if step.get("status") == "completed"
                            else step.get("status")) or "").upper()} for step in job.get("steps") or [] if isinstance(step, dict)]})
         return run
 
-    async def failed_log(self, repo: str, number: int) -> str:
-        """End of the log of the first jobs that failed. The jobs API works with every version of gh."""
-        run = await self.run(repo, number)
+    async def job_log(self, repo: str, job_id: int, *, failure=False) -> str:
+        """Actions exposes the text once the runner has uploaded it."""
+        repo = github_identity("https://github.com/" + repo)
+        output = await self._run(["api", "--hostname", "github.com", f"repos/{repo}/actions/jobs/{int(job_id)}/logs"],
+                                 limit=60_000_000, timeout=120)
+        if output.returncode or not output.stdout:
+            raise GitHubError("Registro aún no disponible o caducado. Vuelve a elegir el trabajo para reintentar.")
+        raw = output.stdout.decode("utf-8", errors="replace")
+        if failure:
+            return log_tail(raw)
+        text = log_tail(raw[-500_000:], limit=1200, stop_at_error=False)
+        return text.replace("##[warning]", "AVISO: ").replace("##[notice]", "NOTA: ")
+
+    async def failed_log(self, repo: str, number: int, *, known=None) -> str:
+        run = known or await self.run(repo, number)
         failed = [job for job in run["jobs"] if tone_of(job["state"]) == "err" and job["id"]][:3]
 
         async def one(job):
-            output = await self._run(["api", "--hostname", "github.com", f"repos/{run['repo']}/actions/jobs/{job['id']}/logs"],
-                                     limit=60_000_000, timeout=120)
-            return "" if output.returncode else log_tail(output.stdout.decode("utf-8", errors="replace"))
+            try:
+                return await self.job_log(repo, job["id"], failure=True)
+            except GitHubError:
+                return ""
 
         parts = [f"── {job['name']} ──\n{text}" for job, text in
                  zip(failed, await asyncio.gather(*(one(job) for job in failed))) if text]
