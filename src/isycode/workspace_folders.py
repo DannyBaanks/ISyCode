@@ -11,6 +11,7 @@ import os
 import re
 import secrets
 import stat
+import time
 from pathlib import Path
 
 from isycode.workspace_authority import WorkspaceAuthority, WorkspaceAuthorityError
@@ -37,6 +38,7 @@ class WorkspaceFolders:
             directory.chmod(0o700)
         identity = hashlib.sha256(str(self.main).encode()).hexdigest()[:32]
         self.path = directory / f'{identity}.json'
+        self.stale_quarantined: Path | None = None
 
     @staticmethod
     def _identity(path: Path) -> list[int]:
@@ -78,10 +80,16 @@ class WorkspaceFolders:
         except (UnicodeError, json.JSONDecodeError) as exc:
             raise ValueError('Folder settings are unreadable') from exc
         if (not isinstance(data, dict) or set(data) != set(default)
-                or data['version'] != 1 or data['main'] != str(self.main)
-                or data['identity'] != identity or type(data['auto_edit']) is not bool
+                or data['version'] != 1 or type(data['auto_edit']) is not bool
                 or not isinstance(data['folders'], list) or len(data['folders']) > MAX_FOLDERS):
             raise ValueError('Folder settings do not match this workspace')
+        if data['main'] != str(self.main) or data['identity'] != identity:
+            # This path no longer holds the directory that wrote the settings
+            # (recreated, moved or replaced). Set the file aside and start from
+            # zero: quarantined grants are never applied, so a swapped directory
+            # cannot inherit access, and registering folders again stays possible.
+            self._quarantine_stale()
+            return default
         aliases, paths = set(), set()
         for item in data['folders']:
             keys = set(item) if isinstance(item, dict) else set()
@@ -101,6 +109,16 @@ class WorkspaceFolders:
             aliases.add(item['alias'])
             paths.add(item['path'])
         return data
+
+    def _quarantine_stale(self) -> None:
+        """Move settings written by another identity of this path aside, never delete them."""
+        target = self.path.with_name(
+            f'{self.path.name}.stale-{time.strftime("%Y%m%dT%H%M%S")}-{secrets.token_hex(4)}')
+        try:
+            self.path.rename(target)
+        except OSError:
+            raise ValueError('Folder settings do not match this workspace') from None
+        self.stale_quarantined = target
 
     def _save(self, data: dict) -> None:
         payload = json.dumps(data, ensure_ascii=False, sort_keys=True).encode()

@@ -116,6 +116,39 @@ def test_auto_edit_preference_is_disabled_by_default_and_root_scoped(tmp_path, m
     assert WorkspaceAuthority(main).policy()['grants'] == {}
 
 
+def test_settings_of_another_identity_are_quarantined_not_fatal(tmp_path, monkeypatch):
+    """A config whose directory identity no longer matches (recreated path) must not
+    brick the feature: the file is set aside, nothing is inherited, and the user can
+    register folders again from the native controls."""
+    store, main, other = make_store(tmp_path, monkeypatch)
+    store.add('other', str(other), editable=True)
+    data = json.loads(store.path.read_bytes())
+    data['identity'] = [0, 0]
+    store.path.write_text(json.dumps(data))
+    store.path.chmod(0o600)
+    tampered = store.path.read_bytes()
+    fresh = type(store)(main)
+    assert fresh.list() == []
+    assert fresh.stale_quarantined is not None and fresh.stale_quarantined.exists()
+    assert fresh.stale_quarantined.read_bytes() == tampered
+    assert not store.path.exists()
+    assert WorkspaceAuthority(main).policy()['grants'] == {}
+    # Recovery path: the native controls work again on the fresh workspace.
+    fresh.add('other', str(other), editable=True)
+    assert fresh.resolve('other') == other.resolve()
+
+
+def test_settings_for_another_workspace_path_are_quarantined_too(tmp_path, monkeypatch):
+    store, main, _other = make_store(tmp_path, monkeypatch)
+    data = {'version': 1, 'main': '/somewhere/else', 'identity': store._identity(main.resolve()),
+            'auto_edit': False, 'folders': []}
+    store.path.write_text(json.dumps(data))
+    store.path.chmod(0o600)
+    fresh = type(store)(main)
+    assert fresh.list() == []
+    assert fresh.stale_quarantined is not None
+
+
 def test_corrupt_or_unsafe_config_fails_closed(tmp_path, monkeypatch):
     store, _, other = make_store(tmp_path, monkeypatch)
     store.add('other', str(other), editable=True)
