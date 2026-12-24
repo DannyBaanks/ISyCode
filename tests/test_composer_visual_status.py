@@ -149,8 +149,13 @@ def test_overview_rail_shows_the_chat_scrollbar_only_when_it_grows(tmp_path, mon
             assert lines[0] == ' ▲ ' and lines[-1] == ' ▼ '
             top = lines.index('━━━')
             overview.scroll_end(animate=False)
-            await pilot.pause()
+            # Textual scrolls after a later refresh, so on a busy machine one pause can still see the bar at the top.
             moved = await bar_lines()
+            for _ in range(100):
+                if overview.scroll_offset.y and moved.index('━━━') > top:
+                    break
+                await pilot.pause(0.02)
+                moved = await bar_lines()
             assert moved.index('━━━') > top
             assert moved[0] == ' ▲ ' and moved[-1] == ' ▼ '
             await probe.remove()
