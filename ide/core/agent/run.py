@@ -18,6 +18,7 @@ from .providers.base import ProviderError
 from ..resident import ResidentRecorder
 from ..resident import ResidentReader
 from ..tool_execution import ToolExecutionService
+from ..mincmd import compact_history, compact_payload, root_schemas, translate as translate_root
 
 
 VISION_FOLLOWUP_TOOLS = {"isycode_mcp_discover", "isycode_mcp_describe", "isycode_mcp_execute", "isycode_motor"}
@@ -417,6 +418,7 @@ AVAILABLE_TOOLS = [
 
 DEFAULT_SYSTEM_PROMPT = """You are the ISyCode IDE agent.
 
+You see only six root commands (buscar, leer, editar, ejecutar, git, sistemas), each with an accion and args. Everything else is discovered progressively: sistemas(accion="descubrir", args={"query": "..."}) finds hub tools, sistemas(accion="describir") fetches one exact schema, sistemas(accion="delegar") executes it via ISyMCP Hub. Tool results arrive compacted with an omission marker; repeat narrower to see the rest.
 You have access to a sandboxed environment + ISyMCP Hub + OpenISy-style guided motors:
 - File operations (project_tree, read, write, edit, glob, grep)
 - Guided composite motors (isycode_motor) that run multi-step work for you in 1 call:
@@ -536,9 +538,11 @@ class Agent:
             from ..desktop_tools import CI
             tools = tools + [t for t in self.tool_execution.settings.desktop()
                              if self.ctx.mode == "coder" or t["function"]["name"] == CI]
-        return [tool for tool in tools
-                if tool["function"]["name"] not in denied
-                and self.tool_execution.settings.enabled(tool["function"]["name"])]
+        allowed = {tool["function"]["name"] for tool in tools
+                   if tool["function"]["name"] not in denied
+                   and self.tool_execution.settings.enabled(tool["function"]["name"])}
+        # Superficie mínima: el modelo ve raíces, no 29 schemas.
+        return root_schemas(allowed)
 
     def _report_progress(self, phase: str) -> None:
         self.phase = phase
@@ -589,6 +593,11 @@ class Agent:
                 break
             # 1. Get model response
             response = None
+            self.messages, compaction = compact_history(self.messages)
+            if compaction:
+                yield (f"\n🧹 Contexto compactado: {compaction['messages_compacted']} mensajes viejos, "
+                       f"~{compaction['before_tokens_est']} -> ~{compaction['after_tokens_est']} tokens estimados "
+                       f"(presupuesto {compaction['budget_tokens']}).\n")
             self._report_progress("finalizing" if final_only else "provider_wait")
             async for event in self._get_provider().stream_completion(self.messages, None if final_only else self._available_tools()):
                 if event.kind == "text":
@@ -613,7 +622,21 @@ class Agent:
                     max_turns_reached = True
                     break
                 tool_results = []
-                for tool_call in response.tool_calls:
+                for raw_call in response.tool_calls:
+                    try:
+                        translated = translate_root(raw_call.name, raw_call.arguments)
+                    except ValueError as exc:
+                        translated = None
+                        tool_call = raw_call
+                        result = ExecutionResult(False, stderr=str(exc), returncode=1,
+                                                 error_code="INVALID_ROOT_ACTION")
+                        tool_results.append({"tool_call_id": raw_call.id, "name": raw_call.name,
+                                             "content": json.dumps({"success": False, "stdout": "", "stderr": str(exc), "returncode": 1, "error_code": "INVALID_ROOT_ACTION", "evidence": {}}, ensure_ascii=False)})
+                        if self.emit_tool_text:
+                            yield f"\n❌ {raw_call.name}: {exc}"
+                        continue
+                    tool_call = (ToolCall(translated[0], translated[1], raw_call.id)
+                                 if translated else raw_call)
                     self._report_progress("tool")
                     if vision_done and tool_call.name in VISION_FOLLOWUP_TOOLS and "flowsight" in json.dumps(tool_call.arguments or {}).lower():
                         result = ExecutionResult(
@@ -671,14 +694,14 @@ class Agent:
                                 "verified" if result.success else "failed",
                                 ["IDE built-in formal contracts; not project tests"],
                             )
-                    payload = {
+                    payload = compact_payload({
                         "success": result.success,
                         "stdout": result.stdout,
                         "stderr": result.stderr,
                         "returncode": result.returncode,
                         "error_code": result.error_code,
                         "evidence": result.evidence or {},
-                    }
+                    })
                     if not result.success:
                         from ..isycode_motors import error_recovery_hint
                         hint = error_recovery_hint(tool_call.name, result.error_code or "", result.stderr or "")
@@ -687,7 +710,7 @@ class Agent:
                     result_content = json.dumps(payload, ensure_ascii=False)
                     tool_results.append({
                         "tool_call_id": tool_call.id,
-                        "name": tool_call.name,
+                        "name": raw_call.name,
                         "content": result_content,
                     })
                     if self.emit_tool_text:
@@ -727,6 +750,13 @@ class Agent:
             )
     
     async def _execute_tool(self, tool_call) -> ExecutionResult:
+        try:
+            translated = translate_root(tool_call.name, tool_call.arguments)
+        except ValueError as exc:
+            return ExecutionResult(False, stderr=str(exc), returncode=1,
+                                   error_code="INVALID_ROOT_ACTION")
+        if translated:
+            tool_call = ToolCall(translated[0], translated[1], tool_call.id)
         return await self.tool_execution.execute(
             tool_call, mode=self.ctx.mode, actor="AGENT", plan=self.ctx.plan_context,
             approve=self.on_approval, provider_recipient=self.ctx.provider_name,
