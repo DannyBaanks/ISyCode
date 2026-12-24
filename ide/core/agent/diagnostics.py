@@ -2,9 +2,28 @@
 from __future__ import annotations
 
 import json
+import sqlite3
+
 import httpx
 from core.agent.providers.base import ProviderConfig, ProviderError
 from core.agent.providers.failures import failure_kind, http_failure
+
+# Host-written refusal messages that are safe and useful to show verbatim.
+# Anything else stays generic: an arbitrary ValueError may carry user input,
+# a path or a credential, and this card is not a log viewer.
+_KNOWN_LOCAL = (
+    "Configura una clave API", "Selecciona un provider configurado",
+    "Esta conversación ya tiene un turno activo", "La conversación no existe",
+    "El historial no puede atravesar enlaces simbólicos",
+    "PROJECT_REQUIRED:", "Usa un nombre de", "Protocolo de provider no soportado",
+    "Introduce un identificador de modelo válido", "Introduce un endpoint",
+    "El puerto del endpoint", "El endpoint debe ser", "Timeout: entre",
+    "El límite de salida", "Temperatura: entre", "Autenticación no soportada",
+    "Los endpoints autenticados requieren HTTPS", "HTTP solo se admite",
+    "La suscripción usa su conector", "Este protocolo",
+    "No se pudo leer la configuración", "La configuración de providers",
+    "max_turns debe ser",
+)
 
 
 def _config(agent) -> ProviderConfig:
@@ -31,6 +50,13 @@ def agent_failure(exc: Exception, agent=None) -> dict:
         code, message = "PROVIDER_TRANSPORT", f"Se cortó la conexión con {_config(agent).name}. Lo que ya había escrito se conserva."
     elif isinstance(exc, json.JSONDecodeError):
         code, message = "INVALID_JSON", "Se recibió JSON inválido. La operación no pudo completarse."
+    elif isinstance(exc, ValueError) and str(exc).startswith(_KNOWN_LOCAL):
+        # A known local refusal (missing key, bad profile, busy conversation)
+        # is not an internal error and often happens before any turn exists
+        # to attach a diagnostic to: name it on the card itself.
+        code, message = "LOCAL_CONFIG_ERROR", str(exc)
+    elif isinstance(exc, (OSError, sqlite3.Error)):
+        code, message = "LOCAL_STATE_ERROR", "No se pudo leer o guardar el estado local de la conversación. Revisa el disco y reintenta."
     else:
         code, message = "AGENT_INTERNAL_ERROR", "El turno falló por un error interno. Consulta el diagnóstico de la conversación."
     # Frame names/locations only. Never str(exc), request/response bodies or locals.
