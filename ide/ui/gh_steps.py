@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import html
 
-from PySide6.QtCore import QSize, Qt
+from PySide6.QtCore import QSize, Qt, QTimer
 from PySide6.QtWidgets import QFrame, QHBoxLayout, QLabel, QScrollArea, QTextBrowser, QToolButton, QVBoxLayout, QWidget
 
 from core.github_hub import tone_of
@@ -106,8 +106,13 @@ class StepRow(QFrame):
         self.body.setHtml(f'<pre style="margin:0; white-space:pre-wrap; font-family:{theme.MONO}; font-size:12px;">{step_html(self.text)}</pre>')
         lines = self.text.count("\n") + 1
         self.body.setFixedHeight(min(420, max(44, lines * 17 + 24)))
+        # The end is where a failure explains itself. The height above counts only after the layout.
+        QTimer.singleShot(0, self.body, self._to_end)
+
+    def _to_end(self) -> None:
         bar = self.body.verticalScrollBar()
         bar.setValue(bar.maximum())
+        self.owner.ensureWidgetVisible(self.body)
 
 
 class StepsView(QScrollArea):
@@ -150,9 +155,12 @@ class StepsView(QScrollArea):
         self.title.setText(job["name"])
         self.note.setText(note)
         self.note.setVisible(bool(note))
-        steps = job["steps"] or ([{"name": "Registro", "state": job["state"], "started": job["started"], "finished": job["finished"], "number": 1}]
-                                 if texts else [])
-        texts = texts if texts and len(texts) == len(steps) else [""] * len(steps)
+        steps, texts, whole = list(job["steps"]), list(texts or []), False
+        if len(texts) != len(steps):
+            whole = len(texts) == 1
+            texts = [""] * len(steps) + texts[:1] * whole
+            if whole:
+                steps.append({"name": "Registro completo", "state": job["state"], "started": "", "finished": "", "number": 0})
         while len(self.rows) > len(steps):
             row = self.rows.pop()
             self.box.removeWidget(row)
@@ -165,7 +173,7 @@ class StepsView(QScrollArea):
             row.key = f"{step['number'] or index}:{step['name']}"
             row.show_step(step, text)
             # Like the page of Actions: what failed opens by itself, the rest waits for a click.
-            row.set_open(self.touched.get(row.key, tone_of(step["state"]) == "err" or not job["steps"]))
+            row.set_open(self.touched.get(row.key, tone_of(step["state"]) == "err" or whole))
         self.show()
 
     def clear(self) -> None:

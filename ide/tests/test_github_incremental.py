@@ -147,7 +147,7 @@ def test_the_log_of_a_job_is_cut_into_its_steps():
     assert parts[4:] == ["Post job cleanup.", "Cleaning up orphan processes"]
     assert split_log(raw, [step("a", 16, 17, "SKIPPED")]) == [""] and split_log("", steps) == [""] * 6
     long = "\n".join(f"2026-12-24T16:07:16.1Z {n}" for n in range(5000))
-    assert split_log(long, steps[:1])[0].split("\n") == [str(n) for n in range(4600, 5000)]
+    assert split_log(long, steps[:1])[0].split("\n") == ["… 4600 líneas antes", *(str(n) for n in range(4600, 5000))]
 
 
 def test_steps_open_what_failed_and_keep_what_the_person_opened(qtbot):

@@ -11,6 +11,9 @@ from core.ide_state import async_state_lock, project_state
 from core.sensitive_paths import has_sensitive_path_part
 
 
+MAX_CHANGES = 500   # every one is opened to know that it is text
+
+
 @dataclass(frozen=True)
 class CommitReview:
     repo: str
@@ -55,6 +58,8 @@ class ReviewedActions(LocalActions):
             # A partial stage carries a second version. Leave both untouched.
             if entry[:2] in {b" M", b"M ", b"A ", b"??"} and editable(self.folder, name):
                 changes[name] = entry[:2].decode()
+                if len(changes) == MAX_CHANGES:
+                    break
         return changes
 
     async def review(self, repo, paths):

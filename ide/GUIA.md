@@ -327,6 +327,12 @@ usar la red. Una ↓ sin número significa que GitHub tiene en la rama principal
 aún no conoce. **Traer novedades** actualiza solo esa referencia remota: tus archivos y tus ramas quedan
 igual.
 
+Al abrir la vista ves lo último que viste: la bandeja, los repositorios, su CI y el estado de tus carpetas.
+Mientras tanto se pregunta a GitHub quién eres y qué cambió. De los repositorios solo se piden los que
+cambiaron, y de las carpetas solo se leen las que se movieron o llevan más de 5 minutos sin leerse. Hasta que
+gh confirma la cuenta no se puede abrir nada; si la cuenta es otra, lo anterior se quita de la pantalla. Ese
+resumen queda en `~/.isycode-ide/`, solo para tu usuario, sin tokens ni registros de CI.
+
 ### Qué se puede hacer
 
 - **Inicio**: tu año de contribuciones, lo que espera tu revisión, tus PRs, issues, CI en rojo, avisos sin
@@ -336,13 +342,23 @@ igual.
 - **PR**: conversación, archivos con diferencias y pruebas. Puedes comentar, revisar, unir, unir cuando
   pase el CI, marcar como listo, cerrar o reabrir, y abrirlo en una copia aparte (`carpeta-pr-N`, un worktree)
   sin tocar tu carpeta.
-- **CI**: trabajos, pasos y el registro del fallo. Puedes repetir lo que falló o detener una ejecución.
+- **CI**: elige un trabajo y ve sus pasos, como en la página de Actions. Cada paso se abre con lo que
+  imprimió, y el que falló se abre solo. Mientras corre se actualizan los pasos; GitHub entrega la salida
+  cuando termina el trabajo. Se muestran las últimas 400 líneas de cada paso. Puedes repetir lo que falló o
+  detener una ejecución.
 - **Crear**: issues y PRs. Para un PR primero se sube tu rama.
-- **Carpeta**: clonar, subir la rama, comprobar el remoto, ver diferencias y bajar cambios. Si es la copia abierta en el IDE, **Editar y crear commit…** muestra los archivos de texto cambiados y permite abrir uno en el editor integrado. Guarda con Ctrl+S, marca los archivos que quieres incluir y revisa el diff antes de crear el commit.
+- **Carpeta**: clonar, subir la rama, comprobar el remoto, ver diferencias y bajar cambios.
+- **Editar y crear commit…**: aparece en la copia que tienes abierta en el IDE. Muestra los archivos de texto
+  que cambiaron y abre cualquiera en un editor pequeño. Guarda con Ctrl+S, marca los que quieras incluir y
+  revisa el diff antes de crear el commit.
 
-El botón **Revisar commit…** guarda el commit solo en esta PC. **Commit y push…** abre la misma revisión y, después de crear el commit, pide una segunda confirmación para subir esa rama a GitHub. Puedes cancelar esa segunda confirmación y dejar el commit local. La subida incluye los commits anteriores que falten en la rama remota con el mismo nombre. El nombre de rama y el destino aparecen en la confirmación.
+**Revisar commit…** guarda el commit solo en esta PC. **Commit y push…** abre la misma revisión y, con el commit
+ya creado, pide otra confirmación con la rama y el destino para subirlo a GitHub. Si la cancelas, el commit
+se queda en tu PC. La subida incluye los commits anteriores que falten en esa rama.
 
-El editor omite archivos sensibles, archivos borrados, enlaces y archivos grandes o binarios. La lista solo incluye cambios de texto completos. Los cambios preparados parcialmente se dejan fuera para que puedas revisarlos con Git.
+La lista omite archivos sensibles, borrados, enlaces, binarios y de más de 1 MB, y los que preparaste solo en
+parte. Lo que ya tenías preparado y no marcaste sigue igual. El IDE no ejecuta los hooks de Git del repositorio
+al crear el commit.
 
 Todo lo que escribe en GitHub o cambia una carpeta pide confirmación y nombra el repositorio, la acción y la
 cuenta. Unir un PR queda atado al commit que viste: si cambió, GitHub lo rechaza. Subir usa siempre el mismo

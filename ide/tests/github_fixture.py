@@ -97,6 +97,8 @@ LOG = "\n".join("2026-12-23T04:05:09.1234567Z " + row for row in (
     "##[group]Run pytest -q", "............F....", "##[endgroup]", "    def test_el_haz_llega_a_la_puerta():",
     ">       assert haz.girar(CASA) == CASA.puerta", "E       AssertionError: assert None == Point(4, 2)",
     "FAILED pruebas/test_haz.py::test_el_haz_llega_a_la_puerta", "##[error]Process completed with exit code 1.", "Post job cleanup."))
+LOG_STEPS = [("Instalar", "success", "2026-12-23T04:05:01Z", "2026-12-23T04:05:08Z"),
+             ("Run tests", "failure", "2026-12-23T04:05:09Z", "2026-12-23T04:05:09Z")]
 
 README = "# Faro\n\nLa aldea que enseña lo que hace tu agente.\n\n- Un reloj para todo\n- Nada de RAM de más\n\n```bash\nfaro abrir .\n```\n"
 
@@ -199,7 +201,8 @@ class FakeGh:
             return LOG
         if "/jobs" in text:
             return {"jobs": [{"id": 700, "name": "Tests (Linux)", "status": "completed", "conclusion": "failure", "started_at": past(minutes=50), "completed_at": past(minutes=46),
-                              "steps": [{"name": "Instalar", "status": "completed", "conclusion": "success"}, {"name": "Run tests", "status": "completed", "conclusion": "failure"}]},
+                              "steps": [{"name": name, "number": number, "status": "completed", "conclusion": state, "started_at": start, "completed_at": end}
+                                        for number, (name, state, start, end) in enumerate(LOG_STEPS, 1)]},
                              {"id": 701, "name": "Tests (macOS)", "status": "completed", "conclusion": "success", "started_at": past(minutes=50), "completed_at": past(minutes=40), "steps": []}]}
         run = {"id": 91, "name": "CI", "display_title": "El haz ilumina la carpeta", "status": "completed", "conclusion": "failure", "head_branch": "feat/haz", "event": "pull_request",
                "actor": {"login": "Fixture"}, "run_started_at": past(minutes=50), "updated_at": past(minutes=40), "run_attempt": 1}

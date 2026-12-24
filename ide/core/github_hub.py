@@ -301,6 +301,7 @@ def split_log(raw: str, steps: list[dict], limit: int = 400) -> list[str]:
     """
     ran = [index for index, step in enumerate(steps) if step["started"] and step["state"] != "SKIPPED"]
     parts: list[list[str]] = [[] for _ in steps]
+    gone = [0] * len(steps)
     if not ran:
         return ["" for _ in steps]
     at, text = 0, ""
@@ -316,8 +317,13 @@ def split_log(raw: str, steps: list[dict], limit: int = 400) -> list[str]:
         part = parts[ran[at]]
         part.append(_HIDDEN.sub("", text)[:2000])
         if len(part) > 2 * limit:  # only the end is shown
+            gone[ran[at]] += len(part) - limit
             part[:-limit] = []
-    return ["\n".join(part[-limit:]).strip("\n") for part in parts]
+    texts = []
+    for part, lost in zip(parts, gone):
+        lost += max(0, len(part) - limit)
+        texts.append((f"… {lost} líneas antes\n" if lost else "") + "\n".join(part[-limit:]).strip("\n"))
+    return texts
 
 
 class GitHubHub(GitHubService):
@@ -709,9 +715,10 @@ class GitHubHub(GitHubService):
         return run
 
     async def job_steps(self, repo: str, job: dict) -> list[str]:
-        """What each step of a finished job printed, with its colours and marks."""
+        """What each step of a finished job printed, with its colours and marks, or one text for all of it."""
         raw = await self._job_text(repo, job["id"])
-        return split_log(raw, job["steps"]) if job["steps"] else [log_tail(raw, 400)]
+        parts = split_log(raw, job["steps"])
+        return parts if any(parts) else [log_tail(raw, 400)]  # without times there is nothing to cut by
 
     async def _job_text(self, repo: str, job_id: int) -> str:
         """Actions exposes the text once the runner has uploaded it."""
