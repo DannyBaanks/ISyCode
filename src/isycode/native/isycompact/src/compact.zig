@@ -616,7 +616,18 @@ const Cues = struct {
     fn hit(s: *const zigrep.Searcher, line: []const u8) bool {
         return s.find(line, 0) != null;
     }
+
+    /// Which lines match. One pass per cue: ZiGrep keeps one DFA per thread, so
+    /// switching patterns on every line would rebuild it every time.
+    fn pass(a: Allocator, s: *const zigrep.Searcher, lines: []const Raw) Allocator.Error![]bool {
+        const out = try a.alloc(bool, lines.len);
+        for (lines, out) |l, *o| o.* = hit(s, l.text);
+        return out;
+    }
 };
+
+/// A sentence of the agent or a line of a result, before its cues are known.
+const Raw = struct { ev: u32, sub: u32, text: []const u8 };
 
 // ── the checkpoint ────────────────────────────────────────────────────────
 
@@ -970,10 +981,10 @@ fn candidates(b: *Builder) Allocator.Error![]Candidate {
     };
     if (last_agent) |k| closing[k] = true;
 
+    var said: List(Raw) = .empty;
+    var printed: List(Raw) = .empty;
     for (b.evs, 0..) |e, i| {
         const ev: u32 = @intCast(i);
-        const rec: u32 = @intCast(i * 100 / total);
-        const age = pesos.recencia_piso + rec;
         switch (e.kind) {
             .agente, .previo => {
                 var sub: u32 = 0;
@@ -981,21 +992,7 @@ fn candidates(b: *Builder) Allocator.Error![]Candidate {
                 while (it.next()) |raw| {
                     sub += 1;
                     const one = try oneLine(a, stripBullet(raw));
-                    if (one.len < 16) continue;
-                    const pend = Cues.hit(&b.cues.pendiente, one);
-                    const res = Cues.hit(&b.cues.resultado, one);
-                    const dec = Cues.hit(&b.cues.decision, one);
-                    var base: u32 = pesos.frase;
-                    if (res) base += pesos.frase_resultado;
-                    if (pend) base += pesos.frase_pendiente;
-                    if (dec) base += pesos.frase_decision;
-                    if (closing[i]) base += pesos.frase_cierre;
-                    if (e.kind == .previo) base += pesos.frase_previo;
-                    base = base * age / 100;
-                    if (!res and !dec and !pend and Cues.hit(&b.cues.narra, one)) base /= 4;
-                    const state: Section = if (rec >= 85) .activo else .hecho;
-                    const sec: Section = if (pend and rec >= 60) .siguiente else if (dec and !res) .decisiones else if (res or closing[i]) state else .contexto;
-                    try addCandidate(b, &list, ev, sub, sec, base, try clip(a, one, pesos.frase_max));
+                    if (one.len >= 16) try said.append(a, .{ .ev = ev, .sub = sub, .text = one });
                 }
             },
             .llamada => {
@@ -1007,23 +1004,55 @@ fn candidates(b: *Builder) Allocator.Error![]Candidate {
                     try std.fmt.allocPrint(a, "{s}: `{s}`", .{ try clip(a, e.note, 90), cmd })
                 else
                     try std.fmt.allocPrint(a, "`{s}`", .{cmd});
-                try addCandidate(b, &list, ev, 0, if (rec >= 85) .activo else .contexto, pesos.comando * age / 100, body);
+                const rec = percent(i, total);
+                try addCandidate(b, &list, ev, 0, if (rec >= 85) .activo else .contexto, pesos.comando * (pesos.recencia_piso + rec) / 100, body);
             },
             .resultado => {
                 var it = std.mem.splitScalar(u8, e.text, '\n');
-                var got: u32 = 0;
                 while (it.next()) |raw| {
                     const l = trim(raw);
-                    if (l.len < 8 or l.len > 400 or !Cues.hit(&b.cues.salida, l)) continue;
-                    got += 1;
-                    if (got > pesos.salida_por_resultado) break;
-                    try addCandidate(b, &list, ev, got, if (rec >= 85) .activo else .hecho, pesos.salida * age / 100, try clip(a, try oneLine(a, l), 160));
+                    if (l.len >= 8 and l.len <= 400) try printed.append(a, .{ .ev = ev, .sub = 0, .text = l });
                 }
             },
             else => {},
         }
     }
+
+    const res = try Cues.pass(a, &b.cues.resultado, said.items);
+    const pend = try Cues.pass(a, &b.cues.pendiente, said.items);
+    const dec = try Cues.pass(a, &b.cues.decision, said.items);
+    const nar = try Cues.pass(a, &b.cues.narra, said.items);
+    for (said.items, res, pend, dec, nar) |l, r, p, d, n| {
+        const rec = percent(l.ev, total);
+        var base: u32 = pesos.frase;
+        if (r) base += pesos.frase_resultado;
+        if (p) base += pesos.frase_pendiente;
+        if (d) base += pesos.frase_decision;
+        if (closing[l.ev]) base += pesos.frase_cierre;
+        if (b.evs[l.ev].kind == .previo) base += pesos.frase_previo;
+        base = base * (pesos.recencia_piso + rec) / 100;
+        if (n and !r and !p and !d) base /= 4;
+        const state: Section = if (rec >= 85) .activo else .hecho;
+        const sec: Section = if (p and rec >= 60) .siguiente else if (d and !r) .decisiones else if (r or closing[l.ev]) state else .contexto;
+        try addCandidate(b, &list, l.ev, l.sub, sec, base, try clip(a, l.text, pesos.frase_max));
+    }
+
+    const out = try Cues.pass(a, &b.cues.salida, printed.items);
+    var got: u32 = 0;
+    var of: u32 = std.math.maxInt(u32);
+    for (printed.items, out) |l, o| {
+        if (!o) continue;
+        got = if (l.ev == of) got + 1 else 1;
+        of = l.ev;
+        if (got > pesos.salida_por_resultado) continue;
+        const rec = percent(l.ev, total);
+        try addCandidate(b, &list, l.ev, got, if (rec >= 85) .activo else .hecho, pesos.salida * (pesos.recencia_piso + rec) / 100, try clip(a, try oneLine(a, l.text), 160));
+    }
     return list.items;
+}
+
+fn percent(i: usize, total: usize) u32 {
+    return @intCast(i * 100 / total);
 }
 
 fn stripBullet(s: []const u8) []const u8 {
