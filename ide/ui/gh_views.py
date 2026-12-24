@@ -595,9 +595,9 @@ class LocalStrip(QFrame):
                  "create": here and bool(default) and bool(branch) and branch != default and current is None,
                  "current": here and current is not None and branch != default}
         self.buttons["push"].setText("Subir rama…" if unpublished else f"Subir {many(ahead or 0, 'commit', 'commits')}…")
-        self.buttons["pull"].setEnabled(status is None or not status.fresh or status.can_update)
+        self.buttons["pull"].setEnabled(True)  # diverged opens the exits dialog, not a dead button
         self.buttons["pull"].setToolTip("" if self.buttons["pull"].isEnabled() else
-                                        "Guarda o quita tus cambios locales antes: bajar solo avanza una carpeta limpia y sin commits propios.")
+                                        "Bajar o integrar los cambios de GitHub; si la rama divergió, eliges cómo.")
         if current:
             self.buttons["current"].setText(f"PR #{current['number']} · {current['verdict'][0]}")
             self.buttons["current"].setProperty("number", current["number"])
