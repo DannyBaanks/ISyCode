@@ -630,7 +630,22 @@ const Candidate = struct {
     ids: []const u32,
     words: []const u64,
     len: usize,
-    taken: bool = false,
+};
+
+/// Queue entry of the greedy cover; ties go to the newer line.
+const Entry = struct {
+    gain: u64,
+    cost: u64,
+    order: u32,
+    id: u32,
+
+    fn first(_: void, x: Entry, y: Entry) std.math.Order {
+        const l = x.gain * y.cost;
+        const r = y.gain * x.cost;
+        if (l != r) return std.math.order(r, l);
+        if (x.order != y.order) return std.math.order(y.order, x.order);
+        return std.math.order(x.id, y.id);
+    }
 };
 
 const Line = struct { order: u64, text: []const u8 };
@@ -722,26 +737,25 @@ pub fn summarize(a: Allocator, evs: []const Event, total_lines: u32, opt: Option
     try openErrors(&b, lists.getPtr(.bloqueado), budget * pesos.parte_errores / 100);
     try files(&b, &archivos, budget * pesos.parte_archivos / 100);
 
-    // Greedy cover with the candidate lines: best gain per character first.
+    // Greedy cover: the best gain per character goes first. A line's gain only
+    // goes down as others are printed, so a queue of old gains is an upper
+    // bound: a line whose fresh gain still leads is the one a full scan picks.
     const cands = try candidates(&b);
-    while (true) {
-        var best: ?usize = null;
-        var best_gain: u64 = 0;
-        for (cands, 0..) |c, i| {
-            if (c.taken or c.len + 1 > b.left) continue;
-            const g = gain(&b, c);
-            if (g < pesos.ganancia_minima) continue;
-            if (best) |k| {
-                const l = g * (cands[k].len + pesos.costo_linea);
-                const r = best_gain * (c.len + pesos.costo_linea);
-                if (l < r or (l == r and c.order <= cands[k].order)) continue;
-            }
-            best = i;
-            best_gain = g;
+    var queue: std.PriorityQueue(Entry, void, Entry.first) = .empty;
+    for (cands, 0..) |c, i| {
+        const g = gain(&b, c);
+        if (g >= pesos.ganancia_minima) try queue.push(a, .{ .gain = g, .cost = c.len + pesos.costo_linea, .order = c.order, .id = @intCast(i) });
+    }
+    while (queue.pop()) |top| {
+        const c = cands[top.id];
+        if (c.len + 1 > b.left) continue;
+        const g = gain(&b, c);
+        if (g < pesos.ganancia_minima) continue;
+        if (g != top.gain) {
+            try queue.push(a, .{ .gain = g, .cost = top.cost, .order = top.order, .id = top.id });
+            continue;
         }
-        const k = best orelse break;
-        cands[k].taken = true;
-        _ = try b.emit(lists.getPtr(cands[k].section), cands[k].order, cands[k].text);
+        _ = try b.emit(lists.getPtr(c.section), c.order, c.text);
     }
 
     var out: List(u8) = .empty;
