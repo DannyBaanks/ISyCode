@@ -15,6 +15,7 @@ from . import theme
 from .app import AppController
 from .thread import AgentWorker
 from .panels.chat import ChatPanel
+from .token_meter import TokenMeter
 from .panels.config import ConfigPanel
 from .panels.conversations import ConversationsPanel
 from .panels.github import GitHubPanel
@@ -563,6 +564,8 @@ class MainWindow(QMainWindow):
         self.chat = ChatPanel()
         self.chat.provider_setup_requested.connect(self.open_providers)
         self.chat.prompt_submitted.connect(self._start_agent)
+        self.chat.message_retry_requested.connect(self._retry_from_message)
+        self.chat.message_branch_requested.connect(self._branch_from_message)
         self.chat.stop_button.clicked.connect(self._stop_agent)
         self.chat.input.escape_pressed.connect(self._stop_agent)
         self.workspace = WorkspacePanel()
@@ -721,9 +724,9 @@ class MainWindow(QMainWindow):
     def _build_statusbar(self) -> None:
         self.status_label = QLabel()
         self.statusBar().addWidget(self.status_label, stretch=1)
-        self.context_meter = QLabel("~0 tokens")
-        self.context_meter.setToolTip("Contexto estimado de la conversación, calculado por la longitud del texto. No es el conteo exacto del modelo.")
-        theme.set_role(self.context_meter, "muted")
+        self.context_meter = TokenMeter()
+        self._turn_started_at = 0.0
+        self._turn_chars = 0
         self.git_notice = QLabel("Git")
         theme.set_role(self.git_notice, "muted")
         self.git_notice.setCursor(Qt.CursorShape.PointingHandCursor)
@@ -733,7 +736,27 @@ class MainWindow(QMainWindow):
         self._update_statusbar()
 
     def _update_context_meter(self, tokens: int) -> None:
-        self.context_meter.setText(f"~{tokens:,} tokens")
+        """Estimated context until a provider reports real input usage."""
+        from core.token_usage import context_limit
+        provider = self.provider_combo.currentData() or ""
+        model = self.model_combo.currentText()
+        book = self.context_meter.book
+        reported = book.conversation.last_input_tokens
+        if reported is not None:
+            self.context_meter.set_context(reported, context_limit(provider, model), False)
+        else:
+            self.context_meter.set_context(tokens, context_limit(provider, model), True)
+
+    def _on_usage_reported(self, event: dict) -> None:
+        usage = self.context_meter.book.record(
+            event.get("provider", ""), event.get("model", ""), event.get("usage"))
+        if usage is not None and self._turn_started_at:
+            import time as _time
+            elapsed = max(0.001, _time.monotonic() - self._turn_started_at)
+            self.context_meter.set_live_rate(
+                self.context_meter.book.turn.output_tokens / elapsed, estimated=False)
+        self._update_context_meter(self._total_tokens_estimated)
+        self.context_meter.refresh()
 
     def _project_git_status(self, status) -> None:
         if status is None:
@@ -800,6 +823,8 @@ class MainWindow(QMainWindow):
         self.panel_bar.conversation_title.setText("Nueva conversación")
         self.chat.clear_log()
         self._total_tokens_estimated = 0
+        self.context_meter.book.reset()
+        self.context_meter.set_live_rate(None)
         self._update_context_meter(0)
         self.chat.add_system_message("Nueva sesión iniciada.")
         self.controller.ui_state_bus.emit("session_changed", session=None)
@@ -856,6 +881,15 @@ class MainWindow(QMainWindow):
         except ValueError:
             self.chat.add_system_message("La conexión o el modelo guardados ya no están disponibles. Elige otros junto a la caja de texto antes de enviar; la conversación seguirá con los que elijas.")
         transcript = self.controller.conversations.transcript(session_id)
+        self.context_meter.book.reset()
+        self.context_meter.set_live_rate(None)
+        for event in self.controller.conversations.events(session_id):
+            payload = event.get("payload") or {}
+            if payload.get("type") == "usage":
+                self.context_meter.book.record(payload.get("provider", ""),
+                                               payload.get("model", ""),
+                                               payload.get("usage"))
+        self.context_meter.book.begin_turn()
         status = self.controller.conversations.turn_status(session_id)
         # Events (saved reasoning, decisions, failures) belong to a turn: replay them inside
         # that turn instead of piling them up after the whole transcript.
@@ -1280,6 +1314,71 @@ class MainWindow(QMainWindow):
         except Exception:
             pass
 
+    def _fork_conversation(self, count: int) -> str | None:
+        """Branch the current conversation keeping its first ``count`` messages."""
+        # Seed from the visible records: streaming segments do not map 1:1
+        # to stored messages, and the marker must not leak into the fork.
+        records = self.chat.message_records()
+        provider = self.provider_combo.currentData() or ""
+        model = self.model_combo.currentText()
+        protocol = ""
+        title = "Nueva conversación"
+        if self._session_id is not None:
+            selected = next((item for item in self.controller.conversations.list()
+                             if item["id"] == self._session_id), None)
+            if selected:
+                provider = selected["provider"] or provider
+                model = selected["model"] or model
+                protocol = selected["protocol"] or ""
+                title = selected["title"]
+        return self.controller.conversations.create_seeded(
+            records[:count], title=title, provider=provider, model=model,
+            protocol=protocol)
+
+    def _branch_from_message(self, index: int) -> None:
+        """Seguir desde aquí en un chat nuevo, sin tocar esta conversación."""
+        if self._worker is not None and self._worker.isRunning():
+            self.chat.add_system_message("Detén el turno actual antes de ramificar.")
+            return
+        records = self.chat.message_records()
+        if not 0 <= index < len(records):
+            return
+        try:
+            forked = self._fork_conversation(index + 1)
+        except ValueError as exc:
+            self.chat.add_system_message(str(exc))
+            return
+        self.conversations_panel.refresh()
+        self._resume_session(forked)
+        self.chat.add_system_message("Conversación ramificada desde ese mensaje; la original quedó intacta.")
+
+    def _retry_from_message(self, index: int) -> None:
+        """Reintentar regenerando en una rama nueva; el historial no se pierde."""
+        if self._worker is not None and self._worker.isRunning():
+            self.chat.add_system_message("Detén el turno actual antes de reintentar.")
+            return
+        records = self.chat.message_records()
+        if not 0 <= index < len(records):
+            return
+        # The prompt to regenerate: the message itself if it is the user's,
+        # otherwise the user prompt that produced this answer.
+        prompt_index = index
+        while prompt_index >= 0 and records[prompt_index]["role"] != "user":
+            prompt_index -= 1
+        if prompt_index < 0:
+            self.chat.add_system_message("No hay un mensaje tuyo desde el que reintentar.")
+            return
+        prompt = records[prompt_index]["content"]
+        try:
+            forked = self._fork_conversation(prompt_index)
+        except ValueError as exc:
+            self.chat.add_system_message(str(exc))
+            return
+        self.conversations_panel.refresh()
+        self._resume_session(forked)
+        self.chat.add_system_message("Reintentando en una rama nueva; la conversación original quedó intacta.")
+        self._start_agent(prompt)
+
     def _retry_last_prompt(self, prompt: str) -> None:
         if prompt:
             self._start_agent(prompt)
@@ -1344,6 +1443,8 @@ class MainWindow(QMainWindow):
         self.conversations_panel.set_current(self._session_id)
         self._provider_replacement_required = False
         self._total_tokens_estimated = 0
+        self.context_meter.book.reset()
+        self.context_meter.set_live_rate(None)
         self._update_context_meter(0)
         self.panel_bar.conversation_title.setText("Nueva conversación")
         self.chat.clear_log()
@@ -1523,6 +1624,11 @@ class MainWindow(QMainWindow):
             self.conversations_panel.set_current(self._session_id)
         self.chat.live = True
         self._flight = None
+        import time as _time
+        self._turn_started_at = _time.monotonic()
+        self._turn_chars = 0
+        self.context_meter.book.begin_turn()
+        self.context_meter.set_live_rate(None)
         self.chat.set_status_working()
         self._stream_active = False
         self._tool_cards.clear()
@@ -1563,6 +1669,7 @@ class MainWindow(QMainWindow):
         self._worker.allow_bash_session = self._bash_allow_session == session_key
         self.permissions.setEnabled(False)
         self._worker.text_chunk.connect(self._on_chunk)
+        self._worker.usage_reported.connect(self._on_usage_reported)
         self._worker.reasoning_chunk.connect(self._on_reasoning)
         self._worker.progress.connect(self.chat.set_agent_progress)
         self._worker.tool_call.connect(self._on_tool_call)
@@ -1579,6 +1686,13 @@ class MainWindow(QMainWindow):
             self._stream_active = True
         self.chat.append_chunk(chunk)
         self._total_tokens_estimated += max(1, len(chunk) // 4)
+        self._turn_chars += len(chunk)
+        if self._turn_started_at and not self.context_meter.book.turn.requests:
+            import time as _time
+            from core.token_usage import estimate_tokens
+            elapsed = max(0.001, _time.monotonic() - self._turn_started_at)
+            self.context_meter.set_live_rate(
+                estimate_tokens("x" * self._turn_chars) / elapsed, estimated=True)
         self._update_context_meter(self._total_tokens_estimated)
 
     def _on_reasoning(self, chunk: str) -> None:
