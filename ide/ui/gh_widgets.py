@@ -68,6 +68,16 @@ def lasted(started: str, finished: str) -> str:
     return f"{seconds // 60} min {seconds % 60} s" if seconds < 3600 else f"{seconds // 3600} h {seconds % 3600 // 60} min"
 
 
+def clock(started: str, usual: int = 0) -> str:
+    """Time of something that is running, and what it usually takes."""
+    if parse_date(started) is None:
+        return ""
+    gone = lasted(started, datetime.now(timezone.utc).isoformat()) or "0 s"
+    if not usual:
+        return gone
+    return f"{gone} de ~{usual} s" if usual < 60 else f"{gone} de ~{round(usual / 60)} min"
+
+
 def pill(text: str = "", tone: str = "none") -> QLabel:
     label = QLabel(text)
     label.setTextFormat(Qt.TextFormat.PlainText)

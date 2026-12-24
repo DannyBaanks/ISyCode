@@ -169,3 +169,35 @@ def test_steps_open_what_failed_and_keep_what_the_person_opened(qtbot):
     assert view.rows[0].opened and not view.rows[1].opened and "<b>listo</b>" in view.toPlainText()
     view.show_job({**done, "id": 6}, texts)
     assert not view.rows[0].opened and view.rows[1].opened
+
+
+def test_running_steps_have_a_clock_and_an_estimate(qtbot, window):
+    from datetime import datetime, timedelta, timezone
+    from ui.gh_widgets import VIEW
+    begin = (datetime.now(timezone.utc) - timedelta(seconds=130)).isoformat()
+    step = {"name": "Run tests", "number": 1, "started": begin, "finished": "", "state": "IN_PROGRESS"}
+    run = {"id": 5, "repo": "Fixture/faro", "title": "CI", "workflow": "CI", "branch": "x", "author": "y", "started": begin, "updated": begin,
+           "state": "IN_PROGRESS", "done": False, "attempt": 1, "flow": 9, "checked": begin,
+           "jobs": [{"id": n, "name": name, "state": "IN_PROGRESS", "started": begin, "finished": "", "steps": [step]}
+                    for n, name in ((1, "Linux"), (2, "Mac"))]}
+    asked = []
+
+    async def one(_repo, _number):
+        return {**run, "jobs": [dict(job) for job in run["jobs"]]}
+
+    async def timings(repo, flow, skip=0):
+        asked.append((repo, flow, skip))
+        return {"Mac": {"": 600, "Run tests": 260}}
+    window.github_panel.service.run, window.github_panel.service.timings = one, timings
+    panel = connect(qtbot, window)
+    panel.open_run("Fixture/faro", 5, 2)            # the check that was clicked, not the first job
+    settle(qtbot, panel)
+    page = panel.run_page
+    assert page.log.title.text() == "Mac" and asked == [("Fixture/faro", 9, 5)]
+    row = page.log.rows[0]
+    assert "de ~4 min" in row.time.text() and 45 <= row.bar.value() <= 60 and not row.bar.isHidden()
+    assert "de ~10 min" in page.jobs.item(1).data(VIEW)["right"] and "~" not in page.jobs.item(0).data(VIEW)["right"]
+    assert page._clock.isActive() and panel._live.interval() == 6000
+    panel._load_run()
+    settle(qtbot, panel)
+    assert len(asked) == 1 and page.log.title.text() == "Mac"

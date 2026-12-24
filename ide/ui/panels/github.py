@@ -16,9 +16,9 @@ from PySide6.QtGui import QDesktopServices, QKeySequence, QShortcut
 from PySide6.QtWidgets import (QDialog, QDialogButtonBox, QFileDialog, QHBoxLayout, QLabel, QMenu, QPlainTextEdit,
                                QPushButton, QSplitter, QStackedWidget, QVBoxLayout, QWidget)
 
-from core import github_cache, github_local
+from core import commit_names, github_cache, github_local
 from core.github_hub import GitHubHub, prompt_fix_ci, prompt_issue, prompt_review, tone_of
-from core.github_changes import ReviewedActions
+from core.github_changes import ReviewedActions, preselected
 from core.github_local import LocalCopy, LocalMap, copies_of, suggested_roots
 from core.github_service import GitHubError
 from core.signature import signed
@@ -29,6 +29,7 @@ from ui.gh_widgets import Spinner, button, full_date, plain
 from ui.icons import icon
 
 LIVE_EVERY = 20_000     # ms between looks at a CI that is running, only while its page is on screen
+RUN_EVERY = 6_000       # the page of one run: its steps move faster
 
 
 class GitHubJob(QThread):
@@ -86,6 +87,7 @@ class GitHubPanel(QWidget):
         super().__init__(parent)
         self.controller = controller
         self.busy_guard = busy_guard or (lambda: False)
+        self.model_selection = lambda: ("", "")     # (connection, model) of the conversation
         self.service = GitHubHub()
         self.map = LocalMap()
         self._worker = None                 # the write in progress, local or remote
@@ -120,7 +122,6 @@ class GitHubPanel(QWidget):
         self.front.addWidget(self.welcome)
         self.front.addWidget(self._build_main())
         self._live = QTimer(self)
-        self._live.setInterval(LIVE_EVERY)
         self._live.timeout.connect(self._look_again)
         QShortcut(QKeySequence("F5"), self, self.refresh_current, context=Qt.ShortcutContext.WidgetWithChildrenShortcut)
         self._controls()
@@ -186,7 +187,7 @@ class GitHubPanel(QWidget):
         self.repo_page.local.copy_chosen.connect(self._choose_copy)
         self.pull_page = PullPage()
         self.pull_page.action.connect(self._pull_action)
-        self.pull_page.check_opened.connect(lambda run: self.open_run(self.pull_page.data["repo"], run))
+        self.pull_page.check_opened.connect(lambda run, job: self.open_run(self.pull_page.data["repo"], run, job))
         self.pull_page.diff_needed.connect(self._load_pull_diff)
         self.issue_page = IssuePage()
         self.issue_page.action.connect(self._issue_action)
@@ -197,6 +198,8 @@ class GitHubPanel(QWidget):
         self._job_texts = None
         self._job_note = ""
         self._log_target = None
+        self._timed = None
+        self._commit_dialog = None
         self.commit_page = CommitPage()
         self.commit_page.action.connect(lambda key: key == "web" and self._open_web(self.commit_page.data["url"]))
         self.release_page = ReleasePage()
@@ -874,8 +877,9 @@ class GitHubPanel(QWidget):
     def _watch(self) -> None:
         """Look again only at what is running and only while it can be seen."""
         if self.isVisible() and self._is_live():
-            if not self._live.isActive():
-                self._live.start()
+            every = RUN_EVERY if self.pages.currentWidget() is self.run_page else LIVE_EVERY
+            if not self._live.isActive() or self._live.interval() != every:
+                self._live.start(every)
         else:
             self._live.stop()
 
@@ -1007,7 +1011,7 @@ class GitHubPanel(QWidget):
         return syncs.setdefault(folder, ReviewedActions(folder))
 
     def _local_action(self, key: str) -> None:
-        {"edit": self.edit_changes, "open": self.open_folder, "clone": self.clone, "link": self.link_folder, "check": self.refresh_remote,
+        {"commit": self.create_commit, "edit": self.edit_changes, "open": self.open_folder, "clone": self.clone, "link": self.link_folder, "check": self.refresh_remote,
          "pull": self.preview_pull, "push": self.push_branch, "diff": self.show_differences, "create": self.create_pull,
          "current": lambda: self.open_pull(self._selected_repo, int(self.repo_page.local.buttons["current"].property("number") or 0))}[key]()
 
@@ -1134,56 +1138,101 @@ class GitHubPanel(QWidget):
         def refresh():
             self._read("changes", sync.changed_files, dialog.show_files, dialog.note.setText)
 
-        def failed(text):
-            dialog.setEnabled(True)
-            dialog.note.setText(text)
-
-        def written(head, review, push):
-            dialog.setEnabled(True)
-            dialog.message.clear()
-            dialog.accept()
-            self._set_notice(f"Commit {head[:8]} guardado en {review.branch}.", "success")
-            if push:
-                self._after_write(lambda: self._offer_push(repo, folder, review.branch, head))
-
-        def confirm(review, message, push):
-            dialog.setEnabled(True)
-            if not dialog.isVisible() or not dialog.confirm(review, message, push):
-                return
-            dialog.setEnabled(False)
-            if not self._job(lambda: sync.commit_review(review, message, operator_approved=True),
-                             lambda head: written(head, review, push), mutating=True, failed=failed,
-                             notice="Creando el commit…"):
-                failed(self.notice.text())
-
-        def review(paths, message, push):
-            dialog.setEnabled(False)
-            self._read("review", lambda: sync.review(repo, paths),
-                       lambda result: confirm(result, message, push), failed)
-
         def closed(_result):
-            for slot in ("changes", "review"):
-                job = self._readers.pop(slot, None)
-                if job:
-                    self._old_jobs.add(job)
-                    job.cancel()
+            self._stop_readers("changes")
             self._quick_edit = None
             dialog.deleteLater()
             self.folder_touched(folder)
 
         dialog.refresh.connect(refresh)
-        dialog.review.connect(review)
+        dialog.commit.connect(lambda: QTimer.singleShot(0, self, self.create_commit))
         dialog.finished.connect(closed)
         dialog.open()
         refresh()
 
-    def _offer_push(self, repo, folder, branch, head):
-        lines = [f"Publicar {branch} hasta {head[:12]} en {repo}, en la rama del mismo nombre.",
-                 "Se subirán también los commits anteriores que falten en esa rama.", folder]
-        if branch == self._repos.get(repo, {}).get("branch"):
-            lines.append("Es la rama principal. Se publicará directamente, sin PR.")
-        if Confirm("Subir commits a GitHub", lines, "Subir", who=self._login, parent=self).exec() != QDialog.DialogCode.Accepted:
+    def _stop_readers(self, *slots) -> None:
+        for slot in slots:
+            job = self._readers.pop(slot, None)
+            if job:
+                self._old_jobs.add(job)
+                job.cancel()
+
+    def create_commit(self) -> None:
+        """Everything ready in one window, for any folder: the person only checks it and picks the name."""
+        from ui.gh_commit import CommitDialog
+        folder, repo = self._selected_folder, self._selected_repo
+        state, known = self._states.get(folder), self._overviews.get(repo) or self._repos.get(repo, {})
+        if not folder or state is None:
             return
+        if self.busy_guard() or self._writing():
+            self._write_failed("Espera a que termine la operación en curso antes de crear el commit.")
+            return
+        sync = self._sync(folder)
+        provider, model = self.model_selection()
+        dialog = self._commit_dialog = CommitDialog(
+            repo, folder, who=self._login, main=state.branch == known.get("branch"), waiting=state.ahead or 0,
+            can_push=known.get("permission", "WRITE") in {"ADMIN", "MAINTAIN", "WRITE"},
+            model=model if provider and model else "", parent=self)
+        history: dict = {}
+
+        async def read():
+            changes, left = await sync.changes()
+            history["all"] = await sync.subjects()
+            return changes, left
+
+        async def review(paths, states):
+            result = await sync.review(repo, paths)
+            return result, commit_names.suggest(states, result.diff, history["all"], await sync.subjects(paths))
+
+        async def think(diff, branch):
+            client = self.controller.provider_registry.get(provider, model)
+            try:
+                async with asyncio.timeout(90):
+                    answer = await client.complete(commit_names.request(diff, history["all"], branch), tools=None)
+            except Exception:
+                raise GitHubError(f"{model} no respondió. Revisa la conexión en Conexiones, o escribe el nombre.") from None
+            finally:
+                await client.close()
+            names = commit_names.read_answer(answer.content)
+            if not names:
+                raise GitHubError(f"{model} no propuso nombres. Puedes volver a intentarlo o escribir uno.")
+            return names
+
+        def written(head, branch, push):
+            dialog.set_busy(False)
+            dialog.accept()
+            self._set_notice(f"Commit {head[:8]} guardado en {branch}.", "success")
+            if push:
+                self._after_write(lambda: self._push_commit(repo, folder, branch, head))
+
+        def accept(result, message, push):
+            dialog.set_busy(True, "Creando el commit…")
+            if not self._job(lambda: sync.commit_review(result, message, operator_approved=True),
+                             lambda head: written(head, result.branch, push), mutating=True, failed=refused,
+                             notice="Creando el commit…"):
+                dialog.fail(self.notice.text())
+
+        def refused(text):
+            dialog.fail(text)
+            dialog.ask_review()     # the files may be others by now
+
+        def closed(_result):
+            self._stop_readers("commit-files", "commit-review", "commit-names")
+            self._commit_dialog = None
+            dialog.deleteLater()
+            self.folder_touched(folder)
+
+        dialog.review_needed.connect(lambda paths: self._read(
+            "commit-review", lambda states=dialog.states(): review(paths, states), lambda found: dialog.show_review(*found), dialog.fail))
+        dialog.names_needed.connect(lambda: self._read(
+            "commit-names", lambda chosen=dialog.review: think(chosen.diff, chosen.branch), dialog.show_names, dialog.stop_thinking))
+        dialog.accepted_with.connect(accept)
+        dialog.finished.connect(closed)
+        dialog.open()
+        self._read("commit-files", read, lambda found: dialog.show_changes(*found, preselected(found[0])), dialog.fail)
+
+    def _push_commit(self, repo, folder, branch, head):
+        """The window of the commit already said where it goes and what else goes with it."""
         sync = self._sync(folder)
 
         def ready(_state):
@@ -1194,7 +1243,7 @@ class GitHubPanel(QWidget):
 
         self._job(lambda: sync.push_head(repo, branch, head, operator_approved=True), ready,
                   mutating=True, notice="Subiendo commits…",
-                  failed=lambda text: self._write_failed(f"El commit {head[:8]} sigue en tu PC. {text}"))
+                  failed=lambda text: self._write_failed(f"El commit {head[:8]} quedó en tu PC. {text}"))
 
     def push_branch(self) -> None:
         state, repo, folder = self._states.get(self._selected_folder), self._selected_repo, self._selected_folder
@@ -1501,13 +1550,17 @@ class GitHubPanel(QWidget):
         self._job(lambda: self.service.create_issue(repo, title, text, operator_approved=True), created, mutating=True, notice="Creando el issue…")
 
     # --- CI and commits ------------------------------------------------------------------------------------------------------------
-    def open_run(self, repo: str, number: int) -> None:
+    def open_run(self, repo: str, number: int, job: int = 0) -> None:
+        """``job`` is the one the person clicked in the checks of a PR."""
         self._select_repo(repo)
         self._run_target = (repo, number)
         if self.run_page.data.get("repo") != repo or self.run_page.data.get("id") != number:
             self._job_id = self._log_target = self._job_texts = None
             self._job_note = ""
             self.run_page.start(repo, number)
+        if job and job != self._job_id:
+            self._log_target = self._job_texts = None
+            self._job_id, self._job_note = job, ""
         self.pages.setCurrentWidget(self.run_page)
         self._load_run()
 
@@ -1517,11 +1570,16 @@ class GitHubPanel(QWidget):
         def ready(run):
             if self._run_target != target:
                 return
-            if self.run_page.data.get("attempt") != run["attempt"]:
+            if self.run_page.data and self.run_page.data.get("attempt") != run["attempt"]:
                 self._job_id = self._log_target = self._job_texts = None
                 self.run_page.log.clear()
             self.run_page.show_run(run)
-            if self._job_id is not None:
+            if not run["done"] and run["flow"] and self._timed != target:
+                self._timed = target
+                # An estimate is a help and not the page: without it the clocks still run.
+                self._read("timings", lambda: self.service.timings(target[0], run["flow"], target[1]),
+                           lambda known: self.run_page.set_timings(known) if self._run_target == target else None, lambda _text: None)
+            if any(job["id"] == self._job_id for job in run["jobs"]):
                 self._show_job()
             elif run["jobs"]:
                 # What a person would open first: what failed, then what is running.
@@ -1552,7 +1610,7 @@ class GitHubPanel(QWidget):
         token = (*self._run_target, run["attempt"], job["id"])
         if tone_of(job["state"]) == "run":
             # The API of GitHub gives the steps while they run and the text only at the end.
-            self._job_note = "Sigue corriendo. La salida de cada paso aparece cuando termina el trabajo."
+            self._job_note = "En vivo. GitHub entrega la salida de cada paso cuando termina el trabajo."
         elif job["id"] and self._log_target != token:
             self._log_target = token
             self._job_note = "Trayendo la salida…"

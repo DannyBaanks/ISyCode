@@ -606,6 +606,7 @@ class MainWindow(QMainWindow):
         self.panel_bar.add_panel("Conversaciones", self.conversations_panel, status="")
 
         self.github_panel = GitHubPanel(self.controller, busy_guard=lambda: self._agent_busy() or self._host_tool_busy())
+        self.github_panel.model_selection = lambda: (self.provider_combo.currentData(), self.model_combo.currentText())
         self.github_panel.folder_open_requested.connect(self._switch_workspace)
         self.github_panel.project_status_changed.connect(self._project_git_status)
         self.github_panel.project_state_changed.connect(self._project_git_state)

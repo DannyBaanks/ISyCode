@@ -5,14 +5,14 @@ from __future__ import annotations
 import html
 from pathlib import Path
 
-from PySide6.QtCore import QSize, Qt, Signal
+from PySide6.QtCore import QSize, Qt, QTimer, Signal
 from PySide6.QtWidgets import (QBoxLayout, QButtonGroup, QCheckBox, QComboBox, QDialog, QDialogButtonBox, QFileDialog,
                                QFrame, QHBoxLayout, QLabel, QLineEdit, QListWidget, QMenu, QPlainTextEdit, QPushButton,
                                QScrollArea, QSizePolicy, QSplitter, QStackedWidget, QTabWidget, QVBoxLayout, QWidget)
 
 from core.github_hub import tone_of
 from . import theme
-from .gh_widgets import (MERGED, ROW, TONES, Card, DiffView, Flow, LanguageBar, Prose, RowList, YearLights, ago, button,
+from .gh_widgets import (MERGED, ROW, TONES, VIEW, Card, DiffView, Flow, LanguageBar, Prose, RowList, YearLights, ago, button, clock,
                          full_date, lasted, pill, plain, set_pill, split_diff)
 from .gh_steps import StepsView
 from .icons import icon
@@ -535,8 +535,8 @@ class LocalStrip(QFrame):
         self.actions = Flow()
         self.buttons = {}
         for key, text, symbol, variant in (
-                ("edit", "Editar y crear commit…", "code", ""),
-                ("open", "Abrir en el IDE", "code", "primary"), ("clone", "Clonar en esta PC…", "clone", "primary"),
+                ("commit", "Crear commit…", "commit", "primary"), ("edit", "Editar archivos…", "code", ""),
+                ("open", "Abrir en el IDE", "code", ""), ("clone", "Clonar en esta PC…", "clone", "primary"),
                 ("pull", "Bajar cambios…", "pull-down", ""), ("push", "Subir commits…", "push", ""),
                 ("create", "Crear PR…", "pull", ""), ("current", "", "pull", ""), ("check", "Comprobar remoto", "refresh", ""),
                 ("diff", "Ver diferencias", "compare", "ghost"), ("link", "Ya la tengo: elegir carpeta…", "folder", "ghost")):
@@ -589,7 +589,7 @@ class LocalStrip(QFrame):
         current = next((pull for pull in (overview or {}).get("pulls", []) if not pull["fork"] and pull["head"] == branch), None)
         writable = overview is None or overview["permission"] in {"ADMIN", "MAINTAIN", "WRITE"}
         unpublished = here and state is not None and bool(branch) and not state.published
-        shown = {"edit": here and active, "open": here and not active, "clone": not here, "link": not here, "check": here, "pull": here and bool(behind),
+        shown = {"commit": here and bool(branch) and bool(dirty) and not conflicts, "edit": here and active, "open": here and not active, "clone": not here, "link": not here, "check": here, "pull": here and bool(behind),
                  "push": here and writable and (bool(ahead) or unpublished), "diff": here and status is not None and bool(status.target) and status.head != status.target,
                  "create": here and bool(default) and bool(branch) and branch != default and current is None,
                  "current": here and current is not None and branch != default}
@@ -866,7 +866,7 @@ class DiffPane(QSplitter):
 
 
 class PullPage(DetailPage):
-    check_opened = Signal(int)
+    check_opened = Signal(object, object)   # run and job
     diff_needed = Signal()
 
     def __init__(self, parent=None):
@@ -890,7 +890,7 @@ class PullPage(DetailPage):
         self.diff = DiffPane()
         self.tabs.addTab(self.diff, "Archivos")
         self.checks = RowList("Pruebas del PR")
-        self.checks.opened.connect(lambda run: run and self.check_opened.emit(run))
+        self.checks.opened.connect(lambda target: target and target[0] and self.check_opened.emit(*target))
         self.tabs.addTab(self.checks, "Pruebas")
         self.tabs.currentChanged.connect(lambda index: index == 1 and self.diff_needed.emit())
         self.box.addWidget(self.tabs, 1)
@@ -924,7 +924,7 @@ class PullPage(DetailPage):
             symbol, color = state_symbol(check["state"])
             word = CHECK_WORDS.get(check["state"], check["state"].lower())
             time = lasted(check["started"], check["finished"])
-            rows.append((check["run"] or None, {"symbol": symbol, "color": color, "title": check["name"],
+            rows.append(((check["run"], check["job"]) if check["run"] else None, {"symbol": symbol, "color": color, "title": check["name"],
                                                 "sub": " · ".join(filter(None, [check["group"], word])), "right": time}))
         if not rows:
             rows = [(None, {"symbol": "none", "title": "Este PR no tiene pruebas", "sub": "El repositorio no corre nada en esta rama."})]
@@ -991,9 +991,33 @@ class RunPage(DetailPage):
         split.setStretchFactor(1, 1)
         split.setSizes([360, 640])
         self.box.addWidget(split, 1)
+        self.timings: dict = {}
+        self._clock = QTimer(self)
+        self._clock.setInterval(1000)
+        self._clock.timeout.connect(self._tick)
+
+    def set_timings(self, known: dict) -> None:
+        self.timings = known
+        self._tick()
+
+    def _tick(self) -> None:
+        """The clocks move by themselves between two answers of GitHub."""
+        if not self.data or self.data.get("done", True) or not self.isVisible():
+            self._clock.stop()
+            return
+        for index, job in enumerate(self.data["jobs"]):
+            if job["state"] == "IN_PROGRESS" and index < self.jobs.count():
+                view = dict(self.jobs.item(index).data(VIEW))
+                view["right"] = clock(job["started"], self.timings.get(job["name"], {}).get("", 0))
+                self.jobs.item(index).setData(VIEW, view)
+        self.log.tick(self.timings)
+
+    def showEvent(self, event) -> None:  # noqa: N802 (Qt API)
+        super().showEvent(event)
+        self._clock.start()
 
     def start(self, repo: str, number: int) -> None:
-        self.data = {}
+        self.data, self.timings = {}, {}
         self.head(repo, "Ejecución de CI", ("", "none"), "")
         self.jobs.clear()
         self.log.clear()
@@ -1017,6 +1041,11 @@ class RunPage(DetailPage):
         scroll = self.jobs.verticalScrollBar().value()
         self.jobs.set_rows(rows)
         self.jobs.verticalScrollBar().setValue(scroll)
+        if run["done"]:
+            self._clock.stop()
+        else:
+            self._clock.start()
+            self._tick()
         for key, visible in {"fix": tone == "err", "rerun": tone == "err", "again": run["done"], "cancel": not run["done"], "web": True}.items():
             self.buttons[key].setVisible(visible)
 

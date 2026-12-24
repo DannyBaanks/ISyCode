@@ -3,11 +3,13 @@ import subprocess
 from pathlib import Path
 
 import pytest
+from PySide6.QtCore import Qt
 
+from core import commit_names
 from core.github_changes import ReviewedActions, editable
 from core.github_service import GitHubError
 from core.github_local import LocalState
-from tests.test_ui_github import folder, git, settle, window  # noqa: F401
+from tests.test_ui_github import connect, folder, git, settle, window  # noqa: F401
 
 REPO = "Fixture/faro"
 
@@ -71,9 +73,6 @@ def test_reviewed_push_stops_if_the_branch_moves_after_confirmation(folder):
 
 
 def test_edit_save_review_commit_and_cancel_push(qtbot, window, monkeypatch):
-    from ui.gh_views import Confirm
-    from PySide6.QtCore import Qt
-    from PySide6.QtWidgets import QDialog
     root = Path(window.controller.working_dir)
     git(root, "init", "-b", "main")
     git(root, "config", "user.name", "Fixture")
@@ -97,9 +96,9 @@ def test_edit_save_review_commit_and_cancel_push(qtbot, window, monkeypatch):
     panel.service.links.add(REPO, str(root))
     panel.pages.setCurrentWidget(panel.repo_page)
     panel._show_local()
-    button = panel.repo_page.local.buttons["edit"]
-    assert not button.isHidden()
-    button.click()
+    buttons = panel.repo_page.local.buttons
+    assert not buttons["edit"].isHidden() and buttons["commit"].isHidden()     # nothing changed yet
+    buttons["edit"].click()
     settle(qtbot, panel)
     dialog = panel._quick_edit
     dialog.open_path("a.py")
@@ -109,18 +108,114 @@ def test_edit_save_review_commit_and_cancel_push(qtbot, window, monkeypatch):
     settle(qtbot, panel)
     assert (root / "a.py").read_text() == "a = 2\n"
     assert dialog.files.count() == 1
-    dialog.files.item(0).setCheckState(Qt.CheckState.Checked)
-    dialog.message.setText("manual")
-    shown = []
+    dialog.commit_button.click()
+    qtbot.waitUntil(lambda: not buttons["commit"].isHidden(), timeout=8000)     # the folder was read again
+    if panel._commit_dialog is None:
+        buttons["commit"].click()
+    window_ = ready_commit(qtbot, panel)
+    assert window_.message.currentText() == "Update a.py" and window_.selection() == ["a.py"]
+    assert "+a = 2" in window_.view.toPlainText()
+    window_.message.setEditText("manual")
+    pushed = []
 
-    def answer(view):
-        shown.append(view.windowTitle())
-        return QDialog.DialogCode.Accepted if len(shown) == 1 else QDialog.DialogCode.Rejected
-
-    monkeypatch.setattr(Confirm, "exec", answer)
-    dialog.prepare(True)
-    qtbot.waitUntil(lambda: len(shown) == 2, timeout=10000)
+    async def push(_sync, repo, branch, head, *, operator_approved=False):
+        pushed.append((repo, branch, head, operator_approved))
+    monkeypatch.setattr(ReviewedActions, "push_head", push)
+    window_.push.click()
+    qtbot.waitUntil(lambda: bool(pushed), timeout=10000)
     settle(qtbot, panel)
     assert read_git(root, "log", "-1", "--format=%s") == "manual"
-    assert shown == ["Revisar commit", "Subir commits a GitHub"]
+    assert pushed == [(REPO, "main", read_git(root, "rev-parse", "HEAD"), True)]
     assert not window.gh.writes()
+
+
+def ready_commit(qtbot, panel):
+    qtbot.waitUntil(lambda: panel._commit_dialog is not None and panel._commit_dialog.review is not None, timeout=8000)
+    return panel._commit_dialog
+
+
+def test_commit_any_folder_with_everything_ready(qtbot, window, folder, monkeypatch):
+    """The folder is not the one open in the IDE. The files, the name and the destination are already there."""
+    for name in ("Añade el faro", "Añade la marea", "Corrige la marea del puerto"):
+        git(folder, "commit", "--allow-empty", "-m", name)
+    (folder / "a.py").unlink()
+    (folder / "puerto.py").write_text("def barco():\n    return 1\n")
+    (folder / ".cache").mkdir()
+    (folder / ".cache" / "x.txt").write_text("ruido\n")
+    (folder / ".env").write_text("CLAVE=1\n")
+    panel = connect(qtbot, window, [folder.parent])
+    panel.open_repo(REPO)
+    settle(qtbot, panel)
+    buttons = panel.repo_page.local.buttons
+    assert not buttons["commit"].isHidden() and buttons["edit"].isHidden()
+    buttons["commit"].click()
+    dialog = ready_commit(qtbot, panel)
+    assert dialog.selection() == ["a.py", "puerto.py"]          # .cache waits, .env can not go
+    assert ".env (puede tener datos privados)" in dialog.left_out.text()
+    assert dialog.message.currentText() == "Añade puerto.py y quita a.py"
+    assert "feat/marea" in dialog.note.text() and "Fixture" in dialog.note.text()
+    dialog.files.item(0).setCheckState(Qt.CheckState.Unchecked)
+    assert not dialog.keep.isEnabled()                          # never commit something that was not shown
+    qtbot.waitUntil(lambda: dialog.review is not None, timeout=8000)
+    dialog.message.setEditText("Añade el puerto")
+    dialog.keep.click()
+    qtbot.waitUntil(lambda: panel._commit_dialog is None, timeout=8000)
+    settle(qtbot, panel)
+    assert read_git(folder, "show", "--pretty=%s", "--name-status").split("\n") == ["Añade el puerto", "", "A\tpuerto.py"]
+    assert read_git(folder, "status", "--porcelain").splitlines()[0] == "D a.py"
+    assert not (folder / ".isycode-ide").exists()
+
+
+def test_deleted_files_go_in_a_commit(folder):
+    sync = ReviewedActions(folder)
+    (folder / "b.py").write_text("b\n")
+    git(folder, "add", "b.py")
+    git(folder, "commit", "-m", "b")
+    git(folder, "rm", "b.py")                 # staged
+    (folder / "a.py").unlink()                # not staged
+    changes, left = asyncio.run(sync.changes())
+    assert changes == {"a.py": " D", "b.py": "D "} and not left
+    review = asyncio.run(sync.review(REPO, list(changes)))
+    asyncio.run(sync.commit_review(review, "fuera", operator_approved=True))
+    assert read_git(folder, "status", "--porcelain") == ""
+
+
+def test_model_names_are_asked_only_on_click(qtbot, window, folder):
+    from core.agent.providers.base import CompletionResponse
+    asked = []
+
+    class Client:
+        async def complete(self, messages, tools=None):
+            asked.append(messages)
+            return CompletionResponse('```json\n["Enciende el faro.", "Prende la luz", "x\u202ey"]\n```')
+
+        async def close(self):
+            pass
+
+    (folder / "a.py").write_text("x = 2\n")
+    panel = connect(qtbot, window, [folder.parent])
+    panel.model_selection = lambda: ("prueba", "modelo-1")
+    window.controller.provider_registry.get = lambda provider, model: Client()
+    panel.open_repo(REPO)
+    settle(qtbot, panel)
+    panel.create_commit()
+    dialog = ready_commit(qtbot, panel)
+    assert not asked and not dialog.think.isHidden() and "modelo-1" in dialog.think.toolTip()
+    dialog.message.setEditText("mi nombre")
+    dialog.think.click()
+    qtbot.waitUntil(lambda: dialog.message.count() > 1, timeout=8000)
+    assert [dialog.message.itemText(i) for i in range(dialog.message.count())] == ["Enciende el faro", "Prende la luz", "mi nombre"]
+    assert len(asked) == 1 and "+x = 2" in asked[0][1]["content"] and "base" in asked[0][1]["content"]
+    dialog.message.hidePopup()
+    dialog.reject()
+    settle(qtbot, panel)
+
+
+def test_names_follow_the_history():
+    assert commit_names.suggest({"core/faro.py": " M"}, "", ["feat(ui): luz", "fix: haz", "docs: guía"]) == "chore: update faro.py"
+    assert commit_names.suggest({"a.py": "??"}, "", ["IDE: añade la luz", "IDE: corrige el haz", "Prueba de la marea"]) == "IDE: añade a.py"
+    diff = "diff --git a/f.py b/f.py\n--- a/f.py\n+++ b/f.py\n@@ -1,2 +1,2 @@ def refine(im):\n-a\n+b\n"
+    assert commit_names.suggest({"f.py": " M"}, diff, ["Read the image", "Add the panel for it"]) == "Update refine in f.py"
+    many = {f"t/{n}.py": " M" for n in range(9)}
+    assert commit_names.suggest(many, "", ["Añade el faro"]) == "Actualiza 9 archivos"
+    assert commit_names.read_answer("no") == [] and commit_names.suggest({}, "", []) == ""

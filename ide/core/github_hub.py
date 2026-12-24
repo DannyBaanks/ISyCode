@@ -11,7 +11,7 @@ from __future__ import annotations
 import asyncio
 import json
 import re
-from datetime import date
+from datetime import date, datetime, timezone
 
 from core.github_service import GitHubError, GitHubService, github_identity
 from core.resident.store import utc_now
@@ -291,6 +291,16 @@ def log_tail(text: str, limit: int = 160) -> str:
 _STAMP = re.compile(r"^\ufeff?(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d)\.\d+Z ?(.*)$")
 _STEP_STARTS = ("##[group]Run ", "Post job cleanup.", "Cleaning up orphan processes")
 _HIDDEN = re.compile(r"[\u200b-\u200f\u202a-\u202e\u2066-\u2069]")   # they can reorder what the eye reads
+
+
+def seconds_between(start: str, end: str = "") -> int:
+    """Zero when a date is missing. Without ``end`` it counts until now."""
+    try:
+        begin = datetime.fromisoformat(start.replace("Z", "+00:00"))
+        finish = datetime.fromisoformat(end.replace("Z", "+00:00")) if end else datetime.now(timezone.utc)
+        return max(0, int((finish - begin).total_seconds()))
+    except (ValueError, TypeError, AttributeError):
+        return 0
 
 
 def split_log(raw: str, steps: list[dict], limit: int = 400) -> list[str]:
@@ -683,7 +693,25 @@ class GitHubHub(GitHubService):
                 "done": done, "branch": line(item.get("head_branch")), "event": line(item.get("event"), 40),
                 "author": _login(item.get("actor")), "started": line(item.get("run_started_at")),
                 "updated": line(item.get("updated_at")), "attempt": count(item.get("run_attempt")),
-                "url": f"https://github.com/{repo}/actions/runs/{number}"}
+                "flow": count(item.get("workflow_id")), "url": f"https://github.com/{repo}/actions/runs/{number}"}
+
+    async def timings(self, repo: str, flow: int, skip: int = 0) -> dict[str, dict]:
+        """How long each job and step took the last time it passed: {job: {"": seconds, step: seconds}}."""
+        repo = github_identity("https://github.com/" + repo)
+        prefix = f"repos/{repo}/actions/"
+        raw = await self._gh(["api", "--hostname", "github.com",
+                              f"{prefix}workflows/{int(flow)}/runs?status=completed&per_page=6&exclude_pull_requests=true"])
+        numbers = [count(item.get("id")) for item in raw.get("workflow_runs") or [] if isinstance(item, dict)] if isinstance(raw, dict) else []
+        known: dict[str, dict] = {}
+        for number in [n for n in numbers if n and n != skip][:3]:
+            jobs = await self._gh(["api", "--hostname", "github.com", f"{prefix}runs/{number}/jobs?per_page=100"])
+            for job in jobs.get("jobs") or [] if isinstance(jobs, dict) else []:
+                name = line(job.get("name"))
+                if name not in known and job.get("conclusion") == "success":
+                    known[name] = {line(step.get("name")): seconds_between(line(step.get("started_at")), line(step.get("completed_at")))
+                                   for step in job.get("steps") or [] if isinstance(step, dict)}
+                    known[name][""] = seconds_between(line(job.get("started_at")), line(job.get("completed_at")))
+        return known
 
     async def runs(self, repo: str) -> list[dict]:
         repo = github_identity("https://github.com/" + repo)

@@ -4,11 +4,11 @@ from __future__ import annotations
 import html
 
 from PySide6.QtCore import QSize, Qt, QTimer
-from PySide6.QtWidgets import QFrame, QHBoxLayout, QLabel, QScrollArea, QTextBrowser, QToolButton, QVBoxLayout, QWidget
+from PySide6.QtWidgets import QFrame, QHBoxLayout, QLabel, QProgressBar, QScrollArea, QTextBrowser, QToolButton, QVBoxLayout, QWidget
 
-from core.github_hub import tone_of
+from core.github_hub import seconds_between, tone_of
 from . import theme
-from .gh_widgets import lasted, plain
+from .gh_widgets import clock, lasted, plain
 from .icons import icon
 from .tool_details import console_html, plain_console
 
@@ -63,6 +63,14 @@ class StepRow(QFrame):
         theme.set_role(self.time, "muted")
         row.addWidget(self.time)
         box.addLayout(row)
+        self.running, self.started, self.name = False, "", ""
+        self.bar = QProgressBar()
+        self.bar.setTextVisible(False)
+        self.bar.setFixedHeight(3)
+        self.bar.setRange(0, 100)
+        self.bar.setAccessibleName("Avance estimado con la última vez que pasó")
+        self.bar.hide()
+        box.addWidget(self.bar)
         self.body = QTextBrowser()
         self.body.setOpenLinks(False)
         self.body.setObjectName("ciStepLog")
@@ -74,15 +82,26 @@ class StepRow(QFrame):
         symbol, colour = state_symbol(step["state"])
         self.head.setIcon(icon(symbol, colour, 18))
         word = CHECK_WORDS.get(step["state"], step["state"].lower())
-        self.name = step["name"]
         self.head.setAccessibleName(f"{step['name']}: {word}")
         self.head.setToolTip(word.capitalize())
-        self.time.setText(lasted(step["started"], step["finished"]) if tone_of(step["state"]) != "run" else word)
+        self.running = step["state"] == "IN_PROGRESS"
+        self.started, self.name = step["started"], step["name"]
+        if not self.running:
+            self.bar.hide()
+            self.time.setText(lasted(step["started"], step["finished"]) if tone_of(step["state"]) != "run" else word)
         if text != self.text:
             self.text = text
             if self.opened:
                 self._fill()
         self._mark()
+
+    def tick(self, usual: int) -> None:
+        if not self.running:
+            return
+        self.time.setText(clock(self.started, usual))
+        # It waits near the end when it takes longer than usual: only GitHub says that it finished.
+        self.bar.setValue(min(97, seconds_between(self.started) * 100 // usual) if usual else 0)
+        self.bar.setVisible(usual >= 10)
 
     def _mark(self) -> None:
         self.head.setText(("▾  " if self.opened else "▸  " if self.text else "    ") + self.name)
@@ -127,6 +146,8 @@ class StepsView(QScrollArea):
             QScrollArea#ciSteps {{ border: 1px solid {theme.BORDER_SOFT}; border-radius: 10px; background: {theme.SURFACE}; }}
             QWidget#ciStepsBody {{ background: transparent; }}
             QFrame#ciStep {{ border: none; }}
+            QProgressBar {{ border: none; border-radius: 1px; background: {theme.BORDER_SOFT}; margin: 0 12px 0 34px; }}
+            QProgressBar::chunk {{ border-radius: 1px; background: {theme.ACCENT}; }}
             QToolButton#ciStepHead {{ border: none; background: transparent; text-align: left; font-weight: 500; }}
             QToolButton#ciStepHead:hover {{ background: {theme.SURFACE_2}; border-radius: 6px; }}
             QToolButton#ciStepHead:disabled {{ color: {theme.TEXT_DIM}; }}
@@ -175,6 +196,11 @@ class StepsView(QScrollArea):
             # Like the page of Actions: what failed opens by itself, the rest waits for a click.
             row.set_open(self.touched.get(row.key, tone_of(step["state"]) == "err" or whole))
         self.show()
+
+    def tick(self, timings: dict) -> None:
+        usual = timings.get(self.title.text(), {})
+        for row in self.rows:
+            row.tick(usual.get(row.name, 0))
 
     def clear(self) -> None:
         self.job, self.touched = None, {}
