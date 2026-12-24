@@ -18,7 +18,8 @@ from PySide6.QtWidgets import (QDialog, QDialogButtonBox, QFileDialog, QHBoxLayo
 
 from core import github_cache, github_local
 from core.github_hub import GitHubHub, prompt_fix_ci, prompt_issue, prompt_review, tone_of
-from core.github_local import LocalActions, LocalCopy, LocalMap, copies_of, suggested_roots
+from core.github_changes import ReviewedActions
+from core.github_local import LocalCopy, LocalMap, copies_of, suggested_roots
 from core.github_service import GitHubError
 from core.signature import signed
 from ui import theme
@@ -193,7 +194,8 @@ class GitHubPanel(QWidget):
         self.run_page.action.connect(self._run_action)
         self.run_page.jobs.opened.connect(self._choose_job)
         self._job_id = None
-        self._job_output = ""
+        self._job_texts = None
+        self._job_note = ""
         self._log_target = None
         self.commit_page = CommitPage()
         self.commit_page.action.connect(lambda key: key == "web" and self._open_web(self.commit_page.data["url"]))
@@ -272,10 +274,11 @@ class GitHubPanel(QWidget):
         rows = [{k: repo[k] for k in github_cache.FIELDS} for repo in self._repos.values()]
         local = {k: self._cached_local[k] for repo in self._repos.values()
                  if repo.get("folder") and (k := github_cache.key(repo["folder"])) in self._cached_local}
+        home = self._home if self._home and self._home.get("login") == login and not self._home.get("partial") else None
         self._save_pending = False
 
         async def save():
-            return github_cache.save(login, rows, local)
+            return github_cache.save(login, rows, local, home)
 
         def saved(ok):
             if not ok:
@@ -375,20 +378,26 @@ class GitHubPanel(QWidget):
             self._failed(text)
 
         async def query(job):
-            def identified(login):
-                job.progress.emit((login, github_cache.load(login)))
-            return await self.service.home(identified)
+            if not self._repos:  # the last view of the active account, before the network answers
+                login = await self.service.remembered_login()
+                if login:
+                    job.progress.emit((login, github_cache.load(login), False))
+            return await self.service.home(lambda login: job.progress.emit((login, github_cache.load(login), True)))
 
         self._read("home", query, self._home_ready, failed, self._restore_summary)
 
     def _restore_summary(self, result):
-        login, data = result
+        """Paint the last view. Until gh proves who it is, nothing of it can be opened."""
+        login, data, verified = result
         if self._login and self._login != login:
             self._forget_account()
-        if self._repos or not data:
-            return
+        if data and not self._repos:
+            self._paint_summary(login, data)
+        if verified and self._repos:
+            self._account_verified = True
+
+    def _paint_summary(self, login: str, data: dict) -> None:
         self._login = self.rail.login = login
-        self._account_verified = True
         self.account.setText(login)
         self.front.setCurrentIndex(1)
         self._cached_local = data["local"]
@@ -402,12 +411,18 @@ class GitHubPanel(QWidget):
             self.rail.show_repo(repo)
         self._total = len(self._repos)
         self.rail.count(self._total)
+        if data["home"]:
+            try:
+                self.home.show_account(data["home"], play=False)
+                self._home = data["home"]
+            except (KeyError, TypeError, ValueError, AttributeError, IndexError):
+                pass  # saved by another version: the answer of GitHub fills it
         self._show_folders()
         self.home.show_red([r for r in self._repos.values() if tone_of(r["ci"]) == "err" and not r["archived"]])
-        self._set_notice("Resumen guardado · buscando cambios…", "loading")
+        self._set_notice("Es lo último que viste. Buscando cambios…", "loading")
 
     def _home_ready(self, report: dict) -> None:
-        first = not self._account_verified or self._login != report["login"]
+        first = self._home is None or self._login != report["login"]
         if self._login and self._login != report["login"]:
             self._forget_account()
         self._account_verified = True
@@ -436,15 +451,15 @@ class GitHubPanel(QWidget):
                 job = self._readers.pop(slot)
                 self._old_jobs.add(job)
                 job.cancel()
-        self._login = ""
+        self._login, self._home = "", None
         self._account_verified = self._catalog_complete = self._save_pending = False
         self._cached_local = {}
         self._states.clear()
         self._statuses.clear()
         self._status = None
         self._runs = []
-        self._log_target = self._job_id = None
-        self._job_output = ""
+        self._log_target = self._job_id = self._job_texts = None
+        self._job_note = ""
         self.run_page.start("", 0)
         self._repos.clear()
         self._overviews.clear()
@@ -478,7 +493,7 @@ class GitHubPanel(QWidget):
             self._total = len(repos)
             self.rail.count(self._total)
             self._catalog_complete = self._save_pending = True
-            if self.notice.text().startswith("Resumen guardado"):
+            if self.notice.text().startswith("Es lo último que viste"):
                 self._set_notice("")
             if not self._scanning:
                 self._read_states(list(self._repos), incremental=True)
@@ -756,6 +771,8 @@ class GitHubPanel(QWidget):
             self._loaded = {key: value for key, value in self._loaded.items() if key[0] != repo}
             if not keep_tab:
                 self.repo_page.show_tab("pulls")
+            if repo in self._overviews:  # what was seen last, while GitHub answers
+                self._show_overview(repo, self._overviews[repo])
             self._load_overview()
             if self.repo_page.tab() not in {"pulls", "issues"}:
                 self._load_tab(self.repo_page.tab())
@@ -775,13 +792,7 @@ class GitHubPanel(QWidget):
                 self.rail.show_repo(known)
             if self.repo_page.repo != repo:
                 return
-            self.repo_page.show_overview(data)
-            if self.repo_page.filters["pulls"].currentData() == "OPEN":
-                self.repo_page.show_rows("pulls", [pull_row(pull) for pull in data["pulls"]], "No hay PRs abiertos.")
-                self._loaded[(repo, "pulls")] = "OPEN"
-            if self.repo_page.filters["issues"].currentData() == "OPEN":
-                self.repo_page.show_rows("issues", [issue_row(issue) for issue in data["issues"]], "No hay issues abiertos.")
-                self._loaded[(repo, "issues")] = "OPEN"
+            self._show_overview(repo, data)
             self._show_local()
             self._watch()
 
@@ -791,6 +802,15 @@ class GitHubPanel(QWidget):
             self._catalog_failed(text)
 
         self._read("repo", lambda: self.service.overview(repo), ready, failed)
+
+    def _show_overview(self, repo: str, data: dict) -> None:
+        self.repo_page.show_overview(data)
+        if self.repo_page.filters["pulls"].currentData() == "OPEN":
+            self.repo_page.show_rows("pulls", [pull_row(pull) for pull in data["pulls"]], "No hay PRs abiertos.")
+            self._loaded[(repo, "pulls")] = "OPEN"
+        if self.repo_page.filters["issues"].currentData() == "OPEN":
+            self.repo_page.show_rows("issues", [issue_row(issue) for issue in data["issues"]], "No hay issues abiertos.")
+            self._loaded[(repo, "issues")] = "OPEN"
 
     def _load_tab(self, key: str) -> None:
         repo = self._selected_repo
@@ -981,13 +1001,13 @@ class GitHubPanel(QWidget):
         self._show_local()
         self._refresh_state()
 
-    def _sync(self, folder: str = "") -> LocalActions:
+    def _sync(self, folder: str = "") -> ReviewedActions:
         folder = folder or self._selected_folder
         syncs = self.__dict__.setdefault("_syncs", {})
-        return syncs.setdefault(folder, LocalActions(folder))
+        return syncs.setdefault(folder, ReviewedActions(folder))
 
     def _local_action(self, key: str) -> None:
-        {"open": self.open_folder, "clone": self.clone, "link": self.link_folder, "check": self.refresh_remote,
+        {"edit": self.edit_changes, "open": self.open_folder, "clone": self.clone, "link": self.link_folder, "check": self.refresh_remote,
          "pull": self.preview_pull, "push": self.push_branch, "diff": self.show_differences, "create": self.create_pull,
          "current": lambda: self.open_pull(self._selected_repo, int(self.repo_page.local.buttons["current"].property("number") or 0))}[key]()
 
@@ -1097,6 +1117,84 @@ class GitHubPanel(QWidget):
     def _pull_applied(self, result) -> None:
         self._show_status(result[0])
         self._set_notice("Tu carpeta ya tiene los cambios de GitHub.", "success")
+
+    def edit_changes(self):
+        from ui.gh_editor import QuickEdit
+        folder, repo = self._selected_folder, self._selected_repo
+        if not folder or Path(folder).resolve() != self.controller.working_dir.resolve():
+            self._write_failed("Abre esta copia en el IDE antes de editarla.")
+            return
+        if self.busy_guard() or self._writing():
+            self._write_failed("Espera a que termine la operación en curso antes de editar.")
+            return
+        sync = self._sync(folder)
+        dialog = QuickEdit(self.controller, repo, self)
+        self._quick_edit = dialog
+
+        def refresh():
+            self._read("changes", sync.changed_files, dialog.show_files, dialog.note.setText)
+
+        def failed(text):
+            dialog.setEnabled(True)
+            dialog.note.setText(text)
+
+        def written(head, review, push):
+            dialog.setEnabled(True)
+            dialog.message.clear()
+            dialog.accept()
+            self._set_notice(f"Commit {head[:8]} guardado en {review.branch}.", "success")
+            if push:
+                self._after_write(lambda: self._offer_push(repo, folder, review.branch, head))
+
+        def confirm(review, message, push):
+            dialog.setEnabled(True)
+            if not dialog.isVisible() or not dialog.confirm(review, message, push):
+                return
+            dialog.setEnabled(False)
+            if not self._job(lambda: sync.commit_review(review, message, operator_approved=True),
+                             lambda head: written(head, review, push), mutating=True, failed=failed,
+                             notice="Creando el commit…"):
+                failed(self.notice.text())
+
+        def review(paths, message, push):
+            dialog.setEnabled(False)
+            self._read("review", lambda: sync.review(repo, paths),
+                       lambda result: confirm(result, message, push), failed)
+
+        def closed(_result):
+            for slot in ("changes", "review"):
+                job = self._readers.pop(slot, None)
+                if job:
+                    self._old_jobs.add(job)
+                    job.cancel()
+            self._quick_edit = None
+            dialog.deleteLater()
+            self.folder_touched(folder)
+
+        dialog.refresh.connect(refresh)
+        dialog.review.connect(review)
+        dialog.finished.connect(closed)
+        dialog.open()
+        refresh()
+
+    def _offer_push(self, repo, folder, branch, head):
+        lines = [f"Publicar {branch} hasta {head[:12]} en {repo}, en la rama del mismo nombre.",
+                 "Se subirán también los commits anteriores que falten en esa rama.", folder]
+        if branch == self._repos.get(repo, {}).get("branch"):
+            lines.append("Es la rama principal. Se publicará directamente, sin PR.")
+        if Confirm("Subir commits a GitHub", lines, "Subir", who=self._login, parent=self).exec() != QDialog.DialogCode.Accepted:
+            return
+        sync = self._sync(folder)
+
+        def ready(_state):
+            self.folder_touched(folder)
+            self._set_notice(f"{branch} ya está en GitHub.", "success")
+            if self._selected_repo == repo:
+                self._load_overview()
+
+        self._job(lambda: sync.push_head(repo, branch, head, operator_approved=True), ready,
+                  mutating=True, notice="Subiendo commits…",
+                  failed=lambda text: self._write_failed(f"El commit {head[:8]} sigue en tu PC. {text}"))
 
     def push_branch(self) -> None:
         state, repo, folder = self._states.get(self._selected_folder), self._selected_repo, self._selected_folder
@@ -1407,8 +1505,8 @@ class GitHubPanel(QWidget):
         self._select_repo(repo)
         self._run_target = (repo, number)
         if self.run_page.data.get("repo") != repo or self.run_page.data.get("id") != number:
-            self._job_id = self._log_target = None
-            self._job_output = ""
+            self._job_id = self._log_target = self._job_texts = None
+            self._job_note = ""
             self.run_page.start(repo, number)
         self.pages.setCurrentWidget(self.run_page)
         self._load_run()
@@ -1420,22 +1518,16 @@ class GitHubPanel(QWidget):
             if self._run_target != target:
                 return
             if self.run_page.data.get("attempt") != run["attempt"]:
-                self._job_id = self._log_target = None
-                self._job_output = ""
-                self.run_page.log.hide()
+                self._job_id = self._log_target = self._job_texts = None
+                self.run_page.log.clear()
             self.run_page.show_run(run)
             if self._job_id is not None:
                 self._show_job()
-            elif tone_of(run["state"]) == "err" and self.run_page.log.isHidden():
-                self._log_target = token = (*target, run["attempt"], None)
-
-                def show(text):
-                    if self._log_target == token:
-                        self.run_page.show_log(text)
-                self._read("log", lambda: self.service.failed_log(*target, known=run), show, show)
             elif run["jobs"]:
-                current = next((job for job in run["jobs"] if job["state"] == "IN_PROGRESS"), run["jobs"][0])
-                self._choose_job(current["id"])
+                # What a person would open first: what failed, then what is running.
+                first = next((job for tone in ("err", "run") for job in run["jobs"]
+                              if tone_of(job["state"]) == tone and job["state"] != "QUEUED"), run["jobs"][0])
+                self._choose_job(first["id"])
             repo, number = target
             if self.repo_page.repo == repo and (repo, "runs") in self._loaded:
                 for item in self._runs:
@@ -1448,8 +1540,8 @@ class GitHubPanel(QWidget):
 
     def _choose_job(self, job_id):
         self._job_id = job_id
-        self._log_target = None
-        self._job_output = ""
+        self._log_target = self._job_texts = None
+        self._job_note = ""
         self._show_job()
 
     def _show_job(self):
@@ -1457,23 +1549,25 @@ class GitHubPanel(QWidget):
         job = next((j for j in run["jobs"] if j["id"] == self._job_id), None)
         if job is None:
             return
-        rows = [job["name"] + " · " + CHECK_WORDS.get(job["state"], job["state"]), ""]
-        for index, step in enumerate(job["steps"], 1):
-            label = CHECK_WORDS.get(step["state"], step["state"].lower())
-            rows.append(f"{step['number'] or index:>2}  {label:<12}  {step['name']}")
         token = (*self._run_target, run["attempt"], job["id"])
         if tone_of(job["state"]) == "run":
-            rows += ["", "El registro aparecerá cuando GitHub lo publique."]
+            # The API of GitHub gives the steps while they run and the text only at the end.
+            self._job_note = "Sigue corriendo. La salida de cada paso aparece cuando termina el trabajo."
         elif job["id"] and self._log_target != token:
             self._log_target = token
-            self._job_output = "Consultando registro…"
+            self._job_note = "Trayendo la salida…"
 
-            def show(text):
+            def show(texts):
                 if self._log_target == token:
-                    self._job_output = text
+                    self._job_texts, self._job_note = texts, ""
                     self._show_job()
-            self._read("log", lambda: self.service.job_log(run["repo"], job["id"]), show, show)
-        self.run_page.show_log("\n".join(rows) + "\n\n" + self._job_output, follow=False)
+
+            def missing(text):
+                if self._log_target == token:
+                    self._job_note = text
+                    self._show_job()
+            self._read("log", lambda: self.service.job_steps(run["repo"], job), show, missing)
+        self.run_page.log.show_job(job, self._job_texts, self._job_note)
 
     def _run_action(self, key: str) -> None:
         run = self.run_page.data

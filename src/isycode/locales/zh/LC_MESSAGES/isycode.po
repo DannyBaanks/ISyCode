@@ -8438,3 +8438,6 @@ msgstr "未安装 · {count}"
 
 msgid "  ·  Ready to use"
 msgstr "  ·  可直接使用"
+
+msgid "Folder settings from another identity of this path were set aside as {name}; register the folders again"
+msgstr "此路径的另一身份所用的文件夹设置已移至 {name}；请重新注册文件夹"

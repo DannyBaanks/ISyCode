@@ -8438,3 +8438,6 @@ msgstr "Sin instalar · {count}"
 
 msgid "  ·  Ready to use"
 msgstr "  ·  Listo para usar"
+
+msgid "Folder settings from another identity of this path were set aside as {name}; register the folders again"
+msgstr "Aparté los ajustes de carpetas de otra identidad de esta ruta en {name}; registra las carpetas otra vez"

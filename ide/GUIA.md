@@ -338,7 +338,11 @@ igual.
   sin tocar tu carpeta.
 - **CI**: trabajos, pasos y el registro del fallo. Puedes repetir lo que falló o detener una ejecución.
 - **Crear**: issues y PRs. Para un PR primero se sube tu rama.
-- **Carpeta**: clonar, subir la rama, comprobar el remoto, ver diferencias y bajar cambios.
+- **Carpeta**: clonar, subir la rama, comprobar el remoto, ver diferencias y bajar cambios. Si es la copia abierta en el IDE, **Editar y crear commit…** muestra los archivos de texto cambiados y permite abrir uno en el editor integrado. Guarda con Ctrl+S, marca los archivos que quieres incluir y revisa el diff antes de crear el commit.
+
+El botón **Revisar commit…** guarda el commit solo en esta PC. **Commit y push…** abre la misma revisión y, después de crear el commit, pide una segunda confirmación para subir esa rama a GitHub. Puedes cancelar esa segunda confirmación y dejar el commit local. La subida incluye los commits anteriores que falten en la rama remota con el mismo nombre. El nombre de rama y el destino aparecen en la confirmación.
+
+El editor omite archivos sensibles, archivos borrados, enlaces y archivos grandes o binarios. La lista solo incluye cambios de texto completos. Los cambios preparados parcialmente se dejan fuera para que puedas revisarlos con Git.
 
 Todo lo que escribe en GitHub o cambia una carpeta pide confirmación y nombra el repositorio, la acción y la
 cuenta. Unir un PR queda atado al commit que viste: si cambió, GitHub lo rechaza. Subir usa siempre el mismo

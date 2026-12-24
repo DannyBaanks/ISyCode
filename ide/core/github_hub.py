@@ -275,17 +275,49 @@ def _rows(nodes, build) -> list[dict]:
     return [row for row in (build(node) for node in nodes) if row]
 
 
-def log_tail(text: str, limit: int = 160, *, stop_at_error=True) -> str:
+def log_tail(text: str, limit: int = 160) -> str:
     """Last lines of a CI log, without its repeated timestamps and colour codes."""
     text = re.sub(r"\x1b\[[0-9;?]*[ -/]*[@-~]", "", text)
     rows = [re.sub(r"^\ufeff?\d{4}-\d\d-\d\dT[\d:.]+Z ?", "", row).rstrip()[:600] for row in text.splitlines()]
     # The runner's own cleanup comes last and hides the failure: end at the last error instead.
     errors = [index for index, row in enumerate(rows) if "##[error]" in row]
-    if stop_at_error and errors:
+    if errors:
         rows = rows[:errors[-1] + 1]
     clean = "\n".join(row.replace("##[error]", "ERROR: ").replace("##[group]", "▸ ")
                       for row in rows[-limit:] if "##[endgroup]" not in row)
     return prose(clean[-60_000:])
+
+
+_STAMP = re.compile(r"^\ufeff?(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d)\.\d+Z ?(.*)$")
+_STEP_STARTS = ("##[group]Run ", "Post job cleanup.", "Cleaning up orphan processes")
+_HIDDEN = re.compile(r"[\u200b-\u200f\u202a-\u202e\u2066-\u2069]")   # they can reorder what the eye reads
+
+
+def split_log(raw: str, steps: list[dict], limit: int = 400) -> list[str]:
+    """The log of a job cut into its steps, as the page of Actions shows it.
+
+    The log has no marks of its own for them. The time of every line says which step was running, and
+    the first line that the runner writes for each step decides between those of the same second.
+    """
+    ran = [index for index, step in enumerate(steps) if step["started"] and step["state"] != "SKIPPED"]
+    parts: list[list[str]] = [[] for _ in steps]
+    if not ran:
+        return ["" for _ in steps]
+    at, text = 0, ""
+    for row in raw.split("\n"):
+        match = _STAMP.match(row.rstrip("\r"))
+        when, text = (match[1], match[2]) if match else ("", row.rstrip("\r"))
+        if when:
+            while at + 1 < len(ran) and (nxt := steps[ran[at + 1]]["started"][:19]) <= when and (
+                    text.startswith(_STEP_STARTS) or when > (steps[ran[at]]["finished"][:19] or when)):
+                at += 1
+                if text.startswith(_STEP_STARTS) and nxt == when:
+                    break
+        part = parts[ran[at]]
+        part.append(_HIDDEN.sub("", text)[:2000])
+        if len(part) > 2 * limit:  # only the end is shown
+            part[:-limit] = []
+    return ["\n".join(part[-limit:]).strip("\n") for part in parts]
 
 
 class GitHubHub(GitHubService):
@@ -356,6 +388,15 @@ class GitHubHub(GitHubService):
         await self._write(["auth", "switch", "--hostname", "github.com", "--user", login], operator_approved,
                           "gh no pudo cambiar de cuenta.")
 
+    async def remembered_login(self) -> str:
+        """The account gh has active on this computer, without the network. It is a hint, never a proof."""
+        try:
+            output = await self._run(["config", "get", "user", "--host", "github.com"], timeout=5)
+        except GitHubError:
+            return ""
+        login = output.stdout.decode("utf-8", errors="replace").strip() if output.returncode == 0 else ""
+        return login if LOGIN.fullmatch(login) else ""
+
     async def home(self, identified=None) -> dict:
         viewer = (await self._graphql(VIEWER)).get("viewer") or {}
         login = viewer.get("login")
@@ -417,7 +458,7 @@ class GitHubHub(GitHubService):
     async def repositories(self, page=lambda rows, total: None, *, login="", previous=None) -> list[dict]:
         """Every repository the account owns or collaborates on. ``page`` gets each batch as it arrives."""
         repos: list[dict] = []
-        after = None
+        after, seen = None, 0
         for _ in range(100):
             viewer = (await self._graphql(SUMMARY if previous else REPOSITORIES, after=after)).get("viewer") or {}
             if login and viewer.get("login") != login:
@@ -425,6 +466,7 @@ class GitHubHub(GitHubService):
             found = viewer.get("repositories") or {}
             if not isinstance(found.get("nodes"), list) or not isinstance(found.get("pageInfo"), dict):
                 raise GitHubError("GitHub no devolvió el catálogo completo.")
+            seen += len(found["nodes"])  # GitHub leaves an empty place where the account lost its access
             nodes = _nodes(found)
             details = {}
             if previous:
@@ -474,7 +516,7 @@ class GitHubHub(GitHubService):
                 break
             if not after:
                 raise GitHubError("Paginación incompleta. Actualiza de nuevo.")
-        if len({row["name"] for row in repos}) != found.get("totalCount"):
+        if seen < count(found.get("totalCount")):
             raise GitHubError("El catálogo cambió durante la consulta. Vuelve a actualizar.")
         return repos
 
@@ -666,26 +708,28 @@ class GitHubHub(GitHubService):
                            else step.get("status")) or "").upper()} for step in job.get("steps") or [] if isinstance(step, dict)]})
         return run
 
-    async def job_log(self, repo: str, job_id: int, *, failure=False) -> str:
+    async def job_steps(self, repo: str, job: dict) -> list[str]:
+        """What each step of a finished job printed, with its colours and marks."""
+        raw = await self._job_text(repo, job["id"])
+        return split_log(raw, job["steps"]) if job["steps"] else [log_tail(raw, 400)]
+
+    async def _job_text(self, repo: str, job_id: int) -> str:
         """Actions exposes the text once the runner has uploaded it."""
         repo = github_identity("https://github.com/" + repo)
         output = await self._run(["api", "--hostname", "github.com", f"repos/{repo}/actions/jobs/{int(job_id)}/logs"],
                                  limit=60_000_000, timeout=120)
         if output.returncode or not output.stdout:
             raise GitHubError("Registro aún no disponible o caducado. Vuelve a elegir el trabajo para reintentar.")
-        raw = output.stdout.decode("utf-8", errors="replace")
-        if failure:
-            return log_tail(raw)
-        text = log_tail(raw[-500_000:], limit=1200, stop_at_error=False)
-        return text.replace("##[warning]", "AVISO: ").replace("##[notice]", "NOTA: ")
+        return output.stdout.decode("utf-8", errors="replace")
 
-    async def failed_log(self, repo: str, number: int, *, known=None) -> str:
-        run = known or await self.run(repo, number)
+    async def failed_log(self, repo: str, number: int) -> str:
+        """End of the log of the first jobs that failed. The jobs API works with every version of gh."""
+        run = await self.run(repo, number)
         failed = [job for job in run["jobs"] if tone_of(job["state"]) == "err" and job["id"]][:3]
 
         async def one(job):
             try:
-                return await self.job_log(repo, job["id"], failure=True)
+                return log_tail(await self._job_text(repo, job["id"]))
             except GitHubError:
                 return ""
 

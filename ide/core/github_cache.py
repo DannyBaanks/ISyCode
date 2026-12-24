@@ -31,7 +31,8 @@ def load(login):
         if path.is_symlink() or path.stat().st_size > 8_000_000:
             return {}
         data = json.loads(path.read_text(encoding="utf-8"))
-        if data["version"] != 1 or data["login"] != login or not isinstance(data["local"], dict):
+        if (data["version"] != 1 or data["login"] != login or not isinstance(data["local"], dict)
+                or not (data["home"] is None or data["home"]["login"] == login)):
             return {}
         for row in data["repos"]:
             if github_identity("https://github.com/" + row["name"]) != row["name"]:
@@ -52,9 +53,9 @@ def load(login):
         return {}
 
 
-def save(login, rows, local):
+def save(login, rows, local, home=None):
     path = cache_path(login)
-    data = {"version": 1, "login": login, "repos": rows, "local": local}
+    data = {"version": 1, "login": login, "repos": rows, "local": local, "home": home}
     try:
         text = json.dumps(data, ensure_ascii=False)
         if not path.is_symlink() and len(text.encode()) <= 8_000_000:

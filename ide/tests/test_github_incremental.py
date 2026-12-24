@@ -4,7 +4,7 @@ import json
 import pytest
 
 from core import github_cache
-from core.github_hub import GitHubHub, DETAILS, SUMMARY
+from core.github_hub import GitHubHub, DETAILS, SUMMARY, split_log
 from core.github_service import GitHubError, GitSyncService
 from tests.github_fixture import FakeGh, REPOS, repository
 from tests.test_ui_github import connect, folder, settle, window  # noqa: F401
@@ -54,9 +54,12 @@ def test_warm_catalog_restores_before_refresh_and_ignores_bad_data(qtbot, window
     assert str(folder) not in path.read_text() and "gho_secret" not in path.read_text()
     assert not github_cache.load("Other")
     panel._forget_account()
-    panel._restore_summary(("Fixture", github_cache.load("Fixture")))
+    panel._restore_summary(("Fixture", github_cache.load("Fixture"), False))
     assert panel._repos["Fixture/faro"]["state"].branch == "feat/marea"
     assert not panel._statuses and panel._status is None
+    assert panel._home["login"] == "Fixture"
+    panel.open_repo("Fixture/faro")  # nothing opens until gh proves who it is
+    assert panel.pages.currentWidget() is panel.home and not panel._selected_repo
     window.gh.deny = ("totalCount pageInfo",)
     panel.load_catalog()
     settle(qtbot, panel)
@@ -75,7 +78,7 @@ def test_job_details_do_not_reload_the_run_or_mix_logs(qtbot, window):
     panel.run_page.jobs.opened.emit(701)
     settle(qtbot, panel)
     text = panel.run_page.log.toPlainText()
-    assert "Tests (macOS)" in text and "ERROR:" in text and "##[" not in text
+    assert "Tests (macOS)" in text and "exit code" in text and "##[" not in text
     assert "/jobs/701/logs" in window.gh.argv()[-1]
     assert window.gh.writes() == []
 
@@ -86,3 +89,83 @@ def test_live_git_lock_is_explained_and_preserved(folder):
     with pytest.raises(GitHubError, match="index.lock"):
         asyncio.run(GitSyncService(folder)._git(["write-tree"]))
     assert lock.read_text() == "owned"
+
+
+def test_the_last_view_is_painted_before_the_network_and_dropped_if_the_account_changed(qtbot, window, folder):
+    panel = connect(qtbot, window, [folder.parent])
+    order = []
+    original = window.gh.__call__
+
+    async def slow(arguments, **options):
+        if arguments[0] == "config":
+            from core.processes import ProcessOutput
+            return ProcessOutput(0, b"Fixture\n", b"")
+        order.append(len(panel._repos))
+        return await original(arguments, **options)
+    panel._forget_account()
+    assert not panel._repos
+    panel.service._run = slow
+    panel.load_catalog()
+    qtbot.waitUntil(lambda: bool(panel._repos))
+    settle(qtbot, panel)
+    assert panel._account_verified and len(panel._repos) == len(REPOS)
+    # Same files, but gh now answers as someone else.
+    panel._restore_summary(("Otra", {}, True))
+    assert not panel._repos and panel._home is None and not panel._account_verified
+
+
+def test_a_catalog_with_places_without_access_is_still_complete(monkeypatch):
+    hub = GitHubHub()
+    hub._run = FakeGh()
+    original = hub._graphql
+
+    async def graphql(query, **values):
+        data = await original(query, **values)
+        found = data["viewer"]["repositories"]
+        found["nodes"].append(None)  # what GitHub sends for a repository behind another login
+        found["totalCount"] = len(found["nodes"])
+        return data
+    monkeypatch.setattr(hub, "_graphql", graphql)
+    assert len(asyncio.run(hub.repositories())) == len(REPOS)
+
+
+def step(name, start, end, state="SUCCESS", number=0):
+    return {"name": name, "number": number, "state": state, "started": f"2026-12-24T16:07:{start}Z", "finished": f"2026-12-24T16:07:{end}Z"}
+
+
+def test_the_log_of_a_job_is_cut_into_its_steps():
+    rows = [("16", "Current runner version"), ("17", "Complete job name: Lint"), ("17", "##[group]Run actions/checkout@v7"), ("17", "##[endgroup]"),
+            ("24", "abc123"), ("24", "##[group]Run pytest"), ("29", "\x1b[31mFAILED\x1b[0m \u202etxt"), ("30", "##[error]Process completed with exit code 1."),
+            ("30", "Post job cleanup."), ("30", "Cleaning up orphan processes")]
+    raw = "\ufeff" + "\n".join(f"2026-12-24T16:07:{when}.1234567Z {text}" for when, text in rows)
+    steps = [step("Set up job", 16, 17), step("Check out", 17, 24), step("Skipped", 24, 24, "SKIPPED"), step("Run tests", 24, 30, "FAILURE"),
+             step("Post Check out", 30, 30), step("Complete job", 30, 30)]
+    parts = split_log(raw, steps)
+    assert parts[0] == "Current runner version\nComplete job name: Lint"
+    assert parts[1].endswith("abc123") and parts[2] == ""
+    assert parts[3] == "##[group]Run pytest\n\x1b[31mFAILED\x1b[0m txt\n##[error]Process completed with exit code 1."
+    assert parts[4:] == ["Post job cleanup.", "Cleaning up orphan processes"]
+    assert split_log(raw, [step("a", 16, 17, "SKIPPED")]) == [""] and split_log("", steps) == [""] * 6
+    long = "\n".join(f"2026-12-24T16:07:16.1Z {n}" for n in range(5000))
+    assert split_log(long, steps[:1])[0].split("\n") == [str(n) for n in range(4600, 5000)]
+
+
+def test_steps_open_what_failed_and_keep_what_the_person_opened(qtbot):
+    from ui.gh_steps import StepsView, step_html
+    view = StepsView()
+    qtbot.addWidget(view)
+    job = {"id": 5, "name": "Tests", "state": "IN_PROGRESS", "started": "", "finished": "",
+           "steps": [step("Instalar", 16, 17), step("Probar", 17, 30, "IN_PROGRESS")]}
+    view.show_job(job, None, "Sigue corriendo.")
+    assert "Sigue corriendo." in view.toPlainText() and not view.rows[0].head.isEnabled()
+    done = {**job, "state": "FAILURE", "steps": [job["steps"][0], step("Probar", 17, 30, "FAILURE")]}
+    texts = ["<b>listo</b>", "##[group]Run pytest\ncd x\n##[endgroup]\n##[error]E <script>"]
+    view.show_job(done, texts)
+    assert not view.rows[0].opened and view.rows[1].opened
+    assert "E <script>" in view.toPlainText() and "<script>" not in step_html(texts[1])
+    view.rows[0].head.click()
+    view.rows[1].head.click()
+    view.show_job(done, texts)
+    assert view.rows[0].opened and not view.rows[1].opened and "<b>listo</b>" in view.toPlainText()
+    view.show_job({**done, "id": 6}, texts)
+    assert not view.rows[0].opened and view.rows[1].opened

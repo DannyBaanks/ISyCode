@@ -393,7 +393,7 @@ class LocalActions(GitSyncService):
     """Local writes the user confirms one by one. They never force, reset, stash or change the
     branch of a folder that is already in use."""
 
-    async def push_branch(self, expected_repo: str, *, operator_approved=False):
+    async def push_branch(self, expected_repo: str, *, operator_approved=False, expected_head=None):
         if operator_approved is not True:
             raise GitHubError("Confirma la rama y los commits antes de subirlos.")
         await self._supported()
@@ -404,7 +404,14 @@ class LocalActions(GitSyncService):
         # Always the same name on both sides: a branch that merely follows ``main`` must never land on it.
         reference = "refs/heads/" + state.branch
         await self._git(["check-ref-format", reference])
-        result = await self._git(["push", "--set-upstream", remote, f"{reference}:{reference}"],
+        if expected_head is not None:
+            head = await self._git(["rev-parse", "--verify", "HEAD"])
+            current_branch = await self._git(["symbolic-ref", "--quiet", "--short", "HEAD"], allow_failure=True)
+            if (head.stdout.decode().strip() != expected_head
+                    or current_branch.stdout.decode().strip() != state.branch):
+                raise GitHubError("La rama o el commit cambiaron. Revisa la subida de nuevo.")
+        source = expected_head or reference
+        result = await self._git(["push", "--set-upstream", remote, f"{source}:{reference}"],
                                  network=True, allow_failure=True)
         if result.returncode:
             detail = result.stderr.decode(errors="replace")
@@ -413,6 +420,13 @@ class LocalActions(GitSyncService):
             if "protected branch" in detail or "GH006" in detail or "GH013" in detail:
                 raise GitHubError("Esa rama está protegida en GitHub. Sube los cambios en otra rama y abre un PR.")
             raise GitHubError("GitHub rechazó la subida. Tu carpeta sigue igual.")
+        if expected_head is not None:
+            try:
+                await self._git(["update-ref", f"refs/remotes/{remote}/{state.branch}", expected_head])
+                await self._git(["config", f"branch.{state.branch}.remote", remote])
+                await self._git(["config", f"branch.{state.branch}.merge", reference])
+            except GitHubError:
+                raise GitHubError("GitHub recibió el commit, pero no se guardó el seguimiento local de la rama.") from None
         return await local_state(str(self.folder))
 
     async def fetch_branch(self, repo: str, branch: str) -> None:

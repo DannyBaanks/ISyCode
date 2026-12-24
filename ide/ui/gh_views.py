@@ -12,8 +12,9 @@ from PySide6.QtWidgets import (QBoxLayout, QButtonGroup, QCheckBox, QComboBox, Q
 
 from core.github_hub import tone_of
 from . import theme
-from .gh_widgets import (MERGED, ROW, TONES, Card, DiffView, Flow, LanguageBar, LogView, Prose, RowList, YearLights, ago, button,
+from .gh_widgets import (MERGED, ROW, TONES, Card, DiffView, Flow, LanguageBar, Prose, RowList, YearLights, ago, button,
                          full_date, lasted, pill, plain, set_pill, split_diff)
+from .gh_steps import StepsView
 from .icons import icon
 from .scenery import FaroCover
 
@@ -534,6 +535,7 @@ class LocalStrip(QFrame):
         self.actions = Flow()
         self.buttons = {}
         for key, text, symbol, variant in (
+                ("edit", "Editar y crear commit…", "code", ""),
                 ("open", "Abrir en el IDE", "code", "primary"), ("clone", "Clonar en esta PC…", "clone", "primary"),
                 ("pull", "Bajar cambios…", "pull-down", ""), ("push", "Subir commits…", "push", ""),
                 ("create", "Crear PR…", "pull", ""), ("current", "", "pull", ""), ("check", "Comprobar remoto", "refresh", ""),
@@ -587,7 +589,7 @@ class LocalStrip(QFrame):
         current = next((pull for pull in (overview or {}).get("pulls", []) if not pull["fork"] and pull["head"] == branch), None)
         writable = overview is None or overview["permission"] in {"ADMIN", "MAINTAIN", "WRITE"}
         unpublished = here and state is not None and bool(branch) and not state.published
-        shown = {"open": here and not active, "clone": not here, "link": not here, "check": here, "pull": here and bool(behind),
+        shown = {"edit": here and active, "open": here and not active, "clone": not here, "link": not here, "check": here, "pull": here and bool(behind),
                  "push": here and writable and (bool(ahead) or unpublished), "diff": here and status is not None and bool(status.target) and status.head != status.target,
                  "create": here and bool(default) and bool(branch) and branch != default and current is None,
                  "current": here and current is not None and branch != default}
@@ -983,8 +985,7 @@ class RunPage(DetailPage):
         self.jobs = RowList("Trabajos y pasos")
         self.jobs.setMinimumWidth(160)
         split.addWidget(self.jobs)
-        self.log = LogView()
-        self.log.setAccessibleName("Pasos y salida del trabajo de CI")
+        self.log = StepsView()
         self.log.setMinimumWidth(180)
         split.addWidget(self.log)
         split.setStretchFactor(1, 1)
@@ -995,8 +996,7 @@ class RunPage(DetailPage):
         self.data = {}
         self.head(repo, "Ejecución de CI", ("", "none"), "")
         self.jobs.clear()
-        self.log.setPlainText("")
-        self.log.hide()
+        self.log.clear()
         for key, made in self.buttons.items():
             made.setVisible(key == "web")
 
@@ -1019,14 +1019,6 @@ class RunPage(DetailPage):
         self.jobs.verticalScrollBar().setValue(scroll)
         for key, visible in {"fix": tone == "err", "rerun": tone == "err", "again": run["done"], "cancel": not run["done"], "web": True}.items():
             self.buttons[key].setVisible(visible)
-
-    def show_log(self, text: str, *, follow=True) -> None:
-        if self.log.toPlainText() == text and not self.log.isHidden():
-            return
-        self.log.setPlainText(text)
-        self.log.show()
-        bar = self.log.verticalScrollBar()
-        bar.setValue(bar.maximum() if follow else 0)
 
 
 class CommitPage(DetailPage):

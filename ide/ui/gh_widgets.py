@@ -568,29 +568,6 @@ class DiffView(QPlainTextEdit):
         self.setPlainText(text[:self.MAX] + ("\n\n… Archivo recortado: es demasiado grande para mostrarlo entero." if cut else ""))
 
 
-class LogColors(QSyntaxHighlighter):
-    BAD = re.compile(r"^\s*(?:E\s|ERROR\b|FAILED\b|error\b|fatal:|\S+: error\b)|\b(?:AssertionError|Traceback|panicked)\b")
-
-    def highlightBlock(self, text: str) -> None:  # noqa: N802 (Qt API)
-        style = QTextCharFormat()
-        if text.startswith("── "):
-            style.setForeground(QColor(theme.TEXT))
-            style.setFontWeight(QFont.Weight.Bold)
-        elif self.BAD.search(text):
-            style.setForeground(QColor(theme.ERR))
-        else:
-            style.setForeground(QColor(theme.TEXT_DIM))
-        self.setFormat(0, len(text), style)
-
-
-class LogView(QPlainTextEdit):
-    def __init__(self, parent=None):
-        super().__init__(parent)
-        self.setObjectName("monoView")
-        self.setReadOnly(True)
-        self._colors = LogColors(self.document())
-
-
 class Card(QFrame):
     """A titled block of the page."""
 
