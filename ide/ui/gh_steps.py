@@ -105,10 +105,14 @@ class StepRow(QFrame):
 
     def _mark(self) -> None:
         self.head.setText(("▾  " if self.opened else "▸  " if self.text else "    ") + self.name)
-        self.head.setEnabled(bool(self.text))
+        if self.head.property("silent") is not (not self.text):
+            self.head.setProperty("silent", not self.text)
+            theme.repolish(self.head)
         self.head.setCursor(Qt.CursorShape.PointingHandCursor if self.text else Qt.CursorShape.ArrowCursor)
 
     def toggle(self) -> None:
+        if not self.text:
+            return      # nothing to open yet
         self.set_open(not self.opened)
         self.owner.touched[self.key] = self.opened
 
@@ -150,7 +154,7 @@ class StepsView(QScrollArea):
             QProgressBar::chunk {{ border-radius: 1px; background: {theme.ACCENT}; }}
             QToolButton#ciStepHead {{ border: none; background: transparent; text-align: left; font-weight: 500; }}
             QToolButton#ciStepHead:hover {{ background: {theme.SURFACE_2}; border-radius: 6px; }}
-            QToolButton#ciStepHead:disabled {{ color: {theme.TEXT_DIM}; }}
+            QToolButton#ciStepHead[silent="true"] {{ color: {theme.TEXT_DIM}; background: transparent; }}
             QTextBrowser#ciStepLog {{ background: {theme.BG}; border: none; border-radius: 6px; padding: 6px 10px; margin: 0 8px 6px 30px; }}
         """)
         body = QWidget()

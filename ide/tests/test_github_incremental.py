@@ -157,7 +157,9 @@ def test_steps_open_what_failed_and_keep_what_the_person_opened(qtbot):
     job = {"id": 5, "name": "Tests", "state": "IN_PROGRESS", "started": "", "finished": "",
            "steps": [step("Instalar", 16, 17), step("Probar", 17, 30, "IN_PROGRESS")]}
     view.show_job(job, None, "Sigue corriendo.")
-    assert "Sigue corriendo." in view.toPlainText() and not view.rows[0].head.isEnabled()
+    assert "Sigue corriendo." in view.toPlainText() and view.rows[0].head.property("silent")
+    view.rows[0].head.click()               # GitHub has no text for it yet
+    assert not view.rows[0].opened
     done = {**job, "state": "FAILURE", "steps": [job["steps"][0], step("Probar", 17, 30, "FAILURE")]}
     texts = ["<b>listo</b>", "##[group]Run pytest\ncd x\n##[endgroup]\n##[error]E <script>"]
     view.show_job(done, texts)
@@ -201,3 +203,18 @@ def test_running_steps_have_a_clock_and_an_estimate(qtbot, window):
     panel._load_run()
     settle(qtbot, panel)
     assert len(asked) == 1 and page.log.title.text() == "Mac"
+    # One missing answer changes nothing on screen. Three in a row, or a refresh by hand, are told.
+    async def broken(_repo, _number):
+        raise GitHubError("sin red")
+    panel.service.run = broken
+    for told in (False, False, True):
+        panel._load_run()
+        settle(qtbot, panel)
+        assert (panel.notice.text() == "sin red") is told
+    panel.service.run = one
+    panel._load_run()
+    settle(qtbot, panel)
+    panel.service.run = broken
+    page.action.emit("refresh")
+    settle(qtbot, panel)
+    assert panel.notice.text() == "sin red" and page.log.title.text() == "Mac"

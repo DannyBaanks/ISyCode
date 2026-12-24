@@ -131,6 +131,8 @@ class GitHubService:
     async def _gh(self, arguments):
         output = await self._run(arguments)
         if output.returncode:
+            if any(word in output.stderr for word in (b"error connecting", b"dial tcp", b"timeout", b"connection re", b"EOF", b"HTTP 502", b"HTTP 503", b"HTTP 504")):
+                raise GitHubError("No se pudo conectar con GitHub. Revisa la red y vuelve a intentar.")
             raise GitHubError("GitHub rechazó la consulta. Revisa la sesión o los permisos con gh auth status.")
         try:
             return json.loads(output.stdout)

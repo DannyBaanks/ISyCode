@@ -202,6 +202,7 @@ class GitHubPanel(QWidget):
         self._job_note = ""
         self._log_target = None
         self._timed = None
+        self._misses = 0
         self._mapped = self._map_shown = None    # (repo, folder) of the map: still valid, and on screen
         self._commit_dialog = None
         self.commit_page = CommitPage()
@@ -1765,6 +1766,7 @@ class GitHubPanel(QWidget):
         def ready(run):
             if self._run_target != target:
                 return
+            self._misses = 0
             if self.run_page.data and self.run_page.data.get("attempt") != run["attempt"]:
                 self._job_id = self._log_target = self._job_texts = None
                 self.run_page.log.clear()
@@ -1789,7 +1791,12 @@ class GitHubPanel(QWidget):
                         self.repo_page.show_rows("runs", [run_row(repo, row) for row in self._runs], "")
                         break
             self._watch()
-        self._read("run", lambda: self.service.run(*target), ready, self._catalog_failed)
+        def failed(text):
+            # A live page asks many times: it says so only when several answers in a row are missing.
+            self._misses += 1
+            if self._misses >= 3 or not self.run_page.data:
+                self._catalog_failed(text)
+        self._read("run", lambda: self.service.run(*target), ready, failed)
 
     def _choose_job(self, job_id):
         self._job_id = job_id
@@ -1826,6 +1833,7 @@ class GitHubPanel(QWidget):
         run = self.run_page.data
         repo, number = self._run_target
         if key == "refresh":
+            self._misses = 3    # the person asked, so any failure is told
             self._load_run()
         elif key == "web":
             self._open_web(f"https://github.com/{repo}/actions/runs/{number}")
