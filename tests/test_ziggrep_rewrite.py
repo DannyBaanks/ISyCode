@@ -1,11 +1,12 @@
 """Recursive grep/rg become ziggrep in the preview, only under the RTK opt-in."""
 import os
 import posixpath
+from pathlib import Path
 import types
 
 import pytest
 
-from isycode.ziggrep_rewrite import rewrite
+from isycode.ziggrep_rewrite import needs_glob, rewrite, supports_glob
 
 REWRITES = {
     ('grep', '-rn', 'foo', '.'): ('ziggrep', '-G', '-n', 'foo', '.'),
@@ -18,7 +19,9 @@ REWRITES = {
     ('grep', '-rI', 'foo', '.'): ('ziggrep', '-G', '-n', 'foo', '.'),
     ('rg', 'foo'): ('ziggrep', '--no-hidden', '-n', 'foo', '.'),
     ('rg', '-g', '!*.lock', '-g', '*.ts', 'foo'):
-        ('ziggrep', '--no-hidden', '-n', '--exclude=*.lock', '--include=*.ts', 'foo', '.'),
+        ('ziggrep', '--no-hidden', '-n', '--glob=!*.lock', '--glob=*.ts', 'foo', '.'),
+    ('rg', '-n', '--glob', '!vendor/', 'foo', '.'):
+        ('ziggrep', '--no-hidden', '-n', '--glob=!vendor/', 'foo', '.'),
     ('rg', '--hidden', '-i', 'foo', '.'): ('ziggrep', '-n', '-i', 'foo', '.'),
     ('rg', '-tpy', '-l', 'foo'): ('ziggrep', '--no-hidden', '-t', 'py', '-l', 'foo', '.'),
 }
@@ -33,6 +36,7 @@ UNTOUCHED = [
     ('rg', '-s', 'foo'),                      # rg -s != ziggrep -s
     ('rg', '-L', 'foo'),
     ('rg', '-u', 'foo'),
+    ('rg', '--iglob', '*.PY', 'foo'),         # ziggrep globs respect case
     ('git', 'grep', 'foo'),
     ('ziggrep', '-n', 'foo', '.'),
 ]
@@ -70,6 +74,51 @@ def test_preview_shows_ziggrep_with_opt_in(tmp_path, monkeypatch):
     new, program = command_runner._ziggrep(argv, '/usr/bin/grep', lambda n: f'/usr/local/bin/{n}')
     assert new == ('ziggrep', '-G', '-n', 'foo', '.')
     assert program == '/usr/local/bin/ziggrep'
+
+
+@pytest.mark.parametrize('help_text, glob', [
+    (b'  -g, --glob=GLOB   include files, or use !GLOB', True),
+    (b'      --pre-glob=GLOB\n      --include=GLOB', False),   # 0.5: exits 2 on -g
+])
+def test_folder_exclusion_uses_ziggrep_only_when_it_has_glob(tmp_path, monkeypatch, help_text, glob):
+    from isycode import command_runner, rtk_integration
+    monkeypatch.setattr(rtk_integration.Settings, 'load', lambda self: {'enabled': True})
+    binary = tmp_path / 'ziggrep'
+    binary.write_bytes(b'\x7fELF\0' + help_text + b'\0')
+    argv = ('rg', '-n', '-g', '!vendor/', 'foo', '.')
+    new, program = command_runner._ziggrep(argv, '/usr/bin/rg', lambda name: str(binary))
+    if glob:
+        assert (new, program) == (rewrite(argv), str(binary))
+        assert '--glob=!vendor/' in new
+    else:
+        assert (new, program) == (argv, '/usr/bin/rg')
+    # searches without globs do not depend on the version
+    assert command_runner._ziggrep(('rg', 'foo'), '/usr/bin/rg', lambda name: str(binary))[1] == str(binary)
+
+
+def test_glob_support_follows_an_upgrade_and_never_guesses(tmp_path):
+    binary = tmp_path / 'ziggrep'
+    assert supports_glob(str(binary)) is False
+    assert supports_glob(str(tmp_path)) is False
+    binary.write_bytes(b'zgrep 0.5.0-dev')
+    assert supports_glob(str(binary)) is False
+    binary.write_bytes(b'zgrep 0.7.0 -g, --glob=GLOB')
+    assert supports_glob(str(binary)) is True
+    assert not needs_glob(('ziggrep', '-e', '--globe', '.'))
+
+
+@pytest.mark.skipif(not os.environ.get('ISYCODE_ZIGGREP'), reason='set ISYCODE_ZIGGREP to a ziggrep >= 0.6')
+def test_real_ziggrep_skips_the_excluded_folder(tmp_path):
+    import subprocess
+    for name in ('main.py', 'vendor/deep/x.py', 'src/a.py'):
+        path = tmp_path / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text('TODO\n', encoding='utf-8')
+    ziggrep = os.environ['ISYCODE_ZIGGREP']
+    assert supports_glob(ziggrep)
+    argv = rewrite(('rg', '-n', '-g', '!vendor/', 'TODO', '.'))
+    found = subprocess.run([ziggrep, *argv[1:]], cwd=tmp_path, capture_output=True, text=True, check=True).stdout
+    assert sorted(Path(line.split(':')[0]).as_posix() for line in found.splitlines()) == ['main.py', 'src/a.py']
 
 
 def test_preview_keeps_grep_when_ziggrep_cannot_run_there(tmp_path, monkeypatch):

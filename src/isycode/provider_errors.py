@@ -212,6 +212,28 @@ def error_signals(body, headers=None):
                 pass
     return code, retry
 
+
+_RATE_LIMIT_MESSAGE = re.compile(r"rate limit|too many requests", re.IGNORECASE)
+_RETRY_AFTER_MESSAGE = re.compile(r"retry after (\d{1,6})\b", re.IGNORECASE)
+_RATE_LIMIT_AS_400_HOSTS = frozenset({"api.prod.adaptionlabs.ai"})
+
+
+def rate_limit_as_400(host, status, body) -> tuple[bool, float | None]:
+    """``(is_rate_limit, retry_after_s)`` for providers that send their limit as HTTP 400.
+
+    Adaption reports the per-user ceiling as a 400 whose message names the rate
+    limit. Only the hosts listed here are read that way: for everyone else a 400
+    stays a terminal request error, whatever its body claims.
+    """
+    if status != 400 or not isinstance(host, str) or host.lower() not in _RATE_LIMIT_AS_400_HOSTS:
+        return False, None
+    _, message = _extract_error_fields(body)
+    if not _RATE_LIMIT_MESSAGE.search(message):
+        return False, None
+    wait = _RETRY_AFTER_MESSAGE.search(message)
+    return True, float(wait.group(1)) if wait else None
+
+
 def classify_provider_error(exc):
     status = getattr(exc, "status", None) or getattr(exc, "status_code", None)
     code = getattr(exc, "provider_code", None)
@@ -228,7 +250,9 @@ def classify_provider_error(exc):
     if (isinstance(status, int) and 400 <= status < 500 and status != 429
             and CODE_KINDS.get(code) in {"RATE_LIMIT", "PROVIDER"}):
         code = None
-    if code:
+    if status == 400 and getattr(exc, "rate_limited", False) is True:
+        kind = "RATE_LIMIT"
+    elif code:
         kind = CODE_KINDS[code]
     elif isinstance(exc, PermissionError):
         kind = "AUTHORITY"

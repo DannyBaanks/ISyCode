@@ -574,9 +574,10 @@ def _ziggrep(argv: tuple[str, ...], program: str, resolve) -> tuple[tuple[str, .
 
     The person approves the ziggrep argv itself, so the approved command still
     runs unchanged. Kept as is when ziggrep cannot run in this mode (the sandbox
-    only has system bin folders) or anything about it is uncertain.
+    only has system bin folders), is too old for a glob in the command, or
+    anything about it is uncertain.
     """
-    from isycode.ziggrep_rewrite import rewrite
+    from isycode.ziggrep_rewrite import needs_glob, rewrite, supports_glob
     new = rewrite(argv)
     if new is None:
         return argv, program
@@ -584,9 +585,12 @@ def _ziggrep(argv: tuple[str, ...], program: str, resolve) -> tuple[tuple[str, .
         from isycode.rtk_integration import Settings
         if not Settings().load()['enabled']:
             return argv, program
-        return new, resolve(new[0])
+        ziggrep = resolve(new[0])
     except (OSError, ValueError, KeyError):
         return argv, program
+    if needs_glob(new) and not supports_glob(ziggrep):
+        return argv, program
+    return new, ziggrep
 
 
 class CommandRunOwner:

@@ -64,6 +64,14 @@ ISYMEM_TOOL = {
                     "type": "string",
                     "description": "Optional project hub to attach when using action=save.",
                 },
+                "destination": {
+                    "type": "string",
+                    "enum": ["shared", "private"],
+                    "description": (
+                        "Optional contract for add/save. Use shared when other agents must see the "
+                        "note: isymem refuses and writes nothing if the bank is not the shared one."
+                    ),
+                },
             },
             "required": ["action"],
         },
@@ -312,7 +320,8 @@ def load_isymem_context(
         f"Shared Multi-Harness Memory (`isymem` primary memory across TUIs): {mem_dir}\n"
         f"CLI (`{cli}`): `isymem <project>`, `isymem <project> --open`, `isymem recall \"<topic>\"`, "
         "`isymem show <slug>`, `isymem add <project> --fail|--todo|--rule|--state|--idea \"<fact>\"`, "
-        "`isymem close <id> --note \"...\"`, `isymem save <slug> ...`. Never store secrets/tokens.\n"
+        "`isymem close <id> --note \"...\"`, `isymem save <slug> ...`. Add `--destination shared` to add/save "
+        "when other agents must see it. Never store secrets/tokens.\n"
         f"\n{index_clip}"
     )
     if hub_block:
@@ -374,6 +383,10 @@ def _build_isymem_tokens(arguments: dict) -> list[str]:
     text = str(arguments.get("text") or "").strip()
     title = str(arguments.get("title") or "").strip()
     project = str(arguments.get("project") or "").strip()
+    destination = str(arguments.get("destination") or "").strip().lower()
+    if destination and (action not in {"add", "save"} or destination not in {"shared", "private"}):
+        raise ValueError("destination must be shared or private, and only applies to add and save")
+    contract = ["--destination", destination] if destination else []
     if action in {"projects", "doctor", "history"}:
         return [action, target] if (action == "history" and target) else [action]
     if action == "list":
@@ -390,7 +403,7 @@ def _build_isymem_tokens(arguments: dict) -> list[str]:
         if not target or not text:
             raise ValueError("add requires target=<project> and text")
         flag = f"--{kind}" if kind in {"fail", "todo", "rule", "state", "idea"} else "--state"
-        return ["add", target, flag, text]
+        return ["add", target, flag, text, *contract]
     if action == "close":
         if not target:
             raise ValueError("close requires target=<anchor-id>")
@@ -403,7 +416,7 @@ def _build_isymem_tokens(arguments: dict) -> list[str]:
         tokens = ["save", target, "--name", title or target, "--desc", desc, "--type", mem_type, "--body", text]
         if project:
             tokens.extend(["--project", project])
-        return tokens
+        return tokens + contract
     raise ValueError(f"unsupported isymem action: {action!r}")
 
 

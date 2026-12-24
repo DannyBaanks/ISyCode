@@ -67,6 +67,8 @@ def test_blind_guidance_includes_flowsight_ask_user_and_private_failure_corpus()
         assert "visual_teach" not in build_blind_image_guidance(staged, mcp_running=False)
         assert 'query="relations"' not in build_blind_image_guidance(staged, mcp_running=False)
         assert 'query="region", exact=true' in body
+        assert "one_shot=true" in body and "VISION_COMPLEMENT" in body
+        assert "one_shot" not in build_blind_image_guidance(staged, mcp_running=False)
         assert "FSA1 es aproximado" in body and "3×3" in body
         assert 'query="focus"' not in build_blind_image_guidance(staged, mcp_running=False)
         assert "ask_user" in body

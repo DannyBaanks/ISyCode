@@ -161,6 +161,60 @@ for line in sys.stdin:
     assert again.success and "caché" in again.stdout
 
 
+@pytest.mark.parametrize("offers", [True, False])
+def test_whole_image_uses_one_shot_when_flowsight_has_it(tmp_path, monkeypatch, offers):
+    import asyncio
+    from core.attachment_router import see_image_with_flowsight
+
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
+    ws = tmp_path / "repo"
+    ws.mkdir()
+    (ws / "a.png").write_bytes(b"\x89PNG\r\n\x1a\n" + b"\0" * 32)
+    properties = {"image_path": {}, "vf": {}, **({"one_shot": {}} if offers else {})}
+    peer = tmp_path / "peer.py"
+    peer.write_text(f"""import json, sys
+for line in sys.stdin:
+    request = json.loads(line)
+    if "id" not in request:
+        continue
+    result = {{}}
+    if request["method"] == "tools/list":
+        result = {{"tools": [{{"name": "flowsight_screen_run", "inputSchema": {{"properties": {properties!r}}}}}]}}
+    if request["method"] == "tools/call":
+        result = {{"content": [{{"type": "text", "text": "ARGS " + json.dumps(request["params"]["arguments"])}}]}}
+    print(json.dumps({{"jsonrpc": "2.0", "id": request["id"], "result": result}}), flush=True)
+""", encoding="utf-8")
+    monkeypatch.setattr("core.isymcp_hub_client.load_local_mcp_servers",
+                        lambda: {"flowsight": {"command": [sys.executable, str(peer)]}})
+    whole = asyncio.run(see_image_with_flowsight(ws, path="a.png"))
+    assert whole.success, whole.stderr
+    assert ('"one_shot": true' in whole.stdout) is offers
+    # one_shot ignores vf, so a crop must keep its own filter chain
+    crop = asyncio.run(see_image_with_flowsight(ws, path="a.png", crop="0:0:8:8"))
+    assert '"vf": "crop=0:0:8:8,' in crop.stdout and '"one_shot"' not in crop.stdout
+
+
+@pytest.mark.skipif(os.name != "posix", reason="POSIX home layout")
+@pytest.mark.parametrize("folder", ["ISyCo_Git", "ISyCo Git"])
+def test_flowsight_without_mcp_entry_is_found_in_both_folder_names(tmp_path, monkeypatch, folder):
+    import asyncio
+    from core.attachment_router import see_image_with_flowsight
+
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))
+    ws = tmp_path / "repo"
+    ws.mkdir()
+    (ws / "a.png").write_bytes(b"\x89PNG\r\n\x1a\n" + b"\0" * 32)
+    monkeypatch.setattr("core.isymcp_hub_client.load_local_mcp_servers", lambda: {})
+    missing = asyncio.run(see_image_with_flowsight(ws, path="a.png"))
+    assert missing.error_code == "FLOWSIGHT_UNAVAILABLE"
+    script = tmp_path / "home" / "Development" / folder / "FlowSight" / "flowsight_mcp.py"
+    script.parent.mkdir(parents=True)
+    script.write_text("raise SystemExit(1)\n", encoding="utf-8")
+    found = asyncio.run(see_image_with_flowsight(ws, path="a.png"))
+    assert found.error_code == "FLOWSIGHT_ERROR"      # it was started, not reported missing
+
+
 def test_flowsight_session_regex_and_crop_validation(tmp_path, monkeypatch):
     import asyncio
     from core.attachment_router import _SESSION_RE, see_image_with_flowsight

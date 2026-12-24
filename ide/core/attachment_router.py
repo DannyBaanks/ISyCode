@@ -337,6 +337,18 @@ _CROP_RE = re.compile(r"^\d{1,5}:\d{1,5}:\d{1,5}:\d{1,5}$")
 _SESSION_RE = re.compile(r'session(?:_id)?"?\s*[:=]\s*"?([A-Za-z0-9_-]{6,64})')
 
 
+def _offers_one_shot(listing: dict[str, Any]) -> bool:
+    """Whether this FlowSight has the full-screen preset (added 2026-12-15)."""
+    result = listing.get("result")
+    tools = result.get("tools") if isinstance(result, dict) else None
+    for tool in tools if isinstance(tools, list) else ():
+        if isinstance(tool, dict) and tool.get("name") == "flowsight_screen_run":
+            schema = tool.get("inputSchema")
+            properties = schema.get("properties") if isinstance(schema, dict) else None
+            return isinstance(properties, dict) and "one_shot" in properties
+    return False
+
+
 def _flowsight_cache_path(root: Path, image: Path, key: str) -> Path:
     digest = hashlib.sha256(image.read_bytes()).hexdigest()[:20]
     k = hashlib.sha256(key.encode("utf-8")).hexdigest()[:10]
@@ -405,7 +417,9 @@ async def see_image_with_flowsight(
     vf = (f"crop={crop}," if crop else "") + SCREEN_VF
     tok = token.strip() or issue_attachment_token(root, resolved)
 
-    cache_path = _flowsight_cache_path(root, resolved, f"{vf}|{detail}|{valid_split}")
+    # A crop needs its own filter chain; the whole image can use FlowSight's preset.
+    cache_path = _flowsight_cache_path(
+        root, resolved, f"{vf}|{detail}|{valid_split}" + ("" if crop else "|one_shot"))
     if cache_path.is_file():
         cached = cache_path.read_text(encoding="utf-8")
         return ExecutionResult(True, stdout="[FlowSight: resultado en caché, misma imagen y opciones]\n" + cached,
@@ -415,8 +429,11 @@ async def see_image_with_flowsight(
     local_mcps = load_local_mcp_servers()
     fs_spec = local_mcps.get("flowsight")
     if fs_spec is None:
-        default_script = Path.home() / "Development" / "ISyCo Git" / "FlowSight" / "flowsight_mcp.py"
-        if default_script.is_file() and (os.name != "posix" or default_script.stat().st_uid == os.getuid()):
+        development = Path.home() / "Development"
+        default_script = next(
+            (script for folder in ("ISyCo_Git", "ISyCo Git")
+             if (script := development / folder / "FlowSight" / "flowsight_mcp.py").is_file()), None)
+        if default_script and (os.name != "posix" or default_script.stat().st_uid == os.getuid()):
             fs_spec = {"command": ["python3", str(default_script)], "env": {"FLOWSIGHT_VLM_ENABLED": "0"}}
         else:
             return ExecutionResult(False, stderr="FLOWSIGHT_UNAVAILABLE: flowsight_mcp.py no encontrado.", returncode=1, error_code="FLOWSIGHT_UNAVAILABLE")
@@ -471,7 +488,10 @@ async def see_image_with_flowsight(
         proc.stdin.write((json.dumps({"jsonrpc": "2.0", "method": "notifications/initialized", "params": {}}) + "\n").encode("utf-8"))
         await proc.stdin.drain()
 
-        screen = await _call("flowsight_screen_run", {"image_path": str(resolved), "vf": vf, "max_chars": 16000})
+        screen_args: dict[str, Any] = {"image_path": str(resolved), "vf": vf, "max_chars": 16000}
+        if not crop and _offers_one_shot(await _rpc("tools/list", {})):
+            screen_args["one_shot"] = True
+        screen = await _call("flowsight_screen_run", screen_args)
 
         sections = [screen.strip()]
         if detail == "full":

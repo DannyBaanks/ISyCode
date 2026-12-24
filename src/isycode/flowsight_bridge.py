@@ -129,7 +129,11 @@ def build_image_guidance(
             'Verifica detalles en el original con query="point" o query="region", exact=true. '
             'Si falta focus, usa query="summary" en modo pixels cuando esté disponible. '
             "Para capturas, texto o controles usa "
-            "`mcp__flowsight__flowsight_screen_run` (por ejemplo `vf=\"theme,layout,controls,text_bands,ocr,ui_map=48:20\"`), "
+            "`mcp__flowsight__flowsight_screen_run` con one_shot=true si el servidor lo ofrece: una sola "
+            "llamada da paneles, controles, OCR amplio y mapa, e ignora vf. Su bloque VISION_COMPLEMENT "
+            "lista los recortes dudosos: revísalos antes de afirmar lo que dicen. "
+            "Si no ofrece one_shot, o para un recorte con crop=x:y:w:h, usa vf (por ejemplo "
+            "`vf=\"theme,layout,controls,text_bands,ocr,ui_map=48:20\"`). También tienes "
             "`mcp__flowsight__flowsight_screen_query`, `mcp__flowsight__flowsight_map_blocks` "
             "(o `crop=x:y:w:h,vlm_probe=...` solo si el usuario habilitó `vlm_probe`)."
         )

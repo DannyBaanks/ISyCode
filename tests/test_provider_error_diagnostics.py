@@ -2,7 +2,7 @@ import asyncio
 import json
 import pytest
 import time
-from isycode.provider_errors import classify_provider_error, error_signals
+from isycode.provider_errors import classify_provider_error, error_signals, rate_limit_as_400
 from isycode.streaming import StreamError, async_stream_complete
 
 @pytest.mark.parametrize("status, code, expected", [(401, None, "APIKEY"), (402, None, "QUOTA"), (429, "insufficient_quota", "QUOTA"), (429, "rate_limit_exceeded", "RATE_LIMIT"), (404, "model_not_found", "MODEL"), (503, None, "PROVIDER")])
@@ -11,6 +11,66 @@ def test_exact_classification_without_secret_body(status, code, expected):
     detail = classify_provider_error(exc)
     assert detail["error_kind"] == expected
     assert "fictional-secret" not in json.dumps(detail)
+
+
+ADAPTION = "api.prod.adaptionlabs.ai"
+LIMIT_400 = json.dumps({"error": {"type": "invalid_request_error",
+                                  "message": "Rate limit exceeded for this user. Retry after 42 seconds."}})
+
+
+@pytest.mark.parametrize("host, status, body, expected", [
+    (ADAPTION, 400, LIMIT_400, (True, 42.0)),
+    (ADAPTION, 400, '{"message": "Too many requests"}', (True, None)),
+    (ADAPTION, 400, '{"error": {"message": "max_tokens is too large"}}', (False, None)),
+    (ADAPTION, 401, LIMIT_400, (False, None)),
+    (ADAPTION, 400, b"", (False, None)),
+    ("api.openai.com", 400, LIMIT_400, (False, None)),
+    ("adaptionlabs.ai.example.com", 400, LIMIT_400, (False, None)),
+])
+def test_only_adaption_may_send_its_rate_limit_as_http_400(host, status, body, expected):
+    assert rate_limit_as_400(host, status, body) == expected
+
+
+@pytest.mark.parametrize("host_is_adaption", [True, False])
+@pytest.mark.parametrize("sync", [True, False])
+def test_adaption_400_rate_limit_waits_and_any_other_400_stops(monkeypatch, host_is_adaption, sync):
+    import http.server
+    import threading
+    from isycode import provider_errors
+    from isycode.continuity_recovery import plan_recovery
+    from isycode.streaming import stream_complete
+
+    class Limited(http.server.BaseHTTPRequestHandler):
+        def do_POST(self):
+            self.rfile.read(int(self.headers["Content-Length"]))
+            body = LIMIT_400.encode()
+            self.send_response(400)
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def log_message(self, *args):
+            pass
+
+    if host_is_adaption:
+        monkeypatch.setattr(provider_errors, "_RATE_LIMIT_AS_400_HOSTS", frozenset({"127.0.0.1"}))
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Limited)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    try:
+        url = f"http://127.0.0.1:{server.server_port}/v1"
+        with pytest.raises(StreamError) as caught:
+            if sync:
+                stream_complete(url, "", "fixture", [], timeout_s=5)
+            else:
+                asyncio.run(async_stream_complete(url, "", "fixture", [], timeout_s=5))
+    finally:
+        server.shutdown()
+        server.server_close()
+    decision = plan_recovery(caught.value, 1)
+    assert caught.value.status == 400
+    assert (decision.retry, decision.kind) == ((True, "RATE_LIMIT") if host_is_adaption else (False, "REQUEST"))
+    if host_is_adaption:
+        assert decision.delay_s == 42
 
 
 def test_quota_code_and_retry_after_survive_actual_http_error():

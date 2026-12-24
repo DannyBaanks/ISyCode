@@ -2250,28 +2250,28 @@
     },
     {
       "file": "isycode/command_runner.py",
-      "line": 659,
+      "line": 663,
       "callable": "isycode.command_runner.CommandRunOwner.prepare",
       "action": "workspace.command.run",
       "owner": "workspace_command"
     },
     {
       "file": "isycode/command_runner.py",
-      "line": 622,
+      "line": 626,
       "callable": "isycode.command_runner.CommandRunOwner.prepare",
       "action": "workspace.command.run",
       "owner": "workspace_command"
     },
     {
       "file": "isycode/command_runner.py",
-      "line": 1095,
+      "line": 1099,
       "callable": "isycode.command_runner.CommandRunOwner._revoked_effect",
       "action": "workspace.files.delete",
       "owner": "workspace_write"
     },
     {
       "file": "isycode/command_runner.py",
-      "line": 1100,
+      "line": 1104,
       "callable": "isycode.command_runner.CommandRunOwner._revoked_effect",
       "action": "workspace.files.write",
       "owner": "workspace_write"
@@ -2341,7 +2341,7 @@
     },
     {
       "file": "isycode/isymem_bridge.py",
-      "line": 142,
+      "line": 150,
       "callable": "isycode.isymem_bridge._authorize_workspace_memory_file",
       "action": "workspace.files.read",
       "owner": "workspace_read"
