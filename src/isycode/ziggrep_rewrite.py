@@ -9,11 +9,17 @@ Data only: this never executes anything and never widens a request. Any flag
 outside the allow-lists, a non-recursive grep, stdin search or a dash-led path
 leaves the argv untouched. Same rules as ISyCo tools/ziggrep_rtk (shell hooks
 of the other TUIs). Off for one run: ZIGGREP_RTK=0.
+
+rg's ``-g`` maps to ziggrep's own ``--glob`` (0.6 or newer), the only filter
+that also skips whole folders (``-g '!vendor/'``). The caller checks the
+installed binary with ``supports_glob`` and keeps rg when it is older.
 """
 from __future__ import annotations
 
 import os
 import shutil
+import stat
+from functools import lru_cache
 from pathlib import Path
 
 
@@ -38,6 +44,32 @@ def flow_search_hint() -> str:
     )
 
 
+GLOB = '--glob'
+_GLOB_HELP = b'--glob=GLOB'  # this option's line in ziggrep's built-in help
+_MAX_BINARY_BYTES = 64 * 1024 * 1024
+
+
+@lru_cache(maxsize=16)
+def _help_names_glob(path: str, size: int, mtime_ns: int, inode: int) -> bool:
+    with open(path, 'rb') as binary:
+        return _GLOB_HELP in binary.read(_MAX_BINARY_BYTES)
+
+
+def supports_glob(program: str) -> bool:
+    """Whether this ziggrep knows --glob. Reads the file; never runs it."""
+    try:
+        info = os.stat(program)
+        if not stat.S_ISREG(info.st_mode) or info.st_size > _MAX_BINARY_BYTES:
+            return False
+        return _help_names_glob(program, info.st_size, info.st_mtime_ns, info.st_ino)
+    except (OSError, ValueError):
+        return False
+
+
+def needs_glob(argv: tuple[str, ...]) -> bool:
+    return any(arg.startswith(GLOB + '=') for arg in argv)
+
+
 RECURSIVE = frozenset({'-r', '-R', '--recursive', '--dereference-recursive'})
 _GREP_NOARG = frozenset('rRniwlLcFEGvHhsoxqaI')
 _GREP_ARG = frozenset('eABCm')
@@ -60,7 +92,8 @@ _RG_LONG_NOARG = frozenset({
     '--no-filename', '--multiline', '--hidden', '--no-ignore', '--quiet',
     '--count-matches', '--no-heading',
 })
-_RG_LONG_ARG = frozenset({'--glob', '--iglob', '--type', '--type-not', '--context',
+# --iglob ignores case and ziggrep has no equivalent: refused too.
+_RG_LONG_ARG = frozenset({'--glob', '--type', '--type-not', '--context',
                           '--after-context', '--before-context', '--max-count',
                           '--max-depth', '--regexp'})
 _DROP = frozenset({'-I', '--binary-files=without-match', '--no-heading',
@@ -161,8 +194,8 @@ def rewrite(argv: tuple[str, ...]) -> tuple[str, ...] | None:
             return None
         flags, hidden = [], False
         for flag, value in parsed[0]:
-            if flag in {'-g', '--glob', '--iglob'}:
-                flags.append(('--exclude', value[1:]) if value.startswith('!') else ('--include', value))
+            if flag in {'-g', '--glob'}:
+                flags.append((GLOB, value))  # order kept: the last match wins in both
             elif flag == '--hidden':
                 hidden = True
             elif flag == '--type':

@@ -97,7 +97,7 @@ class QueuedBox(ExpandableBox):
     def _paint_preview(self) -> None:
         title = f"{tr('Queued')} · {self._queue_count}"
         if self.collapsed and self._queue_preview:
-            title += "   " + _fit_cells(self._queue_preview, max(8, self.content_size.width - 18))
+            title += "   " + _fit_cells(self._queue_preview, max(8, (self.content_size.width or self.app.size.width) - 18))
         self.title = title
 
     def on_resize(self) -> None:

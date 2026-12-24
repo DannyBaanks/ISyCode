@@ -198,3 +198,23 @@ def test_absolute_path_message_queues_while_working_and_steer_fallback_queues(tm
             assert sent == ["first", path_msg, "usa este archivo"]
 
     asyncio.run(scenario())
+
+
+def test_queue_preview_is_readable_before_the_box_has_a_size(tmp_path, monkeypatch):
+    configure(tmp_path, monkeypatch)
+
+    async def scenario():
+        app = TUIApp()
+        async with app.run_test(size=(120, 40)) as pilot:
+            await pilot.pause()
+            queue = app.query_one('#queued-box', QueuedBox)
+            app._queued_messages = ['Use smaller batches']
+            app._paint_queued_messages()
+            assert queue.content_size.width == 0
+            assert 'Use smaller batches' in queue.title
+            app._queued_messages = ['payload ' * 60]
+            app._paint_queued_messages()
+            await pilot.pause()
+            assert queue.content_size.width > 0
+            assert queue.title.endswith('…') and len(queue.title) <= queue.content_size.width
+    asyncio.run(scenario())

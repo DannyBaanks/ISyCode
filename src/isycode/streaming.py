@@ -91,13 +91,15 @@ def _collect_usage(usage: dict, event: dict) -> None:
 class StreamError(Exception):
     def __init__(self, message: str, status: int | None = None, *, provider_code: str | None = None,
                  retry_after: float | None = None, context_limit: int | None = None,
-                 prompt_tokens: int | None = None):
+                 prompt_tokens: int | None = None, rate_limited: bool = False):
         super().__init__(message)
         self.status = status
         self.provider_code = provider_code
         self.retry_after = retry_after
         self.context_limit = context_limit
         self.prompt_tokens = prompt_tokens
+        # The transport recognised a rate limit that this provider sends as HTTP 400.
+        self.rate_limited = rate_limited
         self.transport = status is None
 
 
@@ -297,7 +299,8 @@ def stream_complete(
         resp = open_reviewed(reviewed, _RejectRedirectHandler()).open(
             req, timeout=budget.remaining())
     except urllib.error.HTTPError as e:
-        from isycode.provider_errors import error_signals, parse_context_overflow_limit
+        from isycode.provider_errors import (
+            error_signals, parse_context_overflow_limit, rate_limit_as_400)
         try:
             with _sync_deadline(e, budget):
                 body = e.read(65536)
@@ -312,8 +315,10 @@ def stream_complete(
             parse_context_overflow_limit(body)
             if (code == "context_length_exceeded" or e.code in {400, 413}) else (None, None)
         )
+        limited, wait = rate_limit_as_400(urlparse(base_url).hostname, e.code, body)
         raise StreamError(f"provider returned HTTP {e.code}", status=e.code, provider_code=code,
-                          retry_after=retry, context_limit=ctx_limit, prompt_tokens=prompt_toks) from e
+                          retry_after=retry if retry is not None else wait, context_limit=ctx_limit,
+                          prompt_tokens=prompt_toks, rate_limited=limited) from e
     except (urllib.error.URLError, OSError) as e:
         raise StreamError(f"stream unreachable: {e}")
     try:
@@ -668,13 +673,15 @@ async def async_stream_complete(
             except (ValueError, OSError, asyncio.TimeoutError, asyncio.IncompleteReadError):
                 pass
             code, retry = error_signals(error_body, headers)
-            from isycode.provider_errors import parse_context_overflow_limit
+            from isycode.provider_errors import parse_context_overflow_limit, rate_limit_as_400
             ctx_limit, prompt_toks = (
                 parse_context_overflow_limit(error_body)
                 if (code == "context_length_exceeded" or status in {400, 413}) else (None, None)
             )
+            limited, wait = rate_limit_as_400(parsed.hostname, status, error_body)
             failure = StreamError(f"provider returned HTTP {status}", status=status, provider_code=code,
-                                  retry_after=retry, context_limit=ctx_limit, prompt_tokens=prompt_toks)
+                                  retry_after=retry if retry is not None else wait, context_limit=ctx_limit,
+                                  prompt_tokens=prompt_toks, rate_limited=limited)
             if (include_usage and status in {400, 422} and code in {None, "invalid_request_error"}
                     and re.search(rb"\b(stream_options|include_usage)\b", error_body, re.I)
                     and re.search(rb"unknown|unsupported|not supported|unrecognized|not permitted|extra_forbidden",
