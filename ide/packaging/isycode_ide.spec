@@ -12,6 +12,11 @@ datas = [(str(root / "ui/assets"), "ui/assets"),
          (str(root / "core/runtime/linux.py"), "core/runtime"),
          (str(root / "core/runtime/linux_runner.py"), "core/runtime"),
          (str(root / "GUIA.md"), ".")]
+# isycompact (deterministic compaction) ships when it has been built:
+#   python -m isycode.isycompact build
+_isycompact = root.parent / "src" / "isycode" / "native" / "isycompact" / "zig-out" / "bin"
+if (_isycompact / "isycompact").is_file() or (_isycompact / "isycompact.exe").is_file():
+    datas.append((str(_isycompact), "isycompact"))
 a = Analysis([str(root / "packaging/ide_entry.py")], pathex=[str(root)],
              datas=datas, hiddenimports=hidden, excludes=["PyQt5", "PyQt6", "PySide2"], optimize=0)
 pyz = PYZ(a.pure)

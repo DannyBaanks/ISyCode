@@ -212,6 +212,7 @@ def test_a_smaller_model_gets_a_capsule_and_no_conversation_leaves_for_another_p
 
 
 def test_the_small_slot_on_the_same_provider_writes_the_narrative_notes(chat, monkeypatch, capsys):
+    monkeypatch.setenv("ISYCODE_ISYCOMPACT", "0")  # AI fallback path
     record_model_metadata("openai", "gpt-6-luna", {"context_length": 16_000})
     save_model_slot("small", "openai", "gpt-6-mini")
     requests = []

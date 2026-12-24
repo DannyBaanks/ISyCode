@@ -308,6 +308,8 @@ def test_manual_compact_nudges_once_when_model_skips_template_or_calls_tools(cha
 def test_manual_compact_works_on_single_tool_heavy_exchange_and_shrinks_on_context_error(
     chat_env, monkeypatch, capsys
 ):
+    # This test covers the AI fallback; isycompact would go first.
+    monkeypatch.setenv("ISYCODE_ISYCOMPACT", "0")
     record_model_metadata("openai", "gpt-6-luna", {"context_length": 1_048_576})
     calls: list[list[dict]] = []
 
@@ -344,6 +346,39 @@ def test_manual_compact_works_on_single_tool_heavy_exchange_and_shrinks_on_conte
         assert model_context_limit("openai", "gpt-6-luna") == (65_536, "observed-limit")
         assert app._conversation_summary.startswith("## Objective")
         assert app._history == []
+
+    with capsys.disabled():
+        _run_app(scenario)
+
+
+def test_manual_compact_prefers_isycompact_without_calling_the_model(
+    chat_env, monkeypatch, capsys
+):
+    from isycode import isycompact
+    if isycompact.binary_path() is None:
+        pytest.skip("isycompact binary not built")
+    calls: list = []
+
+    async def complete(provider, messages, **kwargs):
+        calls.append(messages)
+        return {"text": "## Objective\n- AI summary", "tool_calls": [],
+                "usage": {"prompt_tokens": 1, "completion_tokens": 1}}
+
+    monkeypatch.setattr("isycode.tui.provider_complete", complete)
+
+    async def scenario(app, pilot):
+        app._history = [
+            {"role": "user", "content": "Arregla src/auth/login.py, falla con ñ"},
+            {"role": "assistant", "content": "Voy a mirar el archivo. " + "detalle " * 800},
+            {"role": "user", "content": "Ahora conecta el IDE"},
+            {"role": "assistant", "content": "Listo."},
+        ]
+        await app._compact_conversation()
+        assert calls == []  # no model was called
+        assert "## Objective" in app._conversation_summary
+        assert "login.py" in app._conversation_summary
+        assert app._history[-1]["content"] == "Listo."
+        assert len(app._history) < 4
 
     with capsys.disabled():
         _run_app(scenario)
