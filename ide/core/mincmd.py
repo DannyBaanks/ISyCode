@@ -70,6 +70,14 @@ DEFAULT_BUDGET_TOKENS = 64000
 
 def estimate_tokens(value) -> int:
     text = value if isinstance(value, str) else json.dumps(value, ensure_ascii=False)
+    if len(text) > 8192:
+        try:
+            from core.zigcore import estimate_tokens_zig
+            counted = estimate_tokens_zig(text, floor=True)
+            if counted is not None:
+                return counted
+        except Exception:
+            pass
     return max(1, len(text) // 4)
 
 
@@ -126,6 +134,13 @@ def compact_text(text: str, limit: int = RESULT_LIMIT) -> str:
     text = text or ""
     if len(text) <= limit:
         return text
+    try:
+        from core.zigcore import compact_text_zig
+        compacted = compact_text_zig(text, limit)
+        if compacted is not None:
+            return compacted
+    except Exception:
+        pass
     head = limit * 2 // 3
     tail = limit - head
     omitted = len(text) - head - tail
