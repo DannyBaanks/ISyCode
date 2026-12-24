@@ -123,3 +123,36 @@ def _provider_icon(brand, size):
 def provider_icon(name="", config=None, size=22):
     brand = provider_brand(name, config)
     return _provider_icon(brand, size) if brand in PROVIDER_ASSETS else icon("provider", size=size)
+
+
+# Model id -> company brand, for showing the maker's icon next to a model.
+# Presentation only, like provider_brand: a routed model keeps its maker.
+_MODEL_BRANDS = (
+    ("claude", "claude"), ("gpt-", "openai"), ("gpt5", "openai"),
+    ("o1-", "openai"), ("o3-", "openai"), ("o4-", "openai"),
+    ("chatgpt", "openai"), ("gemini", "gemini"), ("gemma", "gemini"),
+    ("deepseek", "deepseek"), ("mistral", "mistral"), ("mixtral", "mistral"),
+    ("codestral", "mistral"), ("grok", "grok"), ("nemotron", "nvidia"),
+    ("nvidia", "nvidia"), ("llama", "ollama"),
+)
+
+
+def model_brand(model=""):
+    if not isinstance(model, str):
+        return ""
+    name = model.casefold().rsplit("/", 1)[-1]
+    # A vendor prefix (openai/gpt-...) names the maker directly.
+    prefix = model.casefold().split("/", 1)[0] if "/" in model else ""
+    if prefix in PROVIDER_ASSETS:
+        return prefix
+    if prefix in PROVIDER_ALIASES:
+        return PROVIDER_ALIASES[prefix]
+    for needle, brand in _MODEL_BRANDS:
+        if needle in name:
+            return brand
+    return ""
+
+
+def model_icon(model="", size=16):
+    brand = model_brand(model)
+    return _provider_icon(brand, size) if brand in PROVIDER_ASSETS else icon("provider", size=size)

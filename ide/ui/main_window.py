@@ -31,7 +31,7 @@ from .panels.isymcp import ISyMCPControlPanel
 from .panels.workspace import WorkspacePanel
 from .shell import DesktopShell
 from .effects import BeamWipe, LandingLines
-from .icons import icon, provider_icon
+from .icons import icon, model_icon, provider_icon
 from .motion import motion
 from .panels.settings import SettingsPanel
 import os
@@ -277,6 +277,7 @@ class MainWindow(QMainWindow):
         self.model_combo.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToContents)
         self.model_combo.setMaxVisibleItems(20)
         self.model_combo.setEditable(False)
+        self.model_combo.setIconSize(QSize(16, 16))
         self.model_combo.setPlaceholderText("Modelo…")
         self.model_combo.setToolTip("Modelo del siguiente turno")
         self.model_combo.currentTextChanged.connect(self._on_model_changed)
@@ -850,7 +851,7 @@ class MainWindow(QMainWindow):
                 raise ValueError("El provider guardado no está disponible.")
             self.provider_combo.setCurrentIndex(index)
             if self.model_combo.findText(selected["model"]) < 0:
-                self.model_combo.addItem(selected["model"])
+                self.model_combo.addItem(model_icon(selected["model"]), selected["model"])
             self.model_combo.setCurrentText(selected["model"])
         except ValueError:
             self.chat.add_system_message("La conexión o el modelo guardados ya no están disponibles. Elige otros junto a la caja de texto antes de enviar; la conversación seguirá con los que elijas.")
@@ -931,7 +932,7 @@ class MainWindow(QMainWindow):
         self._on_provider_changed(self.provider_combo.currentText())
         if current_provider and current_provider == self.provider_combo.currentData() and current_model:
             if self.model_combo.findText(current_model) < 0:
-                self.model_combo.addItem(current_model)
+                self.model_combo.addItem(model_icon(current_model), current_model)
             self.model_combo.setCurrentText(current_model)
         self._sync_empty_state()
 
@@ -953,7 +954,8 @@ class MainWindow(QMainWindow):
             if m not in candidates:
                 candidates.append(m)
         self.model_combo.clear()
-        self.model_combo.addItems(candidates)
+        for candidate in candidates:
+            self.model_combo.addItem(model_icon(candidate), candidate)
         if candidates:
             self.model_combo.setCurrentIndex(0)
         self._refresh_ping_badge()

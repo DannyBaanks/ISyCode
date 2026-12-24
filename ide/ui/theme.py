@@ -225,6 +225,8 @@ QComboBox#composerCombo {{
     color: {TEXT_DIM}; padding: 3px 22px 3px 8px; font-size: 13px; min-height: 18px;
 }}
 QComboBox#composerCombo:hover {{ background: {SURFACE_3}; color: {TEXT}; }}
+QComboBox#composerCombo:focus {{ border: 1px solid transparent; background: {SURFACE_3}; color: {TEXT}; }}
+QListWidget#modelBrowser:focus {{ border: 1px solid {BORDER}; }}
 QComboBox#composerCombo::drop-down {{ width: 18px; }}
 QPushButton#composerChipButton {{
     background: transparent; border: 1px solid transparent; border-radius: 8px;
