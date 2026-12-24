@@ -27,3 +27,5 @@ src/isycode/native/libisyjournal.*
 src/isycode/native/*.so.tmp
 
 /.isymcp-duet
+ide/zig/zig-out/
+ide/zig/.zig-cache/

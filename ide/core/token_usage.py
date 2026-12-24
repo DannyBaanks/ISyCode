@@ -26,7 +26,16 @@ def _valid(value) -> bool:
 
 def estimate_tokens(text: str) -> int:
     """Same local estimate as the TUI context meter: (chars + 3) // 4."""
-    return (len(text or "") + 3) // 4
+    text = text or ""
+    if len(text) > 8192:
+        try:
+            from core.zigcore import estimate_tokens_zig
+            counted = estimate_tokens_zig(text)
+            if counted is not None:
+                return counted
+        except Exception:
+            pass
+    return (len(text) + 3) // 4
 
 
 @dataclass(frozen=True)
