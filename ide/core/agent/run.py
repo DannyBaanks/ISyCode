@@ -449,7 +449,14 @@ Guidelines:
 - Explain your reasoning
 - The system decides WHERE your commands execute (Layer A/B/C) based on policy
 
-You propose actions. The IDE host authorizes and executes. Execution success does not prove correctness."""
+You propose actions. The IDE host authorizes and executes. Execution success does not prove correctness.
+
+Next-step recommendations: end your FINAL answer of a turn with exactly one
+trailing line of the form <!--isycode-next:["...", "...", "..."]--> holding
+exactly three short, distinct, standalone next-step prompts the user could
+send next, in the user's language. The IDE hides that line and shows the
+three prompts as buttons. Omit the line only if no sensible next step
+exists; never mention it in the visible text."""
 
 
 class Agent:
@@ -486,6 +493,7 @@ class Agent:
         self.emit_tool_text = True
         self.on_progress = None
         self.on_reasoning = None
+        self.on_usage = None
         self.phase = "initializing"
         self.tool_execution = ToolExecutionService(context.working_dir, policy_engine, runtime_registry)
     
@@ -611,6 +619,10 @@ class Agent:
                     self._report_progress(event.text)
                 elif event.kind == "completed":
                     response = event.response
+                    if self.on_usage is not None:
+                        self.on_usage({"provider": self.ctx.provider_name,
+                                       "model": self.ctx.model or "",
+                                       "usage": getattr(response, "usage", None)})
             if response is None:
                 raise ValueError("El provider no completó la respuesta.")
             

@@ -181,6 +181,16 @@ class ProviderRegistry:
         if model is not None:
             config["model"] = model
         config = validate_config(name, config)
+        # La ficha del modelo (pestaña Modelo) manda sobre defaults escondidos.
+        try:
+            from core.model_profiles import ModelProfileStore
+            limits = ModelProfileStore().effective_limits(name, config["model"])
+            if isinstance(limits.get("max_tokens"), int):
+                config["max_tokens"] = limits["max_tokens"]
+            if isinstance(limits.get("temperature"), (int, float)):
+                config["temperature"] = float(limits["temperature"])
+        except Exception:
+            pass
         return ProviderConfig(name=name, provider_type=config["provider"], model=config["model"],
                               endpoint=config["endpoint"], timeout=config["timeout"],
                               max_tokens=config["max_tokens"], temperature=config["temperature"],
