@@ -257,6 +257,20 @@ class ComposerLife(QWidget):
                          self.RISE + self.step + self.DEPTH)
         self.raise_()
 
+    def _repaint(self, rect: QRect) -> None:
+        """Repaint the strip through its owner.
+
+        A child widget cannot erase itself on an opaque window: the alpha-0
+        fill would flush as a black band. Asking the parent to repaint the
+        same region clears it with real pixels, and Qt then repaints this
+        widget on top, so the cat never leaves ghosts behind.
+        """
+        owner = self.parentWidget()
+        if owner is None:
+            self.update(rect)
+            return
+        owner.update(rect.translated(self.pos()))
+
     # --- events -----------------------------------------------------------
     def set_phase(self, phase: str, tool: str = "") -> None:
         self.busy = True
@@ -305,7 +319,7 @@ class ComposerLife(QWidget):
             motion().start(self, FAST)
         else:
             motion().stop(self)
-        self.update()
+        self._repaint(self.rect())
 
     def advance(self, dt: float) -> None:
         self._notice_text_growth()
@@ -341,10 +355,10 @@ class ComposerLife(QWidget):
                     if self.pose == "home":
                         self._turn_to("sleep")
         if self.level > 0.02:
-            self.update()
+            self._repaint(self.rect())
         else:  # only the cat moved
             self.level = 0.0
-            self.update(before.united(self._cat_rect()).adjusted(-2, 0, 2, 0))
+            self._repaint(before.united(self._cat_rect()).adjusted(-2, 0, 2, 0))
         if not self.busy:
             self.sync()
 
@@ -369,7 +383,7 @@ class ComposerLife(QWidget):
         if not motion().moves():
             self.x = target
             self.facing = 1
-            self.update()
+            self._repaint(self.rect())
             return
         if self._jumping:
             self._jump_target = max(self._jump_target, target)
@@ -380,7 +394,7 @@ class ComposerLife(QWidget):
         self._jump_target = target
         self._jump_duration = 0.48 + min(0.36, abs(target - self.x) / 700.0)
         self.facing = 1
-        self.update()
+        self._repaint(self.rect())
 
     def _jump_progress(self) -> float | None:
         if not self._jumping:
@@ -449,10 +463,10 @@ class ComposerLife(QWidget):
             self.x, self.facing = right, -1
         if not self._jumping:
             self.x = max(left, min(right, self.x))
+        # Never erase here: on an opaque window a child widget's alpha-0 fill
+        # flushes as a black band over the chat. The owner repaints the strip
+        # first (see _repaint), so the cat lands on fresh background pixels.
         p = QPainter(self)
-        p.setCompositionMode(QPainter.CompositionMode.CompositionMode_Source)
-        p.fillRect(event.rect(), QColor(0, 0, 0, 0))
-        p.setCompositionMode(QPainter.CompositionMode.CompositionMode_SourceOver)
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
         if self.level > 0.02 and motion().moves():
             p.save()
