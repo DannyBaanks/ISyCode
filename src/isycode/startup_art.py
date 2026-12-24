@@ -3,8 +3,9 @@
 Each cell holds two colours over four quarters, or over six parts where the
 terminal draws sextants. In December the village is dressed for Christmas, and
 kitty shows it as a real picture. The scene is drawn only where it stays legible: a wide chat gets the whole panorama, a narrow one
-gets the lighthouse and the moon at a readable scale, a shallow one gets a
-centred strip, and a chat too small for any of those gets no picture at all.
+gets the lighthouse and the moon at a readable scale, a shallow one crops like
+a PNG cover instead of letterboxing, and a chat too small for any of those
+gets no picture at all.
 """
 
 from __future__ import annotations
@@ -48,9 +49,6 @@ MIN_SCENE_ROWS = 8
 # Half-cell pixels per source pixel. Shrinking the whole panorama further
 # turns it to noise, so narrower chats crop toward the lighthouse instead.
 _MIN_SCALE = 0.08
-# Source rows that hold the moon, the lantern, its beam and the peaks. A
-# shallow header narrows before it shows less than this band.
-_SKY_BAND = 180
 # Where a horizontal crop sits between the left edge (0) and the right (1):
 # far enough right to keep both the lighthouse and the moon.
 _CROP_ANCHOR = 0.86
@@ -159,8 +157,10 @@ def plan_landscape(
         return None
     source_width, source_height = source_size()
     aspect = _cell_aspect()
+    # Cover, like a PNG background: the crop gives way before the sides do, so
+    # a wide, shallow header crops the scene instead of letterboxing it with
+    # empty margins on both sides.
     scale = max(width / source_width, _MIN_SCALE)
-    scale = min(scale, limit * aspect / _SKY_BAND)
     columns = min(width, max(1, round(source_width * scale)))
     rows = min(limit, max(1, int(source_height * scale / aspect)))
     crop_width = min(source_width, max(1, round(columns / scale)))
