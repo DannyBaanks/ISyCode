@@ -7,7 +7,7 @@ from pathlib import Path
 from PySide6.QtCore import Qt, QTimer, QSize
 from PySide6.QtGui import QKeySequence, QShortcut, QPixmap
 from PySide6.QtWidgets import (QComboBox, QDialog, QFileDialog, QFrame, QHBoxLayout, QLabel, QLineEdit,
-                                QListWidget, QListWidgetItem, QMainWindow, QMenu,
+                                QListWidget, QListWidgetItem, QMainWindow, QMenu, QMessageBox,
                                 QPushButton, QSizePolicy, QToolBar,
                                 QToolButton, QVBoxLayout, QWidget)
 
@@ -222,7 +222,7 @@ class MainWindow(QMainWindow):
         self.provider_combo = QComboBox()
         self.provider_combo.setObjectName("composerCombo")
         self.provider_combo.setMinimumWidth(110)
-        self.provider_combo.setMaximumWidth(190)
+        self.provider_combo.setMaximumWidth(155)
         self.provider_combo.setIconSize(QSize(16, 16))
         self.provider_combo.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToContents)
         self.provider_combo.setToolTip("Conexión del siguiente turno · Ctrl+Shift+P para configurarlas")
@@ -234,7 +234,7 @@ class MainWindow(QMainWindow):
         self.model_combo.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToContents)
         self.model_combo.setMaxVisibleItems(20)
         self.model_combo.setEditable(False)
-        self.model_combo.setPlaceholderText("Selecciona un modelo…")
+        self.model_combo.setPlaceholderText("Modelo…")
         self.model_combo.setToolTip("Modelo del siguiente turno")
         self.model_combo.currentTextChanged.connect(self._on_model_changed)
         self.model_ping_button = QPushButton("Probar")
@@ -320,6 +320,29 @@ class MainWindow(QMainWindow):
         self.mode_segment = mode_segment
         # Mode, connection and model live in the composer, like Claude or ChatGPT.
         composer_controls.addWidget(mode_segment)
+        self.permissions = QToolButton()
+        self.permissions.setObjectName("composerChip")
+        self.permissions.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
+        self.permissions.setIcon(icon("advanced"))
+        self.permissions.setIconSize(QSize(15, 15))
+        self.permissions.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.permissions.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
+        self.permissions.setAccessibleName("Aprobaciones del agente")
+        menu = QMenu(self.permissions)
+        self.permissions.setMenu(menu)
+        self._permission_labels = {
+            "ask": ("Preguntar", "Preguntar siempre"),
+            "normal": ("Normal", "Respetar permisos guardados"),
+            "discover": ("Catálogo", "Permitir consultas al catálogo MCP"),
+            "auto": ("⚠ Auto", "Permitir siempre en esta conversación"),
+        }
+        for key, (_, label) in self._permission_labels.items():
+            action = menu.addAction(label)
+            action.setCheckable(True)
+            action.setData(key)
+            action.triggered.connect(lambda checked=False, mode=key: self._choose_permissions(mode))
+        self._set_permissions("normal")
+        composer_controls.addWidget(self.permissions)
         composer_controls.addWidget(self.provider_combo)
         composer_controls.addWidget(self.model_combo)
         composer_controls.addWidget(self.model_ping_button)
@@ -330,6 +353,33 @@ class MainWindow(QMainWindow):
         self.mode_badge.hide()
         self.mode_button = QPushButton()
         self.mode_button.hide()
+
+    def _set_permissions(self, mode):
+        self._permissions = mode
+        short, label = self._permission_labels[mode]
+        self.permissions.setText(short + " ▾")
+        self.permissions.setToolTip("Aprobaciones · " + label)
+        for action in self.permissions.menu().actions():
+            action.setChecked(action.data() == mode)
+        self.permissions.setStyleSheet(f"color: {theme.WARN}; font-weight: 600;" if mode == "auto" else "")
+
+    def _choose_permissions(self, mode):
+        self._set_permissions(self._permissions)
+        if mode == self._permissions:
+            return
+        if mode == "auto":
+            answer = QMessageBox.warning(
+                self, "¿Permitir siempre en esta conversación?",
+                f"Proyecto: {self.controller.working_dir}\n\n"
+                "El agente podrá modificar y borrar archivos, ejecutar comandos permitidos, "
+                "consultar MCP y compartir memoria con el proveedor sin pedirte confirmación. "
+                "Puede haber pérdida de datos o consumo de tokens. Bash del sistema y compartir salidas privadas se confirman aparte. Siguen vigentes las políticas del proyecto.\n\n"
+                "Se desactiva al cambiar de conversación, de proyecto o al cerrar el IDE. ¿Continuar?",
+                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.Cancel,
+                QMessageBox.StandardButton.Cancel)
+            if answer != QMessageBox.StandardButton.Yes:
+                return
+        self._set_permissions(mode)
 
     def _build_menu(self) -> QMenu:
         menu = QMenu(self)
@@ -527,6 +577,7 @@ class MainWindow(QMainWindow):
 
         # Tool calls panel
         self.tools_panel = ToolsPanel(controller=self.controller)
+        self.tools_panel.model_selection = lambda: (self.provider_combo.currentData(), self.model_combo.currentText())
         self.tools_collapsible = self.panel_bar.add_panel(
             "Tool calls", self.tools_panel, status="")
 
@@ -681,6 +732,7 @@ class MainWindow(QMainWindow):
             self._pending_new_session = True
             self._stop_agent()
             return
+        self._set_permissions("normal")
         self._session_id = None
         self.conversations_panel.set_current(self._session_id)
         self._provider_replacement_required = False
@@ -717,6 +769,7 @@ class MainWindow(QMainWindow):
             return
         if session_id not in {item["id"] for item in self.controller.conversations.list()}:
             return
+        self._set_permissions("normal")
         self._session_id = session_id
         self.conversations_panel.set_current(self._session_id)
         selected = next(item for item in self.controller.conversations.list() if item["id"] == session_id)
@@ -803,7 +856,7 @@ class MainWindow(QMainWindow):
                 category = "suscripción" if values.get("auth") == "subscription" else "local" if kind == "ollama" or values.get("auth") == "none" else "API"
                 self.provider_combo.addItem(provider_icon(name, values), name + " · " + category, name)
         else:
-            self.provider_combo.setPlaceholderText("Elige una conexión…")
+            self.provider_combo.setPlaceholderText("Conexión…")
         if current_provider:
             index = self.provider_combo.findData(current_provider)
             if index >= 0:
@@ -1205,6 +1258,7 @@ class MainWindow(QMainWindow):
         if hasattr(self.terminal_panel, "on_workspace_changed"):
             self.terminal_panel.on_workspace_changed()
         self.status_panel.refresh()
+        self._set_permissions("normal")
         self._session_id = None
         self.conversations_panel.set_current(self._session_id)
         self._provider_replacement_required = False
@@ -1423,6 +1477,8 @@ class MainWindow(QMainWindow):
             max_turns=(configured_turns if configured_turns > 0 else None),
             session_id=self._session_id,
             attachments=staged_attachments or None)
+        self._worker.approval_mode = self._permissions
+        self.permissions.setEnabled(False)
         self._worker.text_chunk.connect(self._on_chunk)
         self._worker.reasoning_chunk.connect(self._on_reasoning)
         self._worker.progress.connect(self.chat.set_agent_progress)
@@ -1449,6 +1505,37 @@ class MainWindow(QMainWindow):
         self.chat.append_reasoning(chunk)
 
     def _on_approval_requested(self, approval_id: str, tool_name: str, args: dict, diff: str) -> None:
+        kind = args.get("approval_kind")
+        if kind in {"host_bash", "share_output"}:
+            worker = self._worker
+            if not worker or self.sender() is not worker:
+                return
+            from PySide6.QtWidgets import QPlainTextEdit
+            dialog = QDialog(self)
+            dialog.resize(700, 450)
+            dialog.setWindowTitle("Bash del sistema" if kind == "host_bash" else "Revisar salida privada")
+            layout = QVBoxLayout(dialog)
+            preview = QPlainTextEdit()
+            preview.setReadOnly(True)
+            preview.setPlainText(diff)
+            layout.addWidget(preview)
+            buttons = QHBoxLayout()
+            layout.addLayout(buttons)
+            buttons.addStretch()
+            reject = QPushButton("Rechazar")
+            reject.setDefault(True)
+            reject.clicked.connect(dialog.reject)
+            allow = QPushButton("Ejecutar una vez" if kind == "host_bash" else "Compartir con el modelo")
+            allow.setAutoDefault(False)
+            allow.clicked.connect(dialog.accept)
+            buttons.addWidget(reject)
+            buttons.addWidget(allow)
+            worker.finished.connect(dialog.reject)
+            answer = dialog.exec() == QDialog.DialogCode.Accepted
+            dialog.deleteLater()
+            if worker is self._worker and worker.isRunning():
+                worker.resolve_approval(approval_id, answer)
+            return
         self.changes_panel.refresh()
         card = self.chat.add_approval_card(approval_id, tool_name, args, diff)
         card.decision_made.connect(
@@ -1552,6 +1639,7 @@ class MainWindow(QMainWindow):
         self.conversations_panel.refresh()
 
     def _worker_finished(self) -> None:
+        self.permissions.setEnabled(True)
         active_approval = self.chat.active_approval_card()
         if active_approval is not None:
             active_approval.expire()

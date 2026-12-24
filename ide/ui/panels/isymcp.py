@@ -4,12 +4,13 @@ from __future__ import annotations
 
 from .. import theme
 import json
+import os
 import shutil
 import socket
 from datetime import datetime
 from pathlib import Path
 
-from PySide6.QtCore import Qt, QUrl
+from PySide6.QtCore import QProcess, QProcessEnvironment, QTimer, Qt, QUrl
 from PySide6.QtGui import QColor, QDesktopServices
 from PySide6.QtWidgets import (
     QAbstractItemView,
@@ -179,6 +180,28 @@ class ISyMCPControlPanel(QWidget):
         hdr.addWidget(self.refresh_btn, 0, Qt.AlignmentFlag.AlignVCenter)
         layout.addLayout(hdr)
 
+        controls = QHBoxLayout()
+        self.start_panel = QPushButton("Iniciar Hub")
+        self.start_tunnel = QPushButton("Conectar túnel")
+        self.cli_status = QLabel()
+        self.cli_status.setWordWrap(True)
+        theme.set_role(self.cli_status, "muted")
+        for button, target in ((self.start_panel, "panel"), (self.start_tunnel, "tunnel")):
+            controls.addWidget(button)
+            button.clicked.connect(lambda checked=False, name=target: self._start_cli(name))
+        self.start_panel.setToolTip("isymcp panel start · panel local en 127.0.0.1:8798")
+        self.start_tunnel.setToolTip("isymcp tunnel connect · usa el perfil configurado en la CLI")
+        controls.addWidget(self.cli_status, 1)
+        layout.addLayout(controls)
+        self._cli = QProcess(self)
+        self._cli.setWorkingDirectory(str(Path.home()))
+        self._cli.setStandardErrorFile(QProcess.nullDevice())
+        self._cli.finished.connect(self._cli_finished)
+        self._cli.errorOccurred.connect(self._cli_error)
+        self._deadline = QTimer(self, singleShot=True, interval=45000)
+        self._deadline.timeout.connect(self._cli.kill)
+        self._step = ""
+
         self.tabs = QTabWidget()
 
         # --- Tab 1: MCP Servers ---
@@ -306,9 +329,64 @@ class ISyMCPControlPanel(QWidget):
                 return str(cand)
         return ""
 
+    def _start_cli(self, target):
+        if self._step:
+            return
+        binary = self._find_bin("isymcp")
+        if not binary:
+            self.cli_status.setText("No se encontró isymcp. Revisa la instalación de la CLI.")
+            return
+        env = QProcessEnvironment.systemEnvironment()
+        bun = str(Path.home() / ".bun" / "bin")
+        env.insert("PATH", bun + os.pathsep + env.value("PATH"))
+        self._cli.setProcessEnvironment(env)
+        self._cli.setProgram(binary)
+        self.start_tunnel.setEnabled(False)
+        self.start_panel.setEnabled(False)
+        self._run_step(target)
+
+    def _run_step(self, step):
+        self._step = step
+        args, label = {
+            "panel": (["panel", "start"], "Iniciando el panel…"),
+            "tunnel": (["tunnel", "connect"], "Conectando el túnel…"),
+            "status": (["tunnel", "status"], "Comprobando el túnel…"),
+        }[step]
+        self.cli_status.setText(label)
+        self._cli.setArguments(args)
+        self._deadline.start()
+        self._cli.start()
+
+    def _cli_error(self, error):
+        if error == QProcess.ProcessError.FailedToStart:
+            self._finish_cli("No se pudo ejecutar isymcp. Revisa la ruta y los permisos.")
+
+    def _cli_finished(self, code, status):
+        output = bytes(self._cli.readAllStandardOutput()).decode(errors="replace")
+        if not self._deadline.isActive():
+            self._finish_cli("La CLI tardó demasiado. Comprueba el estado antes de reintentar.")
+        elif code or status != QProcess.ExitStatus.NormalExit:
+            hint = "panel status" if self._step == "panel" else "tunnel doctor"
+            self._finish_cli(f"Falló la CLI. Revisa isymcp {hint} en la terminal.")
+        elif self._step == "tunnel":
+            self._run_step("status")
+        elif self._step == "status":
+            ready = any(line.startswith("tunel ready=true ") for line in output.splitlines())
+            self._finish_cli("Túnel conectado" if ready else "Túnel sin confirmar. Revisa isymcp tunnel status.")
+        else:
+            self._finish_cli("Panel activo" if self._port_open(8798) else "Panel sin confirmar. Pulsa Comprobar todo.")
+
+    def _finish_cli(self, message):
+        self._deadline.stop()
+        self._step = ""
+        self.cli_status.setText(message)
+        self.start_tunnel.setEnabled(True)
+        self.refresh_all()
+
     def refresh_all(self) -> None:
         hub_up = self._port_open(8798)
         mon_up = self._port_open(8799)
+        self.start_panel.setEnabled(not hub_up and not self._step)
         if hub_up:
             self.hub_badge.setText("● Hub :8798 ACTIVO" + (" · Monitor :8799 ON" if mon_up else ""))
             theme.set_role(self.hub_badge, "pill", "ok")

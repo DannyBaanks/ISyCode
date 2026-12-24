@@ -6,11 +6,13 @@ import copy
 import json
 from pathlib import Path
 
+from core.desktop_tools import BASH, CI, DESKTOP, Presets, schema
 from core.ide_state import atomic_write, project_state, state_lock
 
 
 class ToolSettings:
     def __init__(self, workspace: str | Path):
+        self.presets = Presets(workspace)
         self.path = project_state(workspace) / "tools.json"
 
     def _load(self):
@@ -22,6 +24,12 @@ class ToolSettings:
         return data
 
     def available(self, name):
+        if name == CI:
+            return True
+        if name == BASH:
+            return Path("/bin/bash").is_file()
+        if name.startswith("local_"):
+            return name in self.presets.load()
         if name == "run_command":
             from core.runtime.linux import installation_status
             return installation_status()["installed"]
@@ -42,6 +50,10 @@ class ToolSettings:
 
     def catalog(self):
         from core.agent.run import AVAILABLE_TOOLS
-        return [{**copy.deepcopy(tool["function"]), "builtin": True,
+        tools = AVAILABLE_TOOLS + self.desktop()
+        return [{**copy.deepcopy(tool["function"]), "builtin": not tool["function"]["name"].startswith("local_"),
                  "available": self.available(tool["function"]["name"]),
-                 "enabled": self.enabled(tool["function"]["name"])} for tool in AVAILABLE_TOOLS]
+                 "enabled": self.enabled(tool["function"]["name"])} for tool in tools]
+
+    def desktop(self):
+        return DESKTOP + [schema(key, row["description"]) for key, row in self.presets.load().items()]

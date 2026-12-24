@@ -7,6 +7,7 @@ to inspect and persistently enable/disable implemented tools for the agent.
 from __future__ import annotations
 
 from .. import theme
+from .tool_wizard import ToolWizard
 import json
 
 from PySide6.QtCore import Qt
@@ -32,6 +33,8 @@ TOOL_SUMMARIES_ES = {
     "edit": "Cambia un fragmento de un archivo (te pide aprobación).",
     "glob": "Busca archivos del proyecto por nombre.",
     "grep": "Busca un texto dentro de los archivos del proyecto.",
+    "host_bash": "Bash en el proyecto real, con tu entorno y red. Requiere confirmación.",
+    "isycode_github_ci": "Consulta ejecuciones, trabajos y registros de Actions con gh.",
     "run_command": "Ejecuta un comando exacto en una copia aislada y sin red (te pide permiso).",
     "python": "Ejecuta Python; no está disponible hasta activar un entorno aislado.",
     "verify": "Revisa los contratos internos del IDE; no corre las pruebas del proyecto.",
@@ -54,71 +57,6 @@ TOOL_SUMMARIES_ES = {
     "isycode_move_file": "Mueve o renombra un archivo del proyecto (te pide aprobación).",
     "isycode_delete_file": "Borra un archivo del proyecto (te pide aprobación).",
 }
-
-
-class AddToolDialog(QDialog):
-    """Dialog to register a new tool schema into the catalog."""
-
-    def __init__(self, parent=None):
-        super().__init__(parent)
-        self.setWindowTitle("Añadir herramienta — formato JSON Schema")
-        self.resize(520, 440)
-        layout = QVBoxLayout(self)
-        layout.setContentsMargins(14, 14, 14, 14)
-        layout.setSpacing(10)
-
-        form = QFormLayout()
-        self.name_edit = QLineEdit()
-        self.name_edit.setPlaceholderText("ej. web_search")
-        form.addRow("Nombre de la herramienta:", self.name_edit)
-
-        self.desc_edit = QLineEdit()
-        self.desc_edit.setPlaceholderText("Descripción de lo que hace la tool...")
-        form.addRow("Descripción:", self.desc_edit)
-        layout.addLayout(form)
-
-        layout.addWidget(QLabel("Parámetros (JSON Schema):"))
-        self.params_edit = QPlainTextEdit()
-        theme.set_role(self.params_edit, "mono")
-        default_schema = {
-            "type": "object",
-            "properties": {
-                "query": {"type": "string", "description": "Término de búsqueda"}
-            },
-            "required": ["query"]
-        }
-        self.params_edit.setPlainText(json.dumps(default_schema, indent=2))
-        layout.addWidget(self.params_edit, stretch=1)
-
-        btn_row = QHBoxLayout()
-        btn_row.addStretch(1)
-        cancel_btn = QPushButton("Cancelar")
-        cancel_btn.clicked.connect(self.reject)
-        btn_row.addWidget(cancel_btn)
-
-        save_btn = QPushButton("Añadir herramienta")
-        save_btn.setProperty("variant", "primary")
-        save_btn.clicked.connect(self._validate_and_accept)
-        btn_row.addWidget(save_btn)
-        layout.addLayout(btn_row)
-
-    def _validate_and_accept(self) -> None:
-        name = self.name_edit.text().strip()
-        if not name:
-            QMessageBox.warning(self, "Campo requerido", "El nombre de la tool no puede estar vacío.")
-            return
-        try:
-            params = json.loads(self.params_edit.toPlainText())
-        except Exception as exc:
-            QMessageBox.warning(self, "JSON Inválido", f"El JSON Schema de parámetros no es válido:\n{exc}")
-            return
-        self.tool_data = {
-            "name": name,
-            "description": self.desc_edit.text().strip(),
-            "builtin": False,
-            "parameters": params,
-        }
-        self.accept()
 
 
 class ToolsPanel(QWidget):
@@ -193,9 +131,9 @@ class ToolsPanel(QWidget):
         mgmt_top.addWidget(mgmt_info)
         mgmt_top.addStretch(1)
 
-        add_tool_btn = QPushButton("➕ Añadir Tool...")
-        add_tool_btn.setEnabled(False)
-        add_tool_btn.setToolTip("Pendiente: registrar un adaptador ejecutable. Un schema por sí solo no habilita una herramienta.")
+        add_tool_btn = QPushButton("+ Añadir herramienta")
+        add_tool_btn.setEnabled(self.controller is not None)
+        add_tool_btn.setToolTip("Crear una herramienta Bash o MCP con GUS")
         add_tool_btn.clicked.connect(self._open_add_tool)
         mgmt_top.addWidget(add_tool_btn)
         mgmt_layout.addLayout(mgmt_top)
@@ -347,7 +285,7 @@ class ToolsPanel(QWidget):
             # Name
             self.table.setItem(row, 1, QTableWidgetItem(name))
             # Type (Built-in / Custom)
-            tipo = "Incluida" if t.get("available") else "No disponible"
+            tipo = ("Incluida" if t.get("builtin") else "Personalizada") if t.get("available") else "No disponible"
             self.table.setItem(row, 2, QTableWidgetItem(tipo))
             # Description
             description = QTableWidgetItem(TOOL_SUMMARIES_ES.get(name, t.get("description", "")))
@@ -379,7 +317,18 @@ class ToolsPanel(QWidget):
             self.enabled_tools.discard(name)
 
     def _open_add_tool(self) -> None:
-        QMessageBox.information(self, "Integraciones", "Las herramientas personalizadas requieren un adaptador ejecutable del host. Integración pendiente.")
+        if not self.controller:
+            return
+        provider, model = self.model_selection() if hasattr(self, "model_selection") else ("", "")
+        dialog = ToolWizard(self.controller, provider, model, self)
+        if dialog.exec() == QDialog.DialogCode.Accepted:
+            self.refresh_settings()
+            for row, tool in enumerate(self.tools_catalog):
+                if tool["name"] == dialog.key:
+                    self.table.selectRow(row)
+                    self.table.scrollToItem(self.table.item(row, 1))
+                    break
+        dialog.deleteLater()
 
     def _show_schema(self, item: QTableWidgetItem) -> None:
         row = item.row()
@@ -391,7 +340,14 @@ class ToolsPanel(QWidget):
             f"--- JSON Schema de Parámetros ---\n"
             f"{json.dumps(tool_data.get('parameters', {}), indent=2, ensure_ascii=False)}"
         )
-        QMessageBox.information(self, f"Tool: {tool_data['name']}", body)
+        if not tool_data.get("builtin"):
+            preset = self.controller.tool_settings.presets.load().get(tool_data["name"], {})
+            body = tool_data["description"] + "\n\n" + preset.get("command", "")
+        box = QMessageBox(self)
+        box.setWindowTitle(tool_data["name"])
+        box.setTextFormat(Qt.TextFormat.PlainText)
+        box.setText(body)
+        box.exec()
 
     # --- Tool Call Execution Log handlers (Maintains full existing API) ---
 

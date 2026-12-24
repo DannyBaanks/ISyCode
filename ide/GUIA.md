@@ -17,6 +17,28 @@ en el menú de Ubuntu. También existe el entorno editable `.venv` de este check
 
 # ISyCode IDE — guía de uso
 
+## ISyMCP y aprobaciones en el chat
+
+En **Avanzado → ISyMCP**, **Iniciar Hub** ejecuta `isymcp panel start` para levantar
+el panel local en el puerto 8798. **Abrir Hub** lo abre en el navegador.
+**Conectar túnel** ejecuta `isymcp tunnel connect` con el perfil configurado y
+consulta `isymcp tunnel status`. El indicador del puerto solo refleja el panel local.
+
+Junto a Plan y Coder, abre **Normal** antes de enviar un mensaje para elegir cómo
+responder a las solicitudes del agente. Puedes cambiar de modo entre turnos.
+
+- **Normal** respeta los permisos guardados para comandos concretos.
+- **Preguntar siempre** ignora esos permisos y pide cada aprobación del agente.
+- **Catálogo** añade a Normal la aprobación de búsquedas de herramientas MCP, que consumen contexto.
+- **Permitir siempre** requiere confirmar una alerta. Durante esa conversación
+  aprueba las solicitudes del agente, incluidos cambios y borrados de archivos,
+  comandos permitidos y envío de memoria al proveedor. El selector muestra **⚠ Auto**.
+
+Al abrir otra conversación, cambiar de proyecto o reiniciar, se vuelve a Normal.
+Los modos conservan las restricciones de Plan, las políticas del proyecto y el aislamiento
+de comandos. Las acciones manuales de otros paneles conservan sus propios diálogos.
+En cada actividad del chat, **Detalles** muestra los argumentos y el resultado disponible.
+
 ## Regla de oro
 
 Configurar un **Proveedor / Conexión** no demuestra que esté conectado. Consulta su catálogo
@@ -171,7 +193,41 @@ Estado global: `~/.isycode-ide`; proyecto: `.isycode-ide`; keyring: `isycode-ide
 
 ## Herramientas y cambios
 
-En **Tool calls → Gestión de Tools**, los switches guardan la configuración
+### Crear una herramienta con GUS
+
+1. Elige conexión y modelo en el chat. Abre **Avanzado → Herramientas →
+   Activar o desactivar herramientas → Añadir herramienta**.
+2. Cuéntale a GUS qué quieres conseguir. Por ejemplo, «Quiero listar mis cinco
+   ejecuciones recientes de CI con gh». Solo los mensajes de este diálogo se
+   envían al modelo para diseñar la herramienta. También puedes escribirla a mano.
+3. Pulsa **Usar propuesta** y revisa los campos. Para MCP, **Buscar en ISyMCP**
+   consulta el catálogo. Selecciona un servidor local para insertar una llamada.
+   **Consultar esquema MCP** muestra los parámetros. Completa el objeto de
+   argumentos antes de guardar. Ejemplo de formato:
+   `{"server":"nombre","tool":"operacion","arguments":{}}`.
+4. **Guardar herramienta** crea una receta fija con prefijo `local_` en el
+   estado privado del IDE para este proyecto. Podrás pedirla en Coder, desactivarla
+   en la tabla y revisar el comando con doble clic. La descripción se ofrece al
+   modelo. No guardes secretos. Una receta MCP invoca un servidor existente,
+   no publica un servidor nuevo en el Hub.
+
+### Bash y GitHub Actions
+
+**host_bash** ejecuta Bash no interactivo en la carpeta real del proyecto en
+Coder, con el entorno exportado al IDE, red y permisos del usuario. Cada llamada
+abre un proceso nuevo. Los alias y cambios de directorio no persisten. El lanzador
+del escritorio hereda el entorno del escritorio. Revisa el comando antes de
+ejecutarlo. Sus cambios son inmediatos. El límite es 120 segundos.
+
+**isycode_github_ci** consulta Actions con la misma sesión de gh que la pestaña
+Git. Usa origin para listar ejecuciones y un identificador para consultar
+trabajos o registros fallidos. El IDE pide revisar la salida de Bash y los datos
+de Actions antes de enviarlos al proveedor, incluso en Auto. Rechazar la salida
+no revierte un comando. El permiso de Bash del sistema se confirma por separado.
+
+### Catálogo del proyecto
+
+En **Herramientas → Activar o desactivar herramientas**, los switches guardan la configuración
 del proyecto. El agente consulta esa configuración al ofrecer herramientas al
 modelo y antes de ejecutarlas. Desactivar una escritura mientras espera tu
 aprobación bloquea su aplicación. Los switches afectan al agente; el botón
