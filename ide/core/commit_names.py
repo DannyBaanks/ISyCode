@@ -55,8 +55,11 @@ def suggest(states: dict[str, str], diff: str, subjects, related=()) -> str:
     """A plain and true name. ``related`` are the subjects that already touched these files."""
     if not states:
         return ""
-    spanish = habits(subjects)[0]
-    prefix = (habits(related)[1] if len(related) >= 3 else "") or habits(subjects)[1]
+    spanish, prefix = habits(subjects)
+    # These files may have an area of their own, but only if the repository still names it.
+    area = habits(related)[1] if len(related) >= 3 else ""
+    if prefix != "conventional" and area != "conventional" and any(row.startswith(area + ": ") for row in subjects):
+        prefix = area
     paths = [PurePosixPath(name) for name in states]
     new = [p.name for p in paths if states[str(p)] in {"??", "A "}]
     gone = [p.name for p in paths if "D" in states[str(p)]]

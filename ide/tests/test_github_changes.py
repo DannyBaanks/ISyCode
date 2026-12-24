@@ -216,6 +216,9 @@ def test_names_follow_the_history():
     assert commit_names.suggest({"a.py": "??"}, "", ["IDE: añade la luz", "IDE: corrige el haz", "Prueba de la marea"]) == "IDE: añade a.py"
     diff = "diff --git a/f.py b/f.py\n--- a/f.py\n+++ b/f.py\n@@ -1,2 +1,2 @@ def refine(im):\n-a\n+b\n"
     assert commit_names.suggest({"f.py": " M"}, diff, ["Read the image", "Add the panel for it"]) == "Update refine in f.py"
+    before = ["chore: a", "chore: b", "docs: c"]
+    assert commit_names.suggest({"f.py": " M"}, "", ["Read the image", "Add the panel"], before) == "Update f.py"
+    assert commit_names.suggest({"f.py": " M"}, "", ["Chat: la portada", "Corrige la cola"], ["Chat: a", "Chat: b", "c"]) == "Chat: actualiza f.py"
     many = {f"t/{n}.py": " M" for n in range(9)}
     assert commit_names.suggest(many, "", ["Añade el faro"]) == "Actualiza 9 archivos"
     assert commit_names.read_answer("no") == [] and commit_names.suggest({}, "", []) == ""
