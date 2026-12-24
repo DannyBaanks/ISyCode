@@ -61,6 +61,7 @@ EXPECTED = {
     "section",
     "provider_unwired",
     "provider",
+    "custom_openai",
     "xai_api_key",
     "xai_session",
     "xai_device",

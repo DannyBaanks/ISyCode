@@ -8441,3 +8441,56 @@ msgstr "  ·  可直接使用"
 
 msgid "Folder settings from another identity of this path were set aside as {name}; register the folders again"
 msgstr "此路径的另一身份所用的文件夹设置已移至 {name}；请重新注册文件夹"
+msgid "Add an OpenAI API compatible provider"
+msgstr "添加 OpenAI API 兼容的提供商"
+
+msgid "Add provider"
+msgstr "添加提供商"
+
+msgid "Added {label} · OpenAI-compatible endpoint {url}"
+msgstr "已添加 {label} · OpenAI 兼容端点 {url}"
+
+msgid "Any endpoint that speaks the OpenAI chat-completions protocol. The name is the label you will see in the provider list; models are read from /v1/models after the key is saved."
+msgstr "任何支持 OpenAI chat-completions 协议的端点。名称是提供商列表中显示的标签；保存密钥后将从 /v1/models 读取模型。"
+
+msgid "Custom endpoint"
+msgstr "自定义端点"
+
+msgid "Custom provider not added · {reason}"
+msgstr "未添加自定义提供商 · {reason}"
+
+msgid "Endpoint (base URL)"
+msgstr "端点（基础 URL）"
+
+msgid "Give the provider a name."
+msgstr "请为提供商命名。"
+
+msgid "No provider was added; nothing was saved."
+msgstr "未添加任何提供商；未保存任何内容。"
+
+msgid "Paste the API key first."
+msgstr "请先粘贴 API 密钥。"
+
+msgid "Shown in the provider list"
+msgstr "显示在提供商列表中"
+
+msgid "The endpoint must be an http(s) URL, for example https://api.example.com/v1"
+msgstr "端点必须是 http(s) URL，例如 https://api.example.com/v1"
+
+msgid "The key is never stored in this project, its logs or the chat."
+msgstr "密钥绝不会保存在此项目、日志或聊天中。"
+
+msgid "https://api.example.com/v1"
+msgstr "https://api.example.com/v1"
+
+msgid "needs an API key"
+msgstr "需要 API 密钥"
+
+msgid "{blurb}. {status}. OpenAI-compatible endpoint: {base}"
+msgstr "{blurb}。{status}。OpenAI 兼容端点：{base}"
+
+msgid "·  {label}"
+msgstr "·  {label}"
+
+msgid "Custom endpoints"
+msgstr "自定义端点"

@@ -606,7 +606,7 @@ class MainWindow(QMainWindow):
         self.conversations_panel.session_selected.connect(self._resume_session)
         self.panel_bar.add_panel("Conversaciones", self.conversations_panel, status="")
 
-        self.github_panel = GitHubPanel(self.controller, busy_guard=lambda: self._agent_busy() or self._host_tool_busy())
+        self.github_panel = GitHubPanel(self.controller, busy_guard=self._agent_busy_for)
         self.github_panel.model_selection = lambda: (self.provider_combo.currentData(), self.model_combo.currentText())
         self.github_panel.folder_open_requested.connect(self._switch_workspace)
         self.github_panel.project_status_changed.connect(self._project_git_status)
@@ -1171,6 +1171,23 @@ class MainWindow(QMainWindow):
 
     def _agent_busy(self) -> bool:
         return self._worker is not None and self._worker.isRunning()
+
+    def _agent_busy_for(self, folder=None) -> bool:
+        """True only when a running turn or host tool works in that same folder.
+
+        The agent's tool calls run in its own isolated process inside the open
+        workspace; another repository's Git panel does not share those files.
+        """
+        if not (self._agent_busy() or self._host_tool_busy()):
+            return False
+        if folder is None:
+            return True
+        try:
+            target = Path(folder).resolve()
+            working = self.controller.working_dir.resolve()
+        except (OSError, TypeError):
+            return True
+        return target == working or working in target.parents or target in working.parents
 
     def _host_tool_busy(self) -> bool:
         panel = getattr(self, "tests_panel", None)

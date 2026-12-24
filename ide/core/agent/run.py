@@ -696,15 +696,12 @@ class Agent:
                         else:
                             yield f"\n❌ {tool_call.name}: {result.stderr[:200]}"
 
-                # Preserve the provider-specific assistant/tool protocol, ensuring tool
-                # result messages retain the tool name for Gemini/Anthropic pairing.
+                # Providers with their own wire shape (Google, Anthropic, Ollama)
+                # attach the tool name in their build_tool_messages override. The
+                # OpenAI-compatible wire is role/tool_call_id/content only: strict
+                # gateways (for example Adaption) reject messages[].name on tool
+                # messages with HTTP 400 invalid_request.
                 built_messages = self._get_provider().build_tool_messages(response, tool_results)
-                tool_names = {tc.id: tc.name for tc in response.tool_calls}
-                for msg in built_messages:
-                    if isinstance(msg, dict) and msg.get("role") == "tool" and not msg.get("name"):
-                        call_name = tool_names.get(msg.get("tool_call_id")) or msg.get("tool_name")
-                        if call_name:
-                            msg["name"] = call_name
                 self.messages.extend(built_messages)
                 if final_only:
                     # Some providers accept only the first system message.

@@ -8441,3 +8441,56 @@ msgstr "  ·  Listo para usar"
 
 msgid "Folder settings from another identity of this path were set aside as {name}; register the folders again"
 msgstr "Aparté los ajustes de carpetas de otra identidad de esta ruta en {name}; registra las carpetas otra vez"
+msgid "Add an OpenAI API compatible provider"
+msgstr "Añadir un proveedor OpenAI API compatible"
+
+msgid "Add provider"
+msgstr "Añadir proveedor"
+
+msgid "Added {label} · OpenAI-compatible endpoint {url}"
+msgstr "Añadido {label} · endpoint OpenAI-compatible {url}"
+
+msgid "Any endpoint that speaks the OpenAI chat-completions protocol. The name is the label you will see in the provider list; models are read from /v1/models after the key is saved."
+msgstr "Cualquier endpoint que hable el protocolo OpenAI de chat-completions. El nombre es la etiqueta que verás en la lista de proveedores; los modelos se leen de /v1/models tras guardar la clave."
+
+msgid "Custom endpoint"
+msgstr "Endpoint personalizado"
+
+msgid "Custom provider not added · {reason}"
+msgstr "Proveedor personalizado no añadido · {reason}"
+
+msgid "Endpoint (base URL)"
+msgstr "Endpoint (URL base)"
+
+msgid "Give the provider a name."
+msgstr "Dale un nombre al proveedor."
+
+msgid "No provider was added; nothing was saved."
+msgstr "No se añadió ningún proveedor; no se guardó nada."
+
+msgid "Paste the API key first."
+msgstr "Pega primero la clave API."
+
+msgid "Shown in the provider list"
+msgstr "Se muestra en la lista de proveedores"
+
+msgid "The endpoint must be an http(s) URL, for example https://api.example.com/v1"
+msgstr "El endpoint debe ser una URL http(s), por ejemplo https://api.example.com/v1"
+
+msgid "The key is never stored in this project, its logs or the chat."
+msgstr "La clave nunca se guarda en este proyecto, sus logs ni el chat."
+
+msgid "https://api.example.com/v1"
+msgstr "https://api.example.com/v1"
+
+msgid "needs an API key"
+msgstr "necesita una clave API"
+
+msgid "{blurb}. {status}. OpenAI-compatible endpoint: {base}"
+msgstr "{blurb}. {status}. Endpoint OpenAI-compatible: {base}"
+
+msgid "·  {label}"
+msgstr "·  {label}"
+
+msgid "Custom endpoints"
+msgstr "Endpoints personalizados"
