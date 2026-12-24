@@ -1,9 +1,11 @@
 """Official Tabler outline assets, vendored with MIT license and provenance."""
+import json
+import re
 from pathlib import Path
 from functools import lru_cache
 from urllib.parse import urlsplit
 from PySide6.QtCore import Qt
-from PySide6.QtGui import QIcon, QPixmap, QPainter
+from PySide6.QtGui import QColor, QFont, QIcon, QPainter, QPixmap
 from PySide6.QtSvg import QSvgRenderer
 
 NAMES = {"chat": "message-circle", "code": "code", "folder": "folder",
@@ -54,23 +56,25 @@ def file_icon(path, is_dir=False, size=22):
 
 
 # Lobe Icons SVG subset: exact upstream bytes and MIT license in assets/providers.
-PROVIDER_ASSETS = {
-    "nvidia": "nvidia-color", "openai": "openai", "anthropic": "anthropic",
-    "claude": "claude-color", "gemini": "gemini-color", "grok": "grok",
-    "groq": "groq", "ollama": "ollama", "lmstudio": "lmstudio",
-    "mistral": "mistral-color", "deepseek": "deepseek-color",
-    "openrouter": "openrouter-color",
-}
-PROVIDER_ALIASES = {"google": "gemini", "chatgpt": "openai", "gpt": "openai"}
+# Nothing here lists brands: a mark exists when its file does, and brands.json says
+# which families and hosts belong to it. Adding a company means adding data.
+_MARKS = Path(__file__).parent / "assets" / "providers"
+PROVIDER_ASSETS = {path.stem.removesuffix("-color"): path.stem for path in sorted(_MARKS.glob("*.svg"))}
+_BRANDS = json.loads((_MARKS / "brands.json").read_text(encoding="utf-8"))
+PROVIDER_ALIASES = _BRANDS["families"]
+PROVIDER_HOSTS = _BRANDS["hosts"]
 SUBSCRIPTION_BRANDS = {"codex-subscription": "openai",
                        "claude-subscription": "claude", "grok-subscription": "grok"}
-PROVIDER_HOSTS = {
-    "api.openai.com": "openai", "api.anthropic.com": "anthropic",
-    "generativelanguage.googleapis.com": "gemini",
-    "integrate.api.nvidia.com": "nvidia", "openrouter.ai": "openrouter",
-    "api.groq.com": "groq", "api.deepseek.com": "deepseek",
-    "api.mistral.ai": "mistral", "api.x.ai": "grok",
-}
+
+
+def _host_brand(host):
+    """The mark of a host or of the domain it belongs to."""
+    parts = host.split(".")
+    for start in range(len(parts) - 1):
+        brand = PROVIDER_HOSTS.get(".".join(parts[start:]))
+        if brand:
+            return brand
+    return ""
 
 
 def provider_brand(name="", config=None):
@@ -89,8 +93,8 @@ def provider_brand(name="", config=None):
         host = (urlsplit(endpoint).hostname or "").lower()
     except (ValueError, TypeError):
         return ""
-    if host in PROVIDER_HOSTS:
-        return PROVIDER_HOSTS[host]
+    if _host_brand(host):
+        return _host_brand(host)
     if kind == "ollama":
         return "ollama"
     # LM Studio is a local OpenAI-compatible transport with no unique host.
@@ -120,39 +124,61 @@ def _provider_icon(brand, size):
     return QIcon(pixmap)
 
 
+@lru_cache(maxsize=256)
+def _monogram(name, size):
+    """A tile with the first letter: a maker without a mark still gets its own look."""
+    letter = next((char for char in name if char.isalnum()), "?").upper()
+    hue = sum(ord(char) * (index + 1) for index, char in enumerate(name)) * 47 % 360
+    pixmap = QPixmap(size * 2, size * 2)
+    pixmap.fill(Qt.GlobalColor.transparent)
+    painter = QPainter(pixmap)
+    painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+    painter.setPen(Qt.PenStyle.NoPen)
+    painter.setBrush(QColor.fromHsv(hue, 110, 105))
+    painter.drawRoundedRect(pixmap.rect(), size * 0.5, size * 0.5)
+    font = QFont()
+    font.setPixelSize(int(size * 1.2))
+    font.setWeight(QFont.Weight.DemiBold)
+    painter.setFont(font)
+    painter.setPen(QColor.fromHsv(hue, 45, 245))
+    painter.drawText(pixmap.rect(), Qt.AlignmentFlag.AlignCenter, letter)
+    painter.end()
+    pixmap.setDevicePixelRatio(2)
+    return QIcon(pixmap)
+
+
+def _mark(brand, name, size):
+    if brand in PROVIDER_ASSETS:
+        return _provider_icon(brand, size)
+    return _monogram(name.casefold(), size) if name else icon("provider", size=size)
+
+
 def provider_icon(name="", config=None, size=22):
-    brand = provider_brand(name, config)
-    return _provider_icon(brand, size) if brand in PROVIDER_ASSETS else icon("provider", size=size)
+    return _mark(provider_brand(name, config), name if isinstance(name, str) else "", size)
 
 
-# Model id -> company brand, for showing the maker's icon next to a model.
-# Presentation only, like provider_brand: a routed model keeps its maker.
-_MODEL_BRANDS = (
-    ("claude", "claude"), ("gpt-", "openai"), ("gpt5", "openai"),
-    ("o1-", "openai"), ("o3-", "openai"), ("o4-", "openai"),
-    ("chatgpt", "openai"), ("gemini", "gemini"), ("gemma", "gemini"),
-    ("deepseek", "deepseek"), ("mistral", "mistral"), ("mixtral", "mistral"),
-    ("codestral", "mistral"), ("grok", "grok"), ("nemotron", "nvidia"),
-    ("nvidia", "nvidia"), ("llama", "ollama"),
-)
-
-
-def model_brand(model=""):
-    if not isinstance(model, str):
-        return ""
-    name = model.casefold().rsplit("/", 1)[-1]
-    # A vendor prefix (openai/gpt-...) names the maker directly.
-    prefix = model.casefold().split("/", 1)[0] if "/" in model else ""
-    if prefix in PROVIDER_ASSETS:
-        return prefix
-    if prefix in PROVIDER_ALIASES:
-        return PROVIDER_ALIASES[prefix]
-    for needle, brand in _MODEL_BRANDS:
-        if needle in name:
-            return brand
+def _family(words):
+    """The first word that names a mark: ``qwen4`` and ``gpt`` do, ``instruct`` does not."""
+    for word in words:
+        for key in (word, word.rstrip("0123456789")):
+            brand = PROVIDER_ALIASES.get(key) or (key if key in PROVIDER_ASSETS else "")
+            # One letter means something only with its version (o3), never alone.
+            if brand and (len(key) > 1 or key != word):
+                return brand
     return ""
 
 
+def model_brand(model=""):
+    """The maker of a model, read from its id. Presentation only: a routed model keeps its maker."""
+    if not isinstance(model, str):
+        return ""
+    vendor, _, name = model.casefold().rpartition("/")
+    vendor = vendor.rsplit("/", 1)[-1]
+    # A vendor prefix (openai/gpt-..., z-ai/glm-...) names the maker directly.
+    return (_family([vendor.replace("-", "").replace(".", ""), *re.split(r"[^a-z0-9]+", vendor)])
+            or _family(re.split(r"[^a-z0-9]+", name)))
+
+
 def model_icon(model="", size=16):
-    brand = model_brand(model)
-    return _provider_icon(brand, size) if brand in PROVIDER_ASSETS else icon("provider", size=size)
+    name = model.casefold().rsplit("/", 1)[-1] if isinstance(model, str) else ""
+    return _mark(model_brand(model), name, size)

@@ -46,7 +46,7 @@ CATALOG = (
     SystemSpec("isymem", "ISyMem", "isymem", ("--help",),
                ("ISyCo_Git/ISyMem",),
                ("memoria compartida entre agentes", "recall de contexto previo"), READ),
-    SystemSpec("zigrep", "ZiGrep", "zgrep", ("--version",),
+    SystemSpec("zigrep", "ZiGrep", "zigrep", ("--version",),
                ("ISyCo_Git/ZigGrep",),
                ("búsqueda de código rápida y exacta",), READ),
     SystemSpec("flowsight", "FlowSight", None, (),

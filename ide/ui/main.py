@@ -7,6 +7,7 @@ Usage:
 from __future__ import annotations
 
 import hashlib
+import os
 import sys
 from pathlib import Path
 
@@ -105,7 +106,12 @@ def main(workspace: str | Path | None = None) -> int:
 
     server.newConnection.connect(_on_second_launch)
     window.show()
-    return app.exec()
+    code = app.exec()
+    if app.property("restart"):
+        server.close()
+        sys.stdout.flush()
+        os.execv(sys.executable, [sys.executable, *sys.orig_argv[1:]])
+    return code
 
 
 if __name__ == "__main__":

@@ -12,6 +12,7 @@ import asyncio
 import json
 import re
 from datetime import date, datetime, timezone
+from urllib.parse import quote
 
 from core.github_service import GitHubError, GitHubService, github_identity
 from core.resident.store import utc_now
@@ -365,6 +366,7 @@ def merge_gate(pull: dict, checks: list[dict], *, permission: str, login: str, a
     bypass = None
     reason = ""
     protected = None
+    verdicts: list[tuple[bool | None, str]] = []  # one per rule source that covers the branch
 
     def require_checks(names):
         for name in names:
@@ -401,11 +403,13 @@ def merge_gate(pull: dict, checks: list[dict], *, permission: str, login: str, a
             bypass = None
         else:
             bypass, reason = False, "la protección de la rama también te aplica a ti"
+        verdicts.append((bypass, reason))
     elif protection_error == "not_protected":
         protected, bypass = False, False
         reason = "la rama base no tiene protección clásica"
     elif protection_error:
         notes.append("No se pudo leer la protección de la rama base: " + protection_error)
+        verdicts.append((None, ""))
 
     if isinstance(rulesets, list):
         for ruleset in rulesets:
@@ -432,17 +436,29 @@ def merge_gate(pull: dict, checks: list[dict], *, permission: str, login: str, a
                     notes.append("Un ruleset exige commits firmados.")
                 elif rule.get("type") == "required_linear_history":
                     notes.append("Un ruleset exige historia lineal.")
+            passes, why = False, "un ruleset de la rama también te aplica a ti"
             for actor in ruleset.get("bypass_actors") or []:
                 if not isinstance(actor, dict) or actor.get("bypass_mode") not in {"always", "pull_request"}:
                     continue
                 kind, actor_id = actor.get("actor_type"), count(actor.get("actor_id"))
                 if kind == "RepositoryRole" and actor_id == 5 and permission == "ADMIN":
-                    bypass, reason = True, "el ruleset deja pasar a los admins del repositorio"
-                elif kind in {"Team", "OrganizationAdmin", "Integration"} and bypass is not True:
-                    notes.append("Un ruleset tiene bypass para un equipo u organización; la API no confirma si te incluye.")
-                    bypass = None
+                    passes, why = True, "el ruleset deja pasar a los admins del repositorio"
+                    break
+                if kind in {"Team", "OrganizationAdmin", "Integration"}:
+                    passes, why = None, ""
+            if passes is None:
+                notes.append("Un ruleset tiene bypass para un equipo u organización; la API no confirma si te incluye.")
+            verdicts.append((passes, why))
     elif rulesets_error:
         notes.append("No se pudieron leer los rulesets: " + rulesets_error)
+        verdicts.append((None, ""))
+
+    # Every rule that covers the branch has to let this account pass: one that binds decides,
+    # and one that cannot be read leaves the answer unknown.
+    if verdicts:
+        worst = (next((row for row in verdicts if row[0] is False), None)
+                 or next((row for row in verdicts if row[0] is None), None) or verdicts[-1])
+        bypass, reason = worst
 
     if pull["review"] == "CHANGES_REQUESTED" and not any("revision" in row.lower() for row in blockers):
         blockers.append("Hay una revisión que pide cambios")
@@ -793,7 +809,7 @@ class GitHubHub(GitHubService):
         approvals = sum(state == "APPROVED" for state in latest.values())
         base = pull["base"]
         (protection, protection_error), (rulesets, rulesets_error), (settings, _), (emails, email_error) = await asyncio.gather(
-            self._rest(f"repos/{repo}/branches/{base}/protection"),
+            self._rest(f"repos/{repo}/branches/{quote(base, safe='')}/protection"),
             self._rest(f"repos/{repo}/rulesets?includes_parents=true"),
             self._rest(f"repos/{repo}"),
             self._rest("user/emails"))
@@ -809,7 +825,7 @@ class GitHubHub(GitHubService):
                           protection=protection, protection_error=protection_error,
                           rulesets=rulesets, rulesets_error=rulesets_error)
         settings = settings if isinstance(settings, dict) else {}
-        primary = next((row for row in emails if isinstance(row, dict) and row.get("primary")), None)             if isinstance(emails, list) else None
+        primary = next((row for row in emails if isinstance(row, dict) and row.get("primary")), None) if isinstance(emails, list) else None
         address = line(primary.get("email")) if primary else ""
         masked = (address[:1] + "…@" + address.rsplit("@", 1)[-1]) if "@" in address else ""
         pull.update(gate=gate, login=login,

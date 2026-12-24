@@ -9,6 +9,8 @@ from PySide6.QtCore import QEvent, QPoint, QPointF, QRect, QRectF, Qt
 from PySide6.QtGui import QColor, QFont, QImage, QLinearGradient, QPainter, QPainterPath, QPen
 from PySide6.QtWidgets import QWidget
 
+from core.malbolgato_states import state_for
+
 from . import theme
 from .motion import FAST, motion
 
@@ -17,14 +19,10 @@ WRITE = {"write", "edit", "patch", "multi_edit", "apply_patch"}
 
 
 def pose_for(phase: str, tool: str = "") -> str:
-    if tool:
-        try:
-            from core.malbolgato_states import state_for
-            pose, system, _label = state_for(phase, tool)
-            if system:
-                return pose
-        except Exception:
-            pass
+    if tool or phase in {"retrying", "compacting"}:
+        pose, _system, label = state_for(phase, tool)
+        if label != "en reposo":
+            return pose
     if phase == "approval":
         return "ask"
     if phase in {"error", "failed"}:

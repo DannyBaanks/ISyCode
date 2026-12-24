@@ -275,7 +275,7 @@ class ConfigPanel(QWidget):
         note = QLabel("Para ChatGPT, Claude o Grok por suscripción, abre la pestaña Suscripciones. Las claves API se configuran aquí.")
         note.setWordWrap(True)
         form_box.addWidget(note)
-        self.import_button = QPushButton("Traer claves de otras terminales…")
+        self.import_button = QPushButton("Traer claves de otros programas…")
         self.import_button.clicked.connect(self.import_from_terminals)
         self.import_button.setProperty("variant", "ghost")
         self.help_button = QPushButton("Ayuda de conexión")
@@ -641,71 +641,72 @@ class ConfigPanel(QWidget):
         self.connection_status.setText("Conexión eliminada.")
 
     def import_from_terminals(self):
-        """Two lists: installed terminal first, then providers to bring.
-
-        Discovery shows provider names only; keys are copied into the
-        broker solely for the checked providers when the user accepts,
-        and their values are never displayed.
-        """
-        from core.key_import import import_selected, installed_sources, provider_names
+        """Two lists: the installed program, then the providers to bring from it."""
+        from core.key_import import import_selected, installed_sources
+        from ui.key_import_dialog import KeyImportDialog
         sources = installed_sources()
-        if not sources:
-            self.connection_status.setText("No encontré terminales instaladas con claves API (OpenISy, opencode, Codex, Claude Code).")
+        configured = self.controller.provider_registry.list()
+        dialog = KeyImportDialog(sources, configured, self.controller.secret_broker.has_key, self)
+        if dialog.exec() != QDialog.DialogCode.Accepted:
             return
-        dialog = QDialog(self)
-        dialog.setWindowTitle("Traer claves de otras terminales")
-        box = QVBoxLayout(dialog)
-        box.addWidget(QLabel("1. Elige el programa instalado"))
-        programs = QListWidget()
-        for source in sources:
-            item = QListWidgetItem(source.label)
-            item.setData(Qt.ItemDataRole.UserRole, source.id)
-            programs.addItem(item)
-        box.addWidget(programs)
-        box.addWidget(QLabel("2. Marca qué proveedores traer (solo se ven nombres)"))
-        providers = QListWidget()
-        box.addWidget(providers)
-        note = QLabel("Las claves se copian solo al aceptar y nunca se muestran. OAuth no se importa.")
-        note.setWordWrap(True)
-        box.addWidget(note)
-        buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
-        buttons.accepted.connect(dialog.accept)
-        buttons.rejected.connect(dialog.reject)
-        box.addWidget(buttons)
-        by_id = {source.id: source for source in sources}
-        def fill_providers():
-            providers.clear()
-            item = programs.currentItem()
-            if item is None:
-                return
-            for name in provider_names(by_id[item.data(Qt.ItemDataRole.UserRole)]):
-                entry = QListWidgetItem(name)
-                entry.setFlags(entry.flags() | Qt.ItemFlag.ItemIsUserCheckable)
-                entry.setCheckState(Qt.CheckState.Unchecked)
-                providers.addItem(entry)
-            if not providers.count():
-                hint = QListWidgetItem("Sin claves API en este programa.")
-                hint.setFlags(Qt.ItemFlag.NoItemFlags)
-                providers.addItem(hint)
-        programs.currentItemChanged.connect(lambda *_: fill_providers())
-        programs.setCurrentRow(0)
-        if dialog.exec() != QDialog.DialogCode.Accepted or programs.currentItem() is None:
-            return
-        selected = [providers.item(row).text() for row in range(providers.count())
-                    if providers.item(row).checkState() == Qt.CheckState.Checked]
-        if not selected:
-            self.connection_status.setText("No marcaste ningún proveedor; no se copió ninguna clave.")
-            return
-        source = by_id[programs.currentItem().data(Qt.ItemDataRole.UserRole)]
+        source, plan = dialog.source(), dialog.plan()
         try:
-            imported = import_selected(self.controller.secret_broker, source, selected)
+            stored = import_selected(self.controller.secret_broker, source, plan,
+                                     {name: row["name"] for name, row in plan.items()})
         except (OSError, ValueError):
-            self.connection_status.setText("No se pudo importar. El archivo debe contener claves API; OAuth no se importa.")
+            self.connection_status.setText("No se pudieron copiar las claves. No se cambió ninguna conexión.")
             return
-        self.connection_status.setText(f"Claves API traídas desde {source.label}: {len(imported)} ({', '.join(sorted(imported))}). Configura las conexiones correspondientes.")
+        self._import_notes = [f"Claves traídas de {source.label}: {', '.join(sorted(stored)) or 'ninguna'}."]
+        missing = sorted(set(plan) - set(stored))
+        if missing:
+            self._import_notes.append(f"Sin leer: {', '.join(missing)}.")
+        for name in sorted(stored):
+            row = plan[name]
+            if row["name"] in configured:
+                self._import_notes.append(f"{row['name']}: clave actualizada en su conexión.")
+            elif not row.get("endpoint"):
+                self._import_notes.append(f"{name}: clave guardada; crea la conexión con su dirección, que no conozco.")
+            else:
+                self._connect_imported(row)
+        if set(stored.values()) & {"session"}:
+            self._import_notes.append("El llavero del sistema no está disponible: duran hasta que cierres el IDE.")
+        self.connection_status.setText("\n".join(self._import_notes))
         self._show_storage(self.name_input.text().strip())
         self.refresh()
         self.providers_changed.emit()
+
+    def _connect_imported(self, row):
+        """Ask the provider for its models, so the new connection starts on one that exists."""
+        from core.key_import import default_model
+        name = row["name"]
+        config = ProviderConfig(name=name, provider_type=row["provider"], model="auto", endpoint=row["endpoint"])
+        worker = _InspectWorker(self.service, config, None)
+        _INSPECTIONS.add(worker)
+
+        def connected(report):
+            model = default_model(row["models"], report.models)
+            if report.state == "auth_error":
+                note = f"{name}: el proveedor rechazó esa clave; no creé la conexión."
+            elif not model:
+                note = f"{name}: clave guardada; {report.message}"
+            else:
+                try:
+                    self.controller.provider_registry.add(name, row["provider"], model, endpoint=row["endpoint"], auth="api_key")
+                except ValueError as exc:
+                    note = f"{name}: {exc}"
+                else:
+                    note = f"{name}: conexión creada con {model}."
+                    self.refresh()
+                    self.providers_changed.emit()
+                    if report.models:
+                        self._discovered_cache[name] = list(report.models)
+                        self.models_discovered.emit(name, list(report.models))
+            self._import_notes.append(note)
+            self.connection_status.setText("\n".join(self._import_notes))
+        worker.report_ready.connect(connected)
+        worker.finished.connect(lambda w=worker: _INSPECTIONS.discard(w))
+        worker.finished.connect(worker.deleteLater)
+        worker.start()
 
     def import_opencode(self):
         path, _ = QFileDialog.getOpenFileName(self, "Importar claves API de auth.json", "", "JSON (*.json)")

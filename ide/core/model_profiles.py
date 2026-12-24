@@ -14,6 +14,7 @@ from pathlib import Path
 import httpx
 
 from core.ide_state import atomic_write, state_home, state_lock
+from core.model_facts import facts_of
 
 FIELDS = ("context_window", "max_tokens", "temperature", "reasoning_effort",
           "price_input", "price_output", "supports_tools", "supports_vision",
@@ -111,6 +112,14 @@ class ModelProfileStore:
             atomic_write(self.path, json.dumps(data, indent=2, ensure_ascii=False) + "\n")
         return cell
 
+    def clear_field(self, provider, model, field) -> None:
+        """Back to the default: the field stops deciding anything."""
+        with state_lock(self.path.with_suffix(".lock")):
+            data = self.load()
+            entry = data.get(self._key(provider, model))
+            if isinstance(entry, dict) and entry.pop(field, None) is not None:
+                atomic_write(self.path, json.dumps(data, indent=2, ensure_ascii=False) + "\n")
+
     def apply_proposal(self, provider, model, proposal: dict, *, approved: bool) -> dict:
         """Aplica valores traídos solo con aprobación explícita del usuario."""
         if not approved:
@@ -176,14 +185,12 @@ def parse_models_api(payload: dict, model: str, source_url: str) -> dict:
         if str(item_id).removeprefix("models/") != model:
             continue
         proposed = {}
-        ctx = item.get("context_length") or item.get("context_window") or item.get("inputTokenLimit")
-        if isinstance(ctx, int):
+        facts = facts_of(item)
+        ctx, out = facts.get("context"), facts.get("output")
+        if ctx:
             proposed["context_window"] = ctx
-        out = item.get("max_output_tokens") or item.get("outputTokenLimit")
-        top = item.get("top_provider") if isinstance(item.get("top_provider"), dict) else {}
-        if not isinstance(out, int):
-            out = top.get("max_completion_tokens")
-        if isinstance(out, int):
+        # Some list the whole window as the output too: asking for all of it leaves no room for the prompt.
+        if out and not (ctx and out >= ctx):
             proposed["max_tokens"] = out
         pricing = item.get("pricing") if isinstance(item.get("pricing"), dict) else {}
         for src, field in (("prompt", "price_input"), ("completion", "price_output")):

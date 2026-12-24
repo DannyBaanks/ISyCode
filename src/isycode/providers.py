@@ -521,7 +521,7 @@ def _valid_base_url(url: Any) -> bool:
     if not candidate or len(candidate) > 512 or any(ord(char) < 32 for char in candidate):
         return False
     parsed = urllib.parse.urlsplit(candidate)
-    return parsed.scheme in {"http", "https"} and bool(parsed.netloc)
+    return parsed.scheme in {"http", "https"} and bool(parsed.hostname) and not (parsed.username or parsed.password or parsed.query or parsed.fragment)
 
 
 def custom_providers() -> dict[str, dict[str, str]]:

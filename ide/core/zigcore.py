@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import shutil
 import subprocess
 from pathlib import Path
@@ -27,8 +28,20 @@ def _find(name: str, env: str, candidates: tuple[Path, ...]) -> str | None:
     return found
 
 
+def _is_zigrep(path: str) -> bool:
+    """gzip installs another ``zgrep``: only the answer to --version tells them apart."""
+    try:
+        out = subprocess.run([path, "--version"], capture_output=True, text=True, timeout=5)
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+    return out.returncode == 0 and re.match(r"(zgrep|zig+rep) v?\d+\.\d+", out.stdout.strip()) is not None
+
+
 def find_zgrep() -> str | None:
-    return _find("zgrep", "ISYCODE_ZGREP", ())
+    if "zgrep" not in _cache:
+        found = [os.environ.get("ISYCODE_ZGREP"), *map(shutil.which, ("zigrep", "ziggrep", "zgrep"))]
+        _cache["zgrep"] = next((path for path in found if path and _is_zigrep(path)), None)
+    return _cache["zgrep"]
 
 
 def find_zigit() -> str | None:

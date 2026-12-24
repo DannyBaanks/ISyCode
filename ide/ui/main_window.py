@@ -685,6 +685,7 @@ class MainWindow(QMainWindow):
 
         self.modelo_panel = ModeloPanel(self.controller)
         self.panel_bar.add_panel("Modelo", self.modelo_panel, status="")
+        self.config_panel.providers_changed.connect(self.modelo_panel.refresh_providers)
 
         # Terminal panel
         self.terminal_panel = TerminalPanel(self.controller)
@@ -695,6 +696,7 @@ class MainWindow(QMainWindow):
         self.settings_panel.appearance_changed.connect(self._apply_appearance)
         self.settings_panel.migration_done.connect(self._migration_finished)
         self.settings_panel.workspace_change_requested.connect(self._open_workspace)
+        self.settings_panel.restart_requested.connect(self._restart)
         self.settings_panel.busy_guard = lambda: self._agent_busy() or self._github_busy() or self._host_tool_busy()
         self.panel_bar.add_panel("Ajustes", self.settings_panel, status="")
 
@@ -772,6 +774,7 @@ class MainWindow(QMainWindow):
             self.context_meter.pause(event["note"])
         elif event.get("phase") in {"provider_wait", "tool"}:
             self.context_meter.pause("")
+        self.systems_panel.set_activity(event.get("phase", ""), event.get("tool", ""))
 
     def _project_git_status(self, status) -> None:
         if status is None:
@@ -1027,6 +1030,10 @@ class MainWindow(QMainWindow):
     def _on_model_changed(self, txt: str) -> None:
         self.model_combo.setToolTip(f"Modelo: {txt}" if txt else "Modelo del siguiente turno")
         self._refresh_ping_badge()
+        if hasattr(self, "context_meter"):
+            self._refresh_model_window()
+        if hasattr(self, "modelo_panel"):
+            self.modelo_panel.show_model(self.provider_combo.currentData() or "", txt.strip())
 
     def _set_ping_badge_visible(self, visible: bool) -> None:
         self._ping_badge_requested = bool(visible)
@@ -1193,7 +1200,14 @@ class MainWindow(QMainWindow):
             if hasattr(self, "config_panel") and hasattr(self.config_panel, "refresh_ping_badges"):
                 self.config_panel.refresh_ping_badges()
 
+        def _forget():
+            # The object is deleted next: a reference kept here would fail on the second "Probar".
+            if self._ping_worker is worker:
+                self._ping_worker = None
+            self.model_ping_button.setEnabled(True)
+
         worker.done.connect(_on_done)
+        worker.finished.connect(_forget)
         worker.finished.connect(worker.deleteLater)
         worker.start()
 
@@ -1206,9 +1220,10 @@ class MainWindow(QMainWindow):
             existing = {self.model_combo.itemText(i) for i in range(self.model_combo.count())}
             for m in models:
                 if m not in existing:
-                    self.model_combo.addItem(m)
+                    self.model_combo.addItem(model_icon(m), m)
             if current:
                 self.model_combo.setCurrentText(current)
+            self._refresh_model_window()  # the list also brought the size of its context
 
     def _set_mode(self, mode) -> None:
         if self._agent_busy():
@@ -1403,7 +1418,7 @@ class MainWindow(QMainWindow):
     def _retry_with_model(self, new_model: str) -> None:
         if new_model:
             if self.model_combo.findText(new_model) < 0:
-                self.model_combo.addItem(new_model)
+                self.model_combo.addItem(model_icon(new_model), new_model)
             self.model_combo.setCurrentText(new_model)
         if self._last_prompt:
             self._start_agent(self._last_prompt)
@@ -1881,6 +1896,7 @@ class MainWindow(QMainWindow):
 
     def _worker_finished(self) -> None:
         self.context_meter.end_turn()
+        self.systems_panel.set_activity()
         self.permissions.setEnabled(True)
         active_approval = self.chat.active_approval_card()
         if active_approval is not None:
@@ -1943,7 +1959,7 @@ class MainWindow(QMainWindow):
                     existing = {combo.itemText(i) for i in range(combo.count())}
                     for m in models_list:
                         if m != cur and m not in existing:
-                            combo.addItem(m)
+                            combo.addItem(model_icon(m), m)
                 except RuntimeError:
                     pass
             self.config_panel.discover_models_silent(provider, _fill_card)
@@ -2019,6 +2035,11 @@ class MainWindow(QMainWindow):
                     pass
             self.close_all_panel_windows()
         return super().close()
+
+    def _restart(self) -> None:
+        """Close as always; ui.main starts the same command again once everything is saved."""
+        QApplication.instance().setProperty("restart", True)
+        self.close()
 
     def closeEvent(self, event) -> None:
         # P0-1: a running QThread destroyed with its parent aborts the process (SIGABRT).

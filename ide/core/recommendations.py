@@ -25,6 +25,12 @@ def split_recommendations(text: str) -> tuple[str, list[str]]:
         return text, []
     match = _MARKER.search(text)
     if not match:
+        # While it is still arriving, a half-written marker is not part of the answer.
+        start = text.rfind("<!--")
+        if start >= 0 and "-->" not in text[start:]:
+            begun = re.sub(r"\s", "", text[start:])
+            if begun.startswith("<!--isycode-next") or "<!--isycode-next".startswith(begun):
+                return text[:start].rstrip(), []
         return text, []
     visible = text[: match.start()].rstrip()
     try:

@@ -23,7 +23,7 @@ from pathlib import Path
 
 import markdown
 from PySide6.QtCore import QBuffer, QIODevice, QPoint, QRect, QSize, Qt, QTimer, Signal
-from PySide6.QtGui import QColor, QFontMetrics, QGuiApplication, QImage, QKeySequence, QPainter, QPen, QShortcut, QTextCursor, QPixmap
+from PySide6.QtGui import QColor, QDesktopServices, QFontMetrics, QGuiApplication, QImage, QKeySequence, QPainter, QPen, QShortcut, QTextCursor, QPixmap
 from PySide6.QtWidgets import (
     QApplication,
     QFileDialog,
@@ -45,7 +45,7 @@ from PySide6.QtWidgets import (
 
 from .. import theme
 from ..cat import ComposerLife
-from ..icons import icon
+from ..icons import icon, model_icon
 from ..motion import motion
 from ..scenery import FaroCover, ProjectBay
 from ..tool_details import command_line, console_html, details_html
@@ -106,7 +106,7 @@ class AutoTextBrowser(QTextBrowser):
 
     def __init__(self, parent=None):
         super().__init__(parent)
-        self.setOpenExternalLinks(True)
+        self.setOpenLinks(False)  # _on_anchor decides: a model writes these links
         self.setReadOnly(True)
         self.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
@@ -120,6 +120,8 @@ class AutoTextBrowser(QTextBrowser):
         code = decode_code_copy_href(url.toString())
         if code is not None:
             QGuiApplication.clipboard().setText(code)
+        elif url.scheme().lower() in {"https", "http", "mailto"}:
+            QDesktopServices.openUrl(url)
 
     def setMarkdownHtml(self, body: str) -> None:
         self.setHtml(body)
@@ -1937,7 +1939,7 @@ class ChatPanel(QWidget):
             if current_model and current_model not in ordered:
                 ordered.append(current_model)
             for m in ordered:
-                combo.addItem(m)
+                combo.addItem(model_icon(m), m)
             if ordered:
                 combo.setCurrentIndex(0)
             elif current_model:

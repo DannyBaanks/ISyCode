@@ -50,6 +50,7 @@ ui = [
     "assets/providers/*.svg",
     "assets/providers/LICENSE",
     "assets/providers/provenance.json",
+    "assets/providers/brands.json",
     "assets/tabler/*.svg",
     "assets/tabler/LICENSE",
     "assets/tabler/manifest.json",
