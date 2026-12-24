@@ -18,12 +18,13 @@ from PySide6.QtWidgets import (QDialog, QDialogButtonBox, QFileDialog, QHBoxLayo
 
 from core import commit_names, github_cache, github_local
 from core.github_hub import GitHubHub, prompt_fix_ci, prompt_issue, prompt_review, tone_of
-from core.github_changes import ReviewedActions, preselected
+from core.git_map import GitMap
+from core.github_changes import preselected
 from core.github_local import LocalCopy, LocalMap, copies_of, suggested_roots
 from core.github_service import GitHubError
 from core.signature import signed
 from ui import theme
-from ui.gh_views import (CommitPage, Compose, Confirm, Home, IssuePage, PullPage, ReleasePage, RepoPage, RepoRail, RunPage,
+from ui.gh_views import (CommitPage, Compose, Confirm, DiffPane, Home, IssuePage, PullPage, ReleasePage, RepoPage, RepoRail, RunPage,
                          ScanDialog, Welcome, commit_row, issue_row, many, pull_row, run_row)
 from ui.gh_widgets import Spinner, button, full_date, plain
 from ui.icons import icon
@@ -184,6 +185,8 @@ class GitHubPanel(QWidget):
         self.repo_page.new_issue.connect(self.new_issue)
         self.repo_page.web.connect(self._open_web)
         self.repo_page.local.action.connect(self._local_action)
+        self.repo_page.map.action.connect(self._map_action)
+        self.repo_page.map.lost_needed.connect(self._load_lost)
         self.repo_page.local.copy_chosen.connect(self._choose_copy)
         self.pull_page = PullPage()
         self.pull_page.action.connect(self._pull_action)
@@ -199,6 +202,7 @@ class GitHubPanel(QWidget):
         self._job_note = ""
         self._log_target = None
         self._timed = None
+        self._mapped = self._map_shown = None    # (repo, folder) of the map: still valid, and on screen
         self._commit_dialog = None
         self.commit_page = CommitPage()
         self.commit_page.action.connect(lambda key: key == "web" and self._open_web(self.commit_page.data["url"]))
@@ -224,6 +228,7 @@ class GitHubPanel(QWidget):
         writing = self._writing()
         self.cancel_button.setVisible(bool(self._readers) and not writing and bool(self._scanning))
         self.repo_page.local.set_enabled(not writing)
+        self.repo_page.map.set_busy(writing)
         for page in (self.pull_page, self.issue_page, self.run_page):
             page.set_busy(writing)
         self.rail.refresh_button.setEnabled("repos" not in self._readers)
@@ -819,6 +824,9 @@ class GitHubPanel(QWidget):
         repo = self._selected_repo
         if not repo or self.repo_page.repo != repo:
             return
+        if key == "map":
+            self._load_map()
+            return
         choice = self.repo_page.filters.get(key)
         state = choice.currentData() if choice else ""
         if self._loaded.get((repo, key)) == state:
@@ -955,6 +963,7 @@ class GitHubPanel(QWidget):
         self._statuses.pop(folder, None)  # its counts were from before the command
         if folder == self._selected_folder:
             self._status = None
+        self._map_changed(folder)
         names = [name for name, repo in self._repos.items() if repo.get("folder") == folder]
         if folder == self._selected_folder and self._selected_repo and self._selected_repo not in names:
             names.append(self._selected_repo)
@@ -1004,14 +1013,15 @@ class GitHubPanel(QWidget):
         self._status = self._statuses.get(folder, (None,))[0]
         self._show_local()
         self._refresh_state()
+        self._map_changed()
 
-    def _sync(self, folder: str = "") -> ReviewedActions:
+    def _sync(self, folder: str = "") -> GitMap:
         folder = folder or self._selected_folder
         syncs = self.__dict__.setdefault("_syncs", {})
-        return syncs.setdefault(folder, ReviewedActions(folder))
+        return syncs.setdefault(folder, GitMap(folder))
 
     def _local_action(self, key: str) -> None:
-        {"commit": self.create_commit, "edit": self.edit_changes, "open": self.open_folder, "clone": self.clone, "link": self.link_folder, "check": self.refresh_remote,
+        {"commit": self.create_commit, "space": lambda: self.new_work("space"), "edit": self.edit_changes, "open": self.open_folder, "clone": self.clone, "link": self.link_folder, "check": self.refresh_remote,
          "pull": self.preview_pull, "push": self.push_branch, "diff": self.show_differences, "create": self.create_pull,
          "current": lambda: self.open_pull(self._selected_repo, int(self.repo_page.local.buttons["current"].property("number") or 0))}[key]()
 
@@ -1149,6 +1159,191 @@ class GitHubPanel(QWidget):
         dialog.finished.connect(closed)
         dialog.open()
         refresh()
+
+    # --- the map -------------------------------------------------------------------------------------------
+    def _map_changed(self, folder: str = "") -> None:
+        """What is on screen stays until the new picture arrives."""
+        if not folder or folder == self._selected_folder:
+            self._mapped = None
+            if self.repo_page.tab() == "map" and self._selected_repo and self.repo_page.repo == self._selected_repo:
+                self._load_map()
+
+    def _load_map(self) -> None:
+        repo, folder, view = self._selected_repo, self._selected_folder, self.repo_page.map
+        if not folder:
+            self.repo_page.fail("map", "Clona este repositorio, o elige su carpeta, para ver su mapa.")
+            return
+        if self._mapped == (repo, folder):
+            return
+        sync = self._sync(folder)
+        main = (self._overviews.get(repo) or self._repos.get(repo, {})).get("branch", "")
+        if self._map_shown != (repo, folder):
+            view.clear()
+            self.repo_page.notes["map"].setText("Dibujando el mapa…")
+            self.repo_page.notes["map"].show()
+            view.hide()
+
+        def ready(picture):
+            if (repo, folder) != (self._selected_repo, self._selected_folder):
+                return
+            self._mapped = self._map_shown = (repo, folder)
+            self.repo_page.notes["map"].hide()
+            view.show_picture(picture)
+            view.show()
+            if view.view() == "lost":
+                self._load_lost()
+            # Trying every merge takes longer than the picture, so it arrives later on top of it.
+            pending = [branch.sha for branch in picture.branches if branch.ahead and branch.behind][:40]
+            if pending and picture.trunk:
+                self._read("map-clashes", lambda: sync.clashes(pending, picture.trunk),
+                           lambda found: view.show_clashes(found) if self._map_shown == (repo, folder) else None, lambda _text: None)
+
+        self._read("map", lambda: sync.picture(main), ready, lambda text: self.repo_page.fail("map", text))
+
+    def _load_lost(self) -> None:
+        repo, folder = self._selected_repo, self._selected_folder
+        if folder:
+            self._read("map-lost", self._sync(folder).lost,
+                       lambda found: self.repo_page.map.show_lost(found) if (repo, folder) == self._map_shown else None, self._write_failed)
+
+    def _change_map(self, operation, done: str, after=None, notice="Trabajando con Git…") -> None:
+        folder = self._selected_folder
+
+        def ready(result):
+            self._set_notice(done, "success")
+            self.folder_touched(folder)
+            if after is not None:
+                self._after_write(lambda: after(result))
+        self._job(operation, ready, mutating=True, notice=notice)
+
+    def _map_action(self, key: str, choice) -> None:
+        kind, value = choice or ("", None)
+        folder, sync = self._selected_folder, self._sync()
+        branch = self.repo_page.map.branch or "esta carpeta"
+
+        def sure(title, lines, accept, danger=False):
+            return Confirm(title, lines, accept, danger=danger, parent=self).exec() == QDialog.DialogCode.Accepted
+
+        if key == "commit":
+            self.create_commit()
+        elif key in {"space", "branch"}:
+            self.new_work(key, kind, value)
+        elif key == "rescue":
+            self.new_work("branch", "commit", value)
+        elif key == "open":
+            self.folder_open_requested.emit(value.folder)
+        elif key == "show":
+            sha = value["sha"] if kind == "saved" else value.sha
+            self._read("map-diff", lambda: sync.show(sha), lambda diff: self._show_changes(self.repo_page.map.title.text(), diff), self._write_failed)
+        elif key == "save":
+            dialog = Confirm("Guardar en el cajón", ["Tus cambios sin commit, con los archivos nuevos, se guardan aparte y la carpeta queda limpia.",
+                                                     "Los recuperas en Mapa, Cajón."], "Guardar", text="", placeholder="Una nota para reconocerlos", parent=self)
+            if dialog.exec() == QDialog.DialogCode.Accepted:
+                note = " ".join(dialog.text().split())
+                self._change_map(lambda: sync.save_away(note, operator_approved=True), "Tus cambios están en el cajón.")
+        elif key == "restore":
+            if sure("Recuperar cambios", [value["title"], f"Vuelven a {folder}, en {branch}, y salen del cajón."], "Recuperar"):
+                self._change_map(lambda: sync.bring_back(value["sha"], operator_approved=True), "Tus cambios están de vuelta.")
+        elif key == "switch":
+            if sure("Cambiar de rama", [f"{branch}  →  {value.name}", f"Los archivos de {folder} pasan a los de esa rama.",
+                                        "Si algún cambio tuyo se perdiera, Git no hace el cambio."], "Cambiar"):
+                self._change_map(lambda: sync.switch(value.name, operator_approved=True), f"Ya estás en {value.name}.")
+        elif key == "bring":
+            if sure("Copiar un commit", [value.title, f"Se crea una copia en {branch}. Si choca, todo queda como estaba."], "Copiar"):
+                self._change_map(lambda: sync.bring_commit(value.sha, operator_approved=True), f"El commit ya está en {branch}.")
+        elif key == "undo":
+            if sure("Deshacer un commit", [value.title, f"Se crea un commit nuevo en {branch} que hace lo contrario. La historia se conserva."], "Deshacer"):
+                self._change_map(lambda: sync.undo_commit(value.sha, operator_approved=True), "Hecho: el commit nuevo deshace ese cambio.")
+        elif key == "remove":
+            self._remove_space(value)
+        elif key == "delete":
+            if sure("Borrar rama", [value.name, "Todos sus commits están también en otra rama, así que no se pierde ninguno. GitHub no cambia."],
+                    "Borrar", danger=True):
+                self._change_map(lambda: sync.delete_branch(value.name, value.sha, operator_approved=True), f"{value.name} se borró de esta PC.")
+
+    def _remove_space(self, space) -> None:
+        sync = self._sync()
+
+        def ask(extra):
+            lines = [space.folder, f"Se borra la carpeta. La rama {space.branch} se queda." if space.branch else "Se borra la carpeta."]
+            if extra:
+                lines.append("También se va lo que Git ignora: " + ", ".join(extra[:6]) + (f" y {len(extra) - 6} más" if len(extra) > 6 else "") + ".")
+            if Confirm("Quitar espacio", lines, "Quitar", danger=True, parent=self).exec() == QDialog.DialogCode.Accepted:
+                self._change_map(lambda: sync.remove_space(space.folder, operator_approved=True), "El espacio se quitó.",
+                                 lambda _done: self._know_copies(gone=space.folder))
+        if space.missing:
+            ask([])
+        else:
+            self._read("map-ignored", lambda: sync.ignored(space.folder), ask, self._write_failed)
+
+    def _know_copies(self, *, new: str = "", gone: str = "") -> None:
+        """A workspace made or removed here does not need another search of the disk."""
+        copies = [copy for copy in self._found["copies"] if copy.folder not in {new, gone}]
+        if new:
+            copies.append(LocalCopy(new, (("origin", self._selected_repo),), True))
+        self._found = self.map.save(self._found["roots"], copies)
+        self._show_local()
+
+    def _show_changes(self, title: str, diff: str) -> None:
+        dialog = QDialog(self)
+        dialog.setWindowTitle(title)
+        dialog.resize(1000, 640)
+        pane = DiffPane()
+        pane.set_diff(diff)
+        QVBoxLayout(dialog).addWidget(pane)
+        dialog.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
+        self._changes_dialog = dialog
+        dialog.open()
+
+    def new_work(self, what: str, kind: str = "", value=None) -> None:
+        """A branch, or a workspace with its own branch and folder. ``value`` is where it starts."""
+        folder, repo, sync = self._selected_folder, self._selected_repo, self._sync()
+        state = self._states.get(folder)
+        if not folder or state is None:
+            return
+        main = (self._overviews.get(repo) or self._repos.get(repo, {})).get("branch", "")
+        fresh = "@github"
+        existing = ""
+        if kind == "branch":
+            existing = value.name.partition("/")[2] if value.remote else value.name
+            starts = [("refs/remotes/" + value.name if value.remote else "", value.name)]
+        elif kind:
+            starts = [(value.sha, f"{value.sha[:8]} · {value.title}")]
+        else:
+            starts = [*([(fresh, f"{main}, al día con GitHub")] if main else []), ("HEAD", f"Donde está esta carpeta: {state.branch or 'sin rama'}")]
+        from ui.gh_map import NewWork
+
+        def ask(place):
+            space = what == "space"
+            about = ("Una carpeta nueva con su propia rama. Esta carpeta y sus cambios no se tocan." if space else
+                     "Una rama nueva en esta copia del repositorio." if kind != "commit" else "Una rama nueva que empieza en ese commit.")
+            dialog = self._work_dialog = NewWork("Espacio nuevo" if space else "Rama nueva", about, "Crear espacio" if space else "Crear rama",
+                                                 starts=starts, place=place, existing=existing,
+                                                 switch="Abrirlo en el IDE al terminar" if space else "Cambiar esta carpeta a la rama nueva", parent=self)
+            if dialog.exec() != QDialog.DialogCode.Accepted:
+                return
+            name, start, target, after = dialog.branch(), dialog.start.currentData(), dialog.folder(), dialog.check.isChecked()
+
+            async def create():
+                begin = start
+                if begin == fresh:
+                    await sync.fetch_branch(repo, main)
+                    begin = await sync.main_reference(repo, main)
+                if space:
+                    return await sync.new_space(name, begin, target, operator_approved=True)
+                return await sync.new_branch(name, begin, switch=after, operator_approved=True)
+
+            def created(result):
+                if space:
+                    self._know_copies(new=result)
+                    if after:
+                        self.folder_open_requested.emit(result)
+            self._change_map(create, f"Listo: {name}" + (f", en {target}." if space else "."), created,
+                             "Creando el espacio…" if space else "Creando la rama…")
+        if what == "space":
+            self._read("map-place", lambda: sync.place_for("@@"), ask, self._write_failed)
+        else:
+            ask("")
 
     def _stop_readers(self, *slots) -> None:
         for slot in slots:

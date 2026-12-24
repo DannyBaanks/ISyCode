@@ -14,6 +14,7 @@ from core.github_hub import tone_of
 from . import theme
 from .gh_widgets import (MERGED, ROW, TONES, VIEW, Card, DiffView, Flow, LanguageBar, Prose, RowList, YearLights, ago, button, clock,
                          full_date, lasted, pill, plain, set_pill, split_diff)
+from .gh_map import MapView
 from .gh_steps import StepsView
 from .icons import icon
 from .scenery import FaroCover
@@ -537,7 +538,7 @@ class LocalStrip(QFrame):
         for key, text, symbol, variant in (
                 ("commit", "Crear commit…", "commit", "primary"), ("edit", "Editar archivos…", "code", ""),
                 ("open", "Abrir en el IDE", "code", ""), ("clone", "Clonar en esta PC…", "clone", "primary"),
-                ("pull", "Bajar cambios…", "pull-down", ""), ("push", "Subir commits…", "push", ""),
+                ("space", "Espacio nuevo…", "plus", ""), ("pull", "Bajar cambios…", "pull-down", ""), ("push", "Subir commits…", "push", ""),
                 ("create", "Crear PR…", "pull", ""), ("current", "", "pull", ""), ("check", "Comprobar remoto", "refresh", ""),
                 ("diff", "Ver diferencias", "compare", "ghost"), ("link", "Ya la tengo: elegir carpeta…", "folder", "ghost")):
             made = button(text, symbol, lambda k=key: self.action.emit(k), variant=variant)
@@ -589,7 +590,7 @@ class LocalStrip(QFrame):
         current = next((pull for pull in (overview or {}).get("pulls", []) if not pull["fork"] and pull["head"] == branch), None)
         writable = overview is None or overview["permission"] in {"ADMIN", "MAINTAIN", "WRITE"}
         unpublished = here and state is not None and bool(branch) and not state.published
-        shown = {"commit": here and bool(branch) and bool(dirty) and not conflicts, "edit": here and active, "open": here and not active, "clone": not here, "link": not here, "check": here, "pull": here and bool(behind),
+        shown = {"commit": here and bool(branch) and bool(dirty) and not conflicts, "edit": here and active, "open": here and not active, "clone": not here, "link": not here, "check": here, "space": here and bool(state), "pull": here and bool(behind),
                  "push": here and writable and (bool(ahead) or unpublished), "diff": here and status is not None and bool(status.target) and status.head != status.target,
                  "create": here and bool(default) and bool(branch) and branch != default and current is None,
                  "current": here and current is not None and branch != default}
@@ -615,7 +616,7 @@ class RepoPage(QWidget):
     new_issue = Signal()
     web = Signal(str)
 
-    TABS = (("pulls", "Pull requests"), ("issues", "Issues"), ("runs", "CI"), ("commits", "Commits"), ("releases", "Versiones"), ("readme", "Léeme"))
+    TABS = (("pulls", "Pull requests"), ("map", "Mapa"), ("issues", "Issues"), ("runs", "CI"), ("commits", "Commits"), ("releases", "Versiones"), ("readme", "Léeme"))
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -679,6 +680,10 @@ class RepoPage(QWidget):
                 self.readme = Prose("README del repositorio")
                 self.readme.hide()
                 inner.addWidget(self.readme, 1)
+            elif key == "map":
+                self.map = self.lists[key] = MapView()
+                self.map.hide()
+                inner.addWidget(self.map, 1)
             else:
                 rows = RowList(label)
                 rows.opened.connect(self.row_opened)

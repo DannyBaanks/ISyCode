@@ -343,22 +343,42 @@ resumen queda en `~/.isycode-ide/`, solo para tu usuario, sin tokens ni registro
   pase el CI, marcar como listo, cerrar o reabrir, y abrirlo en una copia aparte (`carpeta-pr-N`, un worktree)
   sin tocar tu carpeta.
 - **CI**: elige un trabajo y ve sus pasos, como en la página de Actions. Cada paso se abre con lo que
-  imprimió, y el que falló se abre solo. Mientras corre se actualizan los pasos; GitHub entrega la salida
-  cuando termina el trabajo. Se muestran las últimas 400 líneas de cada paso. Puedes repetir lo que falló o
+  imprimió, y el que falló se abre solo. Mientras corre, los pasos se actualizan cada 6 segundos, con su reloj y
+  un avance estimado por la última vez que pasó. GitHub entrega la salida cuando termina el trabajo. Desde las
+  pruebas de un PR, un clic abre ese trabajo. Se muestran las últimas 400 líneas de cada paso. Puedes repetir lo que falló o
   detener una ejecución.
 - **Crear**: issues y PRs. Para un PR primero se sube tu rama.
 - **Carpeta**: clonar, subir la rama, comprobar el remoto, ver diferencias y bajar cambios.
-- **Editar y crear commit…**: aparece en la copia que tienes abierta en el IDE. Muestra los archivos de texto
-  que cambiaron y abre cualquiera en un editor pequeño. Guarda con Ctrl+S, marca los que quieras incluir y
-  revisa el diff antes de crear el commit.
+- **Crear commit…**: aparece en cualquier carpeta con cambios, sin tener que abrirla en el IDE. La ventana ya trae
+  los archivos marcados, su diff y un nombre. Tú revisas, cambias el nombre si quieres y eliges **Guardar solo en
+  esta PC** o **Commit y subir**. La ventana dice a qué repositorio y rama va, y si suben commits anteriores.
+- **Editar archivos…**: en la carpeta abierta en el IDE, un editor pequeño para cambios a mano. Guarda con Ctrl+S.
+- **Espacio nuevo…**: otra carpeta con su propia rama (un worktree), desde main al día con GitHub o desde donde
+  estás. La carpeta de ahora y sus cambios no se tocan.
 
-**Revisar commit…** guarda el commit solo en esta PC. **Commit y push…** abre la misma revisión y, con el commit
-ya creado, pide otra confirmación con la rama y el destino para subirlo a GitHub. Si la cancelas, el commit
-se queda en tu PC. La subida incluye los commits anteriores que falten en esa rama.
+El nombre del commit se propone en la PC, con el idioma y los prefijos de los commits anteriores. **Sugerir con IA**
+le manda el diff de los archivos marcados y los nombres anteriores al modelo de tu conversación, y trae tres
+opciones. Solo lo hace cuando lo pulsas.
 
-La lista omite archivos sensibles, borrados, enlaces, binarios y de más de 1 MB, y los que preparaste solo en
-parte. Lo que ya tenías preparado y no marcaste sigue igual. El IDE no ejecuta los hooks de Git del repositorio
+La ventana dice qué archivos no entran y por qué: sensibles, enlaces, binarios, de más de 1 MB o preparados solo en
+parte. Los archivos nuevos dentro de carpetas ocultas aparecen sin marcar. Lo que ya tenías preparado y no marcaste sigue igual. El IDE no ejecuta los hooks de Git del repositorio
 al crear el commit.
+
+#### Mapa
+
+La pestaña **Mapa** dibuja el Git de la carpeta. Eliges algo y sus acciones aparecen abajo.
+
+- **Grafo**: los últimos 400 commits de todas las ramas, con sus líneas. Los cambios sin commit salen arriba. Desde
+  cualquier commit puedes abrir un espacio o una rama, ver sus cambios, copiarlo a tu rama o deshacerlo con otro commit.
+- **Ramas**: lo que a cada una le falta de main y lo que tiene de más. Git prueba en memoria si entraría limpia o en
+  qué archivos choca, sin tocar tus carpetas.
+- **Espacios**: todas las carpetas del repositorio y sus cambios sin guardar.
+- **Cajón**: cambios que guardaste aparte (stash), con los archivos nuevos incluidos.
+- **Commits perdidos**: los que ya no están en ninguna rama y Git todavía conserva. Se rescatan en una rama nueva.
+
+Nada de esto fuerza ni borra commits. Un espacio solo se quita sin cambios pendientes; si tiene archivos que Git
+ignora, como `.venv`, la confirmación los nombra porque se van con la carpeta. Una rama solo se borra si todos sus
+commits están en otra. Copiar o deshacer un commit pide una carpeta limpia y, si choca, la deja como estaba.
 
 Todo lo que escribe en GitHub o cambia una carpeta pide confirmación y nombra el repositorio, la acción y la
 cuenta. Unir un PR queda atado al commit que viste: si cambió, GitHub lo rechaza. Subir usa siempre el mismo

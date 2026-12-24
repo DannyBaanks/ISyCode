@@ -37,6 +37,7 @@ class CommitDialog(QDialog):
         self.count = plain("Leyendo los cambios…", "repoDescription")
         column.addWidget(self.count)
         self.files = QListWidget()
+        self.files.setObjectName("ghFolders")
         self.files.setAccessibleName("Archivos con cambios. Los marcados entran en el commit.")
         self.files.currentItemChanged.connect(lambda item, _old: self._show_file(item))
         self.files.itemChanged.connect(self._checked)

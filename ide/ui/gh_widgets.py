@@ -176,6 +176,24 @@ class RowDelegate(QStyledItemDelegate):
         for symbol, color in reversed(data.get("marks", ())):
             icon(symbol, color, 16).paint(painter, right - 16, middle - 8, 16, 16)
             right -= 22
+        if data.get("bar"):
+            # What is missing grows to the left and what is new to the right, on a scale where one is visible and a thousand fits.
+            behind, ahead = data["bar"]
+            axis = right - 66
+            painter.setFont(small)
+            painter.setPen(QPen(QColor(theme.BORDER), 1))
+            painter.drawLine(QPointF(axis, middle - 9), QPointF(axis, middle + 10))
+            for number, side, color in ((behind, -1, theme.TEXT_FAINT), (ahead, 1, theme.ACCENT)):
+                size = min(1.0, math.log1p(number) / math.log1p(500)) * 34
+                if number:
+                    painter.setPen(Qt.PenStyle.NoPen)
+                    painter.setBrush(QColor(color))
+                    painter.drawRoundedRect(QRectF(axis + 3 if side > 0 else axis - 3 - size, middle - 3, size, 7), 2, 2)
+                painter.setPen(QColor(color if number else theme.TEXT_FAINT))
+                gap = int(size) + 8
+                spot = QRect(axis + gap, middle - 9, 40, 20) if side > 0 else QRect(axis - gap - 40, middle - 9, 40, 20)
+                painter.drawText(spot, Qt.AlignmentFlag.AlignVCenter | (Qt.AlignmentFlag.AlignLeft if side > 0 else Qt.AlignmentFlag.AlignRight), str(number))
+            right = axis - 78
         for text, tone in reversed(data.get("pills", ())):
             width = metrics.horizontalAdvance(text) + 18
             if right - width < left + 150:
