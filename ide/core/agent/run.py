@@ -505,12 +505,13 @@ class Agent:
         return self.provider
     
     def _build_initial_messages(self, user_input: str) -> list[dict]:
-        from ..isycode_motors import build_tool_guide
+        # Entrada = tres documentos (AGENTS.md + isymem + ISyMCP). Sin
+        # tool_guide ni catálogos volcados: se descubre bajo demanda.
+        from ..tres_docs import compose_system_prompt
         mode_context = {
             "mode": self.ctx.mode,
             "plan": self.ctx.plan_context or {"plan_id": None, "records": []},
             "resident": ResidentReader(Path(self.ctx.working_dir)).context_pack(),
-            "tool_guide": build_tool_guide(getattr(self, "_hub_summary", None)),
         }
         mode_context["project_view"] = getattr(self, "_project_snapshot", None)
         searcher = next((name for name in ("ziggrep", "zigrep") if shutil.which(name)), None)
@@ -531,7 +532,7 @@ class Agent:
                 "In Coder use bash for git, gh, the network and anything that needs the user's own terminal environment. "
                 "It runs in the project with immediate effects. The IDE handles permission prompts. "
                 "Never ask for secrets or retry a denied disclosure. " + SIGNATURE_GUIDE)
-        system = self.ctx.system_prompt + "\n\nISYCODE CONTEXT:\n" + json.dumps(mode_context, ensure_ascii=False)
+        system = compose_system_prompt(self.ctx.working_dir) + "\n\nISYCODE CONTEXT:\n" + json.dumps(mode_context, ensure_ascii=False)
         return [
             {"role": "system", "content": system},
             *(self.ctx.history or []),

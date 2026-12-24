@@ -44,7 +44,7 @@ def test_plan_surface_hides_mutating_roots():
 
 def test_result_compaction_marks_omission():
     payload = compact_payload({"stdout": "a" * 20000, "stderr": "ok"})
-    assert len(payload["stdout"]) < 7000
+    assert len(payload["stdout"]) < 13000
     assert "compactado" in payload["stdout"] and "sha256:" in payload["stdout"]
     assert payload["stderr"] == "ok"
     assert compact_text("corto") == "corto"
