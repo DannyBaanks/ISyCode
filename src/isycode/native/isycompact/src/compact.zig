@@ -425,7 +425,7 @@ const exts = [_][]const u8{ "py", "zig", "js", "mjs", "ts", "tsx", "jsx", "swift
 
 fn tokenByte(c: u8) bool {
     return std.ascii.isAlphanumeric(c) or switch (c) {
-        '_', '.', '/', '-', '~', '@', '+', '#', ':' => true,
+        '_', '.', '/', '-', '~', '@', '+', '#', ':', '$' => true,
         else => c >= 0x80,
     };
 }
@@ -462,8 +462,8 @@ fn classify(raw: []const u8) ?Token {
             if (std.ascii.isAlphabetic(c)) break true;
         } else false;
         if (!alpha) return null;
-        const rooted = t[0] == '/' or t[0] == '~' or t[0] == '.';
-        if (!(rooted or hasExt(b) or std.mem.count(u8, t, "/") >= 2)) return null;
+        // `/status` is a closing tag or a slash command, not a file.
+        if (!hasExt(b) and std.mem.count(u8, t, "/") < 2) return null;
         return .{ .kind = .ruta, .key = b, .show = std.mem.trimEnd(u8, t, "/") };
     }
     if (t[0] == '#') {
@@ -478,7 +478,7 @@ fn classify(raw: []const u8) ?Token {
     var camel = false;
     var upper = false;
     for (t, 0..) |c, i| {
-        if (c >= 0x80 or c == '@' or c == '+' or c == '#' or c == '~') return null;
+        if (c >= 0x80 or c == '@' or c == '+' or c == '#' or c == '~' or c == '$') return null;
         if (std.ascii.isDigit(c)) digits += 1 else if (c >= 'a' and c <= 'f') hex += 1 else other = true;
         if (c == '_') under = true;
         if (std.ascii.isUpper(c)) {
@@ -524,7 +524,7 @@ fn shellWrites(a: Allocator, cmd: []const u8, out: *List([]const u8)) Allocator.
         if (std.ascii.isDigit(before) or before == '&' or before == '-' or before == '=') continue;
         while (i < cmd.len and (cmd[i] == ' ' or cmd[i] == '"' or cmd[i] == '\'')) i += 1;
         const from = i;
-        while (i < cmd.len and (tokenByte(cmd[i]) or cmd[i] == '$' or cmd[i] == '{' or cmd[i] == '}')) i += 1;
+        while (i < cmd.len and (tokenByte(cmd[i]) or cmd[i] == '{' or cmd[i] == '}')) i += 1;
         if (hasExt(cmd[from..i])) try out.append(a, cmd[from..i]);
     }
     for ([_][]const u8{ "sed -i", "tee " }) |v| {
@@ -631,7 +631,7 @@ const Raw = struct { ev: u32, sub: u32, text: []const u8 };
 
 // ── the checkpoint ────────────────────────────────────────────────────────
 
-const Section = enum { requisitos, decisiones, hecho, activo, bloqueado, siguiente, contexto };
+const Section = enum { previo, requisitos, decisiones, hecho, activo, bloqueado, siguiente, contexto };
 
 const Candidate = struct {
     order: u32,
@@ -772,6 +772,7 @@ pub fn summarize(a: Allocator, evs: []const Event, total_lines: u32, opt: Option
     var out: List(u8) = .empty;
     try section(a, &out, "## Objective", &objetivo);
     try section(a, &out, "## Requirements", lists.getPtr(.requisitos));
+    try section(a, &out, "## Earlier Checkpoint", lists.getPtr(.previo));
     try section(a, &out, "## Decisions", lists.getPtr(.decisiones));
     try out.appendSlice(a, "## Work State\n");
     try section(a, &out, "### Completed", lists.getPtr(.hecho));
@@ -872,6 +873,16 @@ fn commandCore(a: Allocator, cmd: []const u8) Allocator.Error![]const u8 {
     return oneLine(a, s);
 }
 
+/// `0 fail` is good news inside a failed command.
+fn zeroFailures(l: []const u8) bool {
+    var p: usize = 0;
+    while (std.mem.indexOfPos(u8, l, p, "0 ")) |k| : (p = k + 2) {
+        if (k > 0 and std.ascii.isDigit(l[k - 1])) continue;
+        if (startsWithAny(l[k + 2 ..], &.{ "fail", "error", "fallo" })) return true;
+    }
+    return false;
+}
+
 fn errorLine(a: Allocator, cues: *const Cues, text: []const u8) Allocator.Error![]const u8 {
     var it = std.mem.splitScalar(u8, text, '\n');
     var found: []const u8 = "";
@@ -880,7 +891,7 @@ fn errorLine(a: Allocator, cues: *const Cues, text: []const u8) Allocator.Error!
         const l = trim(raw);
         if (l.len < 4) continue;
         last = l;
-        if (l.len < 600 and Cues.hit(&cues.fallo, l)) found = l;
+        if (l.len < 600 and Cues.hit(&cues.fallo, l) and !zeroFailures(l)) found = l;
     }
     return oneLine(a, if (found.len > 0) found else last);
 }
@@ -900,6 +911,7 @@ fn files(b: *Builder, out: *List(Line), share: usize) Allocator.Error!void {
     var refs: List(FileRef) = .empty;
     for (b.ids.values(), 0..) |x, i| {
         if (x.kind != .ruta or !(x.in_args or x.in_user)) continue;
+        if (!hasExt(x.show) and x.edits + x.reads == 0) continue;
         try refs.append(a, .{ .id = @intCast(i), .weight = x.weight + (if (x.edits > 0) @as(u32, pesos.archivo_editado) else 0) });
     }
     std.mem.sort(FileRef, refs.items, {}, FileRef.less);
@@ -910,7 +922,9 @@ fn files(b: *Builder, out: *List(Line), share: usize) Allocator.Error!void {
     for (refs.items) |r| {
         const x = &b.ids.values()[r.id];
         const name = basename(x.show);
-        const dir = x.show[0 .. x.show.len - name.len];
+        const full = x.show[0 .. x.show.len - name.len];
+        // `../` only means something next to a `cd` that is not shown.
+        const dir = if (std.mem.startsWith(u8, full, ".") and std.mem.trimStart(u8, full, "./").len == 0) "" else full;
         const mark = if (x.edits > 0) "*" else "";
         const new = !groups.contains(dir);
         const cost = chars(name) + mark.len + 1 + (if (new) chars(dir) + 6 else 0);
@@ -938,9 +952,7 @@ fn files(b: *Builder, out: *List(Line), share: usize) Allocator.Error!void {
 
 fn addCandidate(b: *Builder, list: *List(Candidate), ev: u32, sub: u32, sec: Section, base: u32, body: []const u8) Allocator.Error!void {
     const a = b.a;
-    // A line of an older checkpoint already cites where it came from.
-    const cited = b.evs[ev].kind == .previo and std.mem.endsWith(u8, body, ")") and std.mem.lastIndexOf(u8, body, "(L") != null;
-    const text = if (cited)
+    const text = if (sec == .previo)
         try std.fmt.allocPrint(a, "- {s}", .{body})
     else
         try std.fmt.allocPrint(a, "- {s} (L{d})", .{ body, b.evs[ev].line });
@@ -1038,7 +1050,7 @@ fn candidates(b: *Builder) Allocator.Error![]Candidate {
         base = base * (pesos.recencia_piso + rec) / 100;
         if (n and !r and !p and !d) base /= 4;
         const state: Section = if (rec >= 85) .activo else .hecho;
-        const sec: Section = if (p and rec >= 60) .siguiente else if (d and !r) .decisiones else if (r or closing[l.ev]) state else .contexto;
+        const sec: Section = if (b.evs[l.ev].kind == .previo) .previo else if (p and rec >= 60) .siguiente else if (d and !r) .decisiones else if (r or closing[l.ev]) state else .contexto;
         try addCandidate(b, &list, l.ev, l.sub, sec, base, try clip(a, l.text, pesos.frase_max));
     }
 
@@ -1073,7 +1085,7 @@ const Sentences = struct {
             const from = self.i;
             while (self.i < self.s.len and self.s[self.i] != '\n') : (self.i += 1) {
                 const c = self.s[self.i];
-                const ends = c == '.' or c == '!' or c == '?' or c == ';';
+                const ends = c == '.' or c == '!' or c == '?';
                 if (ends and self.i - from > 40 and self.i + 1 < self.s.len and self.s[self.i + 1] == ' ') {
                     self.i += 1;
                     break;
