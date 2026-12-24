@@ -152,10 +152,12 @@ class OpenAIProvider(BaseProvider):
                 yield ProviderEvent("text", piece)
         if not terminal or not saw_choice:
             raise ProviderError("PROVIDER_STREAM_INCOMPLETE", "El streaming terminó sin una respuesta completa. La salida recibida es parcial.")
-        if finish == "length":
-            raise ProviderError("PROVIDER_TOKEN_LIMIT", "El modelo agotó max_tokens. La salida es parcial; revisa el límite del provider. No se ejecutaron llamadas incompletas.")
+        # finish=length: no perder el trabajo parcial. Se entrega como
+        # respuesta completada con finish_reason=length y sin tool calls
+        # (incompletas nunca se ejecutan); el loop reintenta continuando
+        # desde el parcial con razonamiento breve.
         try:
-            tools_out = convert_tool_calls_openai([calls[index] for index in sorted(calls)]) if calls else None
+            tools_out = convert_tool_calls_openai([calls[index] for index in sorted(calls)]) if calls and finish != "length" else None
         except (ValueError, TypeError, KeyError) as exc:
             raise ProviderError("PROVIDER_TOOL_ARGUMENTS", "El modelo devolvió argumentos de herramienta inválidos. Esa respuesta no se ejecutó.") from exc
         for call in tools_out or []:

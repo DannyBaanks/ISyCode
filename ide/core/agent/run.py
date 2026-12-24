@@ -446,7 +446,7 @@ Guidelines:
 - File adapters run in Layer A; it is best-effort, not a security boundary
 - Use run_command for project tests; verify only inspects IDE internal contracts
 - Keep changes minimal and focused
-- Explain your reasoning
+- Reason briefly and act early: long reasoning burns the output budget (max_tokens) before any tool call. Plan in a few lines, call tools, then explain.
 - The system decides WHERE your commands execute (Layer A/B/C) based on policy
 
 You propose actions. The IDE host authorizes and executes. Execution success does not prove correctness.
@@ -594,6 +594,7 @@ class Agent:
         final_only = False
         max_turns_reached = False
         turn_idx = 0
+        length_retries = 0
         while True:
             self.turn = turn_idx
             if self._turn_limit is not None and turn_idx >= self._turn_limit:
@@ -625,6 +626,19 @@ class Agent:
                                        "usage": getattr(response, "usage", None)})
             if response is None:
                 raise ValueError("El provider no completó la respuesta.")
+            if getattr(response, "finish_reason", "") == "length":
+                # Murió pensando/escribiendo: conservar el parcial y
+                # reintentar continuando, con razonamiento breve, en vez
+                # de perder el turno entero con PROVIDER_TOKEN_LIMIT.
+                partial = (response.content or "").strip()
+                if length_retries >= 2:
+                    raise ProviderError("PROVIDER_TOKEN_LIMIT", "El modelo agotó max_tokens dos reintentos seguidos. La salida parcial quedó en la conversación; sube max_tokens en la pestaña Modelo o pide pasos más chicos.")
+                length_retries += 1
+                if partial:
+                    self.messages.append({"role": "assistant", "content": partial[-12000:]})
+                self.messages.append({"role": "user", "content": "[host] Tu respuesta anterior se cortó por límite de salida (max_tokens). Continúa desde ahí sin repetir lo ya dicho, con razonamiento muy breve: emite la siguiente llamada a herramienta o la respuesta final directamente, en pasos chicos."})
+                yield f"\n⚠️ Salida cortada por max_tokens; conservé el parcial y reintento {length_retries}/2 continuando con razonamiento breve.\n"
+                continue
             
             # 2. Handle tool calls
             if response.tool_calls:

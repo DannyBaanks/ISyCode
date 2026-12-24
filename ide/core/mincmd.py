@@ -64,7 +64,7 @@ ROOT_DESCRIPTIONS = {
     "sistemas": "ISyCo vía ISyMCP hub: memoria, residente, descubrir/describir/delegar herramientas MCP, motores. Descubre con query corta; pide schema solo de la elegida.",
 }
 
-RESULT_LIMIT = 6000
+RESULT_LIMIT = 12000
 DEFAULT_BUDGET_TOKENS = 64000
 
 
