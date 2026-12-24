@@ -204,28 +204,14 @@ PROVIDER_SCREEN: tuple[tuple[str, str, str, str], ...] = (
     ("providers", "ollama", "Ollama", "Local server"),
     ("providers", "lmstudio", "LM Studio", "Local server on 127.0.0.1:1234"),
     ("providers", "llamacpp", "llama.cpp", "Local server on 127.0.0.1:8080"),
-    ("providers", "", "GitHub Copilot", "No ISyCode transport yet"),
-    ("providers", "", "Google Vertex AI", "No ISyCode transport yet"),
-    ("providers", "", "AWS Bedrock", "No ISyCode transport yet"),
-    ("providers", "", "Azure OpenAI", "No ISyCode transport yet"),
-    ("providers", "", "NovitaAI", "No ISyCode transport yet"),
-    ("providers", "", "Nous Portal", "No ISyCode transport yet"),
-    ("providers", "", "MiniMax", "No ISyCode transport yet"),
-    ("providers", "", "StepFun", "No ISyCode transport yet"),
-    ("providers", "", "Xiaomi MiMo", "No ISyCode transport yet"),
-    ("providers", "", "Tencent Hy", "No ISyCode transport yet"),
-    ("providers", "", "Ollama Cloud", "No ISyCode transport yet"),
-    ("providers", "", "Arcee", "No ISyCode transport yet"),
-    ("providers", "", "302.AI", "No ISyCode transport yet"),
-    ("providers", "", "Abacus", "No ISyCode transport yet"),
-    ("providers", "", "Above.dev", "No ISyCode transport yet"),
-    ("providers", "", "AgentRouter", "No ISyCode transport yet"),
-    ("providers", "", "Cloudflare AI", "No ISyCode transport yet"),
-    ("providers", "", "Cohere", "No ISyCode transport yet"),
-    ("providers", "", "Perplexity", "No ISyCode transport yet"),
-    ("providers", "", "Together AI", "No ISyCode transport yet"),
-    ("providers", "", "Custom endpoint", "Set a preset, or ask for a base URL before one is added"),
+    ("popular", "custom-openai", "OpenAI API compatible",
+     "Any OpenAI-compatible endpoint · name, URL and API key"),
 )
+
+# Menu kind for the OpenAI-compatible entry above; it opens the custom
+# provider dialog instead of selecting a preset.
+CUSTOM_PROVIDER_MENU_KEY = "custom-openai"
+CUSTOM_PROVIDER_PREFIX = "custom-"
 
 
 # Models pinned to the top of the model picker. They are matched against the
@@ -477,7 +463,8 @@ def save_provider_selection(name: str, model: str) -> None:
     data = {"version": 1, "provider": provider, "models": models,
             "recent_models": recent[:12], "slots": data.get("slots", {}),
             "model_metadata": data.get("model_metadata", {}),
-            "custom_models": data.get("custom_models", {})}
+            "custom_models": data.get("custom_models", {}),
+            "custom_providers": data.get("custom_providers", {})}
     _write_preferences(data)
 
 
@@ -519,6 +506,121 @@ def add_custom_model(provider: str, model: str) -> str:
 
 
 MODEL_SLOTS = ("small", "gus")
+
+
+CUSTOM_PROVIDERS_MAX = 32
+CUSTOM_PROVIDER_PREFIX = "custom-"
+_CUSTOM_PROVIDERS_HYDRATED = False
+
+
+def _valid_base_url(url: Any) -> bool:
+    """Accept only explicit http(s) endpoints; the transport adds the paths."""
+    if not isinstance(url, str):
+        return False
+    candidate = url.strip()
+    if not candidate or len(candidate) > 512 or any(ord(char) < 32 for char in candidate):
+        return False
+    parsed = urllib.parse.urlsplit(candidate)
+    return parsed.scheme in {"http", "https"} and bool(parsed.netloc)
+
+
+def custom_providers() -> dict[str, dict[str, str]]:
+    """Registered OpenAI-compatible endpoints: {key: {label, base_url}}."""
+    rows = _load_preferences().get("custom_providers", {})
+    if not isinstance(rows, dict):
+        return {}
+    clean: dict[str, dict[str, str]] = {}
+    for key, entry in rows.items():
+        if (isinstance(key, str) and key.startswith(CUSTOM_PROVIDER_PREFIX)
+                and key != CUSTOM_PROVIDER_MENU_KEY
+                and isinstance(entry, dict) and isinstance(entry.get("label"), str)
+                and entry["label"].strip() and _valid_base_url(entry.get("base_url"))):
+            clean[key] = {"label": entry["label"].strip()[:64], "base_url": entry["base_url"].strip()}
+    return clean
+
+
+def _preset_for_custom(entry: dict[str, str]) -> dict[str, Any]:
+    return {"base_url": entry["base_url"], "key_env": "", "label": entry["label"],
+            "supports_tools": True, "custom": True}
+
+
+def _hydrate_custom_providers() -> None:
+    """Re-register saved custom endpoints into PRESETS on first use."""
+    global _CUSTOM_PROVIDERS_HYDRATED
+    if _CUSTOM_PROVIDERS_HYDRATED:
+        return
+    _CUSTOM_PROVIDERS_HYDRATED = True
+    try:
+        for key, entry in custom_providers().items():
+            PRESETS[key] = _preset_for_custom(entry)
+    except Exception:  # noqa: BLE001 - preferences are optional and validated later
+        pass
+
+
+def _slugify(label: str) -> str:
+    cleaned = "".join(char if char.isalnum() else "-" for char in label.casefold())
+    return "-".join(part for part in cleaned.split("-") if part)[:32] or "endpoint"
+
+
+def register_custom_provider(label: str, base_url: str) -> str:
+    """Persist a user-typed OpenAI-compatible endpoint and register it live.
+
+    The label becomes the menu entry; the base URL becomes the transport
+    endpoint. Returns the new provider key. No network call and no key
+    handling happen here.
+    """
+    name = label.strip()
+    if not name or len(name) > 64 or any(ord(char) < 32 for char in name):
+        raise ValueError("provider name is invalid")
+    if not _valid_base_url(base_url):
+        raise ValueError("base URL is invalid")
+    parsed = urllib.parse.urlsplit(base_url.strip())
+    if (parsed.scheme == "http"
+            and not cleartext_loopback_host(parsed.hostname or "")):
+        raise ValueError("remote base URLs must use https")
+    data = _load_preferences()
+    rows = {key: value for key, value in data.get("custom_providers", {}).items()
+            if isinstance(key, str) and isinstance(value, dict)}
+    if len(rows) >= CUSTOM_PROVIDERS_MAX and not any(
+            isinstance(value.get("label"), str) and value["label"].strip() == name
+            for value in rows.values()):
+        raise ValueError("too many custom providers")
+    for key, entry in rows.items():
+        if (isinstance(entry, dict) and entry.get("label") == name
+                and entry.get("base_url") == base_url.strip()):
+            PRESETS[key] = _preset_for_custom({"label": name, "base_url": base_url.strip()})
+            return key
+    base = CUSTOM_PROVIDER_PREFIX + _slugify(name)
+    if base == CUSTOM_PROVIDER_MENU_KEY:
+        base = CUSTOM_PROVIDER_PREFIX + "endpoint"
+    key = base
+    suffix = 2
+    while key in PRESETS or key == CUSTOM_PROVIDER_MENU_KEY or (key in rows and rows[key].get("base_url") != base_url.strip()):
+        key = f"{base}-{suffix}"
+        suffix += 1
+        if suffix > 99:
+            raise ValueError("provider name is already in use")
+    rows[key] = {"label": name, "base_url": base_url.strip()}
+    data["custom_providers"] = rows
+    _write_preferences(data)
+    PRESETS[key] = _preset_for_custom(rows[key])
+    return key
+
+
+def remove_custom_provider(key: str) -> str:
+    """Forget one registered custom endpoint; its saved key stays in the vault."""
+    data = _load_preferences()
+    rows = data.get("custom_providers", {})
+    if not isinstance(rows, dict) or key not in rows:
+        raise ValueError("unknown custom provider")
+    rows.pop(key, None)
+    data["custom_providers"] = rows
+    _write_preferences(data)
+    PRESETS.pop(key, None)
+    return key
+
+
+
 
 
 def model_slot(slot: str) -> dict[str, str] | None:
@@ -569,6 +671,7 @@ class ProviderError(RuntimeError):
 
 
 def selected_provider_name() -> str:
+    _hydrate_custom_providers()
     explicit = os.environ.get("ISYCODE_PROVIDER", "").strip()
     if explicit:
         return explicit.casefold()
@@ -685,6 +788,7 @@ def provider_key_envs(name: str) -> tuple[str, ...]:
 
 def provider_credential_state(name: str) -> str:
     """Return key presence for the selector without exposing the key value."""
+    _hydrate_custom_providers()
     provider = name.casefold()
     preset = PRESETS.get(provider)
     if preset is None:
@@ -732,6 +836,7 @@ class Provider:
                  base_url: str | None = None, api_key: str | None = None,
                  timeout_s: float = 60.0):
         self.name = (name or selected_provider_name()).casefold()
+        _hydrate_custom_providers()
         preset = PRESETS.get(self.name)
         if preset is None:
             raise ProviderError(f"unknown provider {self.name!r}")

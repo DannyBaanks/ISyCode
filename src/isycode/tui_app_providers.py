@@ -52,12 +52,16 @@ from isycode.providers import (
     KEY_PAGES,
     PRESETS,
     PROVIDER_SCREEN,
+    CUSTOM_PROVIDER_MENU_KEY,
     Provider,
     ProviderError,
+    custom_providers,
     featured_models,
     load_provider_key,
     provider_credential_state,
     provider_supports_tools,
+    register_custom_provider,
+    remove_custom_provider,
     resolved_chat_model,
     save_provider_selection,
     selected_provider_name,
@@ -95,7 +99,8 @@ class ProviderMixin:
         preset = PRESETS[key]
         resolved_state = state if state is not None else provider_credential_state(key)
         if resolved_state == "missing":
-            status = tr("needs {env}", env=preset["key_env"])
+            status = (tr("needs {env}", env=preset["key_env"]) if preset.get("key_env")
+                      else tr("needs an API key"))
         else:
             status = tr({
                 "environment": "key in environment", "saved": "key saved",
@@ -140,6 +145,11 @@ class ProviderMixin:
             if section != group:
                 group = section
                 entries.append(self._entry("Popular" if section == "popular" else "Providers", "section"))
+            if key == CUSTOM_PROVIDER_MENU_KEY:
+                entries.append(self._entry(
+                    tr("·  {label}", label=label), "custom_openai", "",
+                    tr(blurb), translate=False))
+                continue
             if key and key in PRESETS:
                 preset = PRESETS[key]
                 override = "subscription" if (key == "openai" and active == "chatgpt") else None
@@ -172,6 +182,24 @@ class ProviderMixin:
                 entries.append(self._entry(
                     tr("·  {label}  ·  {blurb}", label=label, blurb=tr(blurb)),
                     "provider_unwired", label, tr(blurb), translate=False))
+        registered = custom_providers()
+        if registered:
+            entries.append(self._entry("Custom endpoints", "section"))
+            for key, spec in registered.items():
+                raw_state, status = self._provider_credential_status(key)
+                current = key == active
+                ready = raw_state in {"environment", "saved", "stored", "legacy",
+                                      "signed-in", "session"}
+                note = (tr("  ·  Current") if current
+                        else tr("  ·  Ready to use") if ready else "")
+                entries.append(self._entry(
+                    tr("{mark}  {label}{note}", mark="*" if current else " ",
+                       label=tr(spec["label"]), note=note),
+                    "provider", key,
+                    tr("{blurb}. {status}. OpenAI-compatible endpoint: {base}",
+                      blurb=tr("Custom endpoint"), status=status,
+                      base=spec["base_url"]),
+                    translate=False))
         if active in {"chatgpt", "openai"}:
             entries.append(self._entry(
                 tr("OpenAI & ChatGPT · choose connection method…"),
@@ -1568,6 +1596,40 @@ class ProviderMixin:
             "No transport",
             f"{value} is on the list. ISyCode has no transport for it yet, so nothing was contacted.")
         return
+
+    def _menu_custom_openai(self, entry: dict[str, str | bool]) -> None:
+        self._close_menu()
+        self.run_worker(self._add_custom_openai_provider(), exclusive=True,
+                        group="credentials")
+
+    async def _add_custom_openai_provider(self) -> None:
+        """Ask name, endpoint and key; register the OpenAI-compatible provider."""
+        from isycode.tui_screens_grants import CustomOpenAIProviderScreen
+        keyring = keyring_available()
+        result = await self._await_screen(CustomOpenAIProviderScreen())
+        if not result:
+            self._append("  " + tr("No provider was added; nothing was saved."), MUTED)
+            return
+        try:
+            service = register_custom_provider(result["name"], result["base_url"])
+        except (OSError, ValueError) as exc:
+            self._append("  " + tr("Custom provider not added · {reason}",
+                                    reason=str(exc)), RED)
+            return
+        label = PRESETS[service]["label"]
+        if keyring:
+            saved = await self._save_key_flow(service, result["secret"], select_chat=False)
+            if not saved:
+                remove_custom_provider(service)
+                return
+        else:
+            use_session_key(service, result["secret"])
+            self._append("  " + tr("{name} key kept in memory for this session only; nothing was saved.",
+                                   name=label), GREEN)
+        self._append("  " + tr("Added {label} · OpenAI-compatible endpoint {url}",
+                                label=label, url=result["base_url"]), GREEN)
+        self._select_provider(service)
+        self._open_scoped_models(service)
 
     def _menu_provider(self, entry: dict[str, str | bool]) -> None:
         value = entry["value"]

@@ -75,25 +75,107 @@ def test_qwen38_effort_preserves_other_providers(monkeypatch):
 
 
 def test_provider_screen_lists_wired_presets_and_unwired_names():
-    from isycode.providers import PRESETS, PROVIDER_SCREEN
+    from isycode.providers import CUSTOM_PROVIDER_MENU_KEY, PRESETS, PROVIDER_SCREEN
 
     groups = [group for group, _key, _label, _blurb in PROVIDER_SCREEN]
     assert groups[0] == "popular"
     assert "providers" in groups
     wired = {key for _group, key, _label, _blurb in PROVIDER_SCREEN if key}
     assert {"nvidia", "openai", "xai", "deepseek", "opencode"} <= wired
-    assert wired <= set(PRESETS)
-    assert set(PRESETS) - wired == {"chatgpt"}
-    for key in wired:
+    # The OpenAI-compatible dialog entry is a menu key, not a preset.
+    assert CUSTOM_PROVIDER_MENU_KEY in wired
+    wired_presets = wired - {CUSTOM_PROVIDER_MENU_KEY}
+    assert wired_presets <= set(PRESETS)
+    assert set(PRESETS) - wired_presets == {"chatgpt"}
+    for key in wired_presets:
         preset = PRESETS[key]
         assert preset.get("base_url")
         # nvidia and nebius already fall back to DEFAULT_MODEL. New rows must name one.
-        assert key in {"nvidia", "nebius"} or preset.get("default_model")
-    unwired = [label for _group, key, label, _blurb in PROVIDER_SCREEN if not key]
-    assert "GitHub Copilot" in unwired
-    assert "AWS Bedrock" in unwired
-    assert "Google Vertex AI" in unwired
-    assert all(label not in PRESETS for label in unwired)
+        assert key in {"nvidia", "nebius",
+                       CUSTOM_PROVIDER_MENU_KEY} or preset.get("default_model")
+    # Unwired rows are gone: every listed provider is selectable.
+    assert [key for _group, key, _label, _blurb in PROVIDER_SCREEN
+            if not key and _label] == []
+
+
+def test_register_custom_provider_persisters_and_hydrates(monkeypatch, tmp_path):
+    from isycode.providers import (
+        CUSTOM_PROVIDER_PREFIX, PRESETS, Provider, custom_providers,
+        provider_credential_state, register_custom_provider, remove_custom_provider,
+    )
+
+    monkeypatch.setenv("ISYCODE_STATE_HOME", str(tmp_path / "state"))
+    monkeypatch.setattr("isycode.providers._SESSION_KEYS", {})
+    key = None
+    try:
+        key = register_custom_provider("KiosAPI", "https://kiosapi.com/v1")
+        assert key.startswith(CUSTOM_PROVIDER_PREFIX)
+        assert PRESETS[key]["base_url"] == "https://kiosapi.com/v1"
+        assert PRESETS[key]["label"] == "KiosAPI"
+        assert PRESETS[key].get("custom") is True
+        assert provider_credential_state(key) == "missing"
+        provider = Provider(name=key, model="glm-5.3-flash", api_key="sk-test")
+        assert provider.configured() and provider.supports_tools
+        assert provider.base_url == "https://kiosapi.com/v1"
+
+        # Same name and URL re-registers the same key instead of duplicating.
+        assert register_custom_provider("KiosAPI", "https://kiosapi.com/v1") == key
+        assert custom_providers() == {key: {"label": "KiosAPI", "base_url": "https://kiosapi.com/v1"}}
+
+        # Bad input is rejected without touching the preferences.
+        with pytest.raises(ValueError):
+            register_custom_provider("  ", "https://kiosapi.com/v1")
+        with pytest.raises(ValueError):
+            register_custom_provider("KiosAPI", "kiosapi.com/v1")
+    finally:
+        if key is not None:
+            remove_custom_provider(key)
+        PRESETS.pop("custom-kiosapi", None)
+    assert custom_providers() == {}
+
+
+def test_custom_provider_survives_provider_selection_roundtrip(monkeypatch, tmp_path):
+    from isycode.providers import (
+        PRESETS, custom_providers, register_custom_provider,
+        remove_custom_provider, save_provider_selection, selected_provider_name,
+    )
+
+    monkeypatch.setenv("ISYCODE_STATE_HOME", str(tmp_path / "state"))
+    key = register_custom_provider("Mi Gateway", "https://api.example.com/v1")
+    try:
+        monkeypatch.setenv("ISYCODE_PROVIDER", key)
+        save_provider_selection(key, "some-model")
+        assert selected_provider_name() == key
+        assert custom_providers()[key]["base_url"] == "https://api.example.com/v1"
+        assert PRESETS[key]["base_url"] == "https://api.example.com/v1"
+    finally:
+        remove_custom_provider(key)
+        monkeypatch.delenv("ISYCODE_PROVIDER", raising=False)
+
+
+def test_custom_provider_rejects_plain_http_remote_and_builtin_names(monkeypatch, tmp_path):
+    from isycode.providers import PRESETS, register_custom_provider
+
+    monkeypatch.setenv("ISYCODE_STATE_HOME", str(tmp_path / "state"))
+    # Remote plain-HTTP endpoints are refused by the transport contract.
+    with pytest.raises(ValueError):
+        register_custom_provider("Inseguro", "http://api.example.com/v1")
+    key = register_custom_provider("Local UI", "http://127.0.0.1:8000/v1")
+    try:
+        assert key
+        # A label colliding with a builtin never overwrites the builtin preset.
+        assert "custom-openai" not in PRESETS
+        registered = register_custom_provider("OpenAI", "https://api.openai.com/v1")
+        assert registered != "custom-openai" and PRESETS["openai"]["base_url"] == "https://api.openai.com/v1"
+        from isycode.providers import remove_custom_provider
+        remove_custom_provider(registered)
+    finally:
+        PRESETS.pop(key, None)
+        from isycode.providers import remove_custom_provider as remove
+        try:
+            remove(key)
+        except ValueError:
+            pass
 
 
 def test_openrouter_does_not_advertise_model_agnostic_tool_support():
