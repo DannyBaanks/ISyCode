@@ -56,6 +56,8 @@ pub const Event = struct {
     is_read: bool = false,
     is_command: bool = false,
     note: []const u8 = "",
+    /// A call that rewrites the task list carries the list itself.
+    tasks: []const Value = &.{},
 };
 
 // ── small text helpers ────────────────────────────────────────────────────
@@ -203,13 +205,43 @@ fn contentText(a: Allocator, v: ?Value) Allocator.Error![]const u8 {
     }
 }
 
-/// ISyCode wraps tool results as {"success":…,"stdout":…,"stderr":…}: the
-/// wrapper is noise, its text and its verdict are not.
+/// The value of `"key": "…"` in JSON that was clipped and no longer parses.
+fn looseString(a: Allocator, s: []const u8, key: []const u8) Allocator.Error![]const u8 {
+    const mark = try std.fmt.allocPrint(a, "\"{s}\": \"", .{key});
+    const k = std.mem.indexOf(u8, s, mark) orelse return "";
+    const from = k + mark.len;
+    var i = from;
+    while (i < s.len and s[i] != '"') : (i += 1) {
+        if (s[i] == '\\') i += 1;
+    }
+    const body = s[from..@min(i, s.len)];
+    const quoted = try std.mem.concat(a, u8, &.{ "\"", body, "\"" });
+    const v = std.json.parseFromSliceLeaky(Value, a, quoted, .{}) catch return body;
+    return if (v == .string) v.string else body;
+}
+
+fn hasKeyOtherThan(s: []const u8, key: []const u8, zero: []const u8) bool {
+    const k = std.mem.indexOf(u8, s, key) orelse return false;
+    return !std.mem.startsWith(u8, std.mem.trimStart(u8, s[k + key.len ..], " "), zero);
+}
+
+/// ISyCode wraps tool results as {"success":…,"stdout":…,"stderr":…} or
+/// {"exit_code":…,"output":…}: the wrapper is noise, its text and its verdict
+/// are not.
 fn unwrapResult(a: Allocator, raw: []const u8, failed: *bool) Allocator.Error![]const u8 {
     const s = trim(raw);
     if (s.len < 2 or s[0] != '{') return raw;
-    const v = std.json.parseFromSliceLeaky(Value, a, s, .{}) catch return raw;
+    const v = std.json.parseFromSliceLeaky(Value, a, s, .{}) catch {
+        // The session file clips long results: read what is there.
+        if (hasKeyOtherThan(s, "\"exit_code\":", "0") or std.mem.startsWith(u8, s, "{\"error\": \"")) failed.* = true;
+        const out = try looseString(a, s, "output");
+        return if (out.len > 0) out else raw;
+    };
     if (v != .object) return raw;
+    if (field(v, "exit_code")) |x| {
+        if (x == .integer and x.integer != 0) failed.* = true;
+    }
+    if (flag(field(v, "is_error")) orelse false) failed.* = true;
     if (flag(field(v, "success"))) |ok| {
         if (!ok) failed.* = true;
     }
@@ -217,6 +249,7 @@ fn unwrapResult(a: Allocator, raw: []const u8, failed: *bool) Allocator.Error![]
         const empty = e == .null or (e == .bool and !e.bool) or (e == .string and e.string.len == 0);
         if (!empty) failed.* = true;
     }
+    if (field(v, "output")) |x| if (x == .string) return x.string;
     if (field(v, "stdout") == null and field(v, "stderr") == null) return raw;
     var b: List(u8) = .empty;
     for ([_][]const u8{ "stdout", "stderr", "error_code", "hint" }) |k| {
@@ -276,6 +309,18 @@ fn writeArgs(a: Allocator, out: *List(u8), v: Value, depth: usize) Allocator.Err
     }
 }
 
+const task_keys = [_][]const u8{ "todos", "tasks", "steps" };
+
+/// `bash -c "…"` runs what the last argument says.
+fn unwrapShell(args: Value) ?[]const u8 {
+    const v = field(args, "argv") orelse return null;
+    if (v != .array or v.array.items.len != 3) return null;
+    const x = v.array.items;
+    const c = str(x[1]);
+    if (!std.mem.endsWith(u8, basename(str(x[0])), "sh") or c.len < 2 or c[0] != '-' or c[c.len - 1] != 'c') return null;
+    return if (x[2] == .string) x[2].string else null;
+}
+
 fn addCall(a: Allocator, evs: *List(Event), msg: u32, name: []const u8, id: []const u8, raw: ?Value) Allocator.Error!void {
     var args: Value = raw orelse .null;
     if (args == .string) args = std.json.parseFromSliceLeaky(Value, a, args.string, .{}) catch args;
@@ -291,8 +336,17 @@ fn addCall(a: Allocator, evs: *List(Event), msg: u32, name: []const u8, id: []co
             break;
         };
     }
-    const cmd = try firstArg(a, inner, &command_keys);
-    const path = try firstArg(a, inner, &path_keys);
+    var cmd = unwrapShell(inner) orelse try firstArg(a, inner, &command_keys);
+    var path = try firstArg(a, inner, &path_keys);
+    if (args == .string) {
+        path = try looseString(a, args.string, "path");
+        if (std.mem.indexOf(u8, args.string, "\"argv\": [")) |k| cmd = std.mem.trim(u8, args.string[k + 9 ..], "[]{}\" ");
+    }
+    for (task_keys) |k| {
+        if (field(inner, k)) |x| if (x == .array) {
+            ev.tasks = x.array.items;
+        };
+    }
     ev.note = try oneLine(a, try firstArg(a, inner, &note_keys));
     ev.is_edit = path.len > 0 and inList(name, &edit_names);
     ev.is_read = path.len > 0 and inList(name, &read_names);
@@ -367,6 +421,77 @@ pub fn readEvents(a: Allocator, messages: []const Value) Allocator.Error![]Event
         }
     }
     return evs.items;
+}
+
+// ── ISyCode's own session file ────────────────────────────────────────────
+
+const HeadKind = enum { usuario, agente, llamada, aviso };
+
+/// The headings that `session_context.py` writes. Each carries a timestamp, so
+/// the same words inside a message are not taken for one.
+fn sessionHead(l: []const u8) ?HeadKind {
+    if (l.len < 8 or (l[0] != '#' and l[0] != '>')) return null;
+    if (std.mem.eql(u8, l, "### History [user]")) return .usuario;
+    if (std.mem.eql(u8, l, "### History [assistant]")) return .agente;
+    if (std.mem.startsWith(u8, l, "> **[Model switched]**")) return .aviso;
+    if (std.mem.startsWith(u8, l, "## Turn — 2") and std.mem.indexOf(u8, l, " [user]") != null) return .usuario;
+    if (std.mem.startsWith(u8, l, "### Assistant (2") or std.mem.startsWith(u8, l, "### Interrupted (2")) return .agente;
+    if (std.mem.startsWith(u8, l, "### Tool `") and std.mem.indexOf(u8, l, "` (2") != null) return .llamada;
+    return null;
+}
+
+/// Events of the Markdown file that the TUI keeps per conversation. Their
+/// `line` is the line of that file, which already is the full text: it lives
+/// through interruptions, model switches and earlier compactions.
+pub fn readSession(a: Allocator, md: []const u8) Allocator.Error![]Event {
+    var evs: List(Event) = .empty;
+    var line: u32 = 0;
+    var at: usize = 0;
+    var head: ?struct { kind: HeadKind, line: u32, text: []const u8, body: usize } = null;
+    while (at <= md.len) {
+        const end = std.mem.indexOfScalarPos(u8, md, at, '\n') orelse md.len;
+        const l = md[at..end];
+        line += 1;
+        const kind = if (at < md.len) sessionHead(l) else null;
+        if (kind != null or at >= md.len or end == md.len) {
+            if (head) |h| try sessionBlock(a, &evs, h.kind, h.line, h.text, trim(md[h.body..if (kind != null) at else md.len]));
+            head = if (kind) |k| .{ .kind = k, .line = line, .text = l, .body = @min(end + 1, md.len) } else null;
+        }
+        if (end == md.len) break;
+        at = end + 1;
+    }
+    return evs.items;
+}
+
+fn sessionBlock(a: Allocator, evs: *List(Event), kind: HeadKind, line: u32, head: []const u8, body: []const u8) Allocator.Error!void {
+    const n: u32 = @intCast(evs.items.len);
+    switch (kind) {
+        .aviso => {},
+        .usuario => try addText(a, evs, n, "user", body),
+        .agente => {
+            const mark = "Partial answer:\n";
+            const text = if (std.mem.indexOf(u8, body, mark)) |k| body[k + mark.len ..] else body;
+            try addText(a, evs, n, "assistant", text);
+        },
+        .llamada => {
+            const from = "### Tool `".len;
+            const name = head[from .. std.mem.indexOfScalarPos(u8, head, from, '`') orelse head.len];
+            const r_mark = "- result:\n```text\n";
+            const r = std.mem.indexOf(u8, body, r_mark);
+            const args = trim(body[0 .. r orelse body.len]);
+            const a_mark = "- args: `";
+            const raw: ?Value = if (std.mem.startsWith(u8, args, a_mark)) .{ .string = std.mem.trimEnd(u8, args[a_mark.len..], "`") } else null;
+            try addCall(a, evs, n, name, "", raw);
+            if (r) |k| {
+                const fence = std.mem.lastIndexOf(u8, body, "\n```") orelse body.len;
+                const text = body[k + r_mark.len .. @max(fence, k + r_mark.len)];
+                var failed = false;
+                const inner = try stripAnsi(a, try unwrapResult(a, text, &failed));
+                try evs.append(a, .{ .msg = n, .kind = .resultado, .text = inner, .name = evs.items[n].name, .call = n, .failed = failed, .line = line });
+            }
+        },
+    }
+    if (evs.items.len > n) evs.items[n].line = line;
 }
 
 // ── the full text ─────────────────────────────────────────────────────────
@@ -744,6 +869,7 @@ pub fn summarize(a: Allocator, evs: []const Event, total_lines: u32, opt: Option
     var archivos: List(Line) = .empty;
     var lists: std.EnumArray(Section, List(Line)) = .initFill(.empty);
 
+    try tasks(&b, lists.getPtr(.siguiente), lists.getPtr(.hecho), budget * pesos.parte_tareas / 100);
     try requests(&b, &objetivo, lists.getPtr(.requisitos), budget * pesos.parte_pedidos / 100);
     try openErrors(&b, lists.getPtr(.bloqueado), budget * pesos.parte_errores / 100);
     try files(&b, &archivos, budget * pesos.parte_archivos / 100);
@@ -830,6 +956,31 @@ fn requests(b: *Builder, goal: *List(Line), out: *List(Line), share: usize) Allo
     }
     if (omitted > 0) {
         _ = try b.emit(out, 0, try std.fmt.allocPrint(a, "- ({d} pedidos más solo están en el texto completo)", .{omitted}));
+    }
+}
+
+/// The task list as the agent last left it.
+fn tasks(b: *Builder, next: *List(Line), done: *List(Line), share: usize) Allocator.Error!void {
+    const a = b.a;
+    var last: ?usize = null;
+    for (b.evs, 0..) |e, i| {
+        if (e.tasks.len > 0) last = i;
+    }
+    const at = last orelse return;
+    const e = b.evs[at];
+    var left = share;
+    for (e.tasks, 0..) |t, i| {
+        var text: []const u8 = str(t);
+        for ([_][]const u8{ "content", "title", "text", "step", "description", "name" }) |k| {
+            if (text.len == 0) text = str(field(t, k));
+        }
+        if (trim(text).len == 0) continue;
+        const state = str(field(t, "status"));
+        const closed = startsWithAny(state, &.{ "complete", "done", "DONE", "COMPLETE", "cancel" });
+        const line = try std.fmt.allocPrint(a, "- [{s}] {s} (L{d})", .{ if (closed) "x" else if (state.len > 0) state else " ", try clip(a, try oneLine(a, text), 160), e.line });
+        const n = chars(line) + 1;
+        if (n > left) break;
+        if (try b.emit(if (closed) done else next, (@as(u64, at) << 8) | @min(i, 255), line)) left -= n;
     }
 }
 
@@ -1235,6 +1386,52 @@ test "resumen: pedidos, archivos, errores abiertos, decisiones y pendientes" {
             return error.TestUnexpectedResult;
         }
     }
+}
+
+test "archivo de sesión de la TUI: eventos, líneas reales y resultados recortados" {
+    var arena = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const md =
+        \\# ISyCode Session Context
+        \\- session_key: k
+        \\<!-- isycode-session-turns -->
+        \\
+        \\## Turn — 2026-12-24T10:00:00-06:00 [user] (mode: flow)
+        \\
+        \\Arregla el arranque de src/app/boot.py
+        \\### Assistant (sin fecha no es encabezado)
+        \\
+        \\### Tool `workspace_run` (2026-12-24T10:00:01-06:00)
+        \\- args: `{"argv": ["bash", "-c", "cd /x && python3 -m pytest tests/boot -q"]}`
+        \\- result:
+        \\```text
+        \\{"argv": ["bash"], "exit_code": 1, "output": "AssertionError: boot tardó 9 s\\nmás te
+        \\…[truncated]
+        \\```
+        \\
+        \\### Tool `update_tasks` (2026-12-24T10:00:02-06:00)
+        \\- args: `{"tasks": [{"title": "medir el arranque", "status": "completed"}, {"title": "quitar la espera fija", "status": "pending"}]}`
+        \\
+        \\### Assistant (2026-12-24T10:00:03-06:00) [nvidia/x]
+        \\
+        \\La causa es una espera fija en boot.py.
+        \\
+    ;
+    const evs = try readSession(a, md);
+    try testing.expectEqual(@as(usize, 5), evs.len);
+    try testing.expectEqual(@as(u32, 5), evs[0].line);
+    try testing.expectEqual(@as(u32, 10), evs[2].line);
+    try testing.expect(evs[2].failed);
+    const out = try summarize(a, evs, 25, .{});
+    for ([_][]const u8{ "workspace_run `python3 -m pytest tests/boot -q` → AssertionError: boot tardó 9 s", "- [pending] quitar la espera fija", "- [x] medir el arranque", "La causa es una espera fija", "Arregla el arranque" }) |want| {
+        if (std.mem.indexOf(u8, out, want) == null) {
+            std.debug.print("falta: {s}\n{s}\n", .{ want, out });
+            return error.TestUnexpectedResult;
+        }
+    }
+    _ = try readSession(a, "");
+    _ = try readSession(a, "### Tool `x` (2026)");
 }
 
 test "misma entrada, mismos bytes; y nunca pasa del presupuesto" {

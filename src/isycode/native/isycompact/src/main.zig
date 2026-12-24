@@ -1,7 +1,9 @@
-//! CLI of isycompact. Reads a message array (JSON) on stdin.
+//! CLI of isycompact. Reads a message array (JSON) on stdin, or with
+//! `sesion` the Markdown file that the TUI keeps for a conversation.
 //!
 //!   isycompact texto                          full numbered text
 //!   isycompact resumen   [opciones]           Markdown checkpoint
+//!   isycompact sesion    [opciones]           Markdown checkpoint of a session file
 //!   isycompact historial [opciones]           message array to send
 //!   isycompact version
 //!
@@ -13,7 +15,7 @@ const compact = @import("compact.zig");
 pub const version = "isycompact 1.0.0 (isycompact/1)\n";
 
 fn usage(w: *std.Io.Writer) !void {
-    try w.writeAll("uso: isycompact texto|resumen|historial|version [--max-chars N] [--texto RUTA] [--limite-chars N] [--reciente-chars N] [--herramienta-chars N] < mensajes.json\n");
+    try w.writeAll("uso: isycompact texto|resumen|sesion|historial|version [--max-chars N] [--texto RUTA] [--limite-chars N] [--reciente-chars N] [--herramienta-chars N] < mensajes.json\n");
 }
 
 pub fn main(init: std.process.Init) !u8 {
@@ -75,6 +77,11 @@ pub fn main(init: std.process.Init) !u8 {
         };
         if (n == 0) break;
         try in.appendSlice(a, chunk[0..n]);
+    }
+    if (std.mem.eql(u8, mode, "sesion")) {
+        const evs = try compact.readSession(a, in.items);
+        try out.writeAll(try compact.summarize(a, evs, @intCast(std.mem.count(u8, in.items, "\n")), opt));
+        return 0;
     }
     const msgs = compact.parseMessages(a, in.items) catch {
         try err.writeAll("isycompact: la entrada no es un arreglo JSON de mensajes\n");

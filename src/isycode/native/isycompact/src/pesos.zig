@@ -5,6 +5,7 @@ const compact = @import("compact.zig");
 // Budget shares, in percent of the checkpoint.
 pub const parte_pedidos = 35;
 pub const parte_errores = 8;
+pub const parte_tareas = 10;
 pub const parte_archivos = 16;
 
 pub const pedido_ultimo = 1500;
