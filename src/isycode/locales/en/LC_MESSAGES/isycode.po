@@ -8438,3 +8438,57 @@ msgstr "Not installed · {count}"
 
 msgid "  ·  Ready to use"
 msgstr "  ·  Ready to use"
+
+msgid "Add an OpenAI API compatible provider"
+msgstr "Add an OpenAI API compatible provider"
+
+msgid "Add provider"
+msgstr "Add provider"
+
+msgid "Added {label} · OpenAI-compatible endpoint {url}"
+msgstr "Added {label} · OpenAI-compatible endpoint {url}"
+
+msgid "Any endpoint that speaks the OpenAI chat-completions protocol. The name is the label you will see in the provider list; models are read from /v1/models after the key is saved."
+msgstr "Any endpoint that speaks the OpenAI chat-completions protocol. The name is the label you will see in the provider list; models are read from /v1/models after the key is saved."
+
+msgid "Custom endpoint"
+msgstr "Custom endpoint"
+
+msgid "Custom provider not added · {reason}"
+msgstr "Custom provider not added · {reason}"
+
+msgid "Endpoint (base URL)"
+msgstr "Endpoint (base URL)"
+
+msgid "Give the provider a name."
+msgstr "Give the provider a name."
+
+msgid "No provider was added; nothing was saved."
+msgstr "No provider was added; nothing was saved."
+
+msgid "Paste the API key first."
+msgstr "Paste the API key first."
+
+msgid "Shown in the provider list"
+msgstr "Shown in the provider list"
+
+msgid "The endpoint must be an http(s) URL, for example https://api.example.com/v1"
+msgstr "The endpoint must be an http(s) URL, for example https://api.example.com/v1"
+
+msgid "The key is never stored in this project, its logs or the chat."
+msgstr "The key is never stored in this project, its logs or the chat."
+
+msgid "https://api.example.com/v1"
+msgstr "https://api.example.com/v1"
+
+msgid "needs an API key"
+msgstr "needs an API key"
+
+msgid "{blurb}. {status}. OpenAI-compatible endpoint: {base}"
+msgstr "{blurb}. {status}. OpenAI-compatible endpoint: {base}"
+
+msgid "·  {label}"
+msgstr "·  {label}"
+
+msgid "Custom endpoints"
+msgstr "Custom endpoints"

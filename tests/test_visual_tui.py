@@ -193,19 +193,15 @@ def test_idle_board_landscape_is_aligned_and_provider_list_keeps_unwired_rows_qu
                        for entry in app._menu_entries)
             assert any(entry["kind"] == "provider" and "xAI Grok" in entry["label"]
                        for entry in app._menu_entries)
-            unwired = next(entry for entry in app._menu_entries
-                           if entry["kind"] == "provider_unwired" and entry["value"] == "GitHub Copilot")
-            before_provider = os.environ.get("ISYCODE_PROVIDER")
-            app._select_menu_entry(unwired)
-            assert app._menu_mode == "providers"
-            assert os.environ.get("ISYCODE_PROVIDER") == before_provider
+            unwired = [entry for entry in app._menu_entries
+                       if entry["kind"] == "provider_unwired"]
+            assert unwired == []
+            custom = next(entry for entry in app._menu_entries
+                          if entry["kind"] == "custom_openai")
+            assert "OpenAI API compatible" in custom["label"]
             chat = "\n".join(plain_text(widget) for widget in app.query_one(ChatArea).query(Static))
             assert "no transport" not in chat.casefold()
             assert "GitHub Copilot" not in chat
-            assert app._activity_message == "No transport"
-            detail = plain_text(app.query_one("#action-detail"))
-            assert "GitHub Copilot" in detail
-            assert "no transport" in detail.casefold()
 
     with capsys.disabled():
         asyncio.run(scenario())
