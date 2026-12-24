@@ -17,6 +17,28 @@ en el menú de Ubuntu. También existe el entorno editable `.venv` de este check
 
 # ISyCode IDE — guía de uso
 
+## ISyMCP y aprobaciones en el chat
+
+En **Avanzado → ISyMCP**, **Iniciar Hub** ejecuta `isymcp panel start` para levantar
+el panel local en el puerto 8798. **Abrir Hub** lo abre en el navegador.
+**Conectar túnel** ejecuta `isymcp tunnel connect` con el perfil configurado y
+consulta `isymcp tunnel status`. El indicador del puerto solo refleja el panel local.
+
+Junto a Plan y Coder, abre **Normal** antes de enviar un mensaje para elegir cómo
+responder a las solicitudes del agente. Puedes cambiar de modo entre turnos.
+
+- **Normal** respeta los permisos guardados para comandos concretos.
+- **Preguntar siempre** ignora esos permisos y pide cada aprobación del agente.
+- **Catálogo** añade a Normal la aprobación de búsquedas de herramientas MCP, que consumen contexto.
+- **Permitir siempre** requiere confirmar una alerta. Durante esa conversación
+  aprueba las solicitudes del agente, incluidos cambios y borrados de archivos,
+  comandos permitidos y envío de memoria al proveedor. El selector muestra **⚠ Auto**.
+
+Al abrir otra conversación, cambiar de proyecto o reiniciar, se vuelve a Normal.
+Los modos conservan las restricciones de Plan, las políticas del proyecto y el aislamiento
+de comandos. Las acciones manuales de otros paneles conservan sus propios diálogos.
+En cada actividad del chat, **Detalles** muestra los argumentos y el resultado disponible.
+
 ## Regla de oro
 
 Configurar un **Proveedor / Conexión** no demuestra que esté conectado. Consulta su catálogo

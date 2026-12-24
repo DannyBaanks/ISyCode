@@ -351,7 +351,7 @@ class ApprovalCard(QFrame):
         self.reject_button.setDefault(True)
         self.reject_button.clicked.connect(lambda: self._choose(False))
         self.always_button = None
-        if command:
+        if command and not self.arguments.get("ask_every_time"):
             self.always_button = QPushButton("Permitir siempre")
             self.always_button.setToolTip(
                 "Permite este mismo comando en este proyecto sin volver a preguntar. Puedes quitarlo en Ajustes.")
@@ -581,31 +581,45 @@ class ToolCard(QFrame):
 
     def _build(self) -> None:
         layout = QVBoxLayout(self)
-        layout.setContentsMargins(10, 6, 10, 6)
-        layout.setSpacing(2)
-
+        layout.setContentsMargins(12, 8, 10, 8)
+        layout.setSpacing(6)
+        self.setStyleSheet(f"""
+            QFrame#toolCard {{ background: {theme.SURFACE}; border: 1px solid {theme.BORDER_SOFT};
+                               border-radius: 12px; }}
+            QFrame#toolCard:hover {{ border-color: {theme.BORDER}; }}
+            QLabel#actionTitle {{ font-weight: 600; font-size: 13px; }}
+            QLabel#actionContext {{ color: {theme.TEXT_DIM}; font-size: 12px; }}
+        """)
         top = QHBoxLayout()
-        presentation = present_tool(self._tool_name, self._arguments)
-        self.header_label = QLabel(presentation["title"])
+        top.setSpacing(10)
+        glyph = QLabel()
+        kind = ("mcp" if "mcp" in self._tool_name else "terminal" if self._tool_name == "run_command"
+                else "search" if self._tool_name in {"grep", "glob"} else "tools")
+        glyph.setPixmap(icon(kind, color=theme.ACCENT).pixmap(18, 18))
+        top.addWidget(glyph)
+        self.header_label = QLabel()
         self.header_label.setTextFormat(Qt.TextFormat.PlainText)
-        self.header_label.setObjectName("toolTitle")
-        top.addWidget(self.header_label)
-        self.status_label = QLabel("ejecutando…")
-        self.status_label.setObjectName("toolStatus")
+        self.header_label.setObjectName("actionTitle")
+        self.header_label.setWordWrap(True)
+        self.header_label.setToolTip(self._tool_name)
+        top.addWidget(self.header_label, 1)
+        self.status_label = QLabel()
+        self.status_label.setTextFormat(Qt.TextFormat.PlainText)
         top.addWidget(self.status_label)
-        top.addStretch(1)
-        self.expand_button = QPushButton("detalles ▸")
+        self.expand_button = QPushButton("Detalles ▸")
         self.expand_button.setProperty("variant", "ghost")
+        self.expand_button.setCursor(Qt.CursorShape.PointingHandCursor)
         self.expand_button.clicked.connect(self._toggle_expand)
         top.addWidget(self.expand_button)
         layout.addLayout(top)
-
-        self.args_label = QLabel(presentation["summary"])
+        self.args_label = QLabel()
         self.args_label.setTextFormat(Qt.TextFormat.PlainText)
-        self.args_label.setObjectName("toolArgs")
+        self.args_label.setObjectName("actionContext")
+        self.args_label.setContentsMargins(28, 0, 0, 2)
         self.args_label.setWordWrap(True)
         self.args_label.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
         layout.addWidget(self.args_label)
+        self._present(present_tool(self._tool_name, self._arguments), "idle")
 
         self.detail_area = QPlainTextEdit()
         self.detail_area.setObjectName("monoView")
@@ -615,23 +629,51 @@ class ToolCard(QFrame):
         self.detail_area.setPlainText("--- Herramienta ---\n" + self._tool_name + "\n\n--- Argumentos originales ---\n" + json.dumps(self._arguments, ensure_ascii=False, indent=2))
         layout.addWidget(self.detail_area)
 
+    def _present(self, view, tone):
+        title = view["title"]
+        context = view["summary"].removeprefix(title + " · ")
+        for suffix in (" · ejecutando…", " · completado"):
+            context = context.removesuffix(suffix)
+        if context in ("ejecutando…", "completado", "salida disponible en Detalles", view["status"].lstrip("✗ ")):
+            context = ""
+        if self._tool_name == "isycode_mcp_discover":
+            title = "Buscar herramientas MCP"
+            server = self._arguments.get("server") or "Todos los servidores"
+            query = self._arguments.get("query")
+            context = " ".join(str(server).split())[:80]
+            if query:
+                context += "  ·  " + " ".join(str(query).split())[:120]
+        elif self._tool_name == "isycode_mcp_servers":
+            title = "Comprobar ISyMCP Hub"
+        self.header_label.setText(title)
+        status = view["status"]
+        if tone == "err":
+            reason = status.removeprefix("✗ ")
+            status = "✗ Falló"
+            if reason and reason != "falló · consulta Detalles" and reason not in context:
+                context = " · ".join(filter(None, (context, reason)))
+            context = context.removesuffix(" · falló · consulta Detalles")
+        elif len(status) > 22:
+            status = "✓ Completada"
+        self.status_label.setText(status)
+        self.status_label.setToolTip(view["status"])
+        theme.set_role(self.status_label, "pill", tone)
+        self.args_label.setText(context)
+        self.args_label.setVisible(bool(context))
+
     def _toggle_expand(self) -> None:
         self._expanded = not self._expanded
         self.detail_area.setVisible(self._expanded)
-        self.expand_button.setText("ocultar ▾" if self._expanded else "detalles ▸")
+        self.expand_button.setText("Ocultar ▾" if self._expanded else "Detalles ▸")
 
     def set_result(self, success: bool, stdout: str = "", stderr: str = "", evidence: dict | None = None, *, cancelled: bool = False, error_code: str = "", returncode=None, presentation: dict | None = None, stdout_truncated=False, stderr_truncated=False) -> None:
         self._success = success
         self._result = stdout or stderr
-        self.status_label.setText("■ detenida" if cancelled else "✓ ok" if success else "✗ falló")
-        self.setProperty("state", "ok" if success else "fail")
-        theme.repolish(self)
+        self.setProperty("state", "cancelled" if cancelled else "ok" if success else "fail")
         view = presentation or present_tool(self._tool_name, self._arguments, {
             "success": success, "stdout": stdout, "stderr": stderr,
             "error_code": "CANCELLED" if cancelled else error_code, "returncode": returncode})
-        self.header_label.setText(view["title"])
-        self.args_label.setText(view["summary"])
-        self.status_label.setText(view["status"])
+        self._present(view, "warn" if cancelled else "ok" if success else "err")
         parts = ["--- Herramienta ---\n" + self._tool_name,
                  "--- Argumentos originales ---\n" + json.dumps(self._arguments, indent=2, ensure_ascii=False),
                  f"--- Resultado ---\nsuccess: {success}\nreturncode: {returncode}\nerror_code: {error_code}"]

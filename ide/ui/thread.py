@@ -16,13 +16,22 @@ import time
 from PySide6.QtCore import QThread, Signal
 
 from core.agent import AgentContext, DEFAULT_SYSTEM_PROMPT
+from core.command_grants import GrantStore
 from core.conversations import ConversationService
 from core.agent.diagnostics import agent_failure
 
 from .bridge import ObservableAgent
 
 
+class _AskEveryTime(GrantStore):
+    """Ignore prior grants only for this worker. Leave the project store intact."""
+
+    def allowed(self, identity):
+        return False
+
+
 class AgentWorker(QThread):
+    approval_mode = "normal"
     text_chunk = Signal(str)
     reasoning_chunk = Signal(str)
     progress = Signal(dict)
@@ -141,6 +150,16 @@ class AgentWorker(QThread):
         with self._approval_lock:
             if self._cancelled or self._loop is None or self._loop.is_closed():
                 return False
+            mode = getattr(self, "approval_mode", "normal")
+            if mode == "auto":
+                return True
+            if mode == "discover" and (
+                tool_call.name == "isycode_mcp_discover" or (
+                    tool_call.name == "isycode_motor"
+                    and str(tool_call.arguments.get("motor", "")).strip().lower() == "hub_route"
+                )
+            ):
+                return True
             # Approval identity is host-owned; provider tool ids can repeat.
             call_id = uuid.uuid4().hex
             fut = self._loop.create_future()
@@ -152,6 +171,7 @@ class AgentWorker(QThread):
         args["proposal_id"] = getattr(tool_call, "proposal_id", "")
         args["before_sha256"] = getattr(tool_call, "before_sha256", None)
         args["approval_kind"] = getattr(tool_call, "approval_kind", "files")
+        args["ask_every_time"] = mode == "ask"
         identity = getattr(tool_call, "command_identity", None)
         if identity is not None:
             args.update(argv=list(identity.argv), cwd=identity.cwd,
@@ -224,6 +244,8 @@ class AgentWorker(QThread):
                 on_event=self._on_agent_event,
                 on_approval=self._handle_approval,
             )
+            if self.approval_mode == "ask":
+                agent.tool_execution.grants = _AskEveryTime(self._working_dir)
             agent.on_progress = self._on_progress
             agent.on_reasoning = self._on_reasoning
             stream = (ConversationService(self._conversations).run_agent(agent, self.prompt, attachments=self.attachments)
