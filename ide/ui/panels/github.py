@@ -24,7 +24,7 @@ from core.github_local import LocalCopy, LocalMap, copies_of, suggested_roots
 from core.github_service import GitHubError
 from core.signature import signed
 from ui import theme
-from ui.gh_views import (CommitPage, Compose, Confirm, DiffPane, Home, IssuePage, PullPage, ReleasePage, RepoPage, RepoRail, RunPage,
+from ui.gh_views import (CommitPage, Compose, Confirm, DiffPane, Home, IssuePage, MergeDialog, PullPage, ReleasePage, RepoPage, RepoRail, RunPage,
                          ScanDialog, Welcome, commit_row, issue_row, many, pull_row, run_row)
 from ui.gh_widgets import Spinner, button, full_date, plain
 from ui.icons import icon
@@ -1624,15 +1624,22 @@ class GitHubPanel(QWidget):
         name, sha = f"#{number} {pull['title']}", pull["sha"]
         methods = [(method, {"merge": "Commit de unión (conserva los commits)", "squash": "Squash (todo en un commit)", "rebase": "Rebase (commits en fila)"}[method])
                    for method in ("merge", "squash", "rebase") if method in pull["methods"]]
-        if key in {"merge", "auto"}:
-            waits = key == "auto"
-            dialog = self._ask("Unir cuando pase la CI" if waits else "Unir PR",
-                               [name, f"{pull['head']}  →  {pull['base']}, en {repo}. " + ("GitHub lo une solo cuando todas las pruebas exigidas pasen." if waits else pull["verdict"][0] + ".")],
-                               "Programar" if waits else "Unir", choices=methods)
+        if key == "auto":
+            dialog = self._ask("Unir cuando pase la CI",
+                               [name, f"{pull['head']}  →  {pull['base']}, en {repo}. GitHub lo une solo cuando todas las pruebas exigidas pasen."],
+                               "Programar", choices=methods)
             if dialog:
-                method, call = dialog.chosen(), self.service.merge_when_green if waits else self.service.merge
-                self._write(lambda: call(repo, number, sha, method, operator_approved=True),
-                            "GitHub lo unirá cuando pase la CI." if waits else f"PR #{number} unido a {pull['base']}.", self._pull_changed)
+                method = dialog.chosen()
+                self._write(lambda: self.service.merge_when_green(repo, number, sha, method, operator_approved=True),
+                            "GitHub lo unirá cuando pase la CI.", self._pull_changed)
+        elif key == "merge":
+            bypass = self.pull_page.bypass_checked()
+            dialog = MergeDialog(pull, methods, who=self._login, bypass=bypass, parent=self)
+            if dialog.exec() == QDialog.DialogCode.Accepted:
+                method, title, message = dialog.chosen(), dialog.title_text(), dialog.text()
+                self._write(lambda: self.service.merge(repo, number, sha, method, title=title, message=message,
+                                                       operator_approved=True),
+                            f"PR #{number} unido a {pull['base']}" + (" con bypass." if bypass else "."), self._pull_changed)
         elif key == "ready":
             if self._ask("Marcar listo para revisar", [name, "Deja de ser borrador y avisa a quien deba revisarlo."], "Marcar listo"):
                 self._write(lambda: self.service.mark_ready(repo, number, operator_approved=True), "Ya no es borrador.", self._pull_changed)

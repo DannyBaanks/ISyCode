@@ -108,6 +108,14 @@ class FakeGh:
 
     def __init__(self, login="Fixture"):
         self.login, self.calls, self.deny = login, [], ()
+        # Branch protection of main: two required checks, one approval, admins may bypass.
+        self.protection = {"required_status_checks": {"strict": False, "contexts": ["Tests (Linux)", "Lint"]},
+                           "required_pull_request_reviews": {"required_approving_review_count": 1},
+                           "required_signatures": {"enabled": False}, "enforce_admins": {"enabled": False},
+                           "required_linear_history": {"enabled": False},
+                           "required_conversation_resolution": {"enabled": False}}
+        self.rulesets = []
+        self.emails = [{"email": "fixture@example.invalid", "primary": True, "verified": True, "visibility": "private"}]
 
     def argv(self):
         return [" ".join(call) for call in self.calls]
@@ -151,7 +159,8 @@ class FakeGh:
                 "reviews": {"nodes": [{"author": {"login": "marea"}, "state": "APPROVED", "body": "", "submittedAt": past(hours=1)}]},
                 "thread": {"totalCount": 1, "nodes": [{"author": {"login": "marea"}, "body": "¿Y si la casa **no existe**?", "createdAt": past(hours=3)}]},
                 "checks": {"nodes": [{"commit": {"oid": SHA, "statusCheckRollup": {"state": "FAILURE", "contexts": {"totalCount": 6, "nodes": nodes}}}}]}}
-            return {"data": {"repository": {"viewerPermission": "ADMIN", "squashMergeAllowed": True, "mergeCommitAllowed": True, "rebaseMergeAllowed": False,
+            return {"data": {"viewer": {"login": self.login},
+                             "repository": {"viewerPermission": "ADMIN", "squashMergeAllowed": True, "mergeCommitAllowed": True, "rebaseMergeAllowed": False,
                                             "autoMergeAllowed": True, "pullRequest": detail}}}
         if "issue(number:" in text:
             return {"data": {"repository": {"viewerPermission": "ADMIN", "issue": ISSUES[0] | {
@@ -210,6 +219,17 @@ class FakeGh:
             return {"workflow_runs": [run, run | {"id": 90, "conclusion": "success", "display_title": "La marea se calma", "head_branch": "main"}]}
         if "/actions/runs/91" in text and "-X" not in arguments:
             return run
+        if "/protection" in text:
+            return self.protection
+        if "/rulesets" in text:
+            return self.rulesets
+        if arguments[-1] == "user/emails":
+            return self.emails
+        if arguments[-1] == "repos/Fixture/faro":
+            return {"allow_merge_commit": True, "allow_squash_merge": True, "allow_rebase_merge": False,
+                    "squash_merge_commit_title": "COMMIT_OR_PR_TITLE", "squash_merge_commit_message": "COMMIT_MESSAGES",
+                    "merge_commit_title": "MERGE_MESSAGE", "merge_commit_message": "PR_TITLE",
+                    "delete_branch_on_merge": False, "permissions": {"admin": True}}
         if arguments[-1] == "user":
             return {"login": self.login}
         if "-X" in arguments:

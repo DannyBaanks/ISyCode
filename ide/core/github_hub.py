@@ -121,7 +121,7 @@ query($owner: String!, $name: String!) { repository(owner: $owner, name: $name) 
     releaseAssets(first: 20) { totalCount nodes { name size downloadCount } } } } } }"""
 
 PULL = _PULL + """
-query($owner: String!, $name: String!, $number: Int!) { repository(owner: $owner, name: $name) {
+query($owner: String!, $name: String!, $number: Int!) { viewer { login } repository(owner: $owner, name: $name) {
   viewerPermission squashMergeAllowed mergeCommitAllowed rebaseMergeAllowed autoMergeAllowed
   pullRequest(number: $number) { ...pull
     body additions deletions changedFiles viewerCanUpdate mergedAt closedAt autoMergeRequest { enabledAt }
@@ -336,6 +336,123 @@ def split_log(raw: str, steps: list[dict], limit: int = 400) -> list[str]:
     return texts
 
 
+
+CHECK_WORDS = {"SUCCESS": "pasó", "FAILURE": "falló", "ERROR": "falló", "TIMED_OUT": "se pasó de tiempo",
+               "CANCELLED": "cancelado", "SKIPPED": "omitido", "NEUTRAL": "neutral", "STALE": "viejo",
+               "ACTION_REQUIRED": "pide una acción", "STARTUP_FAILURE": "no arrancó", "IN_PROGRESS": "corriendo",
+               "QUEUED": "en cola", "PENDING": "pendiente", "WAITING": "esperando", "EXPECTED": "esperado",
+               "REQUESTED": "en cola"}
+
+
+def _enabled(node, key) -> bool:
+    value = node.get(key) if isinstance(node, dict) else None
+    return bool(value.get("enabled")) if isinstance(value, dict) else bool(value)
+
+
+def merge_gate(pull: dict, checks: list[dict], *, permission: str, login: str, approvals: int,
+               protection, protection_error: str, rulesets, rulesets_error: str) -> dict:
+    """What blocks the merge and whether this account may bypass it, as GitHub's merge box knows.
+
+    ``bypass`` is True only when the API proves it (admin with ``enforce_admins`` off, a named
+    bypass allowance, or a ruleset bypass actor this account matches). False means the rules
+    bind this account; None means the API would not say (no permission to read them), and the
+    view must not guess. Conflicts and drafts are never bypassable and stay out of here.
+    """
+    blockers: list[str] = []
+    notes: list[str] = []
+    required: list[dict] = []
+    by_name = {check["name"]: check["state"] for check in checks}
+    bypass = None
+    reason = ""
+    protected = None
+
+    def require_checks(names):
+        for name in names:
+            state = by_name.get(name, "EXPECTED")
+            if not any(row["name"] == name for row in required):
+                required.append({"name": name, "state": state})
+            if tone_of(state) != "ok":
+                blockers.append(f"Check requerido «{name}»: {CHECK_WORDS.get(state, state.lower())}")
+
+    def require_reviews(count_needed):
+        if count_needed > approvals:
+            blockers.append(f"Faltan revisiones aprobadas: {approvals} de {count_needed}")
+
+    if isinstance(protection, dict):
+        protected = True
+        classic = protection.get("required_status_checks") or {}
+        require_checks([line(name) for name in classic.get("contexts") or [] if line(name)])
+        reviews = protection.get("required_pull_request_reviews") or {}
+        require_reviews(count(reviews.get("required_approving_review_count")))
+        if _enabled(protection, "required_conversation_resolution"):
+            notes.append("La rama exige resolver las conversaciones antes de unir.")
+        if _enabled(protection, "required_signatures"):
+            notes.append("La rama exige commits firmados.")
+        if _enabled(protection, "required_linear_history"):
+            notes.append("La rama exige historia lineal: el commit de unión puede ser rechazado.")
+        allowances = reviews.get("bypass_pull_request_allowances") or {}
+        users = [_login(user) for user in allowances.get("users") or []]
+        if login and login in users:
+            bypass, reason = True, "tu cuenta está en la lista de bypass de la protección"
+        elif permission == "ADMIN" and not _enabled(protection, "enforce_admins"):
+            bypass, reason = True, "eres admin y la protección no se aplica a admins (enforce_admins apagado)"
+        elif allowances.get("teams") or allowances.get("apps"):
+            notes.append("Hay bypass para equipos o apps; la API no confirma si te incluye.")
+            bypass = None
+        else:
+            bypass, reason = False, "la protección de la rama también te aplica a ti"
+    elif protection_error == "not_protected":
+        protected, bypass = False, False
+        reason = "la rama base no tiene protección clásica"
+    elif protection_error:
+        notes.append("No se pudo leer la protección de la rama base: " + protection_error)
+
+    if isinstance(rulesets, list):
+        for ruleset in rulesets:
+            if not isinstance(ruleset, dict) or ruleset.get("enforcement") != "active":
+                continue
+            include = (((ruleset.get("conditions") or {}).get("ref_name") or {}).get("include")) or []
+            exclude = (((ruleset.get("conditions") or {}).get("ref_name") or {}).get("exclude")) or []
+            targets = {"~ALL", "~DEFAULT_BRANCH", "refs/heads/" + pull["base"], pull["base"]}
+            if include and not targets.intersection(include):
+                continue
+            if targets.intersection(exclude):
+                continue
+            protected = True
+            for rule in ruleset.get("rules") or []:
+                if not isinstance(rule, dict):
+                    continue
+                params = rule.get("parameters") or {}
+                if rule.get("type") == "required_status_checks":
+                    require_checks([line(row.get("context")) for row in params.get("required_status_checks") or []
+                                    if isinstance(row, dict) and line(row.get("context"))])
+                elif rule.get("type") == "pull_request":
+                    require_reviews(count(params.get("required_approving_review_count")))
+                elif rule.get("type") == "required_signatures":
+                    notes.append("Un ruleset exige commits firmados.")
+                elif rule.get("type") == "required_linear_history":
+                    notes.append("Un ruleset exige historia lineal.")
+            for actor in ruleset.get("bypass_actors") or []:
+                if not isinstance(actor, dict) or actor.get("bypass_mode") not in {"always", "pull_request"}:
+                    continue
+                kind, actor_id = actor.get("actor_type"), count(actor.get("actor_id"))
+                if kind == "RepositoryRole" and actor_id == 5 and permission == "ADMIN":
+                    bypass, reason = True, "el ruleset deja pasar a los admins del repositorio"
+                elif kind in {"Team", "OrganizationAdmin", "Integration"} and bypass is not True:
+                    notes.append("Un ruleset tiene bypass para un equipo u organización; la API no confirma si te incluye.")
+                    bypass = None
+    elif rulesets_error:
+        notes.append("No se pudieron leer los rulesets: " + rulesets_error)
+
+    if pull["review"] == "CHANGES_REQUESTED" and not any("revision" in row.lower() for row in blockers):
+        blockers.append("Hay una revisión que pide cambios")
+    if pull["merge_state"] == "BEHIND":
+        blockers.append("La rama va atrasada respecto a " + pull["base"])
+    if not blockers and pull["merge_state"] == "BLOCKED":
+        blockers.append("GitHub marca el PR bloqueado sin detallar qué regla es")
+    return {"blockers": blockers, "notes": notes, "required": required, "approvals": approvals,
+            "bypass": bypass, "bypass_reason": reason, "protected": protected}
+
 class GitHubHub(GitHubService):
     """The service of the view: the old catalog, plus everything above."""
 
@@ -366,6 +483,26 @@ class GitHubHub(GitHubService):
         if not isinstance(node, dict):
             raise GitHubError("Tu cuenta de gh no puede ver " + repo + ".")
         return node
+
+    async def _rest(self, path: str):
+        """One REST read that may honestly fail: (data, "") or (None, why not).
+
+        Protection, rulesets and e-mails answer 403/404 without the right permission or
+        scope; the merge box shows that instead of guessing a bypass.
+        """
+        output = await self._run(["api", "--hostname", "github.com", path])
+        try:
+            data = json.loads(output.stdout) if output.stdout.strip() else None
+        except ValueError:
+            data = None
+        if output.returncode == 0:
+            return data, ""
+        message = line(data.get("message"), 200) if isinstance(data, dict) else ""
+        if "Branch not protected" in message:
+            return None, "not_protected"
+        if path == "user/emails":
+            return None, "la sesión de gh no trae el permiso user"
+        return None, message or "GitHub no respondió esa consulta."
 
     async def _write(self, arguments, approved, refused="GitHub rechazó la acción. No cambió nada."):
         if approved is not True:
@@ -614,7 +751,12 @@ class GitHubHub(GitHubService):
 
     # --- pull requests and issues ----------------------------------------------------
     async def pull(self, repo: str, number: int) -> dict:
-        node = await self._repository(PULL, repo, number=int(number))
+        owner, name = github_identity("https://github.com/" + repo).split("/")
+        data = await self._graphql(PULL, owner=owner, name=name, number=int(number))
+        node = data.get("repository")
+        if not isinstance(node, dict):
+            raise GitHubError("Tu cuenta de gh no puede ver " + repo + ".")
+        login = _login(data.get("viewer"))
         raw = node.get("pullRequest")
         pull = _pull(raw) if isinstance(raw, dict) else None
         if pull is None:
@@ -643,7 +785,42 @@ class GitHubHub(GitHubService):
                                "when": line(review.get("submittedAt")), "kind": str(review.get("state") or "COMMENTED")})
         thread.sort(key=lambda row: row["when"])
         permission = str(node.get("viewerPermission") or "")
-        pull.update(body=prose(raw.get("body")), additions=count(raw.get("additions")), deletions=count(raw.get("deletions")),
+        latest: dict[str, str] = {}
+        for review in _nodes(raw.get("reviews")):
+            who = _login(review.get("author"))
+            if who and review.get("state") in {"APPROVED", "CHANGES_REQUESTED", "DISMISSED"}:
+                latest[who] = str(review.get("state"))
+        approvals = sum(state == "APPROVED" for state in latest.values())
+        base = pull["base"]
+        (protection, protection_error), (rulesets, rulesets_error), (settings, _), (emails, email_error) = await asyncio.gather(
+            self._rest(f"repos/{repo}/branches/{base}/protection"),
+            self._rest(f"repos/{repo}/rulesets?includes_parents=true"),
+            self._rest(f"repos/{repo}"),
+            self._rest("user/emails"))
+        # Ruleset list rows carry no rules; fetch the active ones that could target the base.
+        if isinstance(rulesets, list) and rulesets:
+            detailed = []
+            for row in rulesets[:10]:
+                if isinstance(row, dict) and row.get("enforcement") == "active" and count(row.get("id")):
+                    full, _ = await self._rest(f"repos/{repo}/rulesets/{count(row.get('id'))}")
+                    detailed.append(full if isinstance(full, dict) else row)
+            rulesets = detailed
+        gate = merge_gate(pull, checks, permission=permission, login=login, approvals=approvals,
+                          protection=protection, protection_error=protection_error,
+                          rulesets=rulesets, rulesets_error=rulesets_error)
+        settings = settings if isinstance(settings, dict) else {}
+        primary = next((row for row in emails if isinstance(row, dict) and row.get("primary")), None)             if isinstance(emails, list) else None
+        address = line(primary.get("email")) if primary else ""
+        masked = (address[:1] + "…@" + address.rsplit("@", 1)[-1]) if "@" in address else ""
+        pull.update(gate=gate, login=login,
+                    merge_defaults={"squash_title": line(settings.get("squash_merge_commit_title"), 40),
+                                    "squash_message": line(settings.get("squash_merge_commit_message"), 40),
+                                    "merge_title": line(settings.get("merge_commit_title"), 40),
+                                    "merge_message": line(settings.get("merge_commit_message"), 40),
+                                    "delete_branch": bool(settings.get("delete_branch_on_merge"))},
+                    email={"known": primary is not None, "verified": bool(primary and primary.get("verified")),
+                           "masked": masked, "error": "" if primary else email_error},
+                    body=prose(raw.get("body")), additions=count(raw.get("additions")), deletions=count(raw.get("deletions")),
                     files=[{"path": prose(item.get("path"), 1000), "additions": count(item.get("additions")),
                             "deletions": count(item.get("deletions")), "change": str(item.get("changeType") or "")}
                            for item in _nodes(raw.get("files"))],
@@ -775,13 +952,25 @@ class GitHubHub(GitHubService):
         return "\n\n".join(parts)
 
     # --- writes, one confirmed action each ---------------------------------------------------
-    async def merge(self, repo: str, number: int, sha: str, method: str, *, operator_approved=False):
-        """``sha`` is the commit the user saw; GitHub refuses if the branch moved since."""
+    async def merge(self, repo: str, number: int, sha: str, method: str, *, title: str = "", message: str = "",
+                    operator_approved=False):
+        """``sha`` is the commit the user saw; GitHub refuses if the branch moved since.
+
+        Title and message are the merge commit's, as in GitHub's merge box; empty keeps
+        the repository default. There is no bypass flag in the API: when the account may
+        bypass, this same call is what GitHub lets through, and the dialog's checkbox is
+        the operator saying so out loud.
+        """
         repo = github_identity("https://github.com/" + repo)
         if method not in METHODS or not SHA.fullmatch(sha):
             raise GitHubError("Actualiza el PR antes de unirlo.")
-        await self._write(["api", "--hostname", "github.com", "-X", "PUT", f"repos/{repo}/pulls/{int(number)}/merge",
-                           "-f", "merge_method=" + method, "-f", "sha=" + sha], operator_approved, "GitHub no unió el PR.")
+        arguments = ["api", "--hostname", "github.com", "-X", "PUT", f"repos/{repo}/pulls/{int(number)}/merge",
+                     "-f", "merge_method=" + method, "-f", "sha=" + sha]
+        if title.strip():
+            arguments += ["-f", "commit_title=" + title.strip()[:500]]
+        if message.strip():
+            arguments += ["-f", "commit_message=" + message.strip()[:10000]]
+        await self._write(arguments, operator_approved, "GitHub no unió el PR.")
 
     async def merge_when_green(self, repo: str, number: int, sha: str, method: str, *, operator_approved=False):
         repo = github_identity("https://github.com/" + repo)
