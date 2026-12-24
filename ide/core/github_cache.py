@@ -44,7 +44,7 @@ def load(login):
         for item in data["local"].values():
             state = LocalState(folder="", **item["state"])
             if (not isinstance(state.branch, str) or not isinstance(state.upstream, str)
-                    or any(type(n) is not int for n in (state.changed, state.untracked, state.conflicts))
+                    or any(type(n) is not int for n in (state.changed, state.untracked, state.conflicts, state.excluded))
                     or any(n is not None and type(n) is not int for n in (state.ahead, state.behind))
                     or not isinstance(item["at"], (int, float))):
                 return {}
@@ -117,3 +117,37 @@ async def changed_states(mains, previous, force=()):
         values.pop("folder")
         changes[key(folder)] = {"state": values, "stamp": stamps[folder], "at": time.time()}
     return states, changes
+
+
+def _overview_path(repo):
+    return state_home() / ("github-overview-" + key(repo.casefold()) + ".json")
+
+
+def save_overview(repo, data) -> None:
+    """Front-page snapshot for a warm, honest start. Avatar bytes never land on disk."""
+    try:
+        clean = {name: value for name, value in data.items() if name != "avatars"}
+        clean["languages"] = [list(part) for part in data.get("languages", [])]
+        atomic_write(_overview_path(repo), json.dumps({"version": 1, "repo": repo, "data": clean},
+                                                      ensure_ascii=False))
+    except (OSError, TypeError, ValueError):
+        pass
+
+
+def load_overview(repo) -> dict:
+    path = _overview_path(repo)
+    try:
+        if path.is_symlink() or path.stat().st_size > 4_000_000:
+            return {}
+        found = json.loads(path.read_text(encoding="utf-8"))
+        data = found["data"]
+        if found["version"] != 1 or found["repo"] != repo or not isinstance(data, dict):
+            return {}
+        if github_identity("https://github.com/" + str(data.get("repo"))) != repo:
+            return {}
+        data["languages"] = [tuple(part) for part in data.get("languages", [])
+                             if isinstance(part, list) and len(part) == 3]
+        data.setdefault("avatars", {})
+        return data
+    except (OSError, ValueError, KeyError, TypeError):
+        return {}

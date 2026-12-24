@@ -74,6 +74,63 @@ def preselected(changes: dict[str, str]) -> list[str]:
     return [name for name in changes if name not in skip][:MAX_FILES]
 
 
+# --- ignoring what can not go up -----------------------------------------------------------------
+
+CACHE_SEGMENTS = frozenset({".cache", "cache", "__pycache__", "node_modules", "target", "zig-out",
+                            "zig-cache", ".home-build", "DerivedData", "Pods", ".build", "build"})
+CODE_SUFFIXES = frozenset({".py", ".zig", ".rs", ".swift", ".js", ".ts", ".tsx", ".c", ".h", ".cpp", ".go",
+                           ".java", ".kt", ".rb", ".md", ".toml", ".json", ".yaml", ".yml"})
+
+
+def _escape(name: str) -> str:
+    return "".join("\\" + ch if ch in "#![*?\\" else ch for ch in name)
+
+
+def suggest_ignore(paths) -> str:
+    """One pattern for a group of excluded files: the cache root, not twelve lines.
+
+    A single loose binary keeps its exact path. A group under a cache/build
+    folder proposes that folder. Anything else proposes the common folder
+    only when every path shares it, and the dialog shows it editable.
+    """
+    names = [str(name).rstrip("/") for name in paths if str(name).strip("/")]
+    if not names:
+        return ""
+    if len(names) == 1 and not str(paths[0]).endswith("/"):
+        parts = Path(names[0]).parts
+        for index, part in enumerate(parts[:-1]):
+            if part in CACHE_SEGMENTS:
+                return "/".join(parts[:index + 1]) + "/"
+        return _escape(names[0])
+    split = [Path(name).parts for name in names]
+    common = []
+    for group in zip(*split):
+        if len(set(group)) != 1:
+            break
+        common.append(group[0])
+    for index, part in enumerate(common):
+        if part in CACHE_SEGMENTS:
+            return "/".join(common[:index + 1]) + "/"
+    if len(common) >= 2:
+        return "/".join(common) + "/"
+    if len(names) == 1:
+        return names[0] + "/"
+    return _escape(names[0])
+
+
+def pattern_warning(pattern: str) -> str:
+    """Why this pattern could eat code. Empty when it looks safe."""
+    text = pattern.strip()
+    if not text or text in {"/", "*", "**", "./"}:
+        return "Ese patrón se comería todo el repositorio."
+    if text.startswith("*") and Path(text).suffix in CODE_SUFFIXES:
+        return f"Ese patrón ignoraría todo el código {Path(text).suffix} del repositorio."
+    if "*" in text and "/" not in text.strip("/"):
+        return "Ese patrón aplica en todas las carpetas del repositorio."
+    if text.endswith("/") and len(Path(text).parts) == 1 and not text.startswith("."):
+        return "Esa es una carpeta raíz del repositorio; revisa que no lleve código."
+    return ""
+
 class ReviewedActions(LocalActions):
     async def changed_files(self):
         return (await self.changes())[0]
@@ -98,6 +155,12 @@ class ReviewedActions(LocalActions):
                 left[name] = why
             else:
                 changes[name] = state
+        # A folder is not a file: its contents were already judged one by one.
+        for name in [n for n in changes if n.endswith("/")]:
+            left[name] = "carpeta; su contenido se revisa archivo por archivo"
+            del changes[name]
+        for name in [n for n in left if n.endswith("/") and any(other != n and other.startswith(n) for other in left)]:
+            del left[name]
         return changes, left
 
     async def subjects(self, paths=(), limit=40) -> list[str]:
@@ -167,3 +230,66 @@ class ReviewedActions(LocalActions):
         if not branch or status.branch != branch or status.head != head:
             raise GitHubError("La rama o el commit cambiaron. Revisa la subida de nuevo.")
         return await self.push_branch(repo, operator_approved=True, expected_head=head)
+
+    async def tracked(self, paths) -> list[str]:
+        found = []
+        for name in paths:
+            result = await self._git(["ls-files", "--error-unmatch", "--", name], allow_failure=True)
+            if result.returncode == 0:
+                found.append(name)
+        return found
+
+    async def already_ignored(self, paths) -> bool:
+        if not paths:
+            return False
+        result = await self._git(["check-ignore", "-q", "--", *paths], allow_failure=True)
+        return result.returncode == 0
+
+    async def ignore(self, pattern: str, paths, *, where: str = "gitignore", operator_approved=False) -> str:
+        """Append one pattern to .gitignore (for everyone) or .git/info/exclude (only this PC).
+
+        Returns where it landed, or "ya" when Git already ignores those paths.
+        Tracked files are refused here: ignoring them does nothing until they
+        stop being tracked, and that is a separate, explicit decision.
+        """
+        if operator_approved is not True:
+            raise GitHubError("Falta tu confirmación para ignorar eso.")
+        pattern = pattern.strip()
+        if not pattern or "\n" in pattern or pattern.startswith("!"):
+            raise GitHubError("Ese patrón no se puede escribir tal cual.")
+        if await self.tracked(paths):
+            raise GitHubError("Eso ya está rastreado por Git: .gitignore no lo saca. "
+                              "Primero hay que dejar de rastrearlo, y eso se confirma aparte.")
+        if await self.already_ignored(paths):
+            return "ya"
+        if where == "exclude":
+            found = await self._git(["rev-parse", "--git-path", "info/exclude"])
+            target = Path(found.stdout.decode().strip())
+            if not target.is_absolute():
+                target = self.folder / target
+        else:
+            target = self.folder / ".gitignore"
+        try:
+            before = target.read_text(encoding="utf-8") if target.exists() else ""
+        except OSError as exc:
+            raise GitHubError("No se pudo leer " + target.name + ".") from exc
+        if pattern in {line.strip() for line in before.splitlines()}:
+            return "ya"
+        try:
+            target.parent.mkdir(parents=True, exist_ok=True)
+            with target.open("a", encoding="utf-8") as stream:
+                if before and not before.endswith("\n"):
+                    stream.write("\n")
+                stream.write(pattern + "\n")
+        except OSError as exc:
+            raise GitHubError("No se pudo escribir " + target.name + ".") from exc
+        return where
+
+    async def untrack(self, paths, *, operator_approved=False) -> list[str]:
+        """git rm --cached: the file stays on disk, Git stops following it."""
+        if operator_approved is not True:
+            raise GitHubError("Falta tu confirmación para dejar de rastrear eso.")
+        found = await self.tracked(paths)
+        if found:
+            await self._git(["rm", "--cached", "-r", "--", *found])
+        return found

@@ -2,7 +2,9 @@
 
 The panel owns the queries and the confirmations; ``ui/gh_views.py`` paints the pages.
 Reads run side by side and never hold the agent. Anything that writes, here or on GitHub,
-goes through ``_job``: one at a time, after a dialog that says what will change.
+goes through ``_job``: one at a time per folder/repository, in its own process, after a
+dialog that says what will change. Another repository never waits on this one; a second
+write on the same one queues and shows in the process monitor.
 """
 
 from __future__ import annotations
@@ -13,15 +15,16 @@ from pathlib import Path
 
 from PySide6.QtCore import Qt, QThread, QTimer, QUrl, Signal
 from PySide6.QtGui import QDesktopServices, QKeySequence, QShortcut
-from PySide6.QtWidgets import (QDialog, QDialogButtonBox, QFileDialog, QHBoxLayout, QLabel, QMenu, QPlainTextEdit,
-                               QPushButton, QSplitter, QStackedWidget, QVBoxLayout, QWidget)
+from PySide6.QtWidgets import (QDialog, QDialogButtonBox, QFileDialog, QHBoxLayout, QInputDialog, QLabel, QMenu,
+                               QMessageBox, QPlainTextEdit, QPushButton, QSplitter, QStackedWidget, QVBoxLayout, QWidget)
 
 from core import commit_names, github_cache, github_local
 from core.github_hub import GitHubHub, prompt_fix_ci, prompt_issue, prompt_review, tone_of
 from core.git_map import GitMap
-from core.github_changes import preselected
+from core.github_changes import pattern_warning, preselected, suggest_ignore
 from core.github_local import LocalCopy, LocalMap, copies_of, suggested_roots
 from core.github_service import GitHubError
+from core.processes import REGISTRY
 from core.signature import signed
 from ui import theme
 from ui.gh_views import (CommitPage, Compose, Confirm, DiffPane, Home, IssuePage, MergeDialog, PullPage, ReleasePage, RepoPage, RepoRail, RunPage,
@@ -83,6 +86,7 @@ class GitHubPanel(QWidget):
     project_status_changed = Signal(object)
     project_state_changed = Signal(object)  # the open project, read offline
     prompt_requested = Signal(str, str)     # text for the composer, folder it is about
+    processes_requested = Signal()          # open the process monitor
 
     def __init__(self, controller, *, busy_guard=None, parent=None):
         super().__init__(parent)
@@ -91,7 +95,8 @@ class GitHubPanel(QWidget):
         self.model_selection = lambda: ("", "")     # (connection, model) of the conversation
         self.service = GitHubHub()
         self.map = LocalMap()
-        self._worker = None                 # the write in progress, local or remote
+        self._workers: dict[str, GitHubJob] = {}   # one write per folder/repository, each its own process
+        self._queue: dict[str, list] = {}          # writes waiting on their own repository only
         self._readers: dict[str, GitHubJob] = {}
         self._old_jobs: set = set()         # cancelled threads that have not ended yet
         self._account_verified = False
@@ -146,6 +151,9 @@ class GitHubPanel(QWidget):
         head.addWidget(self.notice, 1)
         self.cancel_button = button("Cancelar", action=self.cancel, variant="ghost")
         head.addWidget(self.cancel_button)
+        self.processes_button = button("Ver procesos", "eye", self.processes_requested.emit, variant="ghost",
+                                       tip="Monitor de procesos: qué corre, en qué repo y su log")
+        head.addWidget(self.processes_button)
         self.retry_button = button("Reintentar", "refresh", self.refresh_current, variant="ghost")
         self.retry_button.setAccessibleName("Reintentar consulta de GitHub")
         self.retry_button.hide()
@@ -226,20 +234,33 @@ class GitHubPanel(QWidget):
             QTimer.singleShot(9000, self, lambda: self._set_notice("") if self.notice.text() == text else None)
 
     def _controls(self) -> None:
-        writing = self._writing()
+        writing = self._writing()               # the selected folder/repository only
         self.cancel_button.setVisible(bool(self._readers) and not writing and bool(self._scanning))
+        self.processes_button.setVisible(bool(self._workers) or bool(self._queue))
         self.repo_page.local.set_enabled(not writing)
         self.repo_page.map.set_busy(writing)
         for page in (self.pull_page, self.issue_page, self.run_page):
             page.set_busy(writing)
         self.rail.refresh_button.setEnabled("repos" not in self._readers)
-        if self._readers or writing:
+        if self._readers or self._workers:
             self.spinner.start()
         else:
             self.spinner.stop()
 
-    def _writing(self) -> bool:
-        return self._worker is not None and self._worker.isRunning()
+    def _key(self, folder: str = "", repo: str = "") -> str:
+        folder = folder or self._selected_folder
+        if folder:
+            return str(Path(folder).resolve())
+        return "repo:" + (repo or self._selected_repo or "github")
+
+    @property
+    def _worker(self):
+        """Any write in progress, for callers that only ask whether Git is busy at all."""
+        return next((job for job in self._workers.values() if job.isRunning()), None)
+
+    def _writing(self, folder: str = "", repo: str = "") -> bool:
+        job = self._workers.get(self._key(folder, repo))
+        return job is not None and job.isRunning()
 
     def _guarded(self, folder: str | None = None) -> bool:
         """The agent guard blocks only the folder that agent is working in.
@@ -255,7 +276,9 @@ class GitHubPanel(QWidget):
 
     def running_jobs(self) -> list:
         """Every thread of the panel, so that the window can wait for them when it closes."""
-        return [job for job in (self._worker, *self._readers.values(), *self._old_jobs) if job is not None]
+        queued = [entry[0] for entries in self._queue.values() for entry in entries]
+        return [job for job in (*self._workers.values(), *queued, *self._readers.values(), *self._old_jobs)
+                if job is not None]
 
     def _read(self, slot: str, operation, ready, failed=None, progress=None) -> GitHubJob:
         """One query per slot. A newer one replaces the older, whose answer is dropped."""
@@ -307,31 +330,69 @@ class GitHubPanel(QWidget):
 
         self._read("cache", save, saved)
 
-    def _job(self, operation, ready, *, mutating=False, failed=None, notice=""):
-        """Local Git and every write. The agent and these operations wait for each other."""
-        if self._writing():
-            self._set_notice("Ya hay una operación de Git en curso; espera a que termine y vuelve a intentarlo.", "error")
-            return False
-        if self._guarded():
+    def _job(self, operation, ready, *, mutating=False, failed=None, notice="", folder="", repo="", label=""):
+        """Local Git and every write, one process per call.
+
+        Writes on the same folder/repository serialize (the index lock is real)
+        and queue in the monitor; another repository runs side by side.
+        """
+        key = self._key(folder, repo)
+        if self._guarded(folder or None):
             self._set_notice("Detén el turno del agente antes de cambiar esta carpeta desde GitHub.", "error")
             return False
         worker = GitHubJob(operation, mutating=mutating, parent=self)
-        self._worker = worker
+        where = folder or self._selected_folder or repo or self._selected_repo
+        record = REGISTRY.begin("Git" if folder or self._selected_folder else "gh",
+                                label or notice.rstrip("…") or "Operación de Git",
+                                repo=where, kind="operation", mutating=mutating,
+                                state="queued" if key in self._workers else "running",
+                                cancel=lambda w=worker, k=key: self._cancel_job(k, w))
+        worker.record = record
         worker.ready.connect(ready)
-        worker.failed.connect(failed or self._write_failed)
-        worker.finished.connect(lambda w=worker: self._finished(w))
-        self._busy_notice = notice or ("Actualizando carpeta; espera a que Git termine…" if mutating else "Consultando…")
+        worker.failed.connect(lambda text, w=worker: (REGISTRY.finish(w.record, "error"),
+                                                       (failed or self._write_failed)(text)))
+        worker.finished.connect(lambda w=worker, k=key: self._finished(k, w))
+        if key in self._workers:
+            self._queue.setdefault(key, []).append((worker, notice))
+            running = self._workers[key].record
+            self._set_notice(f"«{running.label}» sigue en {Path(where).name or where}; "
+                             f"«{record.label}» quedó en cola. Míralo en Procesos.", "loading")
+            self._controls()
+            return True
+        self._start_job(key, worker, notice)
+        return True
+
+    def _start_job(self, key, worker, notice=""):
+        self._workers[key] = worker
+        REGISTRY.update(worker.record, state="running")
+        self._busy_notice = notice or ("Actualizando carpeta; espera a que Git termine…" if worker.mutating else "Consultando…")
         self._set_notice(self._busy_notice, "loading")
         self.retry_button.hide()
         worker.start()
         self._controls()
-        return True
 
-    def _finished(self, worker):
-        if self._worker is worker:
-            self._worker = None
+    def _cancel_job(self, key, worker) -> None:
+        queued = self._queue.get(key, [])
+        if any(entry[0] is worker for entry in queued):
+            self._queue[key] = [entry for entry in queued if entry[0] is not worker]
+            REGISTRY.finish(worker.record, "cancelled")
+            worker.deleteLater()
+            self._controls()
+        else:
+            worker.cancel()     # a mutating job finishes its transaction; see GitHubJob.cancel
+
+    def _finished(self, key, worker):
+        if self._workers.get(key) is worker:
+            del self._workers[key]
+            REGISTRY.finish(worker.record, "done")
             if self.notice.text() == getattr(self, "_busy_notice", None):
                 self._set_notice("")
+            waiting = self._queue.pop(key, [])
+            if waiting:
+                nxt, notice = waiting[0]
+                if len(waiting) > 1:
+                    self._queue[key] = waiting[1:]
+                self._start_job(key, nxt, notice)
             self._controls()
         worker.deleteLater()
 
@@ -736,8 +797,8 @@ class GitHubPanel(QWidget):
 
     def _show_folders(self) -> None:
         pending = [repo for repo in self._repos.values() if repo.get("state") is not None
-                   and (repo["state"].ahead or repo["state"].dirty or repo["state"].conflicts or repo["state"].news)]
-        pending.sort(key=lambda repo: (-repo["state"].conflicts, -(repo["state"].ahead or 0), -repo["state"].dirty))
+                   and (repo["state"].ahead or repo["state"].pending or repo["state"].conflicts or repo["state"].news)]
+        pending.sort(key=lambda repo: (-repo["state"].conflicts, -(repo["state"].ahead or 0), -repo["state"].pending))
         self.home.show_folders(pending, allowed=bool(self._found["roots"]), scanning=self._scanning, missing=len(self._missing_links()))
 
     # --- navigation --------------------------------------------------------------------------------------------
@@ -792,9 +853,13 @@ class GitHubPanel(QWidget):
             self.repo_page.start(self._repos.get(repo) or {"name": repo})
             self._loaded = {key: value for key, value in self._loaded.items() if key[0] != repo}
             if not keep_tab:
-                self.repo_page.show_tab("pulls")
+                self.repo_page.show_tab("home")
+            if repo not in self._overviews:
+                cached = github_cache.load_overview(repo)
+                if cached:
+                    self._overviews[repo] = cached
             if repo in self._overviews:  # what was seen last, while GitHub answers
-                self._show_overview(repo, self._overviews[repo])
+                self._show_overview(repo, self._overviews[repo], cached=True)
             self._load_overview()
             if self.repo_page.tab() not in {"pulls", "issues"}:
                 self._load_tab(self.repo_page.tab())
@@ -807,6 +872,7 @@ class GitHubPanel(QWidget):
 
         def ready(data):
             self._overviews[repo] = data
+            github_cache.save_overview(repo, data)
             self._loaded[(repo, "overview")] = "OPEN"
             known = self._repos.get(repo)
             if known is not None:
@@ -819,14 +885,19 @@ class GitHubPanel(QWidget):
             self._watch()
 
         def failed(text):
+            if repo in self._overviews and self.repo_page.repo == repo:
+                # Honest stale data beats an invented blank: say how old and why.
+                self._show_overview(repo, self._overviews[repo], cached=True,
+                                    stale="GitHub no respondió ahora: " + text)
+                return
             for key in ("pulls", "issues"):
                 self.repo_page.fail(key, text)
             self._catalog_failed(text)
 
         self._read("repo", lambda: self.service.overview(repo), ready, failed)
 
-    def _show_overview(self, repo: str, data: dict) -> None:
-        self.repo_page.show_overview(data)
+    def _show_overview(self, repo: str, data: dict, *, cached: bool = False, stale: str = "") -> None:
+        self.repo_page.show_overview(data, cached=cached, stale=stale)
         if self.repo_page.filters["pulls"].currentData() == "OPEN":
             self.repo_page.show_rows("pulls", [pull_row(pull) for pull in data["pulls"]], "No hay PRs abiertos.")
             self._loaded[(repo, "pulls")] = "OPEN"
@@ -840,6 +911,13 @@ class GitHubPanel(QWidget):
             return
         if key == "map":
             self._load_map()
+            return
+        if key == "home":
+            if (repo, "readme") not in self._loaded:
+                self._read("tab:readme", lambda: self.service.readme(repo),
+                           lambda text: (self._loaded.__setitem__((repo, "readme"), ""),
+                                         self.repo_page.show_readme(text)),
+                           lambda text: self.repo_page.home.show_readme(""))
             return
         choice = self.repo_page.filters.get(key)
         state = choice.currentData() if choice else ""
@@ -1240,8 +1318,8 @@ class GitHubPanel(QWidget):
         if not folder or Path(folder).resolve() != self.controller.working_dir.resolve():
             self._write_failed("Abre esta copia en el IDE antes de editarla.")
             return
-        if self.busy_guard() or self._writing():
-            self._write_failed("Espera a que termine la operación en curso antes de editar.")
+        if self._guarded(folder) or self._writing(folder):
+            self._write_failed("Espera a que termine la operación en curso en esta carpeta antes de editar; mírala en Procesos.")
             return
         sync = self._sync(folder)
         dialog = QuickEdit(self.controller, repo, self)
@@ -1462,8 +1540,8 @@ class GitHubPanel(QWidget):
         if not folder or state is None:
             self._write_failed("Todavía no conozco el estado de esta carpeta; espera a que termine de leerse o elige la carpeta otra vez.")
             return
-        if self.busy_guard() or self._writing():
-            self._write_failed("Espera a que termine la operación en curso antes de crear el commit.")
+        if self._guarded(folder) or self._writing(folder):
+            self._write_failed("Espera a que termine la operación en curso en esta carpeta antes de crear el commit; mírala en Procesos.")
             return
         sync = self._sync(folder)
         provider, model = self.model_selection()
@@ -1525,6 +1603,51 @@ class GitHubPanel(QWidget):
         dialog.names_needed.connect(lambda: self._read(
             "commit-names", lambda chosen=dialog.review: think(chosen.diff, chosen.branch), dialog.show_names, dialog.stop_thinking))
         dialog.accepted_with.connect(accept)
+
+        def ignore(paths, where):
+            pattern = suggest_ignore(paths)
+            warning = pattern_warning(pattern)
+            title = "Añadir a .gitignore" if where == "gitignore" else "Ignorar solo en esta PC"
+            lines = ("Se escribe en .gitignore y entra en el commit: lo ignoran todos." if where == "gitignore"
+                     else "Se escribe en .git/info/exclude: solo esta PC, el repositorio no cambia.")
+            if warning:
+                lines += "\nOjo: " + warning
+            chosen, ok = QInputDialog.getText(dialog, title, lines + "\nPatrón:", text=pattern)
+            if not ok or not chosen.strip():
+                return
+            chosen = chosen.strip()
+            if pattern_warning(chosen) and QMessageBox.question(
+                    dialog, title, pattern_warning(chosen) + " ¿Escribirlo de todos modos?") != QMessageBox.StandardButton.Yes:
+                return
+            keep = dialog.selection()
+
+            def refresh(_result=None):
+                self.folder_touched(folder)
+                self._read("commit-files", read,
+                           lambda found: dialog.show_changes(*found, [name for name in keep if name in found[0]]
+                                                             + ([".gitignore"] if where == "gitignore" and ".gitignore" in found[0] else [])),
+                           dialog.fail)
+
+            def refused_ignore(text):
+                if "ya está rastreado" not in text:
+                    dialog.fail(text)
+                    return
+                answer = QMessageBox.question(
+                    dialog, "Dejar de rastrear",
+                    text + "\n\n¿Dejar de rastrear esos archivos? Siguen en tu disco; "
+                           "el commit registrará que Git ya no los sigue.")
+                if answer != QMessageBox.StandardButton.Yes:
+                    dialog.fail(text)
+                    return
+
+                async def untrack_then_ignore():
+                    await sync.untrack(paths, operator_approved=True)
+                    return await sync.ignore(chosen, paths, where=where, operator_approved=True)
+                self._job(untrack_then_ignore, refresh, mutating=True, failed=dialog.fail,
+                          folder=folder, label="Dejar de rastrear e ignorar")
+            self._job(lambda: sync.ignore(chosen, paths, where=where, operator_approved=True), refresh,
+                      mutating=True, failed=refused_ignore, folder=folder, label=title)
+        dialog.ignore_requested.connect(ignore)
         dialog.finished.connect(closed)
         dialog.open()
         self._read("commit-files", read, lambda found: dialog.show_changes(*found, preselected(found[0])), dialog.fail)
@@ -1555,8 +1678,8 @@ class GitHubPanel(QWidget):
         lines = [f"Subir {what} a {repo}, a la rama del mismo nombre.", folder]
         if state.branch == default:
             lines.append(f"{default} es la rama principal: lo que subas queda ahí directo, sin PR.")
-        if state.dirty:
-            lines.append(f"{many(state.dirty, 'cambio sin commit no sube', 'cambios sin commit no suben')}.")
+        if state.pending:
+            lines.append(f"{many(state.pending, 'cambio sin commit no sube', 'cambios sin commit no suben')}.")
         if Confirm("Subir a GitHub", lines, "Subir", who=self._login, parent=self).exec() != QDialog.DialogCode.Accepted:
             return
         sync = self._sync(folder)
@@ -1616,8 +1739,8 @@ class GitHubPanel(QWidget):
                 lines = [f"{state.branch}  →  {overview['branch']}, en {repo}."]
                 if push:
                     lines.append("Primero subo tu rama, y luego abro el PR.")
-                if state.dirty:
-                    lines.append(f"{many(state.dirty, 'cambio sin commit no entra', 'cambios sin commit no entran')} en el PR.")
+                if state.pending:
+                    lines.append(f"{many(state.pending, 'cambio sin commit no entra', 'cambios sin commit no entran')} en el PR.")
                 body = signed("\n".join("- " + commit for commit in commits) if len(commits) > 1 else "")
                 dialog = Compose("Crear PR", lines, "Subir y crear" if push else "Crear PR", subject=commits[0] if commits else state.branch,
                                  text=body, who=self._login, draft=True, parent=self)

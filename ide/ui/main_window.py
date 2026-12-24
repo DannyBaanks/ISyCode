@@ -6,7 +6,7 @@ from pathlib import Path
 
 from PySide6.QtCore import Qt, QTimer, QSize, QRectF
 from PySide6.QtGui import QKeySequence, QShortcut, QPixmap, QPainter, QPen, QColor
-from PySide6.QtWidgets import (QCheckBox, QComboBox, QDialog, QFileDialog, QFrame, QHBoxLayout, QLabel, QLineEdit,
+from PySide6.QtWidgets import (QApplication, QCheckBox, QComboBox, QDialog, QFileDialog, QFrame, QHBoxLayout, QLabel, QLineEdit,
                                 QListWidget, QListWidgetItem, QMainWindow, QMenu, QMessageBox,
                                 QPushButton, QSizePolicy, QToolBar,
                                 QToolButton, QVBoxLayout, QWidget)
@@ -37,6 +37,7 @@ from .motion import motion
 from .panels.settings import SettingsPanel
 from .panels.modelo import ModeloPanel
 from .panels.systems import SystemsPanel
+from .panels.processes import ProcessesPanel
 import os
 from core.desktop_tools import talks_to_github
 from core.provider_service import ModelPingStore, PingResult, ProviderService
@@ -622,6 +623,15 @@ class MainWindow(QMainWindow):
         self.systems_panel = SystemsPanel(self.controller)
         self.panel_bar.add_panel("Sistemas", self.systems_panel, status="")
 
+        self.processes_panel = ProcessesPanel(self.controller)
+        self.panel_bar.add_panel("Procesos", self.processes_panel, status="")
+        self.github_panel.processes_requested.connect(lambda: self.panel_bar.show_title("Procesos"))
+        self._process_badge = QTimer(self)
+        self._process_badge.setInterval(1000)
+        self._process_badge.timeout.connect(
+            lambda: self.panel_bar.set_nav_badge("Procesos", self.processes_panel.registry.active_count()))
+        self._process_badge.start()
+
         # Editor panel
         self.editor_panel = EditorPanel(self.controller)
         self.editor_panel.content_changed.connect(self._refresh_diff)
@@ -795,9 +805,9 @@ class MainWindow(QMainWindow):
         if state.ahead is not None:
             words.append(f"{state.ahead} por subir")
         self.git_notice.setText(" · ".join(words))
-        self.git_notice.setToolTip(f"{state.folder}\nCambios locales: {state.dirty}")
+        self.git_notice.setToolTip(f"{state.folder}\nCambios que caben en un commit: {state.pending}" + (f" · excluidos: {state.excluded}" if state.excluded else ""))
         self.workspace.git_label.setText(state.branch or "HEAD separado")
-        self.workspace.git_label.setToolTip(f"{state.dirty} cambios locales\n{self.git_notice.text()}")
+        self.workspace.git_label.setToolTip(f"{state.pending} cambios locales\n{self.git_notice.text()}")
 
     def _load_appearance(self) -> None:
         try:
@@ -915,7 +925,8 @@ class MainWindow(QMainWindow):
         # that turn instead of piling them up after the whole transcript.
         events_by_turn: dict[str, list[dict]] = {}
         for event in self.controller.conversations.events(session_id):
-            events_by_turn.setdefault(event.get("turn") or "", []).append(event["payload"])
+            events_by_turn.setdefault(event.get("turn") or "", []).append(event)
+        wires = self.controller.conversations.turn_wires(session_id)
         answered = {item.get("turn") for item in transcript if item["role"] == "assistant"}
         tokens = 0
         last_user_prompt = ""
@@ -925,23 +936,59 @@ class MainWindow(QMainWindow):
             tokens += max(1, len(content) // 4) if content else 0
             if item["role"] == "user":
                 last_user_prompt = content
-                attached = [path for event in events_by_turn.get(turn, []) if event["type"] == "user_attachments"
-                            for path in event.get("paths", [])]
+                attached = [path for event in events_by_turn.get(turn, [])
+                            if event["payload"]["type"] == "user_attachments"
+                            for path in event["payload"].get("paths", [])]
                 self.chat.add_user_message(content, attachments=attached or None)
                 if turn and turn not in answered:
-                    self._replay_turn_events(events_by_turn.pop(turn, []))
+                    leftover = events_by_turn.pop(turn, [])
+                    from core.conversations import replay_segments
+                    segments = replay_segments(wires.get(turn, []), leftover)
+                    if segments:
+                        self.chat.start_assistant_stream()
+                        for segment in segments:
+                            if segment["kind"] == "tool":
+                                self.chat.add_replayed_tool(segment)
+                            elif segment["text"].strip():
+                                self.chat.append_chunk(segment["text"])
+                        self.chat.end_assistant_stream()
+                    self._replay_turn_events([e["payload"] for e in leftover
+                                              if e["payload"]["type"] not in {"tool_started", "tool_finished", "usage"}])
             elif item["role"] == "assistant":
                 turn_events = events_by_turn.pop(turn, []) if turn else []
-                reasoning = [e for e in turn_events if e["type"] == "provider_reasoning"]
+                reasoning = [e["payload"] for e in turn_events if e["payload"]["type"] == "provider_reasoning"]
+                from core.conversations import replay_segments
+                segments = replay_segments(wires.get(turn, []), turn_events)
                 self.chat.start_assistant_stream()
                 for event in reasoning:
                     self.chat.append_reasoning(event.get("text", ""))
-                self.chat.append_chunk(content)
+                shown_text = False
+                for segment in segments:
+                    if segment["kind"] == "tool":
+                        self.chat.add_replayed_tool(segment)
+                    elif segment["text"].strip():
+                        self.chat.append_chunk(segment["text"])
+                        shown_text = True
+                if not shown_text and content:
+                    self.chat.append_chunk(content)
                 self.chat.end_assistant_stream(self._reasoning_status(reasoning[-1]) if reasoning else
                                                "turno cerrado · puede ser parcial")
-                self._replay_turn_events([e for e in turn_events if e["type"] != "provider_reasoning"])
-        for leftover in events_by_turn.values():
-            self._replay_turn_events(leftover)
+                self._replay_turn_events([e["payload"] for e in turn_events
+                                          if e["payload"]["type"] not in {"provider_reasoning", "tool_started",
+                                                                           "tool_finished", "usage"}])
+        for turn, leftover in events_by_turn.items():
+            from core.conversations import replay_segments
+            segments = replay_segments(wires.get(turn, []), leftover)
+            if segments:
+                self.chat.start_assistant_stream()
+                for segment in segments:
+                    if segment["kind"] == "tool":
+                        self.chat.add_replayed_tool(segment)
+                    elif segment["text"].strip():
+                        self.chat.append_chunk(segment["text"])
+                self.chat.end_assistant_stream()
+            self._replay_turn_events([e["payload"] for e in leftover
+                                      if e["payload"]["type"] not in {"tool_started", "tool_finished", "usage"}])
         self._last_prompt = last_user_prompt
         self.controller.ui_state_bus.emit("session_changed", session=session_id)
         self._total_tokens_estimated = tokens
@@ -1270,7 +1317,7 @@ class MainWindow(QMainWindow):
 
     def _github_busy(self) -> bool:
         """Only what writes holds the agent; the queries of the GitHub view run next to it."""
-        return self.github_panel._worker is not None and self.github_panel._worker.isRunning()
+        return self.github_panel._writing(str(self.controller.working_dir))
 
     def _take_github_prompt(self, text: str, folder: str) -> None:
         """Leave a request in the composer. It was made with text from GitHub, so the user reads it and sends it."""

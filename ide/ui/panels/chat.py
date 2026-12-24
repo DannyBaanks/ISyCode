@@ -1877,6 +1877,21 @@ class ChatPanel(QWidget):
         self._scroll_to_bottom()
         return card
 
+    def add_replayed_tool(self, segment: dict) -> None:
+        """A saved tool call, as a compact card like the live one."""
+        card = self.add_tool_call(segment.get("name", "herramienta"), segment.get("arguments") or {})
+        if card is None:
+            return
+        success = segment.get("success")
+        result = segment.get("result") or ""
+        duration = segment.get("duration")
+        if duration is not None:
+            result = (result + f"\n\nDuración guardada: {duration:.1f} s").strip()
+        card.set_result(bool(success) if success is not None else True, result, "",
+                        error_code=segment.get("error_code", ""))
+        if success is None:
+            card.status_label.setText("guardada · sin estado")
+
     def end_assistant_stream(self, reasoning_status="turno cerrado · puede ser parcial") -> None:
         if self._streaming_bubble is not None:
             bubble = self._streaming_bubble

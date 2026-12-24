@@ -26,6 +26,127 @@ def wire_family(protocol: str) -> str:
     return OPENAI_WIRE if protocol in {"openai", "openai-compatible", "nvidia"} else protocol
 
 
+def _tool_args(raw) -> dict:
+    if isinstance(raw, dict):
+        return raw
+    if isinstance(raw, str):
+        try:
+            found = json.loads(raw)
+            return found if isinstance(found, dict) else {"valor": found}
+        except ValueError:
+            return {"texto": raw[:2000]}
+    return {}
+
+
+def _result_text(raw) -> str:
+    if isinstance(raw, str):
+        text = raw
+    elif isinstance(raw, list):
+        text = "\n".join(str(part.get("text") or part.get("content") or "") if isinstance(part, dict) else str(part)
+                         for part in raw)
+    elif raw is None:
+        text = ""
+    else:
+        text = json.dumps(raw, ensure_ascii=False, default=str)
+    if len(text) > 12000:
+        text = text[:12000] + "\n\n… Resultado recortado en la vista guardada; el wire conserva el original."
+    return text
+
+
+def replay_segments(wire, events) -> list[dict]:
+    """One turn as the user saw it live: text and tool cards in their real order.
+
+    The wire of a turn carries the whole history, so only what follows its last
+    user message belongs to the turn. Tool events add success, error code and
+    duration, and cover calls whose wire was lost to a provider change: those
+    cards say their arguments were not kept instead of pretending there were
+    no tools. This is a view; nothing here feeds back into the model history.
+    """
+    messages = [m for m in (wire or []) if isinstance(m, dict)]
+    last_user = max((i for i, m in enumerate(messages) if m.get("role") == "user"), default=-1)
+    tail = messages[last_user + 1:]
+    finished, started = {}, {}
+    for event in events or []:
+        payload = event.get("payload") or event
+        if payload.get("type") == "tool_started":
+            started[payload.get("call_id", "")] = event.get("created", "")
+        elif payload.get("type") == "tool_finished":
+            finished[payload.get("call_id", "")] = (payload, event.get("created", ""))
+    segments, cards = [], {}
+
+    def card(call_id, name, args):
+        made = {"kind": "tool", "call_id": str(call_id or ""), "name": str(name or "herramienta"),
+                "arguments": _tool_args(args), "result": "", "success": None,
+                "error_code": "", "duration": None, "kept": True}
+        segments.append(made)
+        if made["call_id"]:
+            cards[made["call_id"]] = made
+        return made
+
+    for message in tail:
+        role = message.get("role")
+        content = message.get("content")
+        if role == "assistant":
+            if isinstance(content, str) and content.strip():
+                segments.append({"kind": "text", "text": content})
+            for call in message.get("tool_calls") or []:
+                if isinstance(call, dict):
+                    fn = call.get("function") or {}
+                    card(call.get("id"), fn.get("name") or call.get("name"), fn.get("arguments") or call.get("arguments"))
+            if isinstance(content, list):
+                for part in content:
+                    if not isinstance(part, dict):
+                        continue
+                    if part.get("type") == "text" and str(part.get("text") or "").strip():
+                        segments.append({"kind": "text", "text": part["text"]})
+                    elif part.get("type") == "tool_use":
+                        card(part.get("id"), part.get("name"), part.get("input"))
+        elif role == "tool":
+            made = cards.get(str(message.get("tool_call_id") or ""))
+            if made is not None:
+                made["result"] = _result_text(content)
+        elif role == "user" and isinstance(content, list):
+            for part in content:
+                if isinstance(part, dict) and part.get("type") == "tool_result":
+                    made = cards.get(str(part.get("tool_use_id") or ""))
+                    if made is not None:
+                        made["result"] = _result_text(part.get("content"))
+                        if part.get("is_error"):
+                            made["success"] = False
+        parts = message.get("parts")
+        if isinstance(parts, list):
+            for part in parts:
+                if not isinstance(part, dict):
+                    continue
+                call = part.get("functionCall") or part.get("function_call")
+                if isinstance(call, dict):
+                    card(call.get("id") or call.get("name"), call.get("name"), call.get("args") or call.get("arguments"))
+                answer = part.get("functionResponse") or part.get("function_response")
+                if isinstance(answer, dict):
+                    made = cards.get(str(answer.get("id") or answer.get("name") or ""))
+                    if made is not None:
+                        made["result"] = _result_text(answer.get("response"))
+    for call_id, (payload, ended) in finished.items():
+        made = cards.get(str(call_id))
+        if made is None:
+            made = card(call_id, payload.get("tool"), {})
+            made["kept"] = False
+            made["result"] = "Los argumentos y el resultado de esta llamada no quedaron guardados; " \
+                             "solo su nombre y su estado."
+        made["success"] = bool(payload.get("success"))
+        made["error_code"] = str(payload.get("error_code") or "")
+        began = started.get(call_id, "")
+        if began and ended:
+            try:
+                from datetime import datetime
+                delta = (datetime.fromisoformat(ended.replace("Z", "+00:00"))
+                         - datetime.fromisoformat(began.replace("Z", "+00:00"))).total_seconds()
+                made["duration"] = max(0.0, delta)
+            except ValueError:
+                pass
+    return segments
+
+
 class ConversationStore:
     def __init__(self, workspace: str | Path):
         self.workspace = Path(workspace).resolve()
@@ -265,6 +386,17 @@ class ConversationStore:
         with self._connection() as db:
             return [{**dict(row), "payload": json.loads(row["payload"])} for row in
                     db.execute("SELECT * FROM events WHERE session=? ORDER BY seq", (session,))]
+
+    def turn_wires(self, session) -> dict:
+        """Saved wire per turn, for replaying tool cards. Read-only view data."""
+        with self._connection() as db:
+            wires = {}
+            for row in db.execute("SELECT id,wire FROM turns WHERE session=?", (session,)):
+                try:
+                    wires[row["id"]] = json.loads(row["wire"] or "[]")
+                except ValueError:
+                    wires[row["id"]] = []
+            return wires
 
 
 class ConversationService:
