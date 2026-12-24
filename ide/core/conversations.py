@@ -144,6 +144,23 @@ class ConversationStore:
         with self._connection() as db:
             return [dict(row) for row in db.execute("SELECT * FROM messages WHERE session=? ORDER BY seq", (session,))]
 
+
+    @staticmethod
+    def _clean_wire(history):
+        try:
+            from core.agent.providers.base import sanitize_openai_messages
+            history = sanitize_openai_messages(history)
+        except Exception:
+            pass
+        deduped = []
+        for message in history:
+            if (deduped and message.get("role") == "user"
+                    and deduped[-1].get("role") == "user"
+                    and deduped[-1].get("content") == message.get("content")):
+                continue
+            deduped.append(message)
+        return deduped
+
     def wire_history(self, session: str, protocol: str, exclude_turn: str = "") -> list[dict]:
         with self._connection() as db:
             row = db.execute("SELECT id,wire,protocol FROM turns WHERE session=? AND status='completed' ORDER BY created DESC LIMIT 1", (session,)).fetchone()
@@ -152,10 +169,10 @@ class ConversationStore:
                 last = db.execute("SELECT MAX(seq) FROM messages WHERE turn=?", (row["id"],)).fetchone()[0] or 0
                 history.extend({"role": item["role"], "content": item["content"]}
                                for item in db.execute("SELECT role,content FROM messages WHERE session=? AND seq>? AND turn!=? AND role IN ('user','assistant') ORDER BY seq", (session, last, exclude_turn)))
-                return history
+                return self._clean_wire(history)
             # A different wire protocol cannot reuse the old provider's tool blocks.
-            return [{"role": item["role"], "content": item["content"]}
-                    for item in db.execute("SELECT role,content FROM messages WHERE session=? AND turn!=? AND role IN ('user','assistant') ORDER BY seq", (session, exclude_turn))]
+            return self._clean_wire([{"role": item["role"], "content": item["content"]}
+                    for item in db.execute("SELECT role,content FROM messages WHERE session=? AND turn!=? AND role IN ('user','assistant') ORDER BY seq", (session, exclude_turn))])
 
     def begin(self, session: str, prompt: str, provider: str, model: str, protocol: str) -> str:
         identifier, now = uuid.uuid4().hex, utc_now()

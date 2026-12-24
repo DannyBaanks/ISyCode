@@ -12,6 +12,13 @@ def agent_failure(exc: Exception, agent=None) -> dict:
     elif isinstance(exc, httpx.HTTPStatusError):
         status = exc.response.status_code
         code, message = f"PROVIDER_HTTP_{status}", f"El provider respondió HTTP {status}. Revisa su disponibilidad y configuración."
+        try:
+            error = exc.response.json().get("error", {})
+            param = error.get("param") if isinstance(error, dict) else None
+            if isinstance(param, str) and param and all(c.isalnum() or c in "_.-[]" for c in param):
+                message += f" Campo rechazado: {param}."
+        except Exception:
+            pass
     elif isinstance(exc, httpx.TimeoutException):
         code, message = "PROVIDER_TIMEOUT", "Se agotó el tiempo de espera del provider. La salida recibida es parcial."
     elif isinstance(exc, httpx.TransportError):

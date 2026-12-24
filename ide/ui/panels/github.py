@@ -24,7 +24,7 @@ from core.github_local import LocalCopy, LocalMap, copies_of, suggested_roots
 from core.github_service import GitHubError
 from core.signature import signed
 from ui import theme
-from ui.gh_views import (CommitPage, Compose, Confirm, DiffPane, Home, IssuePage, PullPage, ReleasePage, RepoPage, RepoRail, RunPage,
+from ui.gh_views import (CommitPage, Compose, Confirm, DiffPane, Home, IssuePage, MergeDialog, PullPage, ReleasePage, RepoPage, RepoRail, RunPage,
                          ScanDialog, Welcome, commit_row, issue_row, many, pull_row, run_row)
 from ui.gh_widgets import Spinner, button, full_date, plain
 from ui.icons import icon
@@ -310,6 +310,7 @@ class GitHubPanel(QWidget):
     def _job(self, operation, ready, *, mutating=False, failed=None, notice=""):
         """Local Git and every write. The agent and these operations wait for each other."""
         if self._writing():
+            self._set_notice("Ya hay una operación de Git en curso; espera a que termine y vuelve a intentarlo.", "error")
             return False
         if self._guarded():
             self._set_notice("Detén el turno del agente antes de cambiar esta carpeta desde GitHub.", "error")
@@ -1104,7 +1105,95 @@ class GitHubPanel(QWidget):
 
     def preview_pull(self):
         sync, repo = self._sync(), self._selected_repo
-        self._job(lambda: sync.preview_pull(repo), self._review_pull)
+        state = self._states.get(self._selected_folder)
+        if state is not None and state.ahead and state.behind:
+            self._diverged()
+            return
+        self._job(lambda: sync.preview_pull(repo), self._review_pull,
+                  failed=lambda text: self._diverged() if "solo atrasada" in text else self._write_failed(text))
+
+    def _diverged(self):
+        """A diverged branch gets the real exits, like gh: integrate, branch+PR, or lease."""
+        sync, repo, folder = self._sync(), self._selected_repo, self._selected_folder
+        default = self._overviews.get(repo, {}).get("branch", "")
+
+        def ask(info):
+            if self._writing():
+                QTimer.singleShot(20, self, lambda: ask(info))
+                return
+            mine = "\n".join("  · " + c for c in info["mine"][:10]) or "  · (ninguno)"
+            theirs = "\n".join("  · " + c for c in info["theirs"][:10]) or "  · (ninguno)"
+            lines = [
+                f"{info['branch']} divergió: tienes {many(info['ahead'], 'commit', 'commits')} por subir "
+                f"y GitHub tiene {many(info['behind'], 'commit', 'commits')} que tu carpeta no tiene.",
+                "Tu commit:\n" + mine,
+                "En GitHub:\n" + theirs,
+                "Antes de reescribir nada guardo una rama de rescate local con tu commit tal como está.",
+            ]
+            if info["dirty"]:
+                lines.append(f"Ojo: hay {many(info['dirty'], 'cambio sin commit', 'cambios sin commit')}; "
+                             "integrar requiere la carpeta limpia.")
+            choices = [
+                ("rebase", f"Bajar integrando (rebase): tu commit queda encima de los de GitHub"),
+                ("merge", "Bajar integrando (merge): un commit de unión con los de GitHub"),
+                ("branch", f"Subir tu commit en otra rama y abrir PR hacia {default or info['branch']}, sin tocar {info['branch']}"),
+                ("force", f"Force-with-lease: {info['branch']} en GitHub pasa a ser tu versión; "
+                          f"se pierden de esa rama los {many(info['behind'], 'commit', 'commits')} de arriba"),
+            ]
+            dialog = Confirm("Rama divergida", lines, "Hacerlo", choices=choices, who=self._login, parent=self)
+            if dialog.exec() != QDialog.DialogCode.Accepted:
+                self._set_notice("No se tocó nada; la rama sigue divergida.")
+                return
+            choice = dialog.choice.currentData()
+            if choice == "force":
+                sure = Confirm("Force-with-lease", [
+                    f"{info['branch']} en GitHub dejará de tener estos commits:", theirs,
+                    "Solo se ejecuta si GitHub sigue exactamente donde lo viste (lease), "
+                    "y tu commit queda respaldado en una rama de rescate local.",
+                    "Si otra persona trabaja sobre esos commits, esto le rompe la rama."],
+                    "Sí, forzar con lease", danger=True, who=self._login, parent=self)
+                if sure.exec() != QDialog.DialogCode.Accepted:
+                    self._set_notice("No se forzó nada.")
+                    return
+            self._diverged_do(info, choice)
+
+        self._job(lambda: sync.divergence(repo), ask, notice="Comprobando la divergencia con GitHub…")
+
+    def _diverged_do(self, info, choice):
+        sync, repo, folder = self._sync(), self._selected_repo, self._selected_folder
+        default = self._overviews.get(repo, {}).get("branch", "") or info["branch"]
+
+        def done(text):
+            def ready(_result):
+                self._set_notice(text, "success")
+                self.folder_touched(folder)
+                self._statuses.pop(folder, None)
+                self._status = None
+                self._load_overview()
+                self._show_local()
+                self._refresh_state()
+            return ready
+
+        if choice in {"rebase", "merge"}:
+            self._job(lambda: sync.integrate_diverged(repo, choice, operator_approved=True),
+                      done(f"Integrado con {choice}; ya puedes subir {info['branch']} (rescate guardado)."),
+                      mutating=True, notice="Integrando los commits de GitHub…")
+        elif choice == "force":
+            self._job(lambda: sync.force_with_lease(repo, info["target"], operator_approved=True),
+                      done(f"{info['branch']} en GitHub ya es tu versión (force-with-lease, rescate guardado)."),
+                      mutating=True, notice="Forzando con lease…")
+        else:
+            name = f"isycode/{info['branch']}-{info['head'][:8]}"
+
+            async def publish():
+                await sync.publish_as_branch(repo, name, operator_approved=True)
+                title = info["mine"][0].split(" ", 1)[1] if info["mine"] else name
+                return await self.service.create_pull(repo, name, default, title, "", True,
+                                                      operator_approved=True)
+
+            self._job(publish, done(f"Tu commit subió en {name} y el PR hacia {default} quedó abierto; "
+                                    f"{info['branch']} no se tocó."),
+                      mutating=True, notice="Subiendo la rama y abriendo el PR…")
 
     def _review_pull(self, preview):
         dialog = QDialog(self)
@@ -1371,6 +1460,7 @@ class GitHubPanel(QWidget):
         folder, repo = self._selected_folder, self._selected_repo
         state, known = self._states.get(folder), self._overviews.get(repo) or self._repos.get(repo, {})
         if not folder or state is None:
+            self._write_failed("Todavía no conozco el estado de esta carpeta; espera a que termine de leerse o elige la carpeta otra vez.")
             return
         if self.busy_guard() or self._writing():
             self._write_failed("Espera a que termine la operación en curso antes de crear el commit.")
@@ -1418,7 +1508,7 @@ class GitHubPanel(QWidget):
             if not self._job(lambda: sync.commit_review(result, message, operator_approved=True),
                              lambda head: written(head, result.branch, push), mutating=True, failed=refused,
                              notice="Creando el commit…"):
-                dialog.fail(self.notice.text())
+                dialog.fail(self.notice.text() or "No se pudo crear el commit: hay otra operación en curso. Espera y vuelve a intentarlo.")
 
         def refused(text):
             dialog.fail(text)
@@ -1456,6 +1546,9 @@ class GitHubPanel(QWidget):
     def push_branch(self) -> None:
         state, repo, folder = self._states.get(self._selected_folder), self._selected_repo, self._selected_folder
         if state is None or not state.branch:
+            return
+        if state.ahead and state.behind:
+            self._diverged()
             return
         default = self._overviews.get(repo, {}).get("branch", "")
         what = (many(state.ahead, "commit", "commits") + " de " if state.ahead and state.published else "la rama ") + state.branch
@@ -1624,15 +1717,22 @@ class GitHubPanel(QWidget):
         name, sha = f"#{number} {pull['title']}", pull["sha"]
         methods = [(method, {"merge": "Commit de unión (conserva los commits)", "squash": "Squash (todo en un commit)", "rebase": "Rebase (commits en fila)"}[method])
                    for method in ("merge", "squash", "rebase") if method in pull["methods"]]
-        if key in {"merge", "auto"}:
-            waits = key == "auto"
-            dialog = self._ask("Unir cuando pase la CI" if waits else "Unir PR",
-                               [name, f"{pull['head']}  →  {pull['base']}, en {repo}. " + ("GitHub lo une solo cuando todas las pruebas exigidas pasen." if waits else pull["verdict"][0] + ".")],
-                               "Programar" if waits else "Unir", choices=methods)
+        if key == "auto":
+            dialog = self._ask("Unir cuando pase la CI",
+                               [name, f"{pull['head']}  →  {pull['base']}, en {repo}. GitHub lo une solo cuando todas las pruebas exigidas pasen."],
+                               "Programar", choices=methods)
             if dialog:
-                method, call = dialog.chosen(), self.service.merge_when_green if waits else self.service.merge
-                self._write(lambda: call(repo, number, sha, method, operator_approved=True),
-                            "GitHub lo unirá cuando pase la CI." if waits else f"PR #{number} unido a {pull['base']}.", self._pull_changed)
+                method = dialog.chosen()
+                self._write(lambda: self.service.merge_when_green(repo, number, sha, method, operator_approved=True),
+                            "GitHub lo unirá cuando pase la CI.", self._pull_changed)
+        elif key == "merge":
+            bypass = self.pull_page.bypass_checked()
+            dialog = MergeDialog(pull, methods, who=self._login, bypass=bypass, parent=self)
+            if dialog.exec() == QDialog.DialogCode.Accepted:
+                method, title, message = dialog.chosen(), dialog.title_text(), dialog.text()
+                self._write(lambda: self.service.merge(repo, number, sha, method, title=title, message=message,
+                                                       operator_approved=True),
+                            f"PR #{number} unido a {pull['base']}" + (" con bypass." if bypass else "."), self._pull_changed)
         elif key == "ready":
             if self._ask("Marcar listo para revisar", [name, "Deja de ser borrador y avisa a quien deba revisarlo."], "Marcar listo"):
                 self._write(lambda: self.service.mark_ready(repo, number, operator_approved=True), "Ya no es borrador.", self._pull_changed)

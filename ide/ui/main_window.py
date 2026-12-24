@@ -35,6 +35,7 @@ from .effects import BeamWipe, LandingLines
 from .icons import icon, model_icon, provider_icon
 from .motion import motion
 from .panels.settings import SettingsPanel
+from .panels.systems import SystemsPanel
 import os
 from core.desktop_tools import talks_to_github
 from core.provider_service import ModelPingStore, PingResult, ProviderService
@@ -616,6 +617,9 @@ class MainWindow(QMainWindow):
         self.github_panel.project_state_changed.connect(self._project_git_state)
         self.github_panel.prompt_requested.connect(self._take_github_prompt)
         self.panel_bar.add_panel("GitHub", self.github_panel, status="")
+
+        self.systems_panel = SystemsPanel(self.controller)
+        self.panel_bar.add_panel("Sistemas", self.systems_panel, status="")
 
         # Editor panel
         self.editor_panel = EditorPanel(self.controller)

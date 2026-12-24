@@ -595,9 +595,9 @@ class LocalStrip(QFrame):
                  "create": here and bool(default) and bool(branch) and branch != default and current is None,
                  "current": here and current is not None and branch != default}
         self.buttons["push"].setText("Subir rama…" if unpublished else f"Subir {many(ahead or 0, 'commit', 'commits')}…")
-        self.buttons["pull"].setEnabled(status is None or not status.fresh or status.can_update)
+        self.buttons["pull"].setEnabled(True)  # diverged opens the exits dialog, not a dead button
         self.buttons["pull"].setToolTip("" if self.buttons["pull"].isEnabled() else
-                                        "Guarda o quita tus cambios locales antes: bajar solo avanza una carpeta limpia y sin commits propios.")
+                                        "Bajar o integrar los cambios de GitHub; si la rama divergió, eliges cómo.")
         if current:
             self.buttons["current"].setText(f"PR #{current['number']} · {current['verdict'][0]}")
             self.buttons["current"].setProperty("number", current["number"])
@@ -898,6 +898,14 @@ class PullPage(DetailPage):
         self.checks.opened.connect(lambda target: target and target[0] and self.check_opened.emit(*target))
         self.tabs.addTab(self.checks, "Pruebas")
         self.tabs.currentChanged.connect(lambda index: index == 1 and self.diff_needed.emit())
+        self.merge_note = plain("", "repoDescription")
+        self.merge_note.hide()
+        self.bypass = QCheckBox("Mergear con bypass: saltar las reglas de la rama")
+        self.bypass.setAccessibleName("Mergear con bypass")
+        self.bypass.hide()
+        self.bypass.toggled.connect(lambda _checked: self._merge_state())
+        self.box.addWidget(self.merge_note)
+        self.box.addWidget(self.bypass)
         self.box.addWidget(self.tabs, 1)
 
     def start(self, repo: str, number: int, title: str = "") -> None:
@@ -911,6 +919,9 @@ class PullPage(DetailPage):
         for made in self.buttons.values():
             made.hide()
         self.buttons["web"].show()
+        self.merge_note.hide()
+        self.bypass.hide()
+        self.bypass.setChecked(False)
 
     def show_pull(self, pull: dict) -> None:
         fresh = self.data.get("number") != pull["number"] or self.data.get("repo") != pull["repo"]
@@ -936,16 +947,65 @@ class PullPage(DetailPage):
         self.checks.set_rows(rows)
         opened = pull["state"] == "OPEN"
         tone = tone_of(pull["ci"])
-        blocked = pull["mergeable"] != "MERGEABLE" or pull["merge_state"] in {"BLOCKED", "DIRTY"} or tone in {"err", "run"}
         show = {"merge": opened and pull["can_merge"] and not pull["draft"], "ready": opened and pull["draft"] and pull["can_edit"],
                 "auto": opened and pull["can_merge"] and pull["auto_allowed"] and tone == "run" and not pull["auto"] and not pull["draft"],
                 "fix": failed > 0 and opened, "ai-review": opened, "copy": opened, "comment": True, "review": opened and not pull["mine"],
                 "state": pull["can_edit"] and pull["state"] != "MERGED", "web": True}
         for key, visible in show.items():
             self.buttons[key].setVisible(visible)
-        self.buttons["merge"].setEnabled(not blocked and bool(pull["methods"]))
-        self.buttons["merge"].setToolTip("" if not blocked else "No se puede unir todavía: " + pull["verdict"][0].lower() + ".")
+        self._merge_state()
         self.buttons["state"].setText("Cerrar…" if opened else "Reabrir…")
+
+    def bypass_checked(self) -> bool:
+        return not self.bypass.isHidden() and self.bypass.isChecked()
+
+    def _merge_state(self) -> None:
+        """The merge box: what blocks, and the bypass checkbox when GitHub allows one.
+
+        Conflicts never merge. Rule blockers (required checks, reviews) merge only with
+        the checkbox on, and only when the API proved this account may bypass; without
+        that proof the button stays off and says why.
+        """
+        pull = self.data
+        if not pull:
+            return
+        gate = pull.get("gate") or {}
+        blockers = list(gate.get("blockers") or [])
+        tone = tone_of(pull["ci"])
+        if tone == "run" and not blockers:
+            blockers = ["La CI sigue corriendo"]
+        elif tone == "err" and not blockers:
+            blockers = ["La CI falló"]
+        hard = pull["mergeable"] == "CONFLICTING" or pull["merge_state"] == "DIRTY" or pull["draft"]
+        opened = pull["state"] == "OPEN" and pull["can_merge"]
+        may_bypass = gate.get("bypass") is True
+        self.bypass.setVisible(opened and bool(blockers) and may_bypass and not hard)
+        if self.bypass.isHidden():
+            self.bypass.setChecked(False)
+        lines = []
+        if opened and blockers:
+            lines.append("Para unir falta: " + "; ".join(blockers) + ".")
+            if may_bypass:
+                lines.append("Tu cuenta puede saltar estas reglas con bypass: " + (gate.get("bypass_reason") or "bypass disponible") +
+                             ". Activa la palomita y el botón se enciende, como en GitHub.")
+            elif gate.get("bypass") is None:
+                lines.append("La API no confirmó si tu cuenta tiene bypass; sin esa prueba no se salta nada.")
+            elif gate.get("protected"):
+                lines.append("Sin bypass para tu cuenta: " + (gate.get("bypass_reason") or "las reglas también te aplican") + ".")
+        lines += [note for note in gate.get("notes") or [] if opened]
+        self.merge_note.setText(chr(10).join(lines))
+        self.merge_note.setVisible(bool(lines))
+        enabled = opened and not hard and bool(pull["methods"]) and (not blockers or self.bypass_checked())
+        self.buttons["merge"].setEnabled(enabled)
+        if enabled and self.bypass_checked():
+            tip = "Unir saltando las reglas de la rama (bypass). Se pedirá confirmación."
+        elif hard:
+            tip = "No se puede unir: " + pull["verdict"][0].lower() + "."
+        elif blockers:
+            tip = "No se puede unir todavía: " + blockers[0].lower() + "."
+        else:
+            tip = ""
+        self.buttons["merge"].setToolTip(tip)
 
 
 class IssuePage(DetailPage):
@@ -1151,6 +1211,69 @@ class Compose(Confirm):
         self.accept_button.setEnabled(bool(self.subject.text().strip()))
 
 
+class MergeDialog(Confirm):
+    """GitHub's merge box: method, commit title and message, e-mail state, bypass oath.
+
+    With bypass on, the accept button stays off until the operator checks that they know
+    the branch rules are being skipped. The e-mail line says what the API could prove:
+    verified primary, unverified, or not readable without the ``user`` scope.
+    """
+
+    def __init__(self, pull: dict, methods: list[tuple[str, str]], *, who: str = "", bypass=False, parent=None):
+        gate = pull.get("gate") or {}
+        lines = [f"#{pull['number']} {pull['title']}", f"{pull['head']}  →  {pull['base']}, en {pull['repo']}."]
+        if bypass:
+            lines.append("BYPASS: se saltan las reglas de la rama (" + "; ".join(gate.get("blockers") or ["reglas sin cumplir"]) +
+                         "). GitHub lo registra como merge con bypass de tu cuenta.")
+        email = pull.get("email") or {}
+        if email.get("known") and email.get("verified"):
+            lines.append("El commit saldrá con tu correo principal verificado" +
+                         (f" ({email['masked']})" if email.get("masked") else "") + ".")
+        elif email.get("known"):
+            lines.append("Ojo: tu correo principal no está verificado en GitHub; el commit puede salir sin verificar.")
+        else:
+            lines.append("No pude leer tus correos (la sesión de gh no trae el permiso user), "
+                         "así que no confirmo si el commit saldrá verificado.")
+        defaults = pull.get("merge_defaults") or {}
+        if defaults.get("delete_branch"):
+            lines.append("El repositorio borra la rama del PR al unir.")
+        super().__init__("Unir PR con bypass" if bypass else "Unir PR", lines, "Unir con bypass" if bypass else "Unir",
+                         who=who, text="", placeholder="Mensaje del commit (opcional)", choices=methods,
+                         danger=bypass, parent=parent)
+        self.pull = pull
+        self.subject = QLineEdit("")
+        self.subject.setPlaceholderText("Título del commit")
+        self.box.insertWidget(self.box.indexOf(self.edit), self.subject)
+        self.oath = QCheckBox("Entiendo que salto las reglas de la rama y quiero unir así")
+        self.oath.setVisible(bypass)
+        self.box.insertWidget(self.box.indexOf(self.edit) + 1, self.oath)
+        self.oath.toggled.connect(lambda _checked: self._sync())
+        self.choice.currentIndexChanged.connect(lambda _index: self._prefill())
+        self._prefill()
+        self.setMinimumWidth(560)
+
+    def _prefill(self) -> None:
+        pull, method = self.pull, self.chosen()
+        defaults = pull.get("merge_defaults") or {}
+        if method == "squash":
+            title = pull["title"] + f" (#{pull['number']})"
+            message = pull.get("body") or ""
+        elif method == "rebase":
+            title, message = "", ""
+        else:
+            title = f"Merge pull request #{pull['number']} from {pull['head']}"
+            message = pull["title"] if defaults.get("merge_message") == "PR_TITLE" else ""
+        self.subject.setText(title)
+        self.edit.setPlainText(message[:4000])
+        self._sync()
+
+    def _sync(self) -> None:
+        self.accept_button.setEnabled(self.oath.isHidden() or self.oath.isChecked())
+
+    def title_text(self) -> str:
+        return self.subject.text().strip()
+
+
 class ScanDialog(QDialog):
     def __init__(self, folders: list[str], parent=None):
         super().__init__(parent)
@@ -1174,5 +1297,5 @@ class ScanDialog(QDialog):
         box.addWidget(buttons)
 
 
-__all__ = ["CommitPage", "Compose", "Confirm", "Home", "IssuePage", "PullPage", "QMenu", "QStackedWidget", "ReleasePage",
+__all__ = ["CommitPage", "Compose", "Confirm", "MergeDialog", "Home", "IssuePage", "PullPage", "QMenu", "QStackedWidget", "ReleasePage",
            "RepoPage", "RepoRail", "RunPage", "ScanDialog", "Welcome", "commit_row", "issue_row", "many", "pull_row", "run_row"]

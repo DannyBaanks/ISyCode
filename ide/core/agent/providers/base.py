@@ -16,7 +16,7 @@ class ProviderConfig:
     model: str
     endpoint: str
     timeout: float = 30.0
-    max_tokens: int = 4096
+    max_tokens: int = 16384
     temperature: float = 0.7
     extra_headers: dict = field(default_factory=dict)
     auth: str = "api_key"
@@ -97,6 +97,35 @@ class ToolCall:
     name: str
     arguments: dict
 
+
+_ALLOWED_MESSAGE_KEYS = {
+    "system": {"role", "content"},
+    "user": {"role", "content"},
+    "assistant": {"role", "content", "tool_calls"},
+    "tool": {"role", "content", "tool_call_id"},
+}
+
+
+def sanitize_openai_messages(messages: list[dict]) -> list[dict]:
+    """Strip fields strict OpenAI-compatible gateways reject (Adaption 400).
+
+    Saved wire history from before the tool-message fix still carries
+    ``name``/``tool_name`` on tool messages, and it is reused across
+    providers sharing the openai-compatible protocol, so every retry
+    re-sent the poisoned field. Keep only the documented wire keys per
+    role; unknown roles pass through untouched.
+    """
+    cleaned = []
+    for message in messages or []:
+        if not isinstance(message, dict):
+            cleaned.append(message)
+            continue
+        allowed = _ALLOWED_MESSAGE_KEYS.get(message.get("role"))
+        if allowed is None:
+            cleaned.append(message)
+        else:
+            cleaned.append({k: v for k, v in message.items() if k in allowed})
+    return cleaned
 
 class BaseProvider(ABC):
     def __init__(self, config: ProviderConfig, secret_broker):

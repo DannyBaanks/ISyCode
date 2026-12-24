@@ -145,14 +145,20 @@ class ReviewedActions(LocalActions):
         # The agent takes the same lock in the project it works on. Another folder gets no files of the IDE.
         state = project_state(self.folder)
         lock = state / "workspace-edit.lock" if state.is_dir() else state_home() / "github-commit.lock"
-        async with async_state_lock(lock):
-            if review != await self.review(review.repo, review.paths):
-                raise GitHubError("La rama o los archivos cambiaron. Vuelve a revisar el diff.")
-            # --only accepts new files with intent-to-add and leaves unrelated staged changes alone.
-            if review.new:
-                await self._git(["add", "--intent-to-add", "--", *(":(literal)" + p for p in review.new)])
-            await self._git(["commit", "--only", "-m", message.strip(), "--", *(":(literal)" + p for p in review.paths)])
-            return (await self._git(["rev-parse", "--verify", "HEAD"])).stdout.decode().strip()
+        try:
+            async with async_state_lock(lock):
+                return await self._commit_locked(review, message)
+        except TimeoutError as exc:
+            raise GitHubError(str(exc)) from None
+
+    async def _commit_locked(self, review, message):
+        if review != await self.review(review.repo, review.paths):
+            raise GitHubError("La rama o los archivos cambiaron. Vuelve a revisar el diff.")
+        # --only accepts new files with intent-to-add and leaves unrelated staged changes alone.
+        if review.new:
+            await self._git(["add", "--intent-to-add", "--", *(":(literal)" + p for p in review.new)])
+        await self._git(["commit", "--only", "-m", message.strip(), "--", *(":(literal)" + p for p in review.paths)])
+        return (await self._git(["rev-parse", "--verify", "HEAD"])).stdout.decode().strip()
 
     async def push_head(self, repo, branch, head, *, operator_approved=False):
         if operator_approved is not True:

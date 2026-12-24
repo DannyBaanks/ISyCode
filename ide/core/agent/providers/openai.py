@@ -3,7 +3,7 @@
 from __future__ import annotations
 import json
 from typing import AsyncIterator
-from .base import BaseProvider, ProviderConfig, CompletionResponse, ProviderEvent, ProviderError, ToolCall, convert_tool_calls_openai
+from .base import BaseProvider, ProviderConfig, CompletionResponse, ProviderEvent, ProviderError, ToolCall, convert_tool_calls_openai, sanitize_openai_messages
 import re
 
 _STRAY_TAG_RE = re.compile(r"</?(?:think|thought|tool_call|function)(?:\s+[^>]*)?>", re.IGNORECASE)
@@ -71,7 +71,7 @@ class _ThinkStreamSplitter:
 
 class OpenAIProvider(BaseProvider):
     async def stream_completion(self, messages: list[dict], tools: list = None):
-        payload = {"model": self.config.model, "messages": messages,
+        payload = {"model": self.config.model, "messages": sanitize_openai_messages(messages),
                    "temperature": self.config.temperature, "max_tokens": self.config.max_tokens,
                    "stream": True}
         if tools:
@@ -167,7 +167,7 @@ class OpenAIProvider(BaseProvider):
         headers = self._build_headers()
         payload = {
             "model": self.config.model,
-            "messages": messages,
+            "messages": sanitize_openai_messages(messages),
             "temperature": self.config.temperature,
             "max_tokens": self.config.max_tokens,
         }
@@ -200,7 +200,7 @@ class OpenAIProvider(BaseProvider):
         headers = self._build_headers()
         payload = {
             "model": self.config.model,
-            "messages": messages,
+            "messages": sanitize_openai_messages(messages),
             "temperature": self.config.temperature,
             "max_tokens": self.config.max_tokens,
             "stream": True,
