@@ -85,7 +85,11 @@ def validate_config(name: str, config: dict) -> dict:
     if parsed.scheme not in {"http", "https"} or not parsed.hostname or parsed.username or parsed.password or parsed.query or parsed.fragment:
         raise ValueError("El endpoint debe ser HTTP(S), sin credenciales, query ni fragmento.")
     timeout = config.get("timeout", 30.0)
-    maximum = config.get("max_tokens", 4096)
+    maximum = config.get("max_tokens", 16384)
+    if maximum == 4096:
+        # 4096 was the old written default; reasoning models burn it all
+        # thinking and die with PROVIDER_TOKEN_LIMIT before answering.
+        maximum = 16384
     temperature = config.get("temperature", 0.7)
     if isinstance(timeout, bool) or not isinstance(timeout, (int, float)) or not math.isfinite(timeout) or not 1 <= timeout <= 600:
         raise ValueError("Timeout: entre 1 y 600 segundos.")
