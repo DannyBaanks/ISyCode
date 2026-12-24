@@ -82,7 +82,7 @@ def test_policy_panel_table(qtbot, controller):
     panel = PolicyPanel(controller)
     qtbot.addWidget(panel)
     assert panel.table.rowCount() == len(controller.policy_rules())
-    assert panel.table.item(0, 0).text() == "network"
+    assert [panel.table.item(row, 0).text() for row in range(2)] == ["bash", "network"]
 
 
 def test_resident_panel_scan_and_query(qtbot, controller, tmp_path):

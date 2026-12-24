@@ -138,7 +138,7 @@ def test_auto_bash_switch_is_limited_to_the_current_conversation(qapp, monkeypat
 
     class WorkerStub:
         approval_mode = "auto"
-        allow_host_bash_session = False
+        allow_bash_session = False
         finished = SignalStub()
 
         def __init__(self):
@@ -151,13 +151,13 @@ def test_auto_bash_switch_is_limited_to_the_current_conversation(qapp, monkeypat
             self.answer = approval_id, answer
 
     win = MainWindow(controller=AppController(tmp_path))
-    win._session_id = "session-host-bash"
+    win._session_id = "session-bash"
     worker = WorkerStub()
     win._worker = worker
     monkeypatch.setattr(win, "sender", lambda: worker, raising=False)
 
     def accept_with_switch(dialog):
-        toggle = dialog.findChild(QCheckBox, "hostBashSessionSwitch")
+        toggle = dialog.findChild(QCheckBox, "bashSessionSwitch")
         assert toggle is not None and not toggle.isChecked()
         toggle.setChecked(True)
         allow = next(button for button in dialog.findChildren(QPushButton)
@@ -167,18 +167,18 @@ def test_auto_bash_switch_is_limited_to_the_current_conversation(qapp, monkeypat
 
     monkeypatch.setattr(QDialog, "exec", accept_with_switch)
     win._on_approval_requested(
-        "approval-host-bash", "host_bash", {"approval_kind": "host_bash", "command": "ziggrep -nE X ."},
+        "approval-bash", "bash", {"approval_kind": "bash", "command": "ziggrep -nE X ."},
         "Bash sin aislamiento\nAcceso a red, credenciales y archivos\n\nziggrep -nE X .",
     )
 
-    assert worker.answer == ("approval-host-bash", "conversation")
-    assert worker.allow_host_bash_session
-    assert win._host_bash_allow_session == ("session-host-bash", str(tmp_path.resolve()))
+    assert worker.answer == ("approval-bash", "conversation")
+    assert worker.allow_bash_session
+    assert win._bash_allow_session == ("session-bash", str(tmp_path.resolve()))
     win._worker = None
     win.close()
 
 
-def test_host_bash_session_approval_still_reviews_output_sharing(monkeypatch, tmp_path):
+def test_bash_asks_the_host_before_sharing_its_output(monkeypatch, tmp_path):
     captured = []
 
     async def fake_capture(_argv, **_kwargs):
@@ -188,13 +188,13 @@ def test_host_bash_session_approval_still_reviews_output_sharing(monkeypatch, tm
 
     async def approve(preview):
         captured.append(preview.approval_kind)
-        return "conversation" if preview.approval_kind == "host_bash" else True
+        return "conversation" if preview.approval_kind == "bash" else True
 
     result = asyncio.run(desktop_tools.bash(
         tmp_path, {"command": "printf resultado"}, "call-1", "modelo", approve, lambda: True
     ))
     assert result.success
-    assert captured == ["host_bash", "share_output"]
+    assert captured == ["bash", "share_output"]
 
 
 def test_streaming_markdown_and_copy(qapp):

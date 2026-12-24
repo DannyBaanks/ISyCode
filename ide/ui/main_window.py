@@ -35,6 +35,7 @@ from .icons import icon, provider_icon
 from .motion import motion
 from .panels.settings import SettingsPanel
 import os
+from core.desktop_tools import talks_to_github
 from core.provider_service import ModelPingStore, PingResult, ProviderService
 from core.ui_preferences import UiPreferences
 from .diff import render_diff
@@ -50,6 +51,14 @@ _STATUS_ES = {"completed": "completo", "complete": "completo", "applied": "aplic
 
 def _status_es(status: str) -> str:
     return _STATUS_ES.get(str(status).lower(), str(status))
+
+
+_BASH_RISK = ("Bash corre con tus permisos normales: puede cambiar archivos, acceder a la red y leer "
+              "lo que tu cuenta pueda leer. ")
+BASH_WARNING = {
+    False: _BASH_RISK + "Antes de mandar la salida al modelo te la muestro.",
+    True: _BASH_RISK + "En esta conversación ya no preguntaré, y la salida se mandará directo al modelo.",
+}
 
 
 class ConversationBashSwitch(QCheckBox):
@@ -174,7 +183,7 @@ class MainWindow(QMainWindow):
         self._last_prompt: str = ""
         self._discovered_models: dict[str, list[str]] = {}
         self._session_id: str | None = None
-        self._host_bash_allow_session: tuple[str, str] | None = None
+        self._bash_allow_session: tuple[str, str] | None = None
         self._provider_replacement_required = False
         self._pending_new_session = False
         self._close_retries = 0
@@ -407,9 +416,9 @@ class MainWindow(QMainWindow):
                 f"Proyecto: {self.controller.working_dir}\n\n"
                 "El agente podrá modificar y borrar archivos, ejecutar comandos permitidos, "
                 "consultar MCP y compartir memoria con el proveedor sin pedirte confirmación. "
-                "Puede haber pérdida de datos o consumo de tokens. Bash del sistema se activa aparte con un "
-                "interruptor en su aviso y solo para esta conversación; compartir salidas privadas sigue pidiendo "
-                "confirmación. Siguen vigentes las políticas del proyecto.\n\n"
+                "Puede haber pérdida de datos o consumo de tokens. Bash se activa aparte con un interruptor en su "
+                "aviso y solo para esta conversación. Con ese interruptor, lo que impriman Bash y Actions también "
+                "se manda al modelo sin mostrártelo antes. Siguen vigentes las políticas del proyecto.\n\n"
                 "Se desactiva al cambiar de conversación, de proyecto o al cerrar el IDE. ¿Continuar?",
                 QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.Cancel,
                 QMessageBox.StandardButton.Cancel)
@@ -599,6 +608,7 @@ class MainWindow(QMainWindow):
         self.github_panel = GitHubPanel(self.controller, busy_guard=lambda: self._agent_busy() or self._host_tool_busy())
         self.github_panel.folder_open_requested.connect(self._switch_workspace)
         self.github_panel.project_status_changed.connect(self._project_git_status)
+        self.github_panel.project_state_changed.connect(self._project_git_state)
         self.github_panel.prompt_requested.connect(self._take_github_prompt)
         self.panel_bar.add_panel("GitHub", self.github_panel, status="")
 
@@ -734,6 +744,18 @@ class MainWindow(QMainWindow):
         self.workspace.git_label.setText(status.branch or "HEAD separado")
         self.workspace.git_label.setToolTip(f"{status.local_changes} cambios locales · {status.upstream}\n{self.git_notice.text()}")
 
+    def _project_git_state(self, state) -> None:
+        """What the folder says by itself. It counts a push made from Bash or a terminal."""
+        words = [state.branch or "HEAD separado"]
+        if state.behind is not None:
+            words.append(f"{state.behind} por bajar")
+        if state.ahead is not None:
+            words.append(f"{state.ahead} por subir")
+        self.git_notice.setText(" · ".join(words))
+        self.git_notice.setToolTip(f"{state.folder}\nCambios locales: {state.dirty}")
+        self.workspace.git_label.setText(state.branch or "HEAD separado")
+        self.workspace.git_label.setToolTip(f"{state.dirty} cambios locales\n{self.git_notice.text()}")
+
     def _load_appearance(self) -> None:
         try:
             self._apply_appearance(self.ui_preferences.load())
@@ -769,7 +791,7 @@ class MainWindow(QMainWindow):
             self._stop_agent()
             return
         self._set_permissions("normal")
-        self._host_bash_allow_session = None
+        self._bash_allow_session = None
         self._session_id = None
         self.conversations_panel.set_current(self._session_id)
         self._provider_replacement_required = False
@@ -807,7 +829,7 @@ class MainWindow(QMainWindow):
         if session_id not in {item["id"] for item in self.controller.conversations.list()}:
             return
         self._set_permissions("normal")
-        self._host_bash_allow_session = None
+        self._bash_allow_session = None
         self._session_id = session_id
         self.conversations_panel.set_current(self._session_id)
         selected = next(item for item in self.controller.conversations.list() if item["id"] == session_id)
@@ -1297,7 +1319,7 @@ class MainWindow(QMainWindow):
             self.terminal_panel.on_workspace_changed()
         self.status_panel.refresh()
         self._set_permissions("normal")
-        self._host_bash_allow_session = None
+        self._bash_allow_session = None
         self._session_id = None
         self.conversations_panel.set_current(self._session_id)
         self._provider_replacement_required = False
@@ -1518,7 +1540,7 @@ class MainWindow(QMainWindow):
             attachments=staged_attachments or None)
         self._worker.approval_mode = self._permissions
         session_key = (self._session_id, str(self.controller.working_dir.resolve()))
-        self._worker.allow_host_bash_session = self._host_bash_allow_session == session_key
+        self._worker.allow_bash_session = self._bash_allow_session == session_key
         self.permissions.setEnabled(False)
         self._worker.text_chunk.connect(self._on_chunk)
         self._worker.reasoning_chunk.connect(self._on_reasoning)
@@ -1547,23 +1569,20 @@ class MainWindow(QMainWindow):
 
     def _on_approval_requested(self, approval_id: str, tool_name: str, args: dict, diff: str) -> None:
         kind = args.get("approval_kind")
-        if kind in {"host_bash", "share_output"}:
+        if kind in {"bash", "share_output"}:
             worker = self._worker
             if not worker or self.sender() is not worker:
                 return
             from PySide6.QtWidgets import QCheckBox, QPlainTextEdit
             dialog = QDialog(self)
-            dialog.resize(720, 500 if kind == "host_bash" else 450)
+            dialog.resize(720, 500 if kind == "bash" else 450)
             dialog.setWindowTitle(
-                "Bash del sistema · acceso amplio" if kind == "host_bash" else "Revisar salida privada"
+                "Bash" if kind == "bash" else "Revisar salida privada"
             )
             layout = QVBoxLayout(dialog)
             session_switch = None
-            if kind == "host_bash":
-                warning = QLabel(
-                    "Bash corre con tus permisos normales: puede cambiar archivos, acceder a la red y leer "
-                    "lo que tu cuenta pueda leer. El resultado solo se comparte con el modelo tras otra aprobación."
-                )
+            if kind == "bash":
+                warning = QLabel(BASH_WARNING[False])
                 warning.setWordWrap(True)
                 warning.setStyleSheet(f"color: {theme.WARN}; font-weight: 600; padding: 6px;")
                 layout.addWidget(warning)
@@ -1571,9 +1590,10 @@ class MainWindow(QMainWindow):
                     session_switch = ConversationBashSwitch(
                         "Permitir Bash automáticamente durante esta conversación"
                     )
-                    session_switch.setObjectName("hostBashSessionSwitch")
+                    session_switch.setObjectName("bashSessionSwitch")
                     session_switch.setToolTip(
-                        "Autoriza futuras llamadas Bash del agente solo en esta conversación. "
+                        "Los comandos Bash del agente se ejecutan y su salida se le manda sin más avisos, "
+                        "solo en esta conversación. "
                         "Una conversación nueva o reanudada empieza sin este permiso."
                     )
                     layout.addWidget(session_switch)
@@ -1587,7 +1607,7 @@ class MainWindow(QMainWindow):
             reject = QPushButton("Rechazar")
             reject.setDefault(True)
             reject.clicked.connect(dialog.reject)
-            allow = QPushButton("Ejecutar una vez" if kind == "host_bash" else "Compartir con el modelo")
+            allow = QPushButton("Ejecutar una vez" if kind == "bash" else "Compartir con el modelo")
             allow.setAutoDefault(False)
             allow.clicked.connect(dialog.accept)
             if session_switch is not None:
@@ -1596,6 +1616,7 @@ class MainWindow(QMainWindow):
                         "Permitir esta conversación y ejecutar" if enabled else "Ejecutar una vez"
                     )
                 )
+                session_switch.toggled.connect(lambda enabled: warning.setText(BASH_WARNING[enabled]))
             buttons.addWidget(reject)
             buttons.addWidget(allow)
             worker.finished.connect(dialog.reject)
@@ -1606,8 +1627,8 @@ class MainWindow(QMainWindow):
                 decision = "conversation" if allow_for_session else accepted
                 if allow_for_session:
                     session_key = (self._session_id, str(self.controller.working_dir.resolve()))
-                    self._host_bash_allow_session = session_key
-                    worker.allow_host_bash_session = True
+                    self._bash_allow_session = session_key
+                    worker.allow_bash_session = True
                 worker.resolve_approval(approval_id, decision)
             return
         self.changes_panel.refresh()
@@ -1690,6 +1711,11 @@ class MainWindow(QMainWindow):
         tool_name = event.get("tool", "")
         if not event.get("success") and tool_name in {"write", "edit"}:
             self._flight = None  # approved, but it could not be applied: nothing lands
+        if (event.get("evidence") or {}).get("command", {}).get("output"):  # Bash ran, even if it failed
+            command = str(event.get("arguments", {}).get("command", ""))
+            self.workspace.refresh_git_status()
+            self.github_panel.folder_touched(
+                self.controller.working_dir, remote=tool_name.startswith("local_") or talks_to_github(command))
         if event.get("success") and tool_name in {"write", "edit", "run_command"}:
             self.workspace.refresh_git_status()
             args = event.get("arguments", {})

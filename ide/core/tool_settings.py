@@ -6,7 +6,7 @@ import copy
 import json
 from pathlib import Path
 
-from core.desktop_tools import BASH, CI, DESKTOP, Presets, schema
+from core.desktop_tools import BASH, CI, DESKTOP, OLD_BASH, Presets, schema
 from core.ide_state import atomic_write, project_state, state_lock
 
 
@@ -21,6 +21,9 @@ class ToolSettings:
         data = json.loads(self.path.read_text())
         if not isinstance(data, dict) or any(not isinstance(value, bool) for value in data.values()):
             raise ValueError("La configuración de herramientas no es válida.")
+        if OLD_BASH in data:  # Whoever turned it off keeps it off under the new name.
+            data.setdefault(BASH, data[OLD_BASH])
+            del data[OLD_BASH]
         return data
 
     def available(self, name):

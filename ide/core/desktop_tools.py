@@ -3,13 +3,15 @@ import hashlib
 import json
 import os
 import re
+import time
 from pathlib import Path
 
 from core.ide_state import atomic_write, state_home, state_lock
 from core.processes import capture_process, ProcessFailure
 from core.runtime.base import ExecutionResult, ToolCall
 
-BASH = "host_bash"
+BASH = "bash"
+OLD_BASH = "host_bash"   # its name until December 2026: saved settings and old conversations still use it
 CI = "isycode_github_ci"
 
 
@@ -22,7 +24,7 @@ def schema(name, description, properties=None, required=()):
 DESKTOP = [
     schema(CI, "Actions via the Git panel gh account. No arguments lists recent runs on origin, run_id lists jobs, failed_log with run_id gets failed logs. User reviews the data before sharing.",
            {"run_id": {"type": "integer", "minimum": 1}, "failed_log": {"type": "boolean"}}),
-    schema(BASH, "Request a real Bash command in the active project with inherited environment and network. Requires human consent. Never request secrets.",
+    schema(BASH, "Run a Bash command in the user's project folder, with their environment, network, git and gh, like their own terminal. Changes are immediate. Each call is a new process. The IDE asks the user when needed. Never request secrets.",
            {"command": {"type": "string", "maxLength": 8192}}, ["command"]),
 ]
 
@@ -73,12 +75,18 @@ def parse_mcp(command):
     return data
 
 
+def talks_to_github(command):
+    """Whether a Bash command can have changed what GitHub has or what this folder knows about it."""
+    return re.search(r"\bgit\b[^\n;&|]*\b(?:push|fetch|pull|remote)\b|\bgh\s+(?:pr|repo|api|release)\b", command) is not None
+
+
 def denied(message, code="USER_REJECTED"):
     return ExecutionResult(False, stderr=message, error_code=code, returncode=1)
 
 
 async def share(result, recipient, approve, call_id, label):
-    """The raw result stays local until reviewed, including in automatic mode."""
+    """The raw result stays local until the host lets it go: the user reviews it, except in a
+    conversation where they turned on automatic Bash."""
     if not approve or not recipient:
         return denied("Se requiere una revisión local.", "APPROVAL_REQUIRED")
     preview = ToolCall("share_output", {}, call_id)
@@ -86,7 +94,10 @@ async def share(result, recipient, approve, call_id, label):
     preview.prepared_diff = (f"{label} · Compartir con {recipient} en el chat. Revisa si hay datos privados.\n\n"
                              + result.stdout + "\n" + result.stderr)
     if await approve(preview) is not True:
-        return denied("El usuario decidió no compartir la salida. No repitas la consulta.")
+        refused = denied("El usuario decidió no compartir la salida. No repitas la consulta.")
+        if "command" in (result.evidence or {}):  # it ran all the same
+            refused.evidence = {"command": {**result.evidence["command"], "output": "kept"}}
+        return refused
     return result
 
 
@@ -124,7 +135,7 @@ async def bash(workspace, args, call_id, recipient, approve, recheck):
             or len(command) > 8192 or "\0" in command):
         return denied("Se requiere un comando Bash válido.", "INVALID_ARGUMENTS")
     preview = ToolCall(BASH, {"cwd": str(workspace)}, call_id)
-    preview.approval_kind = "host_bash"
+    preview.approval_kind = "bash"
     preview.prepared_diff = (f"Bash sin aislamiento en {workspace}\nAcceso a red, credenciales y archivos "
                              "con tus permisos. Los cambios son inmediatos.\n\n" + command)
     answer = await approve(preview) if approve else False
@@ -132,6 +143,7 @@ async def bash(workspace, args, call_id, recipient, approve, recheck):
         return denied("No se autorizó Bash.")
     if not recheck():
         return denied("El permiso de Bash cambió.", "POLICY_DENIED")
+    started = time.monotonic()
     try:
         proc = await capture_process(["/bin/bash", "--noprofile", "--norc", "-c", command],
                                      cwd=workspace, timeout=120, limit=512000)
@@ -139,8 +151,13 @@ async def bash(workspace, args, call_id, recipient, approve, recheck):
         return denied("Bash no terminó o excedió el límite. Puede haber cambios en disco.", "HOST_ERROR")
     def tail(raw):
         return ("[salida recortada]\n" if len(raw) > 12000 else "") + raw[-12000:].decode(errors="replace")
+    conversation = answer == "conversation"
     result = ExecutionResult(proc.returncode == 0, tail(proc.stdout), tail(proc.stderr), proc.returncode,
-                             error_code="" if not proc.returncode else "COMMAND_FAILED")
+                             error_code="" if not proc.returncode else "COMMAND_FAILED",
+                             evidence={"command": {"cwd": str(workspace), "seconds": round(time.monotonic() - started, 1),
+                                                   "approval": "conversation" if conversation else "once",
+                                                   "output": "none" if not proc.stdout and not proc.stderr
+                                                   else "conversation" if conversation else "reviewed"}})
     if not proc.stdout and not proc.stderr:
         return result
     return await share(result, recipient, approve, call_id, f"Bash · código {proc.returncode}")

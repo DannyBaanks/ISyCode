@@ -18,7 +18,18 @@ def project_state(project: str | Path) -> Path:
     path = Path(project).resolve() / ".isycode-ide"
     if path.is_symlink():
         raise ValueError("La carpeta de estado del proyecto no puede ser un enlace simbólico.")
+    if path.is_dir():
+        _keep_out_of_git(path)
     return path
+
+
+def _keep_out_of_git(path: Path) -> None:
+    """The conversations live here: a ``git add`` of the whole project must never publish them."""
+    try:
+        with open(path / ".gitignore", "x", encoding="utf-8") as stream:
+            stream.write("# Conversaciones y estado privado de ISyCode IDE\n*\n")
+    except OSError:  # it is already there, or the project is read-only
+        pass
 
 
 def atomic_write(path: Path, content: str) -> None:
