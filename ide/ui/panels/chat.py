@@ -1354,6 +1354,8 @@ class ChatPanel(QWidget):
     # new branch; branch forks the conversation up to and including it.
     message_retry_requested = Signal(int)
     message_branch_requested = Signal(int)
+    #: Skip the reconnection wait (only offered when the provider allows it).
+    retry_now_requested = Signal()
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -1501,6 +1503,14 @@ class ChatPanel(QWidget):
         self.stop_button.setEnabled(False)
         self.stop_button.setVisible(False)
         tools_row.addWidget(self.stop_button)
+        self.retry_now_button = QPushButton("Reintentar ya")
+        self.retry_now_button.setProperty("variant", "ghost")
+        self.retry_now_button.setToolTip("Saltar la espera de reconexión")
+        self.retry_now_button.setVisible(False)
+        # clicked(bool) must never reach a callback that expects its own args:
+        # that is exactly how "Reintentar mismo modelo" died (prompt=False).
+        self.retry_now_button.clicked.connect(lambda _checked=False: self.retry_now_requested.emit())
+        tools_row.addWidget(self.retry_now_button)
         self.send_button = QPushButton()
         self.send_button.setObjectName("composerSend")
         self.send_button.setIcon(icon("send", color=theme.BG))
@@ -1770,7 +1780,7 @@ class ChatPanel(QWidget):
         if action_label:
             btn = QPushButton(action_label, notice)
             if callable(callback):
-                btn.clicked.connect(callback)
+                btn.clicked.connect(lambda _checked=False, cb=callback: cb())
             row.addWidget(btn)
             notice.action_button = btn
         self._composer_notices[key] = notice
@@ -1922,6 +1932,7 @@ class ChatPanel(QWidget):
         detail: str,
         actions: list[tuple[str, callable]] | None = None,
         model_switcher: tuple[list[str], str, callable] | None = None,
+        provider_switcher: tuple[list[str], str, callable] | None = None,
     ) -> QFrame:
         """Actionable recovery card when a turn fails, cancels, or hits a workspace guard."""
         from PySide6.QtWidgets import QComboBox
@@ -1966,14 +1977,38 @@ class ChatPanel(QWidget):
             sw_btn.clicked.connect(lambda _=False, c=combo, cb=on_retry_model: cb(c.currentText().strip()))
             card.switch_retry_button = sw_btn
             box.addWidget(sw_btn)
+        if provider_switcher is not None:
+            providers, current_provider, on_retry_provider = provider_switcher
+            sw_lbl = QLabel("Cambiar de proveedor y reintentar (otro modelo del mismo proveedor no evita un límite de cuenta):")
+            sw_lbl.setStyleSheet(f"color: {theme.TEXT_DIM}; font-size: 11px;")
+            sw_lbl.setWordWrap(True)
+            box.addWidget(sw_lbl)
+            combo = QComboBox(card)
+            combo.setMinimumWidth(140)
+            for name in providers:
+                if name != current_provider:
+                    combo.addItem(name)
+            card.provider_combo = combo
+            box.addWidget(combo)
+            sw_btn = QPushButton("Cambiar de proveedor y reintentar")
+            sw_btn.setProperty("variant", "primary")
+            sw_btn.setEnabled(combo.count() > 0)
+            if combo.count() == 0:
+                sw_btn.setToolTip("No hay otro proveedor configurado; configúralo en Conexiones")
+            sw_btn.clicked.connect(lambda _checked=False, c=combo, cb=on_retry_provider: cb(c.currentText().strip()))
+            card.provider_retry_button = sw_btn
+            box.addWidget(sw_btn)
         if actions:
             row = QHBoxLayout()
             row.setSpacing(8)
             for idx, (label, callback) in enumerate(actions):
                 btn = QPushButton(label)
-                if idx == 0 and model_switcher is None:
+                if idx == 0 and model_switcher is None and provider_switcher is None:
                     btn.setProperty("variant", "primary")
-                btn.clicked.connect(callback)
+                # clicked(bool) would overwrite the callback's first argument
+                # (the saved prompt became False and retry silently did nothing).
+                btn.clicked.connect(lambda _checked=False, cb=callback: cb())
+                card.__dict__.setdefault("action_buttons", []).append(btn)
                 row.addWidget(btn)
             row.addStretch(1)
             box.addLayout(row)
@@ -1999,6 +2034,8 @@ class ChatPanel(QWidget):
 
     def set_status_ready(self) -> None:
         self._progress_timer.stop()
+        if hasattr(self, "retry_now_button"):
+            self.retry_now_button.setVisible(False)
         self._progress_phase = ""
         self._set_state("ready", "Listo")
         self.send_button.setEnabled(True)
@@ -2011,6 +2048,8 @@ class ChatPanel(QWidget):
 
     def set_status_error(self, message: str) -> None:
         self._progress_timer.stop()
+        if hasattr(self, "retry_now_button"):
+            self.retry_now_button.setVisible(False)
         self._progress_phase = ""
         self._set_state("error", f"Error: {message}")
         self.send_button.setEnabled(True)
@@ -2032,6 +2071,9 @@ class ChatPanel(QWidget):
         self._progress_step = event.get("step", self._progress_step)
         self._progress_max_steps = event.get("max_steps", self._progress_max_steps)
         self._progress_note = event.get("note", "")
+        self._retry_event = event if phase == "retrying" else {}
+        if hasattr(self, "retry_now_button"):
+            self.retry_now_button.setVisible(phase == "retrying" and bool(event.get("can_retry_now")))
         self._progress_timer.start()
         self._render_progress()
         if self.live:
@@ -2063,7 +2105,12 @@ class ChatPanel(QWidget):
         quiet = int(now - self._activity_at)
         waiting = f" · sin nuevos eventos {quiet}s" if quiet >= 15 and phase != "approval" else ""
         if phase == "retrying":  # its own countdown is the only clock that matters
-            self._set_state("working", labels[phase] + step)
+            retry = getattr(self, "_retry_event", {})
+            clock = ""
+            if retry.get("attempt"):
+                clock = (f" · reconexión {retry.get('elapsed', 0)}s de 180s"
+                         f" · quedan {retry.get('remaining', 0)}s de intentos")
+            self._set_state("working", labels[phase] + clock + step)
         else:
             self._set_state("working", f"{labels.get(phase, 'Preparando turno')} · {elapsed}s{step}{waiting}")
         self.status_label.setToolTip("Este estado refleja eventos recibidos del agente. La ausencia de texto no demuestra que el modelo esté pensando ni que haya terminado.")

@@ -93,7 +93,7 @@ class SubscriptionPanel(QWidget):
         self.login = QPushButton("Iniciar sesión oficial")
         self.logout = QPushButton("Cerrar sesión del IDE")
         for button, callback in [(self.prepare, self._prepare), (self.inspect, lambda: self._start(False)), (self.login, lambda: self._start(True))]:
-            button.clicked.connect(callback)
+            button.clicked.connect(lambda _checked=False, cb=callback: cb())
             actions.addWidget(button)
         layout.addLayout(actions)
         self.logout.clicked.connect(lambda: self._start("logout"))

@@ -570,6 +570,7 @@ class MainWindow(QMainWindow):
         self.chat.message_retry_requested.connect(self._retry_from_message)
         self.chat.message_branch_requested.connect(self._branch_from_message)
         self.chat.stop_button.clicked.connect(self._stop_agent)
+        self.chat.retry_now_requested.connect(self._retry_now)
         self.chat.input.escape_pressed.connect(self._stop_agent)
         self.workspace = WorkspacePanel()
         self.workspace.set_root(self.controller.working_dir)
@@ -1458,17 +1459,44 @@ class MainWindow(QMainWindow):
         self.chat.add_system_message("Reintentando en una rama nueva; la conversación original quedó intacta.")
         self._start_agent(prompt)
 
-    def _retry_last_prompt(self, prompt: str) -> None:
-        if prompt:
-            self._start_agent(prompt)
+    #: Resuming sends this instead of the original prompt: the failed turn's
+    #: wire (tools already done included) is already in the conversation, so
+    #: repeating the prompt would duplicate it and invite redoing the tools.
+    _RESUME_PROMPT = ("Continúa exactamente desde donde quedó el turno anterior, que se cortó "
+                      "por un fallo del proveedor. No repitas las herramientas ya hechas ni "
+                      "lo ya dicho; sigue con el paso que faltaba.")
+
+    def _retry_last_prompt(self, prompt: str, *, resume: bool = False, compact: bool = False) -> None:
+        if not prompt:
+            self.chat.add_system_message("No puedo reintentar: no quedó guardado el mensaje de ese turno. Escríbelo otra vez y lo lanzo.")
+            return
+        if self._worker is not None and self._worker.isRunning():
+            self.chat.add_system_message("No puedo reintentar todavía: el turno sigue en marcha o reconectando. Espera o pulsa Detener.")
+            return
+        self._start_agent(self._RESUME_PROMPT if resume else prompt, compact_first=compact)
+
+    def _retry_now(self) -> None:
+        if self._worker is None or not self._worker.isRunning() or not self._worker.retry_now():
+            self.chat.add_system_message("No se puede reintentar ya: el proveedor pidió esa espera o ya no hay reconexión en curso.")
 
     def _retry_with_model(self, new_model: str) -> None:
         if new_model:
             if self.model_combo.findText(new_model) < 0:
                 self.model_combo.addItem(model_icon(new_model), new_model)
             self.model_combo.setCurrentText(new_model)
-        if self._last_prompt:
-            self._start_agent(self._last_prompt)
+        self._retry_last_prompt(self._last_prompt, resume=True)
+
+    def _retry_with_provider(self, new_provider: str) -> None:
+        index = self.provider_combo.findData(new_provider)
+        if index < 0:
+            self.chat.add_system_message(f"No puedo cambiar a {new_provider}: ya no está en tus conexiones. Revísalas en Conexiones.")
+            self.open_providers()
+            return
+        self.provider_combo.setCurrentIndex(index)  # fills its models
+        if not self.model_combo.currentText().strip():
+            self.chat.add_system_message(f"{new_provider} no tiene modelo elegido; elige uno y pulsa Reintentar mismo modelo.")
+            return
+        self._retry_last_prompt(self._last_prompt, resume=True)
 
     def _open_workspace(self) -> None:
         chosen = QFileDialog.getExistingDirectory(
@@ -1664,7 +1692,7 @@ class MainWindow(QMainWindow):
             self.model_ping_button.setVisible(not compact_text and not self.chat._compact)
             self.model_ping_badge.setVisible(not compact_menu and getattr(self, "_ping_badge_requested", False))
 
-    def _start_agent(self, prompt: str) -> None:
+    def _start_agent(self, prompt: str, *, compact_first: bool = False) -> None:
         if self.controller.working_dir.resolve() in {Path.home().resolve(), Path("/")}:
             self.chat.input.setPlainText(prompt)
             self.chat.add_system_message("Abre una carpeta concreta como proyecto (Ctrl+O) antes de enviar. La carpeta personal y la raíz del sistema no se exponen al modelo como proyecto.")
@@ -1737,7 +1765,7 @@ class MainWindow(QMainWindow):
             self.controller, prompt, provider, model,
             max_turns=(configured_turns if configured_turns > 0 else None),
             session_id=self._session_id,
-            attachments=staged_attachments or None)
+            attachments=staged_attachments or None, compact_first=compact_first)
         self._worker.approval_mode = self._permissions
         session_key = (self._session_id, str(self.controller.working_dir.resolve()))
         self._worker.allow_bash_session = self._bash_allow_session == session_key
@@ -1960,9 +1988,36 @@ class MainWindow(QMainWindow):
         self.chat.finish_turn(False)
         self._stream_active = False
         self.chat.set_status_error(message)
+        diagnostic = getattr(self._worker, "last_diagnostic", {}) or {}
+        kind = diagnostic.get("kind", "")
+        retry = diagnostic.get("retry", {}) or {}
+        # A rate limit is an account limit: the honest exits are waiting,
+        # shrinking the context each step resends, or another provider.
+        # Another model of the same provider is a dead end and is not offered.
+        if kind == "rate" or "PROVIDER_HTTP_429" in message:
+            kind = "rate"
+            lines = [message]
+            if retry.get("exhausted"):
+                lines.append(f"La reconexión automática ya lo intentó {retry.get('attempts', 0)} veces "
+                             f"durante {retry.get('elapsed', 0)} s (horario 5 s → 10 s → 30 s hasta 3:00) y el límite sigue.")
+            if retry.get("used_last_minute"):
+                ceiling = retry.get("ceiling")
+                lines.append(f"Estimado por este IDE: ~{round(retry['used_last_minute'] / 1000)}k tok/min enviados "
+                             "en el último minuto" + (f", techo aprendido ~{round(ceiling / 1000)}k tok/min." if ceiling
+                             else "; el proveedor no declara su límite exacto y otros programas con la misma clave no se ven desde aquí."))
+            if retry.get("context_tokens"):
+                lines.append(f"Cada paso reenvía ~{round(retry['context_tokens'] / 1000)}k tokens de contexto; "
+                             "compactarlo deja sitio dentro del minuto.")
+            if retry.get("provider_wait"):
+                lines.append(f"El proveedor pidió esperar {round(retry['provider_wait'])} s; no se reintenta antes de eso.")
+            message = chr(10).join(lines)
         actions = []
         if self._last_prompt:
-            actions.append(("Reintentar mismo modelo", lambda p=self._last_prompt: self._retry_last_prompt(p)))
+            actions.append(("Reintentar mismo modelo",
+                            lambda p=self._last_prompt: self._retry_last_prompt(p, resume=True)))
+            if kind == "rate":
+                actions.append(("Compactar contexto y reintentar",
+                                lambda p=self._last_prompt: self._retry_last_prompt(p, resume=True, compact=True)))
         actions.append(("Revisar Providers", self.open_providers))
 
         provider = self.provider_combo.currentData() or ""
@@ -1994,8 +2049,13 @@ class MainWindow(QMainWindow):
                 if m not in candidates:
                     candidates.append(m)
 
-        switcher = (candidates, current_model, self._retry_with_model) if self._last_prompt else None
-        card = self.chat.add_recovery_card("Error en el turno del agente", message, actions, model_switcher=switcher)
+        switcher = (candidates, current_model, self._retry_with_model) if self._last_prompt and kind != "rate" else None
+        provider_switcher = None
+        if kind == "rate" and self._last_prompt:
+            others = [name for name in self.controller.providers() if name != provider]
+            provider_switcher = (others, provider, self._retry_with_provider)
+        card = self.chat.add_recovery_card("Error en el turno del agente", message, actions,
+                                           model_switcher=switcher, provider_switcher=provider_switcher)
         # Trigger background model discovery for this provider if we don't have its live catalog yet
         if provider and provider not in self._discovered_models and hasattr(self.config_panel, "discover_models_silent"):
             def _fill_card(models_list, c=card, cur=current_model):

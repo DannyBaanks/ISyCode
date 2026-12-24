@@ -4,7 +4,7 @@ from __future__ import annotations
 import json
 import httpx
 from core.agent.providers.base import ProviderConfig, ProviderError
-from core.agent.providers.failures import http_failure
+from core.agent.providers.failures import failure_kind, http_failure
 
 
 def _config(agent) -> ProviderConfig:
@@ -41,6 +41,9 @@ def agent_failure(exc: Exception, agent=None) -> dict:
         if relative and all(c.isalnum() or c in "_/.-" for c in relative):
             frames.append({"file": "core/" + relative, "line": tb.tb_lineno})
         tb = tb.tb_next
+    state = getattr(agent, "retry_state", None)
     return {"type": "agent_failed", "code": code, "message": message,
+            "kind": failure_kind(exc),
+            "retry": dict(state) if isinstance(state, dict) else {},
             "phase": getattr(agent, "phase", "initializing"),
             "step": getattr(agent, "turn", 0) + 1, "frames": frames[-6:]}

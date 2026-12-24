@@ -45,7 +45,7 @@ class AgentWorker(QThread):
 
     def __init__(self, controller, prompt: str, provider: str, model: str,
                  max_turns: int | None = None, parent=None, session_id: str = "",
-                 attachments: list[str] | None = None):
+                 attachments: list[str] | None = None, compact_first: bool = False):
         super().__init__(parent)
         self._controller = controller
         self.prompt = prompt
@@ -53,6 +53,9 @@ class AgentWorker(QThread):
         self.model = model
         self.max_turns = max_turns
         self.attachments = list(attachments or [])
+        self.compact_first = compact_first
+        self._agent = None
+        self.last_diagnostic: dict = {}
         self._cancelled = False
         self._loop: asyncio.AbstractEventLoop | None = None
         self._task: asyncio.Task | None = None
@@ -113,6 +116,11 @@ class AgentWorker(QThread):
             self._reasoning_pending += "\n[Vista de razonamiento limitada a 32 KB.]"
         if self._reasoning_handle is None:
             self._reasoning_handle = self._loop.call_later(0.1, self._flush_reasoning)
+
+    def retry_now(self) -> bool:
+        """Skip the reconnection wait if the provider did not ask for it."""
+        agent = self._agent
+        return bool(agent is not None and agent.request_retry_now())
 
     def cancel(self) -> None:
         with self._approval_lock:
@@ -253,6 +261,7 @@ class AgentWorker(QThread):
                 plan_context=self._plan_context,
                 session_id=self._session_id,
                 provider_config=self._provider_config,
+                compact_first=self.compact_first,
             )
             agent = ObservableAgent(
                 context,
@@ -264,6 +273,7 @@ class AgentWorker(QThread):
                 on_event=self._on_agent_event,
                 on_approval=self._handle_approval,
             )
+            self._agent = agent
             agent.tool_execution.desktop_enabled = True
             if self.approval_mode == "ask":
                 agent.tool_execution.grants = _AskEveryTime(self._working_dir)
@@ -288,6 +298,7 @@ class AgentWorker(QThread):
         except Exception as exc:
             self._flush_reasoning()
             diagnostic = agent_failure(exc, agent)
+            self.last_diagnostic = diagnostic
             self.agent_error.emit(f"{diagnostic['code']} · {diagnostic['message']} · paso {diagnostic['step']} · {diagnostic['phase']}")
 
 

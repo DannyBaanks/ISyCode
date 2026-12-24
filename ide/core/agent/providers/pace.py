@@ -59,6 +59,17 @@ class Pace:
         with self._lock:
             return self._ceiling.get(self.host(config))
 
+    def snapshot(self, config) -> dict:
+        """What this process sent in the last minute, and the learned cap.
+
+        An estimate from completed calls of this IDE only: other programs on
+        the same key are invisible here, and the cap stays None until a
+        refusal teaches it. Callers must label both as estimates.
+        """
+        with self._lock:
+            host = self.host(config)
+            return {"used_last_minute": self._used(host), "ceiling": self._ceiling.get(host)}
+
     def delay(self, config, tokens: int) -> float:
         """Seconds until ``tokens`` fit under the learned cap; 0 when nothing is known."""
         with self._lock:
