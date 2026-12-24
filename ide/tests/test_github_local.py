@@ -113,6 +113,47 @@ def test_local_state_counts_and_does_not_touch_the_index(projects):
     assert asyncio.run(local_state(str(projects / "no-existe"))) is None
 
 
+def test_a_push_from_a_terminal_is_recognised_without_upstream(projects):
+    """The branch still follows main, as ``git switch -c x origin/main`` leaves it, and somebody else pushed it."""
+    root = projects / "faro"
+    git(root, "update-ref", "refs/remotes/origin/main", "HEAD")
+    git(root, "switch", "-c", "feat/marea", "--track", "origin/main")
+
+    def commit(name):
+        (root / name).write_text("x\n")
+        git(root, "add", name)
+        git(root, "commit", "-m", name)
+        return subprocess.run(["git", "-C", str(root), "rev-parse", "HEAD"], check=True, capture_output=True, text=True).stdout.strip()
+
+    def state(main=None):
+        return asyncio.run(local_state(str(root), main))
+
+    commit("uno.py")
+    commit("dos.py")
+    assert (state().ahead, state().published) == (2, False)
+    git(root, "update-ref", "refs/remotes/origin/feat/marea", "HEAD")  # what ``git push origin feat/marea`` leaves
+    assert (state().ahead, state().published, state().upstream) == (0, True, "origin/main")
+    tip = commit("tres.py")
+    assert (state().ahead, state().published) == (1, True)
+    git(root, "update-ref", "refs/remotes/origin/main", "HEAD")  # main got it and the folder came up to date
+    git(root, "branch", "--set-upstream-to=origin/feat/marea")
+    assert (state().ahead, state().published) == (0, True)
+    git(root, "branch", "--set-upstream-to=origin/main")
+    git(root, "update-ref", "refs/remotes/origin/main", "HEAD~1")
+    # Merged on GitHub and its branch deleted there: nothing is left to upload.
+    git(root, "update-ref", "-d", "refs/remotes/origin/feat/marea")
+    assert state(("main", tip)).news
+    git(root, "update-ref", "refs/remotes/origin/main", "HEAD")
+    assert (state().ahead, state().behind) == (0, 0)
+    # The catalog can be older than the folder: that is not news.
+    assert not state(("main", subprocess.run(["git", "-C", str(root), "rev-parse", "HEAD~1"], capture_output=True, text=True).stdout.strip())).news
+    # On main, commits that are only in another branch of GitHub still have to be uploaded to main.
+    git(root, "switch", "main")
+    git(root, "branch", "--set-upstream-to=origin/main")
+    git(root, "update-ref", "refs/remotes/origin/otra", commit("cuatro.py"))
+    assert state().ahead >= 1
+
+
 @pytest.fixture
 def actions(projects, tmp_path, monkeypatch):
     root = projects / "faro"

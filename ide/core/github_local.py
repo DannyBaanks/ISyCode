@@ -58,6 +58,7 @@ class LocalState:
     untracked: int
     conflicts: int
     news: bool = False      # GitHub's main branch is not where this folder last saw it
+    copied: bool = False    # GitHub has a branch with this name, whoever pushed it
 
     @property
     def dirty(self) -> int:
@@ -66,7 +67,7 @@ class LocalState:
     @property
     def published(self) -> bool:
         """The branch follows its own copy on GitHub, not just the branch it started from."""
-        return bool(self.branch) and self.upstream.partition("/")[2] == self.branch
+        return bool(self.branch) and (self.copied or self.upstream.partition("/")[2] == self.branch)
 
 
 class LocalMap:
@@ -311,17 +312,38 @@ async def local_state(folder: str, main: tuple[str, str] | None = None) -> Local
             conflicts += 1
         elif row.startswith(b"? "):
             untracked += 1
-    news = False
-    if main and main[0] and main[1]:
-        try:
-            seen = await capture_process([git, "for-each-ref", "--format=%(objectname)", "refs/remotes/*/" + main[0]],
-                                         cwd=folder, env=env, timeout=5, limit=20_000)
-            known = seen.stdout.decode(errors="replace").split()
+    branch = "" if branch == "(detached)" else branch
+
+    async def ask(*arguments):
+        answer = await capture_process([git, *arguments], cwd=folder, env=env, timeout=5, limit=200_000)
+        return answer.returncode, answer.stdout.decode(errors="replace").split()
+
+    copied = news = False
+    try:
+        if branch:
+            # A push from Bash or a terminal moves the remote reference of the branch, but the branch may
+            # still follow ``main``. What is left to upload is what no copy on GitHub has yet.
+            copies = (await ask("for-each-ref", "--format=%(refname)", "refs/remotes/*/" + branch))[1]
+            copied = bool(copies)
+            if copied or ahead:
+                known = [*copies, *(["@{upstream}"] if ahead is not None else [])] if copied else ["--remotes"]
+                trunks = {"main", "master", main[0] if main else ""} - {""}
+                if copied and branch not in trunks:  # what main already has does not wait for this branch
+                    known += (await ask("for-each-ref", "--format=%(refname)", *("refs/remotes/*/" + name for name in sorted(trunks))))[1]
+                code, count = await ask("rev-list", "--count", "HEAD", "--not", *known, "--")
+                if code == 0 and count:
+                    ahead = int(count[0])
+        if main and main[0] and main[1]:
+            known = (await ask("for-each-ref", "--format=%(objectname)", "refs/remotes/*/" + main[0]))[1]
             news = bool(known) and main[1] not in known
-        except (OSError, TimeoutError, ValueError):
-            pass
-    return LocalState(folder, "" if branch == "(detached)" else branch, upstream, ahead, behind,
-                      changed, untracked, conflicts, news)
+            if news:  # The folder can also be newer than the catalog: then it already has that commit.
+                for commit in known:
+                    if (await ask("merge-base", "--is-ancestor", main[1], commit))[0] == 0:
+                        news = False
+                        break
+    except (OSError, TimeoutError, ValueError):
+        pass
+    return LocalState(folder, branch, upstream, ahead, behind, changed, untracked, conflicts, news, copied)
 
 
 async def local_states(folders, mains: dict | None = None) -> dict[str, LocalState]:

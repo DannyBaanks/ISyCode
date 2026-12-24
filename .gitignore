@@ -17,6 +17,7 @@ build/
 !.env.example
 .isyroot
 .isycode/
+.isycode-ide/
 isycode-state/
 
 # libisyjournal build output (python -m isycode.native_journal build)

@@ -43,6 +43,8 @@ class ObservableAgent(Agent):
                         "stdout": "", "stderr": "Herramienta detenida por el usuario.",
                         "returncode": None, "error_code": "CANCELLED", "evidence": {}})
             raise
+        # A console is read from its end, and Bash already bounds what it keeps.
+        shown = (24_000, 24_000) if tool_call.name in {"bash", "host_bash"} or tool_call.name.startswith("local_") else (4000, 2000)
         discovery = None
         if result.success and tool_call.name in {"glob", "project_tree"}:
             try:
@@ -58,10 +60,10 @@ class ObservableAgent(Agent):
             "tool": tool_call.name,
             "arguments": dict(tool_call.arguments or {}),
             "success": bool(result.success),
-            "stdout": (result.stdout or "")[:4000],
-            "stderr": (result.stderr or "")[:2000],
-            "stdout_truncated": len(result.stdout or "") > 4000,
-            "stderr_truncated": len(result.stderr or "") > 2000,
+            "stdout": (result.stdout or "")[:shown[0]],
+            "stderr": (result.stderr or "")[:shown[1]],
+            "stdout_truncated": len(result.stdout or "") > shown[0],
+            "stderr_truncated": len(result.stderr or "") > shown[1],
             "returncode": result.returncode,
             "error_code": result.error_code,
             "evidence": result.evidence or {},

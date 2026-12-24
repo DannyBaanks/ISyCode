@@ -547,7 +547,8 @@ class LocalStrip(QFrame):
         """``state`` is what the folder says offline; ``status`` the last check against GitHub."""
         here = bool(folder)
         known = status is not None and status.behind is not None
-        ahead = status.ahead if known else state.ahead if state else None
+        # The folder knows what it has uploaded, also when the push came from Bash or a terminal.
+        ahead = state.ahead if state else status.ahead if known else None
         behind = status.behind if known else state.behind if state else None
         if not here:
             self.branch.setText("No está en esta PC")

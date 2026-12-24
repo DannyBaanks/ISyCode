@@ -13,6 +13,7 @@ TITLES = {"project_tree": "Árbol del proyecto", "read": "Leer archivo",
           "write": "Crear archivo", "edit": "Editar archivo", "glob": "Buscar archivos",
           "grep": "Buscar texto", "resident_query": "Consultar residente",
           "resident_scan": "Escaneo estructural", "run_command": "Ejecutar comando",
+          "bash": "Bash", "host_bash": "Bash", "isycode_github_ci": "GitHub Actions",
           "verify": "Verificar contratos internos",
           "isycode_git_status": "Git status",
           "isycode_git_diff": "Git diff",
@@ -77,6 +78,8 @@ def present_tool(name, arguments, result=None):
         argv = args.get("argv")
         command = shlex.join(argv) if isinstance(argv, list) and all(isinstance(x, str) for x in argv) else "argumentos recibidos en formato no válido"
         subject = "Comando: " + compact(command)
+    elif name in {"bash", "host_bash"}:
+        subject = "$ " + compact(args.get("command", ""), 300)
     else:
         subject = title + (" · " + compact(args.get("target")) if args.get("target") else "")
     if result is None:
@@ -88,6 +91,8 @@ def present_tool(name, arguments, result=None):
         if code == "RUNTIME_ERROR" and prefix in ERRORS:
             code = prefix
         description = ERRORS.get(code, "falló · consulta Detalles")
+        if code == "COMMAND_FAILED" and result.get("returncode") is not None:
+            description = f"código de salida {result['returncode']}"
         return {"title": title, "summary": subject + " · " + description,
                 "status": "■ detenida" if code == "CANCELLED" else "✗ " + description}
     data = _payload(result.get("stdout", "")) if name in {"project_tree", "glob", "grep", "resident_query", "resident_scan"} else None
@@ -131,6 +136,8 @@ def present_tool(name, arguments, result=None):
     elif name == "run_command":
         code = result.get("returncode")
         summary = subject + (f" · código de salida: {code}" if code is not None else " · resultado recibido")
+    elif name in {"bash", "host_bash"}:
+        summary = subject
     elif name == "glob":
         content = result.get("stdout") or ""
         if content.lstrip().startswith(("{", "[")):

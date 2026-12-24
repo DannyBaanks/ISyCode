@@ -26,7 +26,7 @@ def test_controller_builds_all_components(tmp_path):
     assert controller.runtime_status()["layer_b"] is False
     assert "linux_isolated" in controller.runtime_status()
     rules = controller.policy_rules()
-    assert len(rules) == 7
+    assert len(rules) == 8
     assert any(r["action"] == "network" and not r["allowed"] for r in rules)
     assert controller.mode() == "plan"  # no .isyvm/mode.json yet
     status = controller.resident_status()

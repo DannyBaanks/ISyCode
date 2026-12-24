@@ -360,3 +360,29 @@ def test_the_letters_are_ours_even_where_the_desktop_sets_its_own(qtbot):
         app.setStyleSheet(sheet)
         app.setPalette(palette)
         app.setFont(font)
+
+
+def test_what_the_agent_pushes_stops_waiting_to_be_uploaded(qtbot, window, folder, monkeypatch):
+    from core.github_local import LocalActions
+    git(folder, "update-ref", "refs/remotes/origin/main", "HEAD")
+    git(folder, "branch", "--set-upstream-to=origin/main")
+    (folder / "b.py").write_text("y\n")
+    git(folder, "add", ".")
+    git(folder, "commit", "-m", "b")
+    panel = connect(qtbot, window, [folder.parent])
+    window.controller.working_dir = folder
+    panel.open_repo("Fixture/faro")
+    settle(qtbot, panel)
+    assert panel.repo_page.local.pills["ahead"].text() == "1 commit por subir"
+    fetched = []
+
+    async def fetch(_self, repo, branch):
+        fetched.append((repo, branch))
+    monkeypatch.setattr(LocalActions, "fetch_branch", fetch)
+    git(folder, "update-ref", "refs/remotes/origin/feat/marea", "HEAD")
+    window._on_tool_result({"id": "1", "tool": "bash", "arguments": {"command": "git push origin feat/marea"}, "success": True,
+                            "stdout": "", "stderr": "", "evidence": {"command": {"output": "none"}}})
+    settle(qtbot, panel)
+    assert fetched == [("Fixture/faro", "main"), ("Fixture/faro", "feat/marea")]
+    assert panel.repo_page.local.pills["ahead"].isHidden() and panel.repo_page.local.buttons["push"].isHidden()
+    assert window.git_notice.text() == "feat/marea · 0 por bajar · 0 por subir"

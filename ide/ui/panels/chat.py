@@ -45,6 +45,7 @@ from ..cat import ComposerLife
 from ..icons import icon
 from ..motion import motion
 from ..scenery import FaroCover, ProjectBay
+from ..tool_details import command_line, console_html, details_html
 from ..tool_presentation import present_tool
 
 
@@ -565,6 +566,9 @@ class ApprovalCard(QFrame):
         self._collapse_decided()
 
 
+CONSOLE_LINES = 6   # of the output, on the card itself
+
+
 class ToolCard(QFrame):
     """Compact tool-call card with expandable details."""
 
@@ -593,7 +597,7 @@ class ToolCard(QFrame):
         top = QHBoxLayout()
         top.setSpacing(10)
         glyph = QLabel()
-        kind = ("mcp" if "mcp" in self._tool_name else "terminal" if self._tool_name == "run_command"
+        kind = ("mcp" if "mcp" in self._tool_name else "terminal" if self._tool_name in {"run_command", "bash", "host_bash"} or self._tool_name.startswith("local_")
                 else "search" if self._tool_name in {"grep", "glob"} else "tools")
         glyph.setPixmap(icon(kind, color=theme.ACCENT).pixmap(18, 18))
         top.addWidget(glyph)
@@ -621,13 +625,37 @@ class ToolCard(QFrame):
         layout.addWidget(self.args_label)
         self._present(present_tool(self._tool_name, self._arguments), "idle")
 
-        self.detail_area = QPlainTextEdit()
-        self.detail_area.setObjectName("monoView")
-        self.detail_area.setReadOnly(True)
-        self.detail_area.setVisible(False)
-        self.detail_area.setMaximumHeight(220)
-        self.detail_area.setPlainText("--- Herramienta ---\n" + self._tool_name + "\n\n--- Argumentos originales ---\n" + json.dumps(self._arguments, ensure_ascii=False, indent=2))
-        layout.addWidget(self.detail_area)
+        # The end of what a command printed, as a terminal leaves it. The whole output is in Detalles.
+        self.console = QLabel()
+        self.console.setTextFormat(Qt.TextFormat.RichText)
+        self.console.setObjectName("consolePreview")
+        self.console.setStyleSheet(f"QLabel#consolePreview {{ background: {theme.BG}; border-radius: 6px; padding: 8px 10px;"
+                                   f" font-family: {theme.MONO}; font-size: 12px; }}")
+        self.console.setWordWrap(True)
+        self.console.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        self.console.hide()
+        layout.addWidget(self.console)
+
+        self.details = QWidget()
+        box = QVBoxLayout(self.details)
+        box.setContentsMargins(0, 0, 0, 0)
+        box.setSpacing(4)
+        self.detail_area = QTextBrowser()
+        self.detail_area.setOpenLinks(False)
+        self.detail_area.setObjectName("toolDetails")
+        self.detail_area.setMinimumHeight(220)
+        self.detail_area.setMaximumHeight(420)
+        box.addWidget(self.detail_area)
+        self.raw_button = QPushButton("Ver JSON")
+        self.raw_button.setProperty("variant", "ghost")
+        self.raw_button.setCheckable(True)
+        self.raw_button.setToolTip("Los datos originales, tal como los guarda el IDE")
+        self.raw_button.toggled.connect(self._show_details)
+        box.addWidget(self.raw_button, 0, Qt.AlignmentFlag.AlignRight)
+        self.details.setVisible(False)
+        self._event: dict = {}
+        self._show_details()
+        layout.addWidget(self.details)
 
     def _present(self, view, tone):
         title = view["title"]
@@ -663,7 +691,8 @@ class ToolCard(QFrame):
 
     def _toggle_expand(self) -> None:
         self._expanded = not self._expanded
-        self.detail_area.setVisible(self._expanded)
+        self.details.setVisible(self._expanded)
+        self.console.setVisible(bool(self.console.text()) and not self._expanded)
         self.expand_button.setText("Ocultar ▾" if self._expanded else "Detalles ▸")
 
     def set_result(self, success: bool, stdout: str = "", stderr: str = "", evidence: dict | None = None, *, cancelled: bool = False, error_code: str = "", returncode=None, presentation: dict | None = None, stdout_truncated=False, stderr_truncated=False) -> None:
@@ -674,16 +703,31 @@ class ToolCard(QFrame):
             "success": success, "stdout": stdout, "stderr": stderr,
             "error_code": "CANCELLED" if cancelled else error_code, "returncode": returncode})
         self._present(view, "warn" if cancelled else "ok" if success else "err")
-        parts = ["--- Herramienta ---\n" + self._tool_name,
-                 "--- Argumentos originales ---\n" + json.dumps(self._arguments, indent=2, ensure_ascii=False),
-                 f"--- Resultado ---\nsuccess: {success}\nreturncode: {returncode}\nerror_code: {error_code}"]
-        if stdout:
-            parts.append("--- stdout" + (" · vista acotada a 4000 caracteres" if stdout_truncated else "") + f" ---\n{stdout}")
-        if stderr:
-            parts.append("--- stderr" + (" · vista acotada a 2000 caracteres" if stderr_truncated else "") + f" ---\n{stderr}")
-        if evidence:
-            parts.append(f"--- evidence ---\n{json.dumps(evidence, indent=2, ensure_ascii=False)}")
-        self.detail_area.setPlainText("\n\n".join(parts))
+        self._event = {"success": success, "returncode": returncode, "error_code": error_code, "stdout": stdout, "stderr": stderr,
+                       "stdout_truncated": stdout_truncated, "stderr_truncated": stderr_truncated, "evidence": evidence or {}}
+        self._show_details()
+        self._show_console()
+
+    def _show_details(self, _checked=False) -> None:
+        raw = self.raw_button.isChecked()
+        self.raw_button.setText("Ver ordenado" if raw else "Ver JSON")
+        if raw:
+            self.detail_area.setPlainText(json.dumps({"tool": self._tool_name, "arguments": self._arguments, **self._event},
+                                                     indent=2, ensure_ascii=False, default=str))
+        else:
+            self.detail_area.setHtml(details_html(self._tool_name, self._arguments, done=bool(self._event), **self._event))
+
+    def _show_console(self) -> None:
+        if not command_line(self._tool_name, self._arguments) and not self._tool_name.startswith("local_"):
+            return
+        lines = [line for text in (self._event["stdout"], self._event["stderr"]) if text.strip()
+                 for line in text.strip("\n").split("\n")]
+        shown = lines[-CONSOLE_LINES:]
+        content = console_html("\n".join(line if len(line) <= 400 else line[:400] + "…" for line in shown))
+        if len(lines) > len(shown):
+            content = f'<span style="color:{theme.TEXT_FAINT}">… {len(lines) - len(shown)} líneas más en Detalles</span>\n' + content
+        self.console.setText(f'<pre style="margin:0; white-space:pre-wrap;">{content}</pre>' if shown else "")
+        self.console.setVisible(bool(shown) and not self._expanded)
 
 
 class MessageBubble(QFrame):

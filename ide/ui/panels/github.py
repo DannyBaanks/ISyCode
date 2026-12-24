@@ -20,6 +20,7 @@ from core import github_local
 from core.github_hub import GitHubHub, prompt_fix_ci, prompt_issue, prompt_review, tone_of
 from core.github_local import LocalActions, LocalCopy, LocalMap, copies_of, suggested_roots
 from core.github_service import GitHubError
+from core.signature import signed
 from ui import theme
 from ui.gh_views import (CommitPage, Compose, Confirm, Home, IssuePage, PullPage, ReleasePage, RepoPage, RepoRail, RunPage,
                          ScanDialog, Welcome, commit_row, issue_row, many, pull_row, run_row)
@@ -77,6 +78,7 @@ class GitHubJob(QThread):
 class GitHubPanel(QWidget):
     folder_open_requested = Signal(str)
     project_status_changed = Signal(object)
+    project_state_changed = Signal(object)  # the open project, read offline
     prompt_requested = Signal(str, str)     # text for the composer, folder it is about
 
     def __init__(self, controller, *, busy_guard=None, parent=None):
@@ -792,6 +794,10 @@ class GitHubPanel(QWidget):
     def showEvent(self, event) -> None:  # noqa: N802 (Qt API)
         super().showEvent(event)
         self._watch()
+        if self._account_verified:
+            self.folder_touched(self.controller.working_dir)
+            if self._selected_folder and Path(self._selected_folder).resolve() != self.controller.working_dir.resolve():
+                self._refresh_state()
 
     def hideEvent(self, event) -> None:  # noqa: N802 (Qt API)
         super().hideEvent(event)
@@ -818,8 +824,67 @@ class GitHubPanel(QWidget):
                 self._show_folders()
             if self._selected_folder == folder:
                 self._show_local()
+            self._tell_project(folder)
         mains = {folder: self._mains([repo]).get(self._repos.get(repo, {}).get("folder", ""))}
         self._read("state", lambda: github_local.local_states([folder], mains), ready, lambda _text: None)
+
+    def _tell_project(self, folder: str) -> None:
+        if folder in self._states and Path(folder).resolve() == self.controller.working_dir.resolve():
+            self.project_state_changed.emit(self._states[folder])
+
+    def folder_touched(self, folder, *, remote=False) -> None:
+        """A command ran in ``folder`` outside this view, for example a commit or a push of the agent.
+
+        ``remote`` says that it talked to GitHub: then the remote references are updated too, so that a
+        push or a merge shows here without having to do it from this view.
+        """
+        folder = str(Path(folder).resolve())
+        self._statuses.pop(folder, None)  # its counts were from before the command
+        if folder == self._selected_folder:
+            self._status = None
+        names = [name for name, repo in self._repos.items() if repo.get("folder") == folder]
+        if folder == self._selected_folder and self._selected_repo and self._selected_repo not in names:
+            names.append(self._selected_repo)
+        mains = {folder: self._mains(names).get(folder)}
+        online = remote and self._account_verified and bool(names)
+
+        async def look():
+            states = await github_local.local_states([folder], mains)
+            if online and folder in states:
+                repo, sync = names[0], self._sync(folder)
+                main = self._repos.get(repo, {}).get("branch", "")
+                for branch in dict.fromkeys((main, states[folder].branch)):
+                    if branch:
+                        try:
+                            await sync.fetch_branch(repo, branch)
+                        except GitHubError:
+                            continue  # a branch that is not on GitHub, or no network: the folder still counts
+                states = await github_local.local_states([folder], mains)
+            return states
+
+        def ready(states):
+            self._states.update(states)
+            for name in names:
+                known = self._repos.get(name)
+                if known is not None and known.get("folder") == folder and folder in states:
+                    known["state"] = states[folder]
+                    self.rail.show_repo(known)
+            self._show_folders()
+            if self._selected_folder == folder:
+                self._show_local()
+            self._tell_project(folder)
+            if online:
+                for name in names:
+                    self._loaded.pop((name, "overview"), None)
+                if self._selected_repo in names and self.pages.currentWidget() is self.repo_page:
+                    self._load_overview()
+
+        # Two slots: a local command that comes right after a push must not cancel its look at GitHub.
+        self._read("touched:remote" if online else "touched", look, ready, lambda _text: None)
+        others = [name for name, repo in self._repos.items()
+                  if repo.get("state") is not None and repo["state"].ahead and name not in names]
+        if remote and others:  # Bash can also push another folder
+            self._read_states(others)
 
     def _choose_copy(self, folder: str) -> None:
         self._selected_folder = folder
@@ -1016,7 +1081,7 @@ class GitHubPanel(QWidget):
                     lines.append("Primero subo tu rama, y luego abro el PR.")
                 if state.dirty:
                     lines.append(f"{many(state.dirty, 'cambio sin commit no entra', 'cambios sin commit no entran')} en el PR.")
-                body = "\n".join("- " + commit for commit in commits) if len(commits) > 1 else ""
+                body = signed("\n".join("- " + commit for commit in commits) if len(commits) > 1 else "")
                 dialog = Compose("Crear PR", lines, "Subir y crear" if push else "Crear PR", subject=commits[0] if commits else state.branch,
                                  text=body, who=self._login, draft=True, parent=self)
                 if dialog.exec() != QDialog.DialogCode.Accepted:

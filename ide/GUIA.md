@@ -213,17 +213,37 @@ Estado global: `~/.isycode-ide`; proyecto: `.isycode-ide`; keyring: `isycode-ide
 
 ### Bash y GitHub Actions
 
-**host_bash** ejecuta Bash no interactivo en la carpeta real del proyecto en
-Coder, con el entorno exportado al IDE, red y permisos del usuario. Cada llamada
-abre un proceso nuevo. Los alias y cambios de directorio no persisten. El lanzador
-del escritorio hereda el entorno del escritorio. Revisa el comando antes de
-ejecutarlo. Sus cambios son inmediatos. El límite es 120 segundos.
+**bash** ejecuta un comando en la carpeta real del proyecto, como tu terminal:
+con tu entorno, tu red, git y gh. Solo está en Coder. Cada llamada abre un
+proceso nuevo, así que los alias y los cambios de carpeta no pasan a la
+siguiente. Sus cambios son inmediatos y el límite es 120 segundos. Antes se
+llamaba host_bash: si lo tenías apagado en un proyecto, sigue apagado.
 
 **isycode_github_ci** consulta Actions con la misma sesión de gh que la pestaña
 Git. Usa origin para listar ejecuciones y un identificador para consultar
-trabajos o registros fallidos. El IDE pide revisar la salida de Bash y los datos
-de Actions antes de enviarlos al proveedor, incluso en Auto. Rechazar la salida
-no revierte un comando. El permiso de Bash del sistema se confirma por separado.
+trabajos o registros fallidos.
+
+Cada comando te pide permiso, y antes de mandar al modelo lo que imprimió te lo
+enseña, porque puede traer datos privados. Rechazar la salida no deshace el
+comando. La única excepción la activas tú: en **Auto**, el aviso de Bash trae el
+interruptor **Permitir Bash automáticamente durante esta conversación**. Con él,
+los comandos corren sin otro aviso y su salida, igual que la de Actions, va
+directo al modelo. **Ejecutar una vez** autoriza solo la llamada mostrada. El
+permiso se borra al iniciar o reanudar otra conversación, al cambiar de proyecto
+o al cerrar el IDE.
+
+La tarjeta de cada comando muestra el final de su salida. **Detalles** abre la
+consola completa, con sus colores, y la evidencia: quién lo pidió, dónde corrió,
+cuánto tardó, con qué permiso y si la salida se mandó al modelo. **Ver JSON**
+muestra los datos originales.
+
+Los commits y PR que hace el agente van firmados como ISyCode IDE, y el botón
+**Crear PR…** agrega la misma firma al texto, donde puedes quitarla.
+
+La pestaña Git reconoce lo que sube el agente. Después de un push, un PR o un
+merge hecho con Bash, vuelve a leer la carpeta y consulta GitHub. Lo que hiciste
+en otra terminal lo reconoce al volver a abrir la pestaña. **Por subir** cuenta
+solo los commits que todavía no están en tu rama de GitHub ni en la principal.
 
 ### Catálogo del proyecto
 

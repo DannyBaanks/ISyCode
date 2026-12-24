@@ -157,8 +157,8 @@ class ToolExecutionService:
         if actor == "AGENT" and not self.settings.enabled(name):
             return self._deny("TOOL_DISABLED", "La herramienta está desactivada en este proyecto.")
         if name == desktop.BASH:
-            decision = self.policy.evaluate("host_bash", name, {"desktop_coder": mode == "coder", "actor": actor})
-            if not decision.allowed or decision.runtime != RuntimeLayer.HOST_BASH:
+            decision = self.policy.evaluate("bash", name, {"desktop_coder": mode == "coder", "actor": actor})
+            if not decision.allowed or decision.runtime != RuntimeLayer.BASH:
                 return self._deny("POLICY_DENIED", "Bash no está permitido.")
             return decision
         if actor == "AGENT" and name in {"write", "edit"}:
@@ -309,6 +309,8 @@ class ToolExecutionService:
             return self._deny("INVALID_ARGUMENTS", "La herramienta requiere nombre y argumentos estructurados.")
         # The callback receives another copy; changing its arguments grants no authority.
         name, arguments, call_id = call.name, copy.deepcopy(call.arguments), str(call.id)
+        if name == desktop.OLD_BASH:
+            name = desktop.BASH
         proposal = None
         try:
             preset = name if name.startswith("local_") else None

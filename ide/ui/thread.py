@@ -70,6 +70,7 @@ class AgentWorker(QThread):
         self._reasoning_size = 0
         self._reasoning_truncated = False
         self._reasoning_handle = None
+        self.allow_bash_session = False
 
     def _on_progress(self, event: dict) -> None:
         key = (event.get("phase"), event.get("step"))
@@ -151,8 +152,13 @@ class AgentWorker(QThread):
             if self._cancelled or self._loop is None or self._loop.is_closed():
                 return False
             mode = getattr(self, "approval_mode", "normal")
-            if mode == "auto" and getattr(tool_call, "approval_kind", "") not in {"host_bash", "share_output"}:
-                return True
+            kind = getattr(tool_call, "approval_kind", "")
+            if mode == "auto":
+                if kind not in {"bash", "share_output"}:
+                    return True
+                # The switch of the Bash notice covers the command and what it prints.
+                if self.allow_bash_session:
+                    return "conversation" if kind == "bash" else True
             if mode == "discover" and (
                 tool_call.name == "isycode_mcp_discover" or (
                     tool_call.name == "isycode_motor"

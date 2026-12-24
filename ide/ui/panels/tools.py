@@ -15,9 +15,10 @@ from PySide6.QtWidgets import (QAbstractItemView, QCheckBox, QDialog,
                                 QFormLayout, QHBoxLayout, QHeaderView,
                                 QLabel, QLineEdit, QMessageBox,
                                 QPlainTextEdit, QPushButton, QTabWidget, QTableWidget, QTableWidgetItem,
-                                QTreeWidget, QTreeWidgetItem, QVBoxLayout,
+                                QTextBrowser, QTreeWidget, QTreeWidgetItem, QVBoxLayout,
                                 QWidget)
 
+from ..tool_details import details_html
 from ..tool_presentation import present_tool
 from core.agent.run import AVAILABLE_TOOLS
 
@@ -33,7 +34,7 @@ TOOL_SUMMARIES_ES = {
     "edit": "Cambia un fragmento de un archivo (te pide aprobación).",
     "glob": "Busca archivos del proyecto por nombre.",
     "grep": "Busca un texto dentro de los archivos del proyecto.",
-    "host_bash": "Bash en el proyecto real, con tu entorno y red. Requiere confirmación.",
+    "bash": "Ejecuta un comando en tu proyecto como en tu terminal, con tu entorno, red, git y gh (te pide permiso).",
     "isycode_github_ci": "Consulta ejecuciones, trabajos y registros de Actions con gh.",
     "run_command": "Ejecuta un comando exacto en una copia aislada y sin red (te pide permiso).",
     "python": "Ejecuta Python; no está disponible hasta activar un entorno aislado.",
@@ -385,15 +386,13 @@ class ToolsPanel(QWidget):
         event = item.data(0, Qt.ItemDataRole.UserRole)
         if not event:
             return
-        body = (
-            f"tool: {event.get('tool')}\n"
-            f"success: {event.get('success')}\n"
-            f"returncode: {event.get('returncode')}\n"
-            f"error_code: {event.get('error_code')}\n\n"
-            f"--- Argumentos originales ---\n{json.dumps(event.get('arguments', {}), indent=2, ensure_ascii=False)}\n\n"
-            f"--- stdout {'(vista acotada)' if event.get('stdout_truncated') else ''} ---\n{event.get('stdout', '')}\n\n"
-            f"--- stderr {'(vista acotada)' if event.get('stderr_truncated') else ''} ---\n{event.get('stderr', '')}\n\n"
-            f"--- evidence ---\n"
-            f"{json.dumps(event.get('evidence', {}), indent=2, ensure_ascii=False)}"
-        )
-        QMessageBox.information(self, "Tool execution evidence", body)
+        dialog = QDialog(self)
+        dialog.setWindowTitle(present_tool(event.get("tool", "?"), event.get("arguments", {}), event)["title"])
+        dialog.resize(760, 520)
+        view = QTextBrowser()
+        view.setOpenLinks(False)
+        view.setHtml(details_html(event.get("tool", "?"), event.get("arguments", {}), done=True, **{
+            key: event[key] for key in ("success", "stdout", "stderr", "returncode", "error_code", "evidence",
+                                        "stdout_truncated", "stderr_truncated") if key in event}))
+        QVBoxLayout(dialog).addWidget(view)
+        dialog.exec()

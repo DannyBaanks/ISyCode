@@ -3,12 +3,18 @@
 import os
 os.environ["QT_QPA_PLATFORM"] = "offscreen"
 
+import asyncio
 import tempfile
 from pathlib import Path
+from types import SimpleNamespace
 import pytest
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QKeyEvent
-from PySide6.QtWidgets import QApplication
+from PySide6.QtWidgets import QApplication, QCheckBox, QDialog, QFrame, QLabel, QPushButton, QWidget
+
+from core import desktop_tools
+from ui.cat import ComposerLife
+from ui.motion import motion
 
 from ui.app import AppController
 from ui.main_window import MainWindow
@@ -87,6 +93,108 @@ def test_main_window_wiring_with_approval(qapp):
         card.reject_button.click()
         assert card._decided is True
         win.close()
+
+
+def test_status_growth_makes_malbolgato_jump_ahead(qapp):
+    parent = QWidget()
+    parent.resize(600, 180)
+    box = QFrame(parent)
+    box.setGeometry(0, 30, 600, 80)
+    status = QLabel("Listo", parent)
+    status.setGeometry(0, 0, 600, 24)
+    parent.show()
+    life = ComposerLife(box, parent, status)
+    life.show()
+    qapp.processEvents()
+
+    clock = motion()
+    before_level, before_focus = clock.level, clock.needs_focus
+    try:
+        clock.needs_focus = False
+        clock.set_level("full")
+        life.busy = True
+        life.x = 180
+        life._last_text_end = 100
+        status.setText("Esperando respuesta del modelo · 32 segundos · revisión completa")
+        life._notice_text_growth()
+        assert life._jumping
+        destination = life._jump_target
+        life.advance(life._jump_duration)
+        assert not life._jumping
+        assert life.x == pytest.approx(destination)
+    finally:
+        life.busy = False
+        clock.stop(life)
+        clock.set_level(before_level)
+        clock.needs_focus = before_focus
+        life.close()
+        parent.close()
+
+
+def test_auto_bash_switch_is_limited_to_the_current_conversation(qapp, monkeypatch, tmp_path):
+    class SignalStub:
+        def connect(self, *_args):
+            pass
+
+    class WorkerStub:
+        approval_mode = "auto"
+        allow_bash_session = False
+        finished = SignalStub()
+
+        def __init__(self):
+            self.answer = None
+
+        def isRunning(self):
+            return True
+
+        def resolve_approval(self, approval_id, answer):
+            self.answer = approval_id, answer
+
+    win = MainWindow(controller=AppController(tmp_path))
+    win._session_id = "session-bash"
+    worker = WorkerStub()
+    win._worker = worker
+    monkeypatch.setattr(win, "sender", lambda: worker, raising=False)
+
+    def accept_with_switch(dialog):
+        toggle = dialog.findChild(QCheckBox, "bashSessionSwitch")
+        assert toggle is not None and not toggle.isChecked()
+        toggle.setChecked(True)
+        allow = next(button for button in dialog.findChildren(QPushButton)
+                     if button.text() == "Permitir esta conversación y ejecutar")
+        assert allow is not None
+        return QDialog.DialogCode.Accepted
+
+    monkeypatch.setattr(QDialog, "exec", accept_with_switch)
+    win._on_approval_requested(
+        "approval-bash", "bash", {"approval_kind": "bash", "command": "ziggrep -nE X ."},
+        "Bash sin aislamiento\nAcceso a red, credenciales y archivos\n\nziggrep -nE X .",
+    )
+
+    assert worker.answer == ("approval-bash", "conversation")
+    assert worker.allow_bash_session
+    assert win._bash_allow_session == ("session-bash", str(tmp_path.resolve()))
+    win._worker = None
+    win.close()
+
+
+def test_bash_asks_the_host_before_sharing_its_output(monkeypatch, tmp_path):
+    captured = []
+
+    async def fake_capture(_argv, **_kwargs):
+        return SimpleNamespace(returncode=0, stdout=b"resultado", stderr=b"")
+
+    monkeypatch.setattr(desktop_tools, "capture_process", fake_capture)
+
+    async def approve(preview):
+        captured.append(preview.approval_kind)
+        return "conversation" if preview.approval_kind == "bash" else True
+
+    result = asyncio.run(desktop_tools.bash(
+        tmp_path, {"command": "printf resultado"}, "call-1", "modelo", approve, lambda: True
+    ))
+    assert result.success
+    assert captured == ["bash", "share_output"]
 
 
 def test_streaming_markdown_and_copy(qapp):
