@@ -94,6 +94,468 @@
       "sha256": "add9d7531d1b21646317a8958e38fc727506fa39d24bdecb44154d943c82753a",
       "bytes": 1064,
       "modified": false
+    },
+    {
+      "file": "qwen-color.svg",
+      "source": "https://registry.npmjs.org/@lobehub/icons-static-svg/-/icons-static-svg-1.107.0.tgz#package/icons/qwen-color.svg",
+      "sha256": "a158a0e3ed5b541e4f91384ece02c3acf0a0d81b7b11a46d77bafb248b09e32c",
+      "bytes": 1016,
+      "modified": false
+    },
+    {
+      "file": "gemma-color.svg",
+      "source": "https://registry.npmjs.org/@lobehub/icons-static-svg/-/icons-static-svg-1.107.0.tgz#package/icons/gemma-color.svg",
+      "sha256": "8cdc48e35113d2f76f602fc93977ce8b8eebe41bc66a65f532ed9c89f6a68e2d",
+      "bytes": 2368,
+      "modified": false
+    },
+    {
+      "file": "meta-color.svg",
+      "source": "https://registry.npmjs.org/@lobehub/icons-static-svg/-/icons-static-svg-1.107.0.tgz#package/icons/meta-color.svg",
+      "sha256": "adf9f2c1a646ccd3a37ca8c2e7e5985d64630cd633f4b95fba393d1d44e0578c",
+      "bytes": 6022,
+      "modified": false
+    },
+    {
+      "file": "kimi-color.svg",
+      "source": "https://registry.npmjs.org/@lobehub/icons-static-svg/-/icons-static-svg-1.107.0.tgz#package/icons/kimi-color.svg",
+      "sha256": "0bdb95375d7c6e90a1850e91cd36770da2bc98fa33ec2d783f4a8fed027da85f",
+      "bytes": 781,
+      "modified": false
+    },
+    {
+      "file": "minimax-color.svg",
+      "source": "https://registry.npmjs.org/@lobehub/icons-static-svg/-/icons-static-svg-1.107.0.tgz#package/icons/minimax-color.svg",
+      "sha256": "7f7187fa6d9b341ac5f22f6c5a970523afb439dc45566d64eb4f4b9b604d6b01",
+      "bytes": 1570,
+      "modified": false
+    },
+    {
+      "file": "zai.svg",
+      "source": "https://registry.npmjs.org/@lobehub/icons-static-svg/-/icons-static-svg-1.107.0.tgz#package/icons/zai.svg",
+      "sha256": "e748cb5108ce37b116d7a5ba97d37e0ae97eadf6849b0de11afb248e244a01e1",
+      "bytes": 319,
+      "modified": false
+    },
+    {
+      "file": "stepfun-color.svg",
+      "source": "https://registry.npmjs.org/@lobehub/icons-static-svg/-/icons-static-svg-1.107.0.tgz#package/icons/stepfun-color.svg",
+      "sha256": "f55afc0e6004c8854f76bd5bbcc0fce9fc0ed9316691d54fb02d088c24fab40d",
+      "bytes": 676,
+      "modified": false
+    },
+    {
+      "file": "bytedance-color.svg",
+      "source": "https://registry.npmjs.org/@lobehub/icons-static-svg/-/icons-static-svg-1.107.0.tgz#package/icons/bytedance-color.svg",
+      "sha256": "3d37647be262c79b044e293bb1a4993202537e9f9ffdbd2bbe7e9fc5378d1005",
+      "bytes": 953,
+      "modified": false
+    },
+    {
+      "file": "doubao-color.svg",
+      "source": "https://registry.npmjs.org/@lobehub/icons-static-svg/-/icons-static-svg-1.107.0.tgz#package/icons/doubao-color.svg",
+      "sha256": "3cd31ba03ae44b8c29561597a3b863809efecb13fcdfd08407a086df86a69b55",
+      "bytes": 1153,
+      "modified": false
+    },
+    {
+      "file": "ibm.svg",
+      "source": "https://registry.npmjs.org/@lobehub/icons-static-svg/-/icons-static-svg-1.107.0.tgz#package/icons/ibm.svg",
+      "sha256": "62c37af8c3f191572921197a29c90687079e62d3033f503faae59cdc96af0fb2",
+      "bytes": 1651,
+      "modified": false
+    },
+    {
+      "file": "microsoft-color.svg",
+      "source": "https://registry.npmjs.org/@lobehub/icons-static-svg/-/icons-static-svg-1.107.0.tgz#package/icons/microsoft-color.svg",
+      "sha256": "5cfb0ffa3231313c2968b5e3fedfcce8e2e96c61bde4572384c3889a77a80350",
+      "bytes": 399,
+      "modified": false
+    },
+    {
+      "file": "cohere-color.svg",
+      "source": "https://registry.npmjs.org/@lobehub/icons-static-svg/-/icons-static-svg-1.107.0.tgz#package/icons/cohere-color.svg",
+      "sha256": "84d0ee3cbe66f030e5a18cb2c86da9166ab2137c7a98781693bb1fbf31e392b9",
+      "bytes": 769,
+      "modified": false
+    },
+    {
+      "file": "ai21.svg",
+      "source": "https://registry.npmjs.org/@lobehub/icons-static-svg/-/icons-static-svg-1.107.0.tgz#package/icons/ai21.svg",
+      "sha256": "6c80f2c0d8b11d1bee179666049b00e0ab7f58f5ee8c307ca0dd3327bb49f282",
+      "bytes": 1235,
+      "modified": false
+    },
+    {
+      "file": "dbrx-color.svg",
+      "source": "https://registry.npmjs.org/@lobehub/icons-static-svg/-/icons-static-svg-1.107.0.tgz#package/icons/dbrx-color.svg",
+      "sha256": "94e4d31906f8d9755c627ff11b1a0ec0a586a2221563a5b7832c9f4e5f68c6f7",
+      "bytes": 528,
+      "modified": false
+    },
+    {
+      "file": "snowflake-color.svg",
+      "source": "https://registry.npmjs.org/@lobehub/icons-static-svg/-/icons-static-svg-1.107.0.tgz#package/icons/snowflake-color.svg",
+      "sha256": "f9e4d625d1563a0228fc738e3903c72a200da1aa75d156dac46c31067be0b314",
+      "bytes": 2292,
+      "modified": false
+    },
+    {
+      "file": "upstage-color.svg",
+      "source": "https://registry.npmjs.org/@lobehub/icons-static-svg/-/icons-static-svg-1.107.0.tgz#package/icons/upstage-color.svg",
+      "sha256": "206e23f9143cd308998cddae36b674651d7435eebc357c596dacb2b39228a485",
+      "bytes": 946,
+      "modified": false
+    },
+    {
+      "file": "yi-color.svg",
+      "source": "https://registry.npmjs.org/@lobehub/icons-static-svg/-/icons-static-svg-1.107.0.tgz#package/icons/yi-color.svg",
+      "sha256": "d78b1ce0eeb7a7d1a6132785dfa0218be48d6d1ccd3751ca3f9240a2e3b38756",
+      "bytes": 786,
+      "modified": false
+    },
+    {
+      "file": "baichuan-color.svg",
+      "source": "https://registry.npmjs.org/@lobehub/icons-static-svg/-/icons-static-svg-1.107.0.tgz#package/icons/baichuan-color.svg",
+      "sha256": "7d49311206402734850ed9dc112759780429bb363dcee31eccb5a92f428532a6",
+      "bytes": 571,
+      "modified": false
+    },
+    {
+      "file": "tii-color.svg",
+      "source": "https://registry.npmjs.org/@lobehub/icons-static-svg/-/icons-static-svg-1.107.0.tgz#package/icons/tii-color.svg",
+      "sha256": "9d44157df5d74cbccd44c183ab979d860e1b44c1b2ba90705622da44ca1500dd",
+      "bytes": 640,
+      "modified": false
+    },
+    {
+      "file": "rwkv-color.svg",
+      "source": "https://registry.npmjs.org/@lobehub/icons-static-svg/-/icons-static-svg-1.107.0.tgz#package/icons/rwkv-color.svg",
+      "sha256": "8b30f80caa9b57e5ff9e471aa7068f0b93d785bf47c0427ba48d8de32d841d0f",
+      "bytes": 2385,
+      "modified": false
+    },
+    {
+      "file": "aws-color.svg",
+      "source": "https://registry.npmjs.org/@lobehub/icons-static-svg/-/icons-static-svg-1.107.0.tgz#package/icons/aws-color.svg",
+      "sha256": "b23f044479fe5c80f7df0a9515f969e5ea710c5f40d26dffa08969a0151731f3",
+      "bytes": 3242,
+      "modified": false
+    },
+    {
+      "file": "perplexity-color.svg",
+      "source": "https://registry.npmjs.org/@lobehub/icons-static-svg/-/icons-static-svg-1.107.0.tgz#package/icons/perplexity-color.svg",
+      "sha256": "8353f3ab20822f1a933224b0ea32cc39f0c32d5740f4af8c254b0f418e0a3a70",
+      "bytes": 603,
+      "modified": false
+    },
+    {
+      "file": "huggingface-color.svg",
+      "source": "https://registry.npmjs.org/@lobehub/icons-static-svg/-/icons-static-svg-1.107.0.tgz#package/icons/huggingface-color.svg",
+      "sha256": "5d39d66bb6c9b026d3cb5de7bd9978dad3906570df2aca8f00078a6f8a3d0f5e",
+      "bytes": 3768,
+      "modified": false
+    },
+    {
+      "file": "nebius.svg",
+      "source": "https://registry.npmjs.org/@lobehub/icons-static-svg/-/icons-static-svg-1.107.0.tgz#package/icons/nebius.svg",
+      "sha256": "4213ea25ec4c782688a7dafdad4bb828096151639077001c4df9c10a315f1af1",
+      "bytes": 519,
+      "modified": false
+    },
+    {
+      "file": "together-color.svg",
+      "source": "https://registry.npmjs.org/@lobehub/icons-static-svg/-/icons-static-svg-1.107.0.tgz#package/icons/together-color.svg",
+      "sha256": "27ccaf118a431c386b88418a34a4346afd9638dde10e3f2295db2eec1fa5898a",
+      "bytes": 582,
+      "modified": false
+    },
+    {
+      "file": "fireworks-color.svg",
+      "source": "https://registry.npmjs.org/@lobehub/icons-static-svg/-/icons-static-svg-1.107.0.tgz#package/icons/fireworks-color.svg",
+      "sha256": "f1c4782b86bc03a36323fd68ad6cc376c6b2ebe57b701cc958ebd6b8d37effd6",
+      "bytes": 592,
+      "modified": false
+    },
+    {
+      "file": "cerebras-color.svg",
+      "source": "https://registry.npmjs.org/@lobehub/icons-static-svg/-/icons-static-svg-1.107.0.tgz#package/icons/cerebras-color.svg",
+      "sha256": "355c2225284cd06c9cf4246110b60cb21bc86039872981e1be6bb82deec2ffa7",
+      "bytes": 1250,
+      "modified": false
+    },
+    {
+      "file": "sambanova-color.svg",
+      "source": "https://registry.npmjs.org/@lobehub/icons-static-svg/-/icons-static-svg-1.107.0.tgz#package/icons/sambanova-color.svg",
+      "sha256": "411ab881318738b7689e5fc6c4e0879a22913aabb9bc2125e3fc03f24e3214d5",
+      "bytes": 1602,
+      "modified": false
+    },
+    {
+      "file": "venice-color.svg",
+      "source": "https://registry.npmjs.org/@lobehub/icons-static-svg/-/icons-static-svg-1.107.0.tgz#package/icons/venice-color.svg",
+      "sha256": "a4a909b289b05d3b4cc716452d0c744619b23e110d2853bafd81bfba7c8c165f",
+      "bytes": 2683,
+      "modified": false
+    },
+    {
+      "file": "xiaomimimo.svg",
+      "source": "https://registry.npmjs.org/@lobehub/icons-static-svg/-/icons-static-svg-1.107.0.tgz#package/icons/xiaomimimo.svg",
+      "sha256": "b04ad7dad52af2212c4567daf0ee6856f2c4625c92c680a27f9880295d558b71",
+      "bytes": 2544,
+      "modified": false
+    },
+    {
+      "file": "hunyuan-color.svg",
+      "source": "https://registry.npmjs.org/@lobehub/icons-static-svg/-/icons-static-svg-1.107.0.tgz#package/icons/hunyuan-color.svg",
+      "sha256": "510e7bb438506b5aadfaf8b9551d1606efd5b4171161a64a64204c72a453658a",
+      "bytes": 1115,
+      "modified": false
+    },
+    {
+      "file": "tencent-color.svg",
+      "source": "https://registry.npmjs.org/@lobehub/icons-static-svg/-/icons-static-svg-1.107.0.tgz#package/icons/tencent-color.svg",
+      "sha256": "7c370ad4b75e3f30d0fa7da71f90466a0ee95a887189479aa9df414079b50eb6",
+      "bytes": 277,
+      "modified": false
+    },
+    {
+      "file": "liquid.svg",
+      "source": "https://registry.npmjs.org/@lobehub/icons-static-svg/-/icons-static-svg-1.107.0.tgz#package/icons/liquid.svg",
+      "sha256": "4727b1cbd33bd256aca5be79a7d91a4f2753b2feb0dcfbb7b9fb3f23928c2467",
+      "bytes": 524,
+      "modified": false
+    },
+    {
+      "file": "arcee-color.svg",
+      "source": "https://registry.npmjs.org/@lobehub/icons-static-svg/-/icons-static-svg-1.107.0.tgz#package/icons/arcee-color.svg",
+      "sha256": "41a8ed8278ec89d6a12ba5c96172ee30d6fadc93474792a8c95732ad7466233e",
+      "bytes": 377,
+      "modified": false
+    },
+    {
+      "file": "bfl.svg",
+      "source": "https://registry.npmjs.org/@lobehub/icons-static-svg/-/icons-static-svg-1.107.0.tgz#package/icons/bfl.svg",
+      "sha256": "c08f545c77c40f2447fb91d75f78db81dc2aeebb7291bb51ad2a982276219dc7",
+      "bytes": 387,
+      "modified": false
+    },
+    {
+      "file": "stability-color.svg",
+      "source": "https://registry.npmjs.org/@lobehub/icons-static-svg/-/icons-static-svg-1.107.0.tgz#package/icons/stability-color.svg",
+      "sha256": "61c4593effe20b4fa1f0811861bb6ac199348d955b21a5c3f719bc07c9d27d3a",
+      "bytes": 992,
+      "modified": false
+    },
+    {
+      "file": "baai.svg",
+      "source": "https://registry.npmjs.org/@lobehub/icons-static-svg/-/icons-static-svg-1.107.0.tgz#package/icons/baai.svg",
+      "sha256": "9750791f6dd17af093c6682e03761667cab7e0f08566c79b3f54759b5f46d909",
+      "bytes": 761,
+      "modified": false
+    },
+    {
+      "file": "voyage.svg",
+      "source": "https://registry.npmjs.org/@lobehub/icons-static-svg/-/icons-static-svg-1.107.0.tgz#package/icons/voyage.svg",
+      "sha256": "0ee62d404c39764a5afeda633035cdd10a4d43d04f6d42671642c9a504d96ad6",
+      "bytes": 635,
+      "modified": false
+    },
+    {
+      "file": "jina.svg",
+      "source": "https://registry.npmjs.org/@lobehub/icons-static-svg/-/icons-static-svg-1.107.0.tgz#package/icons/jina.svg",
+      "sha256": "dbb78d6217774ddde8c57a6f5c94a3294c59e99c4a1e6ec786e409648b9bdb84",
+      "bytes": 404,
+      "modified": false
+    },
+    {
+      "file": "spark-color.svg",
+      "source": "https://registry.npmjs.org/@lobehub/icons-static-svg/-/icons-static-svg-1.107.0.tgz#package/icons/spark-color.svg",
+      "sha256": "4068581452b808e4d9f8c5b43b42d324512d6801de26e57cf848125c28db85bc",
+      "bytes": 882,
+      "modified": false
+    },
+    {
+      "file": "wenxin-color.svg",
+      "source": "https://registry.npmjs.org/@lobehub/icons-static-svg/-/icons-static-svg-1.107.0.tgz#package/icons/wenxin-color.svg",
+      "sha256": "9fb88d8b6f7be470ddb07f0574ec276b08a35ba96d73ec5f2f3b6fc338da5cb6",
+      "bytes": 1509,
+      "modified": false
+    },
+    {
+      "file": "baidu-color.svg",
+      "source": "https://registry.npmjs.org/@lobehub/icons-static-svg/-/icons-static-svg-1.107.0.tgz#package/icons/baidu-color.svg",
+      "sha256": "1059750a2069aec6080ff48732931e87a99bd3d22db3e8471cebe255b6014b75",
+      "bytes": 1384,
+      "modified": false
+    },
+    {
+      "file": "essentialai-color.svg",
+      "source": "https://registry.npmjs.org/@lobehub/icons-static-svg/-/icons-static-svg-1.107.0.tgz#package/icons/essentialai-color.svg",
+      "sha256": "3c416089f7278f1baded02e1cd153dae4cf60338f1dfa0e2da443ccf316c23be",
+      "bytes": 1089,
+      "modified": false
+    },
+    {
+      "file": "inception.svg",
+      "source": "https://registry.npmjs.org/@lobehub/icons-static-svg/-/icons-static-svg-1.107.0.tgz#package/icons/inception.svg",
+      "sha256": "aa491f544e8b77f520e7d7d1dc2362a2212dc6cd1a9373b97bb447c3f848d213",
+      "bytes": 309,
+      "modified": false
+    },
+    {
+      "file": "vllm-color.svg",
+      "source": "https://registry.npmjs.org/@lobehub/icons-static-svg/-/icons-static-svg-1.107.0.tgz#package/icons/vllm-color.svg",
+      "sha256": "3f837bad8d7f85d19e860a089639289ddd7492e67dc1ac7bd0f129f8f19b8ae6",
+      "bytes": 286,
+      "modified": false
+    },
+    {
+      "file": "deepinfra-color.svg",
+      "source": "https://registry.npmjs.org/@lobehub/icons-static-svg/-/icons-static-svg-1.107.0.tgz#package/icons/deepinfra-color.svg",
+      "sha256": "bfc78853fe658f6446651d03218f3e809215fd7cb3bce841a6526de383286544",
+      "bytes": 3415,
+      "modified": false
+    },
+    {
+      "file": "novita-color.svg",
+      "source": "https://registry.npmjs.org/@lobehub/icons-static-svg/-/icons-static-svg-1.107.0.tgz#package/icons/novita-color.svg",
+      "sha256": "e41321ff6a421b958c7f402f11ffcf44dbcef9c703c952736bcc92c0fd6624c4",
+      "bytes": 286,
+      "modified": false
+    },
+    {
+      "file": "siliconcloud-color.svg",
+      "source": "https://registry.npmjs.org/@lobehub/icons-static-svg/-/icons-static-svg-1.107.0.tgz#package/icons/siliconcloud-color.svg",
+      "sha256": "a02d8d7ccb81739fbc720e2e5daaf149013dd5088605dc2dce1b71df0784d424",
+      "bytes": 520,
+      "modified": false
+    },
+    {
+      "file": "github.svg",
+      "source": "https://registry.npmjs.org/@lobehub/icons-static-svg/-/icons-static-svg-1.107.0.tgz#package/icons/github.svg",
+      "sha256": "1bd763b5d53ab1618e0afce72aacffc7e93d1249c395f713b3b055c087526625",
+      "bytes": 907,
+      "modified": false
+    },
+    {
+      "file": "azure-color.svg",
+      "source": "https://registry.npmjs.org/@lobehub/icons-static-svg/-/icons-static-svg-1.107.0.tgz#package/icons/azure-color.svg",
+      "sha256": "abc639d094593943c1b201270f4903c74d02d2e26acf26abf592a29c222c5181",
+      "bytes": 1621,
+      "modified": false
+    },
+    {
+      "file": "vertexai-color.svg",
+      "source": "https://registry.npmjs.org/@lobehub/icons-static-svg/-/icons-static-svg-1.107.0.tgz#package/icons/vertexai-color.svg",
+      "sha256": "40f8bb6f7aca8d80ce2b0bd0d976e8e3ddeada3719758d262ea20075c11ad764",
+      "bytes": 2171,
+      "modified": false
+    },
+    {
+      "file": "cloudflare-color.svg",
+      "source": "https://registry.npmjs.org/@lobehub/icons-static-svg/-/icons-static-svg-1.107.0.tgz#package/icons/cloudflare-color.svg",
+      "sha256": "cee35d3f0ecb7925ce0a89aeaff8b907cadae7c3fe44a23e4001cc8d5ee57502",
+      "bytes": 1073,
+      "modified": false
+    },
+    {
+      "file": "opencode.svg",
+      "source": "https://registry.npmjs.org/@lobehub/icons-static-svg/-/icons-static-svg-1.107.0.tgz#package/icons/opencode.svg",
+      "sha256": "7cfa6e9d6726f7c9fa26c7d9aef0dfec52d20a137380454340f30f12ccbfd302",
+      "bytes": 235,
+      "modified": false
+    },
+    {
+      "file": "kilocode.svg",
+      "source": "https://registry.npmjs.org/@lobehub/icons-static-svg/-/icons-static-svg-1.107.0.tgz#package/icons/kilocode.svg",
+      "sha256": "a2aef0e0bb992ebe768bfb8c3a3ab6ff2c2638448b09dd88db27877de1c07a22",
+      "bytes": 652,
+      "modified": false
+    },
+    {
+      "file": "crusoe-color.svg",
+      "source": "https://registry.npmjs.org/@lobehub/icons-static-svg/-/icons-static-svg-1.107.0.tgz#package/icons/crusoe-color.svg",
+      "sha256": "4aaec4fa4b003d63d03ec9f2ab14d4c1fb94bb40d919cd57d7194f0d4f6bf2e8",
+      "bytes": 628,
+      "modified": false
+    },
+    {
+      "file": "hyperbolic-color.svg",
+      "source": "https://registry.npmjs.org/@lobehub/icons-static-svg/-/icons-static-svg-1.107.0.tgz#package/icons/hyperbolic-color.svg",
+      "sha256": "459ebd5a986f2ba3dded01c29b97fb708893064ba64f5aa2131fd9690b32f503",
+      "bytes": 1272,
+      "modified": false
+    },
+    {
+      "file": "lambda.svg",
+      "source": "https://registry.npmjs.org/@lobehub/icons-static-svg/-/icons-static-svg-1.107.0.tgz#package/icons/lambda.svg",
+      "sha256": "0fda3913e9969665646d82752c785189fa07c851c90272ff93f68139d369d3b5",
+      "bytes": 350,
+      "modified": false
+    },
+    {
+      "file": "ling-color.svg",
+      "source": "https://registry.npmjs.org/@lobehub/icons-static-svg/-/icons-static-svg-1.107.0.tgz#package/icons/ling-color.svg",
+      "sha256": "312e3603256b1fe1199aff23c34cd3f57eca0305e8df60150cfda22db5059390",
+      "bytes": 1140,
+      "modified": false
+    },
+    {
+      "file": "longcat-color.svg",
+      "source": "https://registry.npmjs.org/@lobehub/icons-static-svg/-/icons-static-svg-1.107.0.tgz#package/icons/longcat-color.svg",
+      "sha256": "227f808520d700bc4dc762d8978a737ab149fb53cecb581d71548bacfd26722a",
+      "bytes": 819,
+      "modified": false
+    },
+    {
+      "file": "kwaipilot-color.svg",
+      "source": "https://registry.npmjs.org/@lobehub/icons-static-svg/-/icons-static-svg-1.107.0.tgz#package/icons/kwaipilot-color.svg",
+      "sha256": "e7efea61732c878fd6e0862883b23b07756e8a1406f910ad703f5732eb284d8b",
+      "bytes": 1145,
+      "modified": false
+    },
+    {
+      "file": "alibaba-color.svg",
+      "source": "https://registry.npmjs.org/@lobehub/icons-static-svg/-/icons-static-svg-1.107.0.tgz#package/icons/alibaba-color.svg",
+      "sha256": "48ee796c5b1da5f5f11dbd70c5c64a3f7efcb9eeb9022ae687d81fc813e942ee",
+      "bytes": 1407,
+      "modified": false
+    },
+    {
+      "file": "featherless-color.svg",
+      "source": "https://registry.npmjs.org/@lobehub/icons-static-svg/-/icons-static-svg-1.107.0.tgz#package/icons/featherless-color.svg",
+      "sha256": "45efbd887b9cfbef1bcef24c202df762ea2fa71a8fa5d96903cdad72a23a0965",
+      "bytes": 987,
+      "modified": false
+    },
+    {
+      "file": "poolside.svg",
+      "source": "https://registry.npmjs.org/@lobehub/icons-static-svg/-/icons-static-svg-1.107.0.tgz#package/icons/poolside.svg",
+      "sha256": "1765259d468c3e2f1ea0f1e24f3e4b26a9682ebe592611cac0c8be2f866711b8",
+      "bytes": 2750,
+      "modified": false
+    },
+    {
+      "file": "sakana-color.svg",
+      "source": "https://registry.npmjs.org/@lobehub/icons-static-svg/-/icons-static-svg-1.107.0.tgz#package/icons/sakana-color.svg",
+      "sha256": "a635d8f584502c97d16b7682664c2420331c770445ae181f1c2673d6d97d0f38",
+      "bytes": 1189,
+      "modified": false
+    },
+    {
+      "file": "internlm-color.svg",
+      "source": "https://registry.npmjs.org/@lobehub/icons-static-svg/-/icons-static-svg-1.107.0.tgz#package/icons/internlm-color.svg",
+      "sha256": "0e84741d3fb76e65fd86a57d18b6e31f31fa2e6156166c4bfa2487db894221a6",
+      "bytes": 8151,
+      "modified": false
+    },
+    {
+      "file": "nousresearch.svg",
+      "source": "https://registry.npmjs.org/@lobehub/icons-static-svg/-/icons-static-svg-1.107.0.tgz#package/icons/nousresearch.svg",
+      "sha256": "4dc3c7cdf13d2f0bdf16b872d76293f048010a00f580df68a85e1f9c4e500e5d",
+      "bytes": 19786,
+      "modified": false
     }
   ]
 }

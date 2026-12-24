@@ -21,7 +21,7 @@ class OllamaProvider(BaseProvider):
             payload["tools"] = tools
         text, thinking, calls, total, terminal, usage, finish = [], [], [], 0, False, None, "stop"
         async with self.client.stream("POST", self.config.url_for("/api/chat"), headers=self._build_headers(), json=payload) as response:
-            response.raise_for_status()
+            await self.ensure_ok(response)
             async for line in response.aiter_lines():
                 if not line:
                     continue
@@ -72,7 +72,7 @@ class OllamaProvider(BaseProvider):
             headers=headers,
             json=payload
         )
-        resp.raise_for_status()
+        await self.ensure_ok(resp)
         data = resp.json()
         
         msg = data.get("message", {})
@@ -107,7 +107,7 @@ class OllamaProvider(BaseProvider):
             headers=headers,
             json=payload
         ) as resp:
-            resp.raise_for_status()
+            await self.ensure_ok(resp)
             async for line in resp.aiter_lines():
                 if line:
                     try:

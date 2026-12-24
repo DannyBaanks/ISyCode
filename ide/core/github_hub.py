@@ -11,7 +11,8 @@ from __future__ import annotations
 import asyncio
 import json
 import re
-from datetime import date
+from datetime import date, datetime, timezone
+from urllib.parse import quote
 
 from core.github_service import GitHubError, GitHubService, github_identity
 from core.resident.store import utc_now
@@ -57,9 +58,27 @@ query($after: String) { viewer { login repositories(
     first: 50, after: $after, ownerAffiliations: [OWNER, COLLABORATOR, ORGANIZATION_MEMBER],
     affiliations: [OWNER, COLLABORATOR, ORGANIZATION_MEMBER], orderBy: {field: PUSHED_AT, direction: DESC}) {
   totalCount pageInfo { hasNextPage endCursor }
-  nodes { nameWithOwner description isPrivate isArchived isFork pushedAt stargazerCount
+  nodes { nameWithOwner updatedAt description isPrivate isArchived isFork pushedAt stargazerCount
     primaryLanguage { name color } defaultBranchRef { name target { oid } }
     pullRequests(states: OPEN) { totalCount } issues(states: OPEN) { totalCount } }
+} } }"""
+
+# Warm starts reconcile the complete membership (including removals), but only
+# fetch the full metadata of new or changed nodes. Counts can change without a push.
+SUMMARY = """
+query($after: String) { viewer { login repositories(
+    first: 100, after: $after, ownerAffiliations: [OWNER, COLLABORATOR, ORGANIZATION_MEMBER],
+    affiliations: [OWNER, COLLABORATOR, ORGANIZATION_MEMBER], orderBy: {field: PUSHED_AT, direction: DESC}) {
+  totalCount pageInfo { hasNextPage endCursor }
+  nodes { id nameWithOwner updatedAt pushedAt defaultBranchRef { name target { oid } }
+    pullRequests(states: OPEN) { totalCount } issues(states: OPEN) { totalCount } }
+} } }"""
+
+DETAILS = """
+query($ids: [ID!]!) { viewer { login } nodes(ids: $ids) { ... on Repository {
+    nameWithOwner updatedAt description isPrivate isArchived isFork pushedAt stargazerCount
+    primaryLanguage { name color } defaultBranchRef { name target { oid } }
+    pullRequests(states: OPEN) { totalCount } issues(states: OPEN) { totalCount }
 } } }"""
 
 # The rollup is slow on GitHub's side: it goes apart and only for the most recent repositories.
@@ -103,7 +122,7 @@ query($owner: String!, $name: String!) { repository(owner: $owner, name: $name) 
     releaseAssets(first: 20) { totalCount nodes { name size downloadCount } } } } } }"""
 
 PULL = _PULL + """
-query($owner: String!, $name: String!, $number: Int!) { repository(owner: $owner, name: $name) {
+query($owner: String!, $name: String!, $number: Int!) { viewer { login } repository(owner: $owner, name: $name) {
   viewerPermission squashMergeAllowed mergeCommitAllowed rebaseMergeAllowed autoMergeAllowed
   pullRequest(number: $number) { ...pull
     body additions deletions changedFiles viewerCanUpdate mergedAt closedAt autoMergeRequest { enabledAt }
@@ -265,9 +284,190 @@ def log_tail(text: str, limit: int = 160) -> str:
     errors = [index for index, row in enumerate(rows) if "##[error]" in row]
     if errors:
         rows = rows[:errors[-1] + 1]
-    return prose("\n".join(row.replace("##[error]", "ERROR: ").replace("##[group]", "▸ ")
-                           for row in rows[-limit:] if "##[endgroup]" not in row), 60_000)
+    clean = "\n".join(row.replace("##[error]", "ERROR: ").replace("##[group]", "▸ ")
+                      for row in rows[-limit:] if "##[endgroup]" not in row)
+    return prose(clean[-60_000:])
 
+
+_STAMP = re.compile(r"^\ufeff?(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d)\.\d+Z ?(.*)$")
+_STEP_STARTS = ("##[group]Run ", "Post job cleanup.", "Cleaning up orphan processes")
+_HIDDEN = re.compile(r"[\u200b-\u200f\u202a-\u202e\u2066-\u2069]")   # they can reorder what the eye reads
+
+
+def seconds_between(start: str, end: str = "") -> int:
+    """Zero when a date is missing. Without ``end`` it counts until now."""
+    try:
+        begin = datetime.fromisoformat(start.replace("Z", "+00:00"))
+        finish = datetime.fromisoformat(end.replace("Z", "+00:00")) if end else datetime.now(timezone.utc)
+        return max(0, int((finish - begin).total_seconds()))
+    except (ValueError, TypeError, AttributeError):
+        return 0
+
+
+def split_log(raw: str, steps: list[dict], limit: int = 400) -> list[str]:
+    """The log of a job cut into its steps, as the page of Actions shows it.
+
+    The log has no marks of its own for them. The time of every line says which step was running, and
+    the first line that the runner writes for each step decides between those of the same second.
+    """
+    ran = [index for index, step in enumerate(steps) if step["started"] and step["state"] != "SKIPPED"]
+    parts: list[list[str]] = [[] for _ in steps]
+    gone = [0] * len(steps)
+    if not ran:
+        return ["" for _ in steps]
+    at, text = 0, ""
+    for row in raw.split("\n"):
+        match = _STAMP.match(row.rstrip("\r"))
+        when, text = (match[1], match[2]) if match else ("", row.rstrip("\r"))
+        if when:
+            while at + 1 < len(ran) and (nxt := steps[ran[at + 1]]["started"][:19]) <= when and (
+                    text.startswith(_STEP_STARTS) or when > (steps[ran[at]]["finished"][:19] or when)):
+                at += 1
+                if text.startswith(_STEP_STARTS) and nxt == when:
+                    break
+        part = parts[ran[at]]
+        part.append(_HIDDEN.sub("", text)[:2000])
+        if len(part) > 2 * limit:  # only the end is shown
+            gone[ran[at]] += len(part) - limit
+            part[:-limit] = []
+    texts = []
+    for part, lost in zip(parts, gone):
+        lost += max(0, len(part) - limit)
+        texts.append((f"… {lost} líneas antes\n" if lost else "") + "\n".join(part[-limit:]).strip("\n"))
+    return texts
+
+
+
+CHECK_WORDS = {"SUCCESS": "pasó", "FAILURE": "falló", "ERROR": "falló", "TIMED_OUT": "se pasó de tiempo",
+               "CANCELLED": "cancelado", "SKIPPED": "omitido", "NEUTRAL": "neutral", "STALE": "viejo",
+               "ACTION_REQUIRED": "pide una acción", "STARTUP_FAILURE": "no arrancó", "IN_PROGRESS": "corriendo",
+               "QUEUED": "en cola", "PENDING": "pendiente", "WAITING": "esperando", "EXPECTED": "esperado",
+               "REQUESTED": "en cola"}
+
+
+def _enabled(node, key) -> bool:
+    value = node.get(key) if isinstance(node, dict) else None
+    return bool(value.get("enabled")) if isinstance(value, dict) else bool(value)
+
+
+def merge_gate(pull: dict, checks: list[dict], *, permission: str, login: str, approvals: int,
+               protection, protection_error: str, rulesets, rulesets_error: str) -> dict:
+    """What blocks the merge and whether this account may bypass it, as GitHub's merge box knows.
+
+    ``bypass`` is True only when the API proves it (admin with ``enforce_admins`` off, a named
+    bypass allowance, or a ruleset bypass actor this account matches). False means the rules
+    bind this account; None means the API would not say (no permission to read them), and the
+    view must not guess. Conflicts and drafts are never bypassable and stay out of here.
+    """
+    blockers: list[str] = []
+    notes: list[str] = []
+    required: list[dict] = []
+    by_name = {check["name"]: check["state"] for check in checks}
+    bypass = None
+    reason = ""
+    protected = None
+    verdicts: list[tuple[bool | None, str]] = []  # one per rule source that covers the branch
+
+    def require_checks(names):
+        for name in names:
+            state = by_name.get(name, "EXPECTED")
+            if not any(row["name"] == name for row in required):
+                required.append({"name": name, "state": state})
+            if tone_of(state) != "ok":
+                blockers.append(f"Check requerido «{name}»: {CHECK_WORDS.get(state, state.lower())}")
+
+    def require_reviews(count_needed):
+        if count_needed > approvals:
+            blockers.append(f"Faltan revisiones aprobadas: {approvals} de {count_needed}")
+
+    if isinstance(protection, dict):
+        protected = True
+        classic = protection.get("required_status_checks") or {}
+        require_checks([line(name) for name in classic.get("contexts") or [] if line(name)])
+        reviews = protection.get("required_pull_request_reviews") or {}
+        require_reviews(count(reviews.get("required_approving_review_count")))
+        if _enabled(protection, "required_conversation_resolution"):
+            notes.append("La rama exige resolver las conversaciones antes de unir.")
+        if _enabled(protection, "required_signatures"):
+            notes.append("La rama exige commits firmados.")
+        if _enabled(protection, "required_linear_history"):
+            notes.append("La rama exige historia lineal: el commit de unión puede ser rechazado.")
+        allowances = reviews.get("bypass_pull_request_allowances") or {}
+        users = [_login(user) for user in allowances.get("users") or []]
+        if login and login in users:
+            bypass, reason = True, "tu cuenta está en la lista de bypass de la protección"
+        elif permission == "ADMIN" and not _enabled(protection, "enforce_admins"):
+            bypass, reason = True, "eres admin y la protección no se aplica a admins (enforce_admins apagado)"
+        elif allowances.get("teams") or allowances.get("apps"):
+            notes.append("Hay bypass para equipos o apps; la API no confirma si te incluye.")
+            bypass = None
+        else:
+            bypass, reason = False, "la protección de la rama también te aplica a ti"
+        verdicts.append((bypass, reason))
+    elif protection_error == "not_protected":
+        protected, bypass = False, False
+        reason = "la rama base no tiene protección clásica"
+    elif protection_error:
+        notes.append("No se pudo leer la protección de la rama base: " + protection_error)
+        verdicts.append((None, ""))
+
+    if isinstance(rulesets, list):
+        for ruleset in rulesets:
+            if not isinstance(ruleset, dict) or ruleset.get("enforcement") != "active":
+                continue
+            include = (((ruleset.get("conditions") or {}).get("ref_name") or {}).get("include")) or []
+            exclude = (((ruleset.get("conditions") or {}).get("ref_name") or {}).get("exclude")) or []
+            targets = {"~ALL", "~DEFAULT_BRANCH", "refs/heads/" + pull["base"], pull["base"]}
+            if include and not targets.intersection(include):
+                continue
+            if targets.intersection(exclude):
+                continue
+            protected = True
+            for rule in ruleset.get("rules") or []:
+                if not isinstance(rule, dict):
+                    continue
+                params = rule.get("parameters") or {}
+                if rule.get("type") == "required_status_checks":
+                    require_checks([line(row.get("context")) for row in params.get("required_status_checks") or []
+                                    if isinstance(row, dict) and line(row.get("context"))])
+                elif rule.get("type") == "pull_request":
+                    require_reviews(count(params.get("required_approving_review_count")))
+                elif rule.get("type") == "required_signatures":
+                    notes.append("Un ruleset exige commits firmados.")
+                elif rule.get("type") == "required_linear_history":
+                    notes.append("Un ruleset exige historia lineal.")
+            passes, why = False, "un ruleset de la rama también te aplica a ti"
+            for actor in ruleset.get("bypass_actors") or []:
+                if not isinstance(actor, dict) or actor.get("bypass_mode") not in {"always", "pull_request"}:
+                    continue
+                kind, actor_id = actor.get("actor_type"), count(actor.get("actor_id"))
+                if kind == "RepositoryRole" and actor_id == 5 and permission == "ADMIN":
+                    passes, why = True, "el ruleset deja pasar a los admins del repositorio"
+                    break
+                if kind in {"Team", "OrganizationAdmin", "Integration"}:
+                    passes, why = None, ""
+            if passes is None:
+                notes.append("Un ruleset tiene bypass para un equipo u organización; la API no confirma si te incluye.")
+            verdicts.append((passes, why))
+    elif rulesets_error:
+        notes.append("No se pudieron leer los rulesets: " + rulesets_error)
+        verdicts.append((None, ""))
+
+    # Every rule that covers the branch has to let this account pass: one that binds decides,
+    # and one that cannot be read leaves the answer unknown.
+    if verdicts:
+        worst = (next((row for row in verdicts if row[0] is False), None)
+                 or next((row for row in verdicts if row[0] is None), None) or verdicts[-1])
+        bypass, reason = worst
+
+    if pull["review"] == "CHANGES_REQUESTED" and not any("revision" in row.lower() for row in blockers):
+        blockers.append("Hay una revisión que pide cambios")
+    if pull["merge_state"] == "BEHIND":
+        blockers.append("La rama va atrasada respecto a " + pull["base"])
+    if not blockers and pull["merge_state"] == "BLOCKED":
+        blockers.append("GitHub marca el PR bloqueado sin detallar qué regla es")
+    return {"blockers": blockers, "notes": notes, "required": required, "approvals": approvals,
+            "bypass": bypass, "bypass_reason": reason, "protected": protected}
 
 class GitHubHub(GitHubService):
     """The service of the view: the old catalog, plus everything above."""
@@ -299,6 +499,26 @@ class GitHubHub(GitHubService):
         if not isinstance(node, dict):
             raise GitHubError("Tu cuenta de gh no puede ver " + repo + ".")
         return node
+
+    async def _rest(self, path: str):
+        """One REST read that may honestly fail: (data, "") or (None, why not).
+
+        Protection, rulesets and e-mails answer 403/404 without the right permission or
+        scope; the merge box shows that instead of guessing a bypass.
+        """
+        output = await self._run(["api", "--hostname", "github.com", path])
+        try:
+            data = json.loads(output.stdout) if output.stdout.strip() else None
+        except ValueError:
+            data = None
+        if output.returncode == 0:
+            return data, ""
+        message = line(data.get("message"), 200) if isinstance(data, dict) else ""
+        if "Branch not protected" in message:
+            return None, "not_protected"
+        if path == "user/emails":
+            return None, "la sesión de gh no trae el permiso user"
+        return None, message or "GitHub no respondió esa consulta."
 
     async def _write(self, arguments, approved, refused="GitHub rechazó la acción. No cambió nada."):
         if approved is not True:
@@ -337,11 +557,22 @@ class GitHubHub(GitHubService):
         await self._write(["auth", "switch", "--hostname", "github.com", "--user", login], operator_approved,
                           "gh no pudo cambiar de cuenta.")
 
-    async def home(self) -> dict:
+    async def remembered_login(self) -> str:
+        """The account gh has active on this computer, without the network. It is a hint, never a proof."""
+        try:
+            output = await self._run(["config", "get", "user", "--host", "github.com"], timeout=5)
+        except GitHubError:
+            return ""
+        login = output.stdout.decode("utf-8", errors="replace").strip() if output.returncode == 0 else ""
+        return login if LOGIN.fullmatch(login) else ""
+
+    async def home(self, identified=None) -> dict:
         viewer = (await self._graphql(VIEWER)).get("viewer") or {}
         login = viewer.get("login")
         if not isinstance(login, str) or not LOGIN.fullmatch(login):
             raise GitHubError("No se pudo verificar la identidad activa de gh.")
+        if identified:
+            identified(login)
         calendar = (viewer.get("contributionsCollection") or {}).get("contributionCalendar") or {}
         levels = {"NONE": 0, "FIRST_QUARTILE": 1, "SECOND_QUARTILE": 2, "THIRD_QUARTILE": 3, "FOURTH_QUARTILE": 4}
         weeks = [[{"date": line(day.get("date"), 10), "count": count(day.get("contributionCount")),
@@ -393,21 +624,51 @@ class GitHubHub(GitHubService):
         return rows
 
     # --- repositories ------------------------------------------------------------
-    async def repositories(self, page=lambda rows, total: None) -> list[dict]:
+    async def repositories(self, page=lambda rows, total: None, *, login="", previous=None) -> list[dict]:
         """Every repository the account owns or collaborates on. ``page`` gets each batch as it arrives."""
         repos: list[dict] = []
-        after = None
+        after, seen = None, 0
         for _ in range(100):
-            found = ((await self._graphql(REPOSITORIES, after=after)).get("viewer") or {}).get("repositories") or {}
+            viewer = (await self._graphql(SUMMARY if previous else REPOSITORIES, after=after)).get("viewer") or {}
+            if login and viewer.get("login") != login:
+                raise GitHubError("La cuenta cambió. Vuelve a conectar GitHub.")
+            found = viewer.get("repositories") or {}
+            if not isinstance(found.get("nodes"), list) or not isinstance(found.get("pageInfo"), dict):
+                raise GitHubError("GitHub no devolvió el catálogo completo.")
+            seen += len(found["nodes"])  # GitHub leaves an empty place where the account lost its access
+            nodes = _nodes(found)
+            details = {}
+            if previous:
+                ids = [n["id"] for n in nodes if n.get("id") and
+                       (not n.get("updatedAt") or previous.get(n.get("nameWithOwner"), {}).get("updated") != n["updatedAt"])]
+                if ids:
+                    response = await self._graphql(DETAILS, ids=ids)
+                    if login and (response.get("viewer") or {}).get("login") != login:
+                        raise GitHubError("La cuenta cambió. Vuelve a conectar GitHub.")
+                    details = {n["nameWithOwner"]: n for n in response.get("nodes") or [] if n}
             batch = []
-            for node in _nodes(found):
+            for node in nodes:
                 try:
                     name = github_identity("https://github.com/" + node["nameWithOwner"])
                 except (KeyError, TypeError, ValueError):
                     continue
+                if previous and node.get("id"):
+                    if name in details:
+                        node = details[name]
+                    else:
+                        old = previous.get(name)
+                        if not old or not node.get("updatedAt") or old["updated"] != node["updatedAt"]:
+                            raise GitHubError("GitHub no devolvió los detalles de un repositorio. Actualiza de nuevo.")
+                        branch = node.get("defaultBranchRef") or {}
+                        head = str((branch.get("target") or {}).get("oid") or "")
+                        batch.append(dict(old, pushed=line(node.get("pushedAt")), branch=line(branch.get("name")),
+                                          sha=head if SHA.fullmatch(head) else "",
+                                          pulls=count((node.get("pullRequests") or {}).get("totalCount")),
+                                          issues=count((node.get("issues") or {}).get("totalCount"))))
+                        continue
                 language = node.get("primaryLanguage") or {}
                 head = str(((node.get("defaultBranchRef") or {}).get("target") or {}).get("oid") or "")
-                batch.append({"name": name, "description": line(node.get("description"), 1000),
+                batch.append({"name": name, "updated": line(node.get("updatedAt")), "description": line(node.get("description"), 1000),
                               "private": bool(node.get("isPrivate")), "archived": bool(node.get("isArchived")),
                               "fork": bool(node.get("isFork")), "pushed": line(node.get("pushedAt")),
                               "stars": count(node.get("stargazerCount")), "language": line(language.get("name"), 40),
@@ -420,8 +681,12 @@ class GitHubHub(GitHubService):
             page(batch, count(found.get("totalCount")))
             info = found.get("pageInfo") or {}
             after = info.get("endCursor")
-            if not info.get("hasNextPage") or not after:
+            if not info.get("hasNextPage"):
                 break
+            if not after:
+                raise GitHubError("Paginación incompleta. Actualiza de nuevo.")
+        if seen < count(found.get("totalCount")):
+            raise GitHubError("El catálogo cambió durante la consulta. Vuelve a actualizar.")
         return repos
 
     async def health(self, page=lambda states: None, pages: int = 3) -> dict[str, str]:
@@ -502,7 +767,12 @@ class GitHubHub(GitHubService):
 
     # --- pull requests and issues ----------------------------------------------------
     async def pull(self, repo: str, number: int) -> dict:
-        node = await self._repository(PULL, repo, number=int(number))
+        owner, name = github_identity("https://github.com/" + repo).split("/")
+        data = await self._graphql(PULL, owner=owner, name=name, number=int(number))
+        node = data.get("repository")
+        if not isinstance(node, dict):
+            raise GitHubError("Tu cuenta de gh no puede ver " + repo + ".")
+        login = _login(data.get("viewer"))
         raw = node.get("pullRequest")
         pull = _pull(raw) if isinstance(raw, dict) else None
         if pull is None:
@@ -531,7 +801,42 @@ class GitHubHub(GitHubService):
                                "when": line(review.get("submittedAt")), "kind": str(review.get("state") or "COMMENTED")})
         thread.sort(key=lambda row: row["when"])
         permission = str(node.get("viewerPermission") or "")
-        pull.update(body=prose(raw.get("body")), additions=count(raw.get("additions")), deletions=count(raw.get("deletions")),
+        latest: dict[str, str] = {}
+        for review in _nodes(raw.get("reviews")):
+            who = _login(review.get("author"))
+            if who and review.get("state") in {"APPROVED", "CHANGES_REQUESTED", "DISMISSED"}:
+                latest[who] = str(review.get("state"))
+        approvals = sum(state == "APPROVED" for state in latest.values())
+        base = pull["base"]
+        (protection, protection_error), (rulesets, rulesets_error), (settings, _), (emails, email_error) = await asyncio.gather(
+            self._rest(f"repos/{repo}/branches/{quote(base, safe='')}/protection"),
+            self._rest(f"repos/{repo}/rulesets?includes_parents=true"),
+            self._rest(f"repos/{repo}"),
+            self._rest("user/emails"))
+        # Ruleset list rows carry no rules; fetch the active ones that could target the base.
+        if isinstance(rulesets, list) and rulesets:
+            detailed = []
+            for row in rulesets[:10]:
+                if isinstance(row, dict) and row.get("enforcement") == "active" and count(row.get("id")):
+                    full, _ = await self._rest(f"repos/{repo}/rulesets/{count(row.get('id'))}")
+                    detailed.append(full if isinstance(full, dict) else row)
+            rulesets = detailed
+        gate = merge_gate(pull, checks, permission=permission, login=login, approvals=approvals,
+                          protection=protection, protection_error=protection_error,
+                          rulesets=rulesets, rulesets_error=rulesets_error)
+        settings = settings if isinstance(settings, dict) else {}
+        primary = next((row for row in emails if isinstance(row, dict) and row.get("primary")), None) if isinstance(emails, list) else None
+        address = line(primary.get("email")) if primary else ""
+        masked = (address[:1] + "…@" + address.rsplit("@", 1)[-1]) if "@" in address else ""
+        pull.update(gate=gate, login=login,
+                    merge_defaults={"squash_title": line(settings.get("squash_merge_commit_title"), 40),
+                                    "squash_message": line(settings.get("squash_merge_commit_message"), 40),
+                                    "merge_title": line(settings.get("merge_commit_title"), 40),
+                                    "merge_message": line(settings.get("merge_commit_message"), 40),
+                                    "delete_branch": bool(settings.get("delete_branch_on_merge"))},
+                    email={"known": primary is not None, "verified": bool(primary and primary.get("verified")),
+                           "masked": masked, "error": "" if primary else email_error},
+                    body=prose(raw.get("body")), additions=count(raw.get("additions")), deletions=count(raw.get("deletions")),
                     files=[{"path": prose(item.get("path"), 1000), "additions": count(item.get("additions")),
                             "deletions": count(item.get("deletions")), "change": str(item.get("changeType") or "")}
                            for item in _nodes(raw.get("files"))],
@@ -581,7 +886,25 @@ class GitHubHub(GitHubService):
                 "done": done, "branch": line(item.get("head_branch")), "event": line(item.get("event"), 40),
                 "author": _login(item.get("actor")), "started": line(item.get("run_started_at")),
                 "updated": line(item.get("updated_at")), "attempt": count(item.get("run_attempt")),
-                "url": f"https://github.com/{repo}/actions/runs/{number}"}
+                "flow": count(item.get("workflow_id")), "url": f"https://github.com/{repo}/actions/runs/{number}"}
+
+    async def timings(self, repo: str, flow: int, skip: int = 0) -> dict[str, dict]:
+        """How long each job and step took the last time it passed: {job: {"": seconds, step: seconds}}."""
+        repo = github_identity("https://github.com/" + repo)
+        prefix = f"repos/{repo}/actions/"
+        raw = await self._gh(["api", "--hostname", "github.com",
+                              f"{prefix}workflows/{int(flow)}/runs?status=completed&per_page=6&exclude_pull_requests=true"])
+        numbers = [count(item.get("id")) for item in raw.get("workflow_runs") or [] if isinstance(item, dict)] if isinstance(raw, dict) else []
+        known: dict[str, dict] = {}
+        for number in [n for n in numbers if n and n != skip][:3]:
+            jobs = await self._gh(["api", "--hostname", "github.com", f"{prefix}runs/{number}/jobs?per_page=100"])
+            for job in jobs.get("jobs") or [] if isinstance(jobs, dict) else []:
+                name = line(job.get("name"))
+                if name not in known and job.get("conclusion") == "success":
+                    known[name] = {line(step.get("name")): seconds_between(line(step.get("started_at")), line(step.get("completed_at")))
+                                   for step in job.get("steps") or [] if isinstance(step, dict)}
+                    known[name][""] = seconds_between(line(job.get("started_at")), line(job.get("completed_at")))
+        return known
 
     async def runs(self, repo: str) -> list[dict]:
         repo = github_identity("https://github.com/" + repo)
@@ -595,8 +918,10 @@ class GitHubHub(GitHubService):
         raw, jobs = await asyncio.gather(self._gh(["api", "--hostname", "github.com", prefix + "?exclude_pull_requests=true"]),
                                          self._gh(["api", "--hostname", "github.com", prefix + "/jobs?per_page=100"]))
         run = self._workflow_run(repo, raw) if isinstance(raw, dict) else None
-        if run is None:
+        if run is None or run["id"] != number:
             raise GitHubError("No se encontró esa ejecución.")
+        if not isinstance(jobs, dict) or not isinstance(jobs.get("jobs"), list):
+            raise GitHubError("No se pudieron leer los trabajos de CI.")
         run["repo"], run["checked"], run["jobs"] = repo, utc_now(), []
         for job in jobs.get("jobs") or [] if isinstance(jobs, dict) else []:
             done = job.get("status") == "completed"
@@ -604,9 +929,26 @@ class GitHubHub(GitHubService):
                 "name": line(job.get("name")), "id": count(job.get("id")),
                 "state": str((job.get("conclusion") if done else job.get("status")) or "").upper(),
                 "started": line(job.get("started_at")), "finished": line(job.get("completed_at")),
-                "steps": [{"name": line(step.get("name")), "state": str((step.get("conclusion") if step.get("status") == "completed"
+                "steps": [{"name": line(step.get("name")), "number": count(step.get("number")),
+                           "started": line(step.get("started_at")), "finished": line(step.get("completed_at")),
+                           "state": str((step.get("conclusion") if step.get("status") == "completed"
                            else step.get("status")) or "").upper()} for step in job.get("steps") or [] if isinstance(step, dict)]})
         return run
+
+    async def job_steps(self, repo: str, job: dict) -> list[str]:
+        """What each step of a finished job printed, with its colours and marks, or one text for all of it."""
+        raw = await self._job_text(repo, job["id"])
+        parts = split_log(raw, job["steps"])
+        return parts if any(parts) else [log_tail(raw, 400)]  # without times there is nothing to cut by
+
+    async def _job_text(self, repo: str, job_id: int) -> str:
+        """Actions exposes the text once the runner has uploaded it."""
+        repo = github_identity("https://github.com/" + repo)
+        output = await self._run(["api", "--hostname", "github.com", f"repos/{repo}/actions/jobs/{int(job_id)}/logs"],
+                                 limit=60_000_000, timeout=120)
+        if output.returncode or not output.stdout:
+            raise GitHubError("Registro aún no disponible o caducado. Vuelve a elegir el trabajo para reintentar.")
+        return output.stdout.decode("utf-8", errors="replace")
 
     async def failed_log(self, repo: str, number: int) -> str:
         """End of the log of the first jobs that failed. The jobs API works with every version of gh."""
@@ -614,9 +956,10 @@ class GitHubHub(GitHubService):
         failed = [job for job in run["jobs"] if tone_of(job["state"]) == "err" and job["id"]][:3]
 
         async def one(job):
-            output = await self._run(["api", "--hostname", "github.com", f"repos/{run['repo']}/actions/jobs/{job['id']}/logs"],
-                                     limit=60_000_000, timeout=120)
-            return "" if output.returncode else log_tail(output.stdout.decode("utf-8", errors="replace"))
+            try:
+                return log_tail(await self._job_text(repo, job["id"]))
+            except GitHubError:
+                return ""
 
         parts = [f"── {job['name']} ──\n{text}" for job, text in
                  zip(failed, await asyncio.gather(*(one(job) for job in failed))) if text]
@@ -625,13 +968,25 @@ class GitHubHub(GitHubService):
         return "\n\n".join(parts)
 
     # --- writes, one confirmed action each ---------------------------------------------------
-    async def merge(self, repo: str, number: int, sha: str, method: str, *, operator_approved=False):
-        """``sha`` is the commit the user saw; GitHub refuses if the branch moved since."""
+    async def merge(self, repo: str, number: int, sha: str, method: str, *, title: str = "", message: str = "",
+                    operator_approved=False):
+        """``sha`` is the commit the user saw; GitHub refuses if the branch moved since.
+
+        Title and message are the merge commit's, as in GitHub's merge box; empty keeps
+        the repository default. There is no bypass flag in the API: when the account may
+        bypass, this same call is what GitHub lets through, and the dialog's checkbox is
+        the operator saying so out loud.
+        """
         repo = github_identity("https://github.com/" + repo)
         if method not in METHODS or not SHA.fullmatch(sha):
             raise GitHubError("Actualiza el PR antes de unirlo.")
-        await self._write(["api", "--hostname", "github.com", "-X", "PUT", f"repos/{repo}/pulls/{int(number)}/merge",
-                           "-f", "merge_method=" + method, "-f", "sha=" + sha], operator_approved, "GitHub no unió el PR.")
+        arguments = ["api", "--hostname", "github.com", "-X", "PUT", f"repos/{repo}/pulls/{int(number)}/merge",
+                     "-f", "merge_method=" + method, "-f", "sha=" + sha]
+        if title.strip():
+            arguments += ["-f", "commit_title=" + title.strip()[:500]]
+        if message.strip():
+            arguments += ["-f", "commit_message=" + message.strip()[:10000]]
+        await self._write(arguments, operator_approved, "GitHub no unió el PR.")
 
     async def merge_when_green(self, repo: str, number: int, sha: str, method: str, *, operator_approved=False):
         repo = github_identity("https://github.com/" + repo)
@@ -708,7 +1063,12 @@ def quoted(text: str, kind: str, limit: int = 40_000) -> str:
 def prompt_fix_ci(repo: str, where: str, names: list[str], log: str) -> str:
     failed = ", ".join(line(name, 80) for name in names[:6]) or "una ejecución"
     return (f"La CI de {repo} falló en {where}. Falló: {failed}.\n\n"
-            "Encuentra la causa en este proyecto y propón el arreglo. No te saltes ni desactives pruebas.\n\n"
+            "Investígalo como sistema de primera clase: recupera el historial de regresiones "
+            "con gh (primer paso que falla, desde cuándo viene la racha), consulta ISyMem "
+            "(isymem recall) por contexto previo, busca código con zgrep y prepara la "
+            "corrección en una copia aparte. Preséntame diagnóstico y arreglo para mi "
+            "aprobación antes de cualquier push o PR; credenciales siempre negadas. "
+            "No te saltes ni desactives pruebas.\n\n"
             + quoted(log, "el final del registro", 30_000))
 
 

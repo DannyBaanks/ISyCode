@@ -7,6 +7,7 @@ from pathlib import Path
 import pytest
 
 from core import github_local
+from core.github_changes import ReviewedActions
 from core.github_local import LocalActions, LocalCopy, LocalMap, copies_of, discover, local_state, walk
 from core.github_service import GitHubError
 from core.processes import ProcessOutput
@@ -190,6 +191,20 @@ def test_push_needs_approval_and_never_lands_on_the_branch_it_started_from(actio
     asyncio.run(local.push_branch("Fixture/faro", operator_approved=True))
     assert seen == [["push", "--set-upstream", "origin", "refs/heads/feat/luz:refs/heads/feat/luz"]]
     assert git(bare, "for-each-ref", "--format=%(refname)") == "refs/heads/feat/luz"
+
+
+def test_reviewed_push_publishes_the_approved_commit_and_tracks_it(actions):
+    root, bare, local, seen = actions
+    git(root, "switch", "-c", "feat/revisado")
+    head = git(root, "rev-parse", "HEAD")
+    reviewed = ReviewedActions(root)
+    reviewed._git = local._git
+    state = asyncio.run(reviewed.push_branch("Fixture/faro", operator_approved=True, expected_head=head))
+    assert seen[0][-1] == f"{head}:refs/heads/feat/revisado"
+    assert git(bare, "rev-parse", "refs/heads/feat/revisado") == head
+    assert git(root, "config", "branch.feat/revisado.remote") == "origin"
+    assert git(root, "config", "branch.feat/revisado.merge") == "refs/heads/feat/revisado"
+    assert state.ahead == state.behind == 0
 
 
 def test_push_that_would_need_force_is_refused(actions):

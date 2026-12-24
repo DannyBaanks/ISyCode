@@ -257,6 +257,10 @@ Dialog .isy-dialog-preview { height: auto; max-height: 6; margin: 1 0; }
 ProviderKeyScreen .isy-dialog-note { max-height: 7; }
 ProviderKeyScreen #provider-key-input { height: 3; }
 ProviderKeyScreen #provider-key-error { height: auto; color: $isy-warning; display: none; }
+/* Custom OpenAI-compatible provider form: three fields inside the shared frame. */
+CustomOpenAIProviderScreen .isy-dialog-note { max-height: 6; }
+CustomOpenAIProviderScreen Input { height: 3; margin-bottom: 0; }
+CustomOpenAIProviderScreen #custom-provider-error { height: auto; color: $isy-warning; display: none; }
 Dialog .isy-dialog-actions Button {
     margin-left: 1; min-width: 8; width: 1fr; overflow: hidden;
 }

@@ -35,13 +35,11 @@ def make_agent(root, mode):
 
 def test_plan_mode_denies_write_and_coder_mode_allows_it(tmp_path):
     agent = make_agent(tmp_path, PLAN)
-    assert {tool["function"]["name"] for tool in agent._available_tools()} == {
-        "read", "glob", "grep", "project_tree", "verify", "resident_query", "resident_scan",
-        "isycode_git_status", "isycode_git_diff", "isycode_git_log",
-        "isycode_worktrees", "isycode_isymem_recall", "isycode_motor",
-        "isycode_attachment_inspect", "isycode_see_image",
-        "isycode_mcp_servers", "isycode_mcp_discover", "isycode_mcp_describe",
-    }
+    # Superficie mínima: en plan el modelo ve raíces sin editar ni delegar.
+    roots = {tool["function"]["name"]: tool for tool in agent._available_tools()}
+    assert set(roots) == {"buscar", "leer", "ejecutar", "git", "sistemas"}
+    sistemas = roots["sistemas"]["function"]["parameters"]["properties"]["accion"]["enum"]
+    assert "delegar" not in sistemas and "descubrir" in sistemas
     denied = asyncio.run(agent._execute_tool(ToolCall("write", {"path": "x.py", "content": "x"}, "plan-write")))
     assert not denied.success
     assert denied.error_code == "PLAN_MODE_WRITE_DENIED"

@@ -2,9 +2,21 @@
 
 from __future__ import annotations
 from typing import AsyncIterator
-import anthropic
 import inspect
+import json
+import httpx
 from .base import BaseProvider, ProviderConfig, CompletionResponse, ProviderEvent, ToolCall
+from .failures import http_failure
+
+
+def _usage(usage) -> dict:
+    """Anthropic reports cached input apart from ordinary input: both were read by the model."""
+    counted = {"input_tokens": usage.input_tokens, "output_tokens": usage.output_tokens}
+    for name in ("cache_read_input_tokens", "cache_creation_input_tokens"):
+        value = getattr(usage, name, None)
+        if type(value) is int:
+            counted[name] = value
+    return counted
 
 
 class AnthropicProvider(BaseProvider):
@@ -18,18 +30,28 @@ class AnthropicProvider(BaseProvider):
             kwargs["temperature"] = self.config.temperature
         if tools:
             kwargs["tools"] = self._convert_tools(tools)
-        async with client.messages.stream(**kwargs) as stream:
-            async for value in stream.text_stream:
-                yield ProviderEvent("text", value)
-            message = await stream.get_final_message()
+        import anthropic
+        try:
+            async with client.messages.stream(**kwargs) as stream:
+                async for value in stream.text_stream:
+                    yield ProviderEvent("text", value)
+                message = await stream.get_final_message()
+        except anthropic.APITimeoutError as exc:
+            raise httpx.ReadTimeout("timeout") from exc
+        except anthropic.APIConnectionError as exc:
+            raise httpx.ConnectError("connection") from exc
+        except anthropic.APIStatusError as exc:
+            raise http_failure(self.config, exc.status_code, exc.response.headers, json.dumps(exc.body, default=str)) from None
         content, calls = [], []
         for block in message.content:
             if block.type == "text":
                 content.append(block.text)
             elif block.type == "tool_use":
                 calls.append(ToolCall(block.id, block.name, block.input))
+        if message.stop_reason == "max_tokens":
+            calls = []  # a call cut by the limit is never executed
         yield ProviderEvent("completed", response=CompletionResponse("".join(content), calls or None, message.stop_reason,
-                            {"input_tokens": message.usage.input_tokens, "output_tokens": message.usage.output_tokens}))
+                            _usage(message.usage)))
 
     def __init__(self, config: ProviderConfig, secret_broker):
         super().__init__(config, secret_broker)
@@ -40,10 +62,11 @@ class AnthropicProvider(BaseProvider):
             key = self.secret_broker.get(self.config.name)
             if not key:
                 raise ValueError(f"No API key for {self.config.name}")
+            import anthropic  # lazy: SDK import dominates IDE startup
             self._client = anthropic.AsyncAnthropic(
                 api_key=key,
                 base_url=self.config.base_url("/v1") if self.config.endpoint else None,
-                timeout=self.config.timeout,
+                timeout=max(self.config.timeout, self.SILENCE),
                 http_client=anthropic.DefaultAsyncHttpxClient(follow_redirects=False)
             )
         return self._client
@@ -83,7 +106,7 @@ class AnthropicProvider(BaseProvider):
             content=content,
             tool_calls=tool_calls if tool_calls else None,
             finish_reason=resp.stop_reason,
-            usage={"input_tokens": resp.usage.input_tokens, "output_tokens": resp.usage.output_tokens}
+            usage=_usage(resp.usage)
         )
 
     def _convert_tools(self, tools: list) -> list:
