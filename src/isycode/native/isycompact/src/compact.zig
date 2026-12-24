@@ -779,10 +779,10 @@ pub fn summarize(a: Allocator, evs: []const Event, total_lines: u32, opt: Option
     try section(a, &out, "### Blocked", lists.getPtr(.bloqueado));
     try section(a, &out, "## Next Move", lists.getPtr(.siguiente));
     try section(a, &out, "## Relevant Files", &archivos);
-    try section(a, &out, "## Important Context", lists.getPtr(.contexto));
     if (opt.texto.len > 0) {
-        try out.print(a, "- Nada se borró: la conversación completa ({d} líneas) está en `{s}`. L123 es su línea 123; busca lo que falte con `zigrep -n \"texto\" \"{s}\"`.\n", .{ total_lines, opt.texto, opt.texto });
+        try lists.getPtr(.contexto).append(a, .{ .order = std.math.maxInt(u64), .text = try std.fmt.allocPrint(a, "- Nada se borró: la conversación completa ({d} líneas) está en `{s}`. L123 es su línea 123; busca lo que falte con `zigrep -n \"texto\" \"{s}\"`.", .{ total_lines, opt.texto, opt.texto }) });
     }
+    try section(a, &out, "## Important Context", lists.getPtr(.contexto));
     return out.items;
 }
 
@@ -938,7 +938,12 @@ fn files(b: *Builder, out: *List(Line), share: usize) Allocator.Error!void {
 
 fn addCandidate(b: *Builder, list: *List(Candidate), ev: u32, sub: u32, sec: Section, base: u32, body: []const u8) Allocator.Error!void {
     const a = b.a;
-    const text = try std.fmt.allocPrint(a, "- {s} (L{d})", .{ body, b.evs[ev].line });
+    // A line of an older checkpoint already cites where it came from.
+    const cited = b.evs[ev].kind == .previo and std.mem.endsWith(u8, body, ")") and std.mem.lastIndexOf(u8, body, "(L") != null;
+    const text = if (cited)
+        try std.fmt.allocPrint(a, "- {s}", .{body})
+    else
+        try std.fmt.allocPrint(a, "- {s} (L{d})", .{ body, b.evs[ev].line });
     var idl: List(u32) = .empty;
     var it = Tokens{ .s = body };
     while (it.next()) |t| if (b.ids.getIndex(t.key)) |k| {
@@ -1177,4 +1182,115 @@ pub fn parseMessages(a: Allocator, json: []const u8) Error![]const Value {
     const v = std.json.parseFromSliceLeaky(Value, a, json, .{}) catch return error.BadJson;
     if (v != .array) return error.BadJson;
     return v.array.items;
+}
+
+// ── tests ─────────────────────────────────────────────────────────────────
+
+const testing = std.testing;
+
+const sample =
+    \\[{"role":"system","content":"sys"},
+    \\{"role":"user","content":"Arregla src/auth/login.py, falla con ñ. No toques config.toml"},
+    \\{"role":"assistant","content":"Voy a mirar el archivo primero.","tool_calls":[{"id":"1","type":"function","function":{"name":"editar","arguments":"{\"accion\":\"reemplazar\",\"args\":{\"path\":\"src/auth/login.py\",\"old\":\"a\",\"new\":\"b\"}}"}}]},
+    \\{"role":"tool","tool_call_id":"1","content":"{\"success\":true,\"stdout\":\"ok\",\"stderr\":\"\"}"},
+    \\{"role":"assistant","content":"","tool_calls":[{"id":"2","type":"function","function":{"name":"Bash","arguments":"{\"command\":\"cd /x && pytest tests/test_login.py -q\"}"}}]},
+    \\{"role":"tool","tool_call_id":"2","content":"{\"success\":false,\"stdout\":\"\",\"stderr\":\"UnicodeEncodeError: latin-1\"}"},
+    \\{"role":"assistant","content":"Decidí normalizar a NFC porque la causa es el driver. Falta probar con el driver viejo de producción."},
+    \\{"role":"user","content":"sigue y haz commit"}]
+;
+
+fn testSummary(a: Allocator, json: []const u8, opt: Options) ![]u8 {
+    const evs = try readEvents(a, try parseMessages(a, json));
+    const text = try renderText(a, evs);
+    return summarize(a, evs, @intCast(std.mem.count(u8, text, "\n")), opt);
+}
+
+test "resumen: pedidos, archivos, errores abiertos, decisiones y pendientes" {
+    var arena = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena.deinit();
+    const out = try testSummary(arena.allocator(), sample, .{ .texto = "/tmp/x.txt" });
+    for ([_][]const u8{
+        "Último pedido (L28): sigue y haz commit",
+        "(L3) Arregla src/auth/login.py, falla con ñ. No toques config.toml",
+        "`src/auth/` login.py*",
+        "Bash `pytest tests/test_login.py -q` → UnicodeEncodeError: latin-1",
+        "Decidí normalizar a NFC porque la causa es el driver.",
+        "## Next Move\n- Falta probar con el driver viejo",
+        "`/tmp/x.txt`",
+    }) |want| {
+        if (std.mem.indexOf(u8, out, want) == null) {
+            std.debug.print("falta: {s}\n{s}\n", .{ want, out });
+            return error.TestUnexpectedResult;
+        }
+    }
+}
+
+test "misma entrada, mismos bytes; y nunca pasa del presupuesto" {
+    var arena = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var big: List(u8) = .empty;
+    try big.appendSlice(a, "[{\"role\":\"user\",\"content\":\"empieza\"}");
+    for (0..400) |i| try big.print(a, ",{{\"role\":\"assistant\",\"content\":\"El archivo src/m{d}.py falla en do_thing_{d}. Falta probar ñandú {d}.\"}},{{\"role\":\"user\",\"content\":\"arregla también src/n{d}.zig y dime qué pasó con el caso {d}\"}}", .{ i, i, i, i, i });
+    try big.append(a, ']');
+    for ([_]usize{ 1000, 3000, 12_000 }) |n| {
+        const one = try testSummary(a, big.items, .{ .max_chars = n, .texto = "/tmp/x.txt" });
+        const two = try testSummary(a, big.items, .{ .max_chars = n, .texto = "/tmp/x.txt" });
+        try testing.expectEqualStrings(one, two);
+        try testing.expect(chars(one) <= n);
+        try testing.expect(std.unicode.utf8ValidateSlice(one));
+    }
+}
+
+test "el texto completo solo crece y L123 es la línea 123" {
+    var arena = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const msgs = try parseMessages(a, sample);
+    const evs = try readEvents(a, msgs);
+    const whole = try renderText(a, evs);
+    const part = try renderText(a, try readEvents(a, msgs[0..4]));
+    try testing.expect(std.mem.startsWith(u8, whole, part));
+    for (evs) |e| {
+        var it = std.mem.splitScalar(u8, whole, '\n');
+        for (1..e.line) |_| _ = it.next();
+        try testing.expect(std.mem.startsWith(u8, it.next().?, "## "));
+    }
+}
+
+test "historial: corta sin separar una llamada de su resultado y no se mueve entre cortes" {
+    var arena = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var src: List(u8) = .empty;
+    try src.appendSlice(a, "[{\"role\":\"system\",\"content\":\"s\"},{\"role\":\"user\",\"content\":\"hazlo\"}");
+    for (0..60) |i| try src.print(a, ",{{\"role\":\"assistant\",\"content\":\"paso {d}\",\"tool_calls\":[{{\"id\":\"c{d}\",\"type\":\"function\",\"function\":{{\"name\":\"Bash\",\"arguments\":\"{{}}\"}}}}]}},{{\"role\":\"tool\",\"tool_call_id\":\"c{d}\",\"content\":\"salida {d} del comando que se corrió en este paso\"}}", .{ i, i, i, i });
+    try src.append(a, ']');
+    const msgs = try parseMessages(a, src.items);
+    const opt = Options{ .limite_chars = 6000, .reciente_chars = 2000, .max_chars = 1200 };
+    var last: usize = 1;
+    var moves: usize = 0;
+    for (2..msgs.len + 1) |n| {
+        const h = try history(a, msgs[0..n], opt);
+        try testing.expect(h.cut >= last);
+        if (h.cut != last) moves += 1;
+        last = h.cut;
+        const back = try parseMessages(a, h.json);
+        try testing.expectEqualStrings("system", str(field(back[0], "role")));
+        if (h.cut > 1) try testing.expect(!isResult(back[2]));
+        try testing.expect(h.after <= 6000 + 400);
+    }
+    // 60 steps, a handful of cuts: the prefix is stable the rest of the time.
+    try testing.expect(moves >= 2 and moves <= 6);
+}
+
+test "entradas raras: vacía, sin contenido, bloques de Anthropic, JSON roto" {
+    var arena = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    _ = try testSummary(a, "[]", .{});
+    _ = try testSummary(a, "[{\"role\":\"user\"},{\"role\":\"assistant\",\"content\":null,\"tool_calls\":null},7,\"x\"]", .{ .max_chars = 10 });
+    const out = try testSummary(a, "[{\"role\":\"assistant\",\"content\":[{\"type\":\"tool_use\",\"id\":\"t\",\"name\":\"Write\",\"input\":{\"file_path\":\"/a/b.zig\",\"content\":\"x\"}}]},{\"role\":\"user\",\"content\":[{\"type\":\"tool_result\",\"tool_use_id\":\"t\",\"content\":\"ok\"}]}]", .{});
+    try testing.expect(std.mem.indexOf(u8, out, "`/a/` b.zig*") != null);
+    try testing.expectError(error.BadJson, parseMessages(a, "{no"));
 }

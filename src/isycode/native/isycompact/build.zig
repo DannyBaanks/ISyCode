@@ -26,4 +26,12 @@ pub fn build(b: *std.Build) void {
         }),
     });
     b.installArtifact(exe);
+
+    const tests = b.addTest(.{ .root_module = b.createModule(.{
+        .root_source_file = b.path("src/compact.zig"),
+        .target = target,
+        .optimize = optimize,
+        .imports = &imports,
+    }) });
+    b.step("test", "Run isycompact unit tests").dependOn(&b.addRunArtifact(tests).step);
 }
