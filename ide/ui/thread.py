@@ -34,6 +34,7 @@ class AgentWorker(QThread):
     approval_mode = "normal"
     text_chunk = Signal(str)
     reasoning_chunk = Signal(str)
+    usage_reported = Signal(dict)
     progress = Signal(dict)
     tool_call = Signal(dict)
     tool_result = Signal(dict)
@@ -255,6 +256,7 @@ class AgentWorker(QThread):
                 agent.tool_execution.grants = _AskEveryTime(self._working_dir)
             agent.on_progress = self._on_progress
             agent.on_reasoning = self._on_reasoning
+            agent.on_usage = lambda event: self.usage_reported.emit(event)
             stream = (ConversationService(self._conversations).run_agent(agent, self.prompt, attachments=self.attachments)
                       if self._session_id else agent.run(self.prompt))
             try:

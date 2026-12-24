@@ -100,6 +100,46 @@ class ConversationStore:
         with self._connection() as db:
             return [dict(row) for row in db.execute("SELECT * FROM sessions ORDER BY updated DESC")]
 
+    def fork(self, session: str, count: int | None = None, title: str | None = None) -> str:
+        """Copy the first ``count`` messages of ``session`` into a new conversation.
+
+        The source is never modified: retrying or branching from a message
+        leaves the original history intact. Events and wire blocks are not
+        copied; the fork rebuilds its history from the copied messages.
+        """
+        with self._connection() as db:
+            row = db.execute("SELECT * FROM sessions WHERE id=?", (session,)).fetchone()
+            if not row:
+                raise ValueError("La conversación no existe.")
+            messages = db.execute(
+                "SELECT role,content FROM messages WHERE session=? ORDER BY seq", (session,)
+            ).fetchall()
+            if count is not None:
+                if count < 0:
+                    raise ValueError("Cantidad de mensajes inválida.")
+                messages = messages[:count]
+            identifier, now = uuid.uuid4().hex, utc_now()
+            db.execute("INSERT INTO sessions VALUES (?,?,?,?,?,?,?)",
+                       (identifier, (title or row["title"])[:160], now, now,
+                        row["provider"], row["model"], row["protocol"]))
+            for item in messages:
+                db.execute("INSERT INTO messages(session,role,content,turn,created) VALUES(?,?,?,?,?)",
+                           (identifier, item["role"], item["content"], "", now))
+        return identifier
+
+    def create_seeded(self, messages: list[dict], title="Nueva conversación",
+                      provider="", model="", protocol="") -> str:
+        """New conversation seeded with in-memory messages (unsaved chats)."""
+        identifier, now = uuid.uuid4().hex, utc_now()
+        with self._connection() as db:
+            db.execute("INSERT INTO sessions VALUES (?,?,?,?,?,?,?)",
+                       (identifier, title[:160], now, now, provider, model, protocol))
+            for item in messages:
+                if item.get("role") in ("user", "assistant") and item.get("content"):
+                    db.execute("INSERT INTO messages(session,role,content,turn,created) VALUES(?,?,?,?,?)",
+                               (identifier, item["role"], item["content"], "", now))
+        return identifier
+
     def transcript(self, session: str) -> list[dict]:
         with self._connection() as db:
             return [dict(row) for row in db.execute("SELECT * FROM messages WHERE session=? ORDER BY seq", (session,))]
@@ -183,7 +223,7 @@ class ConversationStore:
             return row["status"]
 
     def append_event(self, session, turn, event):
-        if not isinstance(event, dict) or event.get("type") not in {"tool_started", "tool_finished", "proposal_prepared", "proposal_decided", "command_decided", "provider_reasoning", "agent_failed", "user_attachments"}:
+        if not isinstance(event, dict) or event.get("type") not in {"tool_started", "tool_finished", "proposal_prepared", "proposal_decided", "command_decided", "provider_reasoning", "agent_failed", "user_attachments", "usage"}:
             raise ValueError("Evento de conversación no válido.")
         payload = json.dumps(event, ensure_ascii=False)
         if len(payload.encode()) > 65536:
@@ -228,6 +268,19 @@ class ConversationService:
             reasoning_truncated = reasoning_truncated or len(encoded) > remaining
 
         agent.on_reasoning = receive_reasoning
+        previous_usage = getattr(agent, "on_usage", None)
+        def receive_usage(event):
+            if previous_usage is not None:
+                previous_usage(event)
+            try:
+                usage = event.get("usage") if isinstance(event, dict) else None
+                self.store.append_event(agent.session_id, turn, {
+                    "type": "usage", "provider": event.get("provider", ""),
+                    "model": event.get("model", ""),
+                    "usage": usage if isinstance(usage, dict) else None})
+            except Exception:
+                pass  # Accounting must never mask the turn outcome.
+        agent.on_usage = receive_usage
         previous_callback = agent.tool_execution.on_event
         agent.tool_execution.on_event = lambda event: self.store.append_event(agent.session_id, turn, event)
         try:
@@ -256,6 +309,7 @@ class ConversationService:
             finally:
                 agent.tool_execution.on_event = previous_callback
                 agent.on_reasoning = previous_reasoning
+                agent.on_usage = previous_usage
                 try:
                     if reasoning_size:
                         saved = {"type": "provider_reasoning", "text": "".join(reasoning),

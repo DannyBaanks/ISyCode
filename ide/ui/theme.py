@@ -213,6 +213,12 @@ QPushButton[variant="ghost"] {{
     padding: 3px 10px; font-size: 13px;
 }}
 QPushButton[variant="ghost"]:hover {{ background: {SURFACE_3}; color: {TEXT}; }}
+QPushButton#messageAction {{
+    background: transparent; border: 1px solid transparent; color: {TEXT_FAINT};
+    padding: 2px 8px; font-size: 12px; border-radius: 7px;
+}}
+QPushButton#messageAction:hover {{ background: {SURFACE_3}; color: {TEXT}; }}
+QPushButton#messageAction:disabled {{ color: {TEXT_FAINT}; background: transparent; }}
 QPushButton#scrollBottom {{
     background: {SURFACE_3}; color: {TEXT}; border: 1px solid {BORDER}; border-radius: 14px;
     font-size: 12px; font-weight: 500;
@@ -543,18 +549,31 @@ QLabel#statusCardValue {{
 
 # Inline CSS for rich-text documents (QTextBrowser does not read QSS).
 DOCUMENT_CSS = f"""
-body {{ color: {TEXT}; font-size: 14px; }}
-a {{ color: {ACCENT}; }}
-p {{ margin: 0 0 6px 0; }}
+body {{ color: {TEXT}; font-size: 14px; line-height: 1.45; }}
+a {{ color: {ACCENT}; text-decoration: none; }}
+h1 {{ font-size: 20px; margin: 14px 0 6px 0; }}
+h2 {{ font-size: 17px; margin: 12px 0 5px 0; }}
+h3 {{ font-size: 15px; margin: 10px 0 4px 0; }}
+h4, h5, h6 {{ font-size: 14px; margin: 8px 0 4px 0; color: {TEXT_DIM}; }}
+p {{ margin: 0 0 7px 0; }}
+ul, ol {{ margin: 2px 0 8px 0; }}
+li {{ margin: 0 0 3px 0; }}
+hr {{ border: none; border-top: 1px solid {BORDER_SOFT}; margin: 10px 0; }}
 pre {{
     background: {BG}; color: {TEXT}; padding: 10px; border: 1px solid {BORDER_SOFT};
-    font-family: {MONO}; font-size: 13px; white-space: pre-wrap;
+    font-family: {MONO}; font-size: 13px; white-space: pre-wrap; margin: 0 0 8px 0;
 }}
+.codeHead {{ text-align: right; margin: 6px 0 2px 0; font-size: 11px; }}
 code {{ font-family: {MONO}; font-size: 13px; background: {SURFACE_2}; color: {TEXT}; }}
-table {{ border-collapse: collapse; }}
-th, td {{ border: 1px solid {BORDER}; padding: 4px 8px; }}
-th {{ background: {SURFACE}; }}
-blockquote {{ color: {TEXT_DIM}; border-left: 3px solid {BORDER}; padding-left: 8px; }}
+pre code {{ background: transparent; }}
+table {{ border-collapse: collapse; margin: 4px 0 10px 0; }}
+th, td {{ border: 1px solid {BORDER}; padding: 5px 9px; }}
+th {{ background: {SURFACE}; font-weight: 600; }}
+blockquote {{
+    color: {TEXT_DIM}; border-left: 3px solid {ACCENT_DIM};
+    padding-left: 10px; margin: 4px 0 8px 0;
+}}
+strong {{ color: {TEXT}; }}
 """
 
 
