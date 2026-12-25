@@ -6,8 +6,7 @@ from .. import theme
 import asyncio
 import atexit
 
-from PySide6.QtCore import Qt, QThread, Signal, QSize, QUrl
-from PySide6.QtGui import QDesktopServices
+from PySide6.QtCore import Qt, QThread, Signal, QSize
 from PySide6.QtWidgets import (
     QComboBox, QFileDialog, QFormLayout, QFrame, QHBoxLayout, QLabel,
     QDialog, QDialogButtonBox, QLineEdit, QListWidget, QListWidgetItem, QMessageBox, QPushButton,
@@ -216,15 +215,6 @@ class ConfigPanel(QWidget):
         self.cancel_button = QPushButton("Cancelar consulta")
         self.cancel_button.clicked.connect(self._cancel_inspection)
         self.cancel_button.setVisible(False)
-        self.utim_button = QPushButton("Conectar UTIM en el navegador")
-        self.utim_button.setToolTip("UTIM no ofrece OAuth para terceros: inicia sesión en utim.dev o con su CLI y pega aquí tu clave API, o tráela de otro programa con tu permiso")
-        self.utim_button.clicked.connect(lambda: QDesktopServices.openUrl(QUrl("https://utim.dev/")))
-        self.utim_button.setVisible(False)
-        self.utim_account_button = QPushButton("Ver plan UTIM")
-        self.utim_account_button.clicked.connect(self._utim_account)
-        self.utim_account_button.setVisible(False)
-        query_row.addWidget(self.utim_button)
-        query_row.addWidget(self.utim_account_button)
         query_row.addWidget(self.inspect_button)
         query_row.addWidget(self.ping_button)
         query_row.addWidget(self.ping_pill)
@@ -282,7 +272,7 @@ class ConfigPanel(QWidget):
         separator = QFrame()
         separator.setFrameShape(QFrame.Shape.HLine)
         form_box.addWidget(separator)
-        note = QLabel("Para ChatGPT, Claude o Grok por suscripción, abre la pestaña Suscripciones. Las claves API se configuran aquí.")
+        note = QLabel("Para ChatGPT, Claude, Grok o tu cuenta UTIM, abre la pestaña Suscripciones. Las demás claves API se configuran aquí.")
         note.setWordWrap(True)
         form_box.addWidget(note)
         self.import_button = QPushButton("Traer claves de otros programas…")
@@ -310,31 +300,6 @@ class ConfigPanel(QWidget):
         self.refresh()
         self.catalog_list.setCurrentRow(0)
 
-    def _utim_account(self):
-        name = self.name_input.text().strip() or "UTIM"
-        self.connection_status.setText("Consultando plan y cuota de UTIM…")
-        def work():
-            try:
-                return asyncio.run(self.service.utim_account(name))
-            except Exception:
-                return {"state": "error", "message": "No se pudo consultar la cuenta UTIM."}
-        class _AccountWorker(QThread):
-            done = Signal(str)
-            def run(self):
-                result = work()
-                if result.get("state") == "ok":
-                    text = f"UTIM · plan {result.get('plan') or '?'} · cuota {result.get('percent_remaining')}% restante"
-                    if result.get("free_requests_remaining") is not None:
-                        text += f" · modelos free hoy: {result['free_requests_remaining']}/{result.get('free_requests_limit')} pedidos"
-                else:
-                    text = result.get("message", "Sin estado de cuenta.")
-                self.done.emit(text)
-        worker = _AccountWorker(self)
-        worker.done.connect(self.connection_status.setText)
-        _INSPECTIONS.add(worker)
-        worker.finished.connect(lambda: _INSPECTIONS.discard(worker))
-        worker.start()
-
     def _draft_changed(self, *_):
         self._draft_revision += 1
         self.connection_status.setText("Sin comprobar para esta configuración.")
@@ -360,9 +325,7 @@ class ConfigPanel(QWidget):
         self.model_input.clear()
         self.profile_title.setText(f"Nueva conexión · {preset.label}")
         self.profile_logo.setPixmap(provider_icon(preset.id, size=28).pixmap(28, 28))
-        self.utim_button.setVisible(preset.id == "utim")
-        self.utim_account_button.setVisible(preset.id == "utim")
-        self.profile_hint.setText("Conexión local: inicia el servidor antes de consultar." if preset.category == "Local" else "UTIM: inicia sesión en su web o CLI y pega tu clave API de la cuenta; el IDE no importa la sesión de su CLI. Modelos free de la API: utim/deepseek-v4.1-flash-1214-free, utim/glm-5.3-flash-free." if preset.id == "utim" else "Introduce tu clave API. No se importan cuentas de suscripción.")
+        self.profile_hint.setText("Conexión local: inicia el servidor antes de consultar." if preset.category == "Local" else "La cuenta UTIM vive en la pestaña Suscripciones (UTIM · cuenta): ahí conectas tu clave y ves plan y cuota. Aquí solo queda la conexión técnica y sus modelos." if preset.id == "utim" else "Introduce tu clave API. No se importan cuentas de suscripción.")
         self.remove_button.setEnabled(False)
         self.remove_button.setVisible(False)
         self.add_button.setText("2. Guardar conexión")
@@ -395,9 +358,7 @@ class ConfigPanel(QWidget):
         self.profile_title.setText(f"Editar conexión · {name}")
         self.profile_logo.setPixmap(provider_icon(name, config, size=28).pixmap(28, 28))
         is_utim = "api.utim.dev" in str(config.get("endpoint", ""))
-        self.utim_button.setVisible(is_utim)
-        self.utim_account_button.setVisible(is_utim)
-        self.profile_hint.setText("Edita los campos y guarda. Dejar la clave vacía conserva la actual.")
+        self.profile_hint.setText("Cuenta UTIM: conéctala y comprueba plan y cuota en la pestaña Suscripciones. Aquí editas la conexión técnica; dejar la clave vacía conserva la actual." if is_utim else "Edita los campos y guarda. Dejar la clave vacía conserva la actual.")
         self._show_storage(name)
         self.remove_button.setEnabled(True)
         self.remove_button.setVisible(True)
