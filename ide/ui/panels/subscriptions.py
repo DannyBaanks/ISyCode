@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import asyncio
 import shutil
-from PySide6.QtCore import QThread, Signal, QUrl, Qt, QSize
+from PySide6.QtCore import QProcess, QThread, Signal, QUrl, Qt, QSize
 from PySide6.QtGui import QDesktopServices
 from PySide6.QtWidgets import QComboBox, QFileDialog, QFormLayout, QHBoxLayout, QLabel, QLineEdit, QMessageBox, QPushButton, QVBoxLayout, QWidget
 
@@ -16,7 +16,8 @@ from core.subscriptions import SubscriptionService, KINDS, ENDPOINTS
 
 UTIM_KIND = "utim-account"
 UTIM_ENDPOINT = "https://api.utim.dev/v1"
-UTIM_HOME = "https://utim.dev/"
+UTIM_HOME = "https://utim.dev/"  # no public account/keys URL is documented; SIGN IN lives here
+UTIM_CLI_INSTALL = "npm install -g @emend-ai/utim"  # official install command from utim.dev
 UTIM_FREE_MODELS = ("utim/deepseek-v4.1-flash-1214-free", "utim/deepseek-v4.1-flash-free",
                     "utim/glm-5.3-flash-free")
 from ui.icons import provider_icon
@@ -69,6 +70,8 @@ class SubscriptionPanel(QWidget):
         self._worker = None
         self._kind = "codex-subscription"
         self._challenge_url = None
+        self._pending_utim = None
+        self._utim_plan_pending = False
         self.busy_guard = lambda: False
         layout = QVBoxLayout(self)
         layout.setContentsMargins(24, 20, 24, 20)
@@ -112,6 +115,14 @@ class SubscriptionPanel(QWidget):
             button.clicked.connect(lambda _checked=False, cb=callback: cb())
             actions.addWidget(button)
         layout.addLayout(actions)
+        self.cli_login = QPushButton("Iniciar sesión con el CLI oficial")
+        self.cli_login.clicked.connect(lambda: self._utim_cli_login())
+        self.cli_login.hide()
+        layout.addWidget(self.cli_login)
+        self.cli_note = QLabel("Eso inicia sesión en el CLI oficial de UTIM, no en la IDE: UTIM no ofrece inicio de sesión para apps de terceros, así que la IDE se conecta pegando tu clave API. No se importa la sesión del CLI.")
+        self.cli_note.setWordWrap(True)
+        self.cli_note.hide()
+        layout.addWidget(self.cli_note)
         self.logout.clicked.connect(lambda: self._start("logout"))
         layout.addWidget(self.logout)
         self.cancel = QPushButton("Cancelar acceso/consulta")
@@ -155,12 +166,14 @@ class SubscriptionPanel(QWidget):
         self.form.setRowVisible(self.browse, not utim)
         self.form.setRowVisible(self.key, utim)
         self.prepare.setVisible(not utim)
-        self.login.setText("Conectar en el navegador" if utim else "Iniciar sesión oficial")
+        self.cli_login.setVisible(utim)
+        self.cli_note.setVisible(utim)
+        self.login.setText("Abrir utim.dev en el navegador" if utim else "Iniciar sesión oficial")
         self.logout.setText("Cerrar sesión (borrar clave guardada)" if utim else "Cerrar sesión del IDE")
         self.save.setText("Guardar conexión UTIM" if utim else "Guardar conexión de suscripción")
         if utim:
             name, config = self._utim_connection()
-            self.intro.setText("UTIM no ofrece login OAuth para terceros, así que su cuenta se conecta con su clave API oficial: conéctate en el navegador, crea o copia tu clave en utim.dev y pégala aquí. No se importa la sesión de su CLI.")
+            self.intro.setText("UTIM no ofrece inicio de sesión para apps de terceros, así que su cuenta se conecta con su clave API oficial: entra en utim.dev (SIGN IN), crea o copia tu clave y pégala aquí; al guardar se valida contra la API antes de guardarla. No se importa la sesión de su CLI.")
             self.name.setText(name)
             self.model.clear()
             self.model.addItems(UTIM_FREE_MODELS)
@@ -168,7 +181,7 @@ class SubscriptionPanel(QWidget):
             self.key.clear()
             has_key = self.controller.secret_broker.has_key(name)
             self.key.setPlaceholderText("Clave ya guardada en el keyring; pega otra solo para cambiarla" if has_key else "Pega la clave API de tu cuenta UTIM")
-            self.status.setText("Clave guardada. Comprobar sesión lee tu plan y cuota en vivo." if has_key else "Sin clave guardada todavía. Conéctate en el navegador y pega tu clave API.")
+            self.status.setText("Clave guardada. Comprobar sesión lee tu plan y cuota en vivo." if has_key else "Sin clave guardada todavía. Abre utim.dev, entra en tu cuenta y pega tu clave API.")
             self.note.setText("Modelos free demostrados de la API: " + ", ".join(UTIM_FREE_MODELS) + ". Es la misma conexión que usa el compositor y la pestaña API; no hay una segunda clave. Cerrar sesión borra la clave guardada.")
             self.challenge.hide()
             self._challenge_url = None
@@ -207,7 +220,7 @@ class SubscriptionPanel(QWidget):
         if self._kind == UTIM_KIND:
             if login is True:
                 QDesktopServices.openUrl(QUrl(UTIM_HOME))
-                self.status.setText("Inicia sesión en utim.dev, crea o copia tu clave API y pégala aquí. UTIM no ofrece OAuth para terceros.")
+                self.status.setText("Entra con SIGN IN en utim.dev, crea o copia tu clave API de tu cuenta y pégala aquí. UTIM no ofrece inicio de sesión para apps de terceros.")
                 return
             if login == "logout":
                 self._utim_logout()
@@ -241,6 +254,72 @@ class SubscriptionPanel(QWidget):
         self._challenge_url = value.get("url")
         self.challenge.setVisible(bool(self._challenge_url))
         self.status.setText(value.get("message", "Abre el acceso oficial y completa la autenticación. Esta ventana esperará su resultado."))
+
+    def _utim_cli_login(self):
+        """Open a terminal running the official `utim login`, untouched.
+
+        That signs the CLI in, not the IDE: UTIM offers no sign-in for
+        third-party apps, and the CLI session is never read or imported.
+        """
+        utim = shutil.which("utim")
+        if not utim:
+            self.status.setText("No se encontró el CLI oficial de UTIM en el PATH. Instálalo con: " + UTIM_CLI_INSTALL + " y vuelve a intentarlo. La IDE no lo instala por ti.")
+            return
+        terminals = [("x-terminal-emulator", ["-e", utim, "login"]),
+                     ("gnome-terminal", ["--", utim, "login"]),
+                     ("konsole", ["-e", utim, "login"]),
+                     ("xfce4-terminal", ["-e", f"{utim} login"]),
+                     ("alacritty", ["-e", utim, "login"]),
+                     ("kitty", [utim, "login"]),
+                     ("wezterm", ["start", "--", utim, "login"])]
+        for terminal, args in terminals:
+            path = shutil.which(terminal)
+            if path and QProcess.startDetached(path, args):
+                self.status.setText("Terminal abierta con el login oficial del CLI de UTIM. Eso inicia sesión en el CLI; para la IDE pega tu clave API aquí.")
+                return
+        self.status.setText("No se encontró una terminal gráfica. Ejecuta `utim login` en tu terminal; para la IDE pega tu clave API aquí.")
+
+    def _validate_and_save_utim(self, name, model, key):
+        """Validate a pasted key against the API; save only if UTIM accepts it."""
+        if self._worker is not None:
+            return
+        self._pending_utim = (name, model, key)
+        async def operation(callback):
+            return await self.controller.provider_service.validate_utim_key(key)
+        worker = AccountJob(operation, self)
+        self._worker = worker
+        worker.ready.connect(self._utim_key_validated)
+        worker.failed.connect(self.status.setText)
+        worker.finished.connect(lambda w=worker: self._finished(w))
+        self.status.setText("Validando la clave contra la API de UTIM…")
+        for widget in (self.kind, self.key, self.inspect, self.login, self.cli_login, self.logout, self.save):
+            widget.setEnabled(False)
+        self.cancel.show()
+        worker.start()
+
+    def _utim_key_validated(self, report):
+        pending, self._pending_utim = self._pending_utim, None
+        if pending is None:
+            return
+        name, model, key = pending
+        if report.get("state") != "ok":
+            self.status.setText(report.get("message", "UTIM no aceptó la clave pegada. No se guardó nada."))
+            return
+        if self._save_utim(name, model, key):
+            self._utim_plan_pending = True  # _finished lanza plan/cuota al liberar el worker
+
+    def _save_utim(self, name, model, key):
+        try:
+            storage = self.controller.add_provider(name, "openai-compatible", model,
+                                                   endpoint=UTIM_ENDPOINT, auth="api_key",
+                                                   api_key=key or None)
+        except (ValueError, OSError):
+            self.status.setText("No se pudo guardar la conexión UTIM. Revisa nombre, modelo y clave.")
+            return False
+        self.key.clear()
+        self.providers_changed.emit()
+        self.status.setText("Conexión UTIM guardada" + (" con la clave validada en el keyring." if storage == "keyring" else " (clave validada, solo en esta sesión)." if storage == "session" else "; falta pegar tu clave API.") + " Comprobar sesión lee tu plan y cuota.")
+        return True
 
     def _utim_logout(self):
         name = self.name.text().strip() or "UTIM"
@@ -286,8 +365,11 @@ class SubscriptionPanel(QWidget):
         self.cancel.hide()
         self.challenge.hide()
         self._challenge_url = None
-        for widget in (self.kind, self.executable, self.prepare, self.inspect, self.login, self.logout, self.save):
+        for widget in (self.kind, self.executable, self.key, self.prepare, self.inspect, self.login, self.cli_login, self.logout, self.save):
             widget.setEnabled(True)
+        if self._utim_plan_pending and self._kind == UTIM_KIND:
+            self._utim_plan_pending = False
+            self._start(False)  # plan y cuota en vivo, ya con la clave guardada
 
     def _save(self):
         if self._kind == UTIM_KIND:
@@ -297,16 +379,11 @@ class SubscriptionPanel(QWidget):
             if existing and "api.utim.dev" not in str(existing.get("endpoint", "")):
                 self.status.setText("Ese nombre pertenece a otra conexión. Elige un nombre distinto.")
                 return
-            try:
-                storage = self.controller.add_provider(name, "openai-compatible", model,
-                                                       endpoint=UTIM_ENDPOINT, auth="api_key",
-                                                       api_key=self.key.text().strip() or None)
-            except (ValueError, OSError):
-                self.status.setText("No se pudo guardar la conexión UTIM. Revisa nombre, modelo y clave.")
+            pasted = self.key.text().strip()
+            if pasted:  # validate first; an unaccepted key is never saved
+                self._validate_and_save_utim(name, model, pasted)
                 return
-            self.key.clear()
-            self.providers_changed.emit()
-            self.status.setText("Conexión UTIM guardada" + (" con la clave en el keyring." if storage == "keyring" else " (clave solo en esta sesión)." if storage == "session" else "; falta pegar tu clave API.") + " Comprobar sesión lee tu plan y cuota.")
+            self._save_utim(name, model, None)
             return
         try:
             self.service.identity(self._kind)

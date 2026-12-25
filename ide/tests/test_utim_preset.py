@@ -77,7 +77,7 @@ def test_utim_account_lives_in_subscriptions_reusing_the_connection(qapp):
     assert panel.name.text() == "UTIM"
     assert panel.model.currentText() == "utim/deepseek-v4.1-flash-1214-free"
     assert panel.key.isVisible() and not panel.executable.isVisible()
-    assert "no ofrece login OAuth" in panel.intro.text()
+    assert "no ofrece inicio de sesión para apps de terceros" in panel.intro.text()
     assert "ya guardada" in panel.key.placeholderText()
     # Comprobar sesión reads plan/quota of the same connection.
     panel._ready({"state": "ok", "plan": "Free", "percent_remaining": 99.0,

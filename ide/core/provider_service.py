@@ -264,6 +264,28 @@ class ProviderService:
                 "free_requests_remaining": u.get("free_model_requests_remaining"),
                 "free_requests_limit": u.get("free_model_requests_limit")}
 
+    async def validate_utim_key(self, key: str) -> dict:
+        """Check a pasted UTIM key against the official API before saving it.
+
+        One read-only GET on the models catalog; the key travels only in
+        headers and is never returned, logged or stored here. Saving is
+        the caller's job, and only on state "ok".
+        """
+        key = (key or "").strip()
+        if not key:
+            return {"state": "credentials_required", "message": "Pega primero tu clave API de UTIM."}
+        headers = {"Authorization": f"Bearer {key}", "X-API-Key": key, "Accept": "application/json"}
+        try:
+            async with httpx.AsyncClient(timeout=15, follow_redirects=False) as client:
+                response = await client.get("https://api.utim.dev/v1/models", headers=headers)
+        except httpx.RequestError:
+            return {"state": "network_error", "message": "No se pudo validar la clave: sin conexión con api.utim.dev. No se guardó nada."}
+        if response.status_code in {401, 403}:
+            return {"state": "auth_error", "message": "UTIM rechazó la clave pegada. No se guardó nada; revisa que sea la clave API de tu cuenta."}
+        if response.status_code >= 300:
+            return {"state": "http_error", "message": f"UTIM no pudo validar la clave (HTTP {response.status_code}). No se guardó nada."}
+        return {"state": "ok", "message": "Clave UTIM válida."}
+
     async def ping_model(self, name: str, model: str, *, store: ModelPingStore | None = None) -> PingResult:
         """Send a minimal 'pong' probe to verify live model response and persist latency or error."""
         checked_at = datetime.now(timezone.utc).isoformat(timespec="seconds")
