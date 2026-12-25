@@ -7,7 +7,7 @@ from pathlib import Path
 from PySide6.QtCore import Qt, QTimer, QSize, QRectF
 from PySide6.QtGui import QKeySequence, QShortcut, QPixmap, QPainter, QPen, QColor
 from PySide6.QtWidgets import (QApplication, QCheckBox, QComboBox, QDialog, QFileDialog, QFrame, QHBoxLayout, QLabel, QLineEdit,
-                                QListWidget, QListWidgetItem, QMainWindow, QMenu, QMessageBox,
+                                QInputDialog, QListWidget, QListWidgetItem, QMainWindow, QMenu, QMessageBox,
                                 QPushButton, QSizePolicy, QToolBar,
                                 QToolButton, QVBoxLayout, QWidget)
 
@@ -616,6 +616,13 @@ class MainWindow(QMainWindow):
         self.conversations_panel.session_selected_in.connect(
             lambda folder, sid: self._resume_session(sid, folder=folder))
         self.conversations_panel.pr_requested.connect(self._open_pr_from_branch)
+        self.conversations_panel.add_folder_requested.connect(self._add_folder_from_sidebar)
+        self.conversations_panel.folder_open_requested.connect(self._open_folder_from_sidebar)
+        self.conversations_panel.folder_remove_requested.connect(self._remove_folder_from_sidebar)
+        self.conversations_panel.new_in_folder.connect(self._new_session_in_folder)
+        self.conversations_panel.rename_requested.connect(self._rename_conversation)
+        self.conversations_panel.duplicate_requested.connect(self._duplicate_conversation)
+        self.conversations_panel.delete_requested.connect(self._delete_conversation)
         self.conversations_panel.groups_provider = self._conversation_groups
         self.panel_bar.add_panel("Conversaciones", self.conversations_panel, status="")
 
@@ -1021,6 +1028,10 @@ class MainWindow(QMainWindow):
                 "Puedes reintentar el último mensaje en el proyecto activo o abrir una carpeta de proyecto concreta antes de continuar.",
                 actions,
             )
+        # Entering a chat from the sidebar must land on that chat, whatever
+        # page/view was in front: resuming into a hidden chat looked like
+        # the IDE wanted to open yet another conversation.
+        self.panel_bar.show_title("Conversaciones")
 
     # --- provider / model selection ------------------------------------
 
@@ -1421,6 +1432,122 @@ class MainWindow(QMainWindow):
         groups.sort(key=lambda g: max((str(x.get("updated", "")) for x in g["sessions"]), default=""), reverse=True)
         groups.sort(key=lambda g: not g["current"])
         return groups
+
+    # --- sidebar context menu / add folder ------------------------------
+
+    @staticmethod
+    def _store_for(folder: str):
+        from core.conversations import ConversationStore
+        return ConversationStore(folder)
+
+    def _add_folder_from_sidebar(self) -> None:
+        # Same existing flow as Ctrl+O: pick a folder, it becomes the
+        # workspace and heads the sidebar groups. No parallel registry.
+        self._open_workspace()
+        self.panel_bar.show_title("Conversaciones")
+        self.conversations_panel.refresh()
+
+    def _open_folder_from_sidebar(self, folder: str) -> None:
+        if folder and Path(folder).resolve() != self.controller.working_dir.resolve():
+            self._switch_workspace(folder)
+        self.panel_bar.show_title("Conversaciones")
+
+    def _new_session_in_folder(self, folder: str) -> None:
+        if folder and Path(folder).resolve() != self.controller.working_dir.resolve():
+            self._switch_workspace(folder)
+            if Path(folder).resolve() != self.controller.working_dir.resolve():
+                return
+        self._new_session()
+        self.panel_bar.show_title("Conversaciones")
+
+    def _remove_folder_from_sidebar(self, folder: str) -> None:
+        if not folder:
+            return
+        if Path(folder).resolve() == self.controller.working_dir.resolve():
+            self.chat.add_system_message("Esa es la carpeta abierta ahora; abre otra antes de quitar esta del sidebar.")
+            return
+        answer = QMessageBox.question(
+            self, "Quitar carpeta del sidebar",
+            f"¿Quitar {folder} del sidebar?\n\n"
+            "Solo sale del registro de la IDE: la carpeta real, su contenido "
+            "y sus conversaciones guardadas NO se borran del disco.",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.Cancel,
+            QMessageBox.StandardButton.Cancel)
+        if answer != QMessageBox.StandardButton.Yes:
+            return
+        try:
+            self.github_panel.service.links.unlink(folder)
+        except Exception as exc:
+            self.chat.add_system_message(f"No pude quitar la carpeta del sidebar: {exc}")
+            return
+        self.conversations_panel.refresh()
+        self.chat.add_system_message(f"{folder} salió del sidebar. La carpeta y su contenido siguen en el disco.")
+
+    def _rename_conversation(self, folder: str, session_id: str) -> None:
+        store = self._store_for(folder)
+        row = next((x for x in store.list() if x["id"] == session_id), None)
+        if row is None:
+            self.chat.add_system_message("Esa conversación ya no existe.")
+            self.conversations_panel.refresh()
+            return
+        title, accepted = QInputDialog.getText(
+            self, "Renombrar conversación", "Título:", text=row["title"])
+        if not accepted:
+            return
+        try:
+            clean = store.rename(session_id, title)
+        except ValueError as exc:
+            self.chat.add_system_message(str(exc))
+            return
+        if session_id == self._session_id and Path(folder).resolve() == self.controller.working_dir.resolve():
+            self.panel_bar.conversation_title.setText(clean)
+        self.conversations_panel.refresh()
+
+    def _duplicate_conversation(self, folder: str, session_id: str) -> None:
+        store = self._store_for(folder)
+        row = next((x for x in store.list() if x["id"] == session_id), None)
+        if row is None:
+            self.chat.add_system_message("Esa conversación ya no existe.")
+            self.conversations_panel.refresh()
+            return
+        try:
+            forked = store.fork(session_id, title=f"{row['title']} (copia)")
+        except ValueError as exc:
+            self.chat.add_system_message(str(exc))
+            return
+        self.conversations_panel.refresh()
+        self._resume_session(forked, folder=folder)
+
+    def _delete_conversation(self, folder: str, session_id: str) -> None:
+        if self._running_worker(Path(folder), session_id):
+            self.chat.add_system_message("Esa conversación tiene un turno corriendo; espera a que termine o cancélalo antes de eliminarla.")
+            return
+        store = self._store_for(folder)
+        row = next((x for x in store.list() if x["id"] == session_id), None)
+        if row is None:
+            self.chat.add_system_message("Esa conversación ya no existe.")
+            self.conversations_panel.refresh()
+            return
+        answer = QMessageBox.question(
+            self, "Eliminar conversación",
+            f"¿Eliminar «{row['title']}»?\n\n"
+            "Se borra solo del historial de conversaciones de esta carpeta. "
+            "No se toca ningún archivo del proyecto. No se puede deshacer.",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.Cancel,
+            QMessageBox.StandardButton.Cancel)
+        if answer != QMessageBox.StandardButton.Yes:
+            return
+        was_active = (session_id == self._session_id
+                      and Path(folder).resolve() == self.controller.working_dir.resolve())
+        try:
+            store.delete(session_id)
+        except ValueError as exc:
+            self.chat.add_system_message(str(exc))
+            return
+        if was_active:
+            self._new_session()
+        self.conversations_panel.refresh()
+        self.chat.add_system_message(f"Conversación «{row['title']}» eliminada del historial.")
 
     def _open_pr_from_branch(self, folder: str, number: int) -> None:
         if Path(folder).resolve() != self.controller.working_dir.resolve():
