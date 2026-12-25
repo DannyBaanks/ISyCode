@@ -509,6 +509,10 @@ class Agent:
         self.on_progress = None
         self.on_reasoning = None
         self.on_usage = None
+        self.on_steer_applied = None
+        self.steer_leftovers: list[str] = []
+        self._steer_lock = threading.Lock()
+        self._pending_steers: list[str] = []
         self._tight_budget = 20_000 if context.compact_first else None
         self._writing_seconds = 0.0
         self._clock = time.monotonic
@@ -520,6 +524,33 @@ class Agent:
         self.phase = "initializing"
         self.tool_execution = ToolExecutionService(context.working_dir, policy_engine, runtime_registry)
     
+    def queue_steer(self, text: str) -> bool:
+        """Queue a mid-turn instruction; applied at the next step, never cancels."""
+        text = str(text).strip()
+        if not text:
+            return False
+        with self._steer_lock:
+            if len(self._pending_steers) >= 8:
+                return False
+            self._pending_steers.append(text)
+        return True
+
+    def drain_steers(self) -> list[str]:
+        with self._steer_lock:
+            pending, self._pending_steers = self._pending_steers, []
+        return pending
+
+    def _apply_steers(self) -> list[str]:
+        applied = self.drain_steers()
+        for text in applied:
+            self.messages.append({"role": "user", "content": text})
+            if self.on_steer_applied is not None:
+                try:
+                    self.on_steer_applied(text)
+                except Exception:
+                    pass
+        return applied
+
     def _get_provider(self):
         if self.provider is None:
             self.provider = (self.provider_registry.from_config(self.ctx.provider_config)
@@ -757,6 +788,7 @@ class Agent:
             if self._turn_limit is not None and turn_idx >= self._turn_limit:
                 max_turns_reached = True
                 break
+            self._apply_steers()
             # 1. Get model response
             response = None
             async for event in self._ask_model(final_only):
@@ -918,6 +950,9 @@ class Agent:
             if not (response.content or "").strip():
                 raise ProviderError("PROVIDER_EMPTY_ANSWER", "El provider terminó sin respuesta textual. El razonamiento recibido no sustituye la respuesta final.")
             self.messages.append({"role": "assistant", "content": response.content or ""})
+            if self._apply_steers():
+                turn_idx += 1
+                continue
             break
         
         if max_turns_reached:

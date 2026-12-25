@@ -166,7 +166,8 @@ class ConversationStore:
                 CREATE TABLE IF NOT EXISTS sessions (
                     id TEXT PRIMARY KEY, title TEXT NOT NULL, created TEXT NOT NULL,
                     updated TEXT NOT NULL, provider TEXT NOT NULL, model TEXT NOT NULL,
-                    protocol TEXT NOT NULL DEFAULT ''
+                    protocol TEXT NOT NULL DEFAULT '', branch TEXT NOT NULL DEFAULT '',
+                    pr_number INTEGER, pr_state TEXT NOT NULL DEFAULT ''
                 );
                 CREATE TABLE IF NOT EXISTS messages (
                     seq INTEGER PRIMARY KEY AUTOINCREMENT, session TEXT NOT NULL
@@ -188,6 +189,12 @@ class ConversationStore:
                     kind TEXT NOT NULL, payload TEXT NOT NULL, created TEXT NOT NULL
                 );
             """)
+            cols = {row[1] for row in db.execute("PRAGMA table_info(sessions)")}
+            for name, decl in (("branch", "TEXT NOT NULL DEFAULT ''"),
+                               ("pr_number", "INTEGER"),
+                               ("pr_state", "TEXT NOT NULL DEFAULT ''")):
+                if name not in cols:
+                    db.execute(f"ALTER TABLE sessions ADD COLUMN {name} {decl}")
             os.chmod(self.path, 0o600)
             yield db
 
@@ -217,11 +224,11 @@ class ConversationStore:
             return True
         return saved == current
 
-    def create(self, title="Nueva conversación", provider="", model="", protocol="") -> str:
+    def create(self, title="Nueva conversación", provider="", model="", protocol="", branch="", pr_number=None, pr_state="") -> str:
         identifier, now = uuid.uuid4().hex, utc_now()
         with self._connection() as db:
-            db.execute("INSERT INTO sessions VALUES (?,?,?,?,?,?,?)",
-                       (identifier, title[:160], now, now, provider, model, protocol))
+            db.execute("INSERT INTO sessions(id,title,created,updated,provider,model,protocol,branch,pr_number,pr_state) VALUES (?,?,?,?,?,?,?,?,?,?)",
+                       (identifier, title[:160], now, now, provider, model, protocol, branch, pr_number, pr_state))
         return identifier
 
     def list(self) -> list[dict]:
@@ -249,9 +256,12 @@ class ConversationStore:
                     raise ValueError("Cantidad de mensajes inválida.")
                 messages = messages[:count]
             identifier, now = uuid.uuid4().hex, utc_now()
-            db.execute("INSERT INTO sessions VALUES (?,?,?,?,?,?,?)",
+            db.execute("INSERT INTO sessions(id,title,created,updated,provider,model,protocol,branch,pr_number,pr_state) VALUES (?,?,?,?,?,?,?,?,?,?)",
                        (identifier, (title or row["title"])[:160], now, now,
-                        row["provider"], row["model"], row["protocol"]))
+                        row["provider"], row["model"], row["protocol"],
+                        row["branch"] if "branch" in row.keys() else "",
+                        row["pr_number"] if "pr_number" in row.keys() else None,
+                        row["pr_state"] if "pr_state" in row.keys() else ""))
             for item in messages:
                 db.execute("INSERT INTO messages(session,role,content,turn,created) VALUES(?,?,?,?,?)",
                            (identifier, item["role"], item["content"], "", now))
@@ -262,7 +272,7 @@ class ConversationStore:
         """New conversation seeded with in-memory messages (unsaved chats)."""
         identifier, now = uuid.uuid4().hex, utc_now()
         with self._connection() as db:
-            db.execute("INSERT INTO sessions VALUES (?,?,?,?,?,?,?)",
+            db.execute("INSERT INTO sessions(id,title,created,updated,provider,model,protocol) VALUES (?,?,?,?,?,?,?)",
                        (identifier, title[:160], now, now, provider, model, protocol))
             for item in messages:
                 if item.get("role") in ("user", "assistant") and item.get("content"):
@@ -316,11 +326,11 @@ class ConversationStore:
                     if partial and partial["content"].strip():
                         history.append({"role": "assistant", "content": partial["content"]})
                 history.extend({"role": item["role"], "content": item["content"]}
-                               for item in db.execute("SELECT role,content FROM messages WHERE session=? AND seq>? AND turn!=? AND role IN ('user','assistant') ORDER BY seq", (session, last, exclude_turn)))
+                               for item in db.execute("SELECT role,content FROM messages WHERE session=? AND seq>? AND (?='' OR turn!=?) AND role IN ('user','assistant') ORDER BY seq", (session, last, exclude_turn, exclude_turn)))
                 return self._clean_wire(history, family)
             # A different wire format cannot reuse the old provider's tool blocks.
             return self._clean_wire([{"role": item["role"], "content": item["content"]}
-                    for item in db.execute("SELECT role,content FROM messages WHERE session=? AND turn!=? AND role IN ('user','assistant') ORDER BY seq", (session, exclude_turn))], family)
+                    for item in db.execute("SELECT role,content FROM messages WHERE session=? AND (?='' OR turn!=?) AND role IN ('user','assistant') ORDER BY seq", (session, exclude_turn, exclude_turn))], family)
 
     def begin(self, session: str, prompt: str, provider: str, model: str, protocol: str) -> str:
         identifier, now = uuid.uuid4().hex, utc_now()
@@ -371,7 +381,7 @@ class ConversationStore:
             return row["status"]
 
     def append_event(self, session, turn, event):
-        if not isinstance(event, dict) or event.get("type") not in {"tool_started", "tool_finished", "proposal_prepared", "proposal_decided", "command_decided", "provider_reasoning", "agent_failed", "user_attachments", "usage"}:
+        if not isinstance(event, dict) or event.get("type") not in {"tool_started", "tool_finished", "proposal_prepared", "proposal_decided", "command_decided", "provider_reasoning", "agent_failed", "user_attachments", "usage", "user_steer"}:
             raise ValueError("Evento de conversación no válido.")
         payload = json.dumps(event, ensure_ascii=False)
         if len(payload.encode()) > 65536:
@@ -381,6 +391,35 @@ class ConversationStore:
                 raise ValueError("El turno ya terminó.")
             db.execute("INSERT INTO events(session,turn,kind,payload,created) VALUES(?,?,?,?,?)",
                        (session, turn, event["type"], payload, utc_now()))
+
+    def append_steer(self, session, turn, text):
+        """A steer applied mid-turn: user message + event, in real order."""
+        text = str(text).strip()
+        if not text:
+            return
+        with self._connection() as db:
+            if not db.execute("SELECT id FROM turns WHERE id=? AND session=? AND status='running'", (turn, session)).fetchone():
+                raise ValueError("El turno ya terminó.")
+            now = utc_now()
+            db.execute("INSERT INTO messages(session,role,content,turn,created) VALUES(?,?,?,?,?)",
+                       (session, "user", text, turn, now))
+            db.execute("INSERT INTO events(session,turn,kind,payload,created) VALUES(?,?,?,?,?)",
+                       (session, turn, "user_steer",
+                        json.dumps({"type": "user_steer", "text": text}, ensure_ascii=False), now))
+            db.execute("UPDATE sessions SET updated=? WHERE id=?", (now, session))
+
+    def queue_message(self, session, text):
+        """Steer that arrived after the turn ended: kept for the next turn."""
+        text = str(text).strip()
+        if not text:
+            return
+        with self._connection() as db:
+            if not db.execute("SELECT id FROM sessions WHERE id=?", (session,)).fetchone():
+                raise ValueError("La conversación no existe.")
+            now = utc_now()
+            db.execute("INSERT INTO messages(session,role,content,turn,created) VALUES(?,?,?,?,?)",
+                       (session, "user", text, "", now))
+            db.execute("UPDATE sessions SET updated=? WHERE id=?", (now, session))
 
     def append_diagnostic(self, session, diagnostic):
         """Persist a failure that died before its turn existed.
@@ -471,6 +510,18 @@ class ConversationService:
             except Exception:
                 pass  # Accounting must never mask the turn outcome.
         agent.on_usage = receive_usage
+        def receive_steer(text):
+            try:
+                self.store.append_steer(agent.session_id, turn, text)
+            except Exception:
+                pass  # The wire still carries it; replay shows the bubble via wire.
+            hook = getattr(agent, "steer_applied_hook", None)
+            if hook is not None:
+                try:
+                    hook(text)
+                except Exception:
+                    pass
+        agent.on_steer_applied = receive_steer
         previous_callback = agent.tool_execution.on_event
         agent.tool_execution.on_event = lambda event: self.store.append_event(agent.session_id, turn, event)
         try:
@@ -515,4 +566,11 @@ class ConversationService:
                         except Exception:
                             pass  # Optional display history cannot mask turn outcome.
                 finally:
+                    leftovers = agent.drain_steers() if hasattr(agent, "drain_steers") else []
+                    agent.steer_leftovers = leftovers
+                    for text in leftovers:
+                        try:
+                            self.store.queue_message(agent.session_id, text)
+                        except Exception:
+                            pass
                     self.store.finish(turn, status, agent.messages)

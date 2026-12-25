@@ -438,6 +438,16 @@ QListWidget#conversationList {{ background: transparent; border: none; }}
 QListWidget#conversationList::item {{ padding: 6px 10px; border-radius: 8px; color: {TEXT_DIM}; }}
 QListWidget#conversationList::item:selected {{ background: {SURFACE_3}; color: {TEXT}; }}
 QListWidget#conversationList::item:hover {{ background: {SURFACE_2}; color: {TEXT}; }}
+QScrollArea#conversationList {{ background: transparent; border: none; }}
+QPushButton#repoBranchHeader {{ background: transparent; border: none; color: {TEXT}; font-weight: 600; text-align: left; padding: 5px 6px; border-radius: 8px; }}
+QPushButton#repoBranchHeader:hover {{ background: {SURFACE_2}; }}
+QFrame#conversationBranch {{ background: transparent; border-radius: 8px; }}
+QFrame#conversationBranch:hover {{ background: {SURFACE_2}; }}
+QFrame#conversationBranchActive {{ background: {SURFACE_3}; border-radius: 8px; }}
+QPushButton#conversationBranchTitle {{ background: transparent; border: none; color: {TEXT_DIM}; text-align: left; padding: 4px 2px; }}
+QFrame#conversationBranchActive QPushButton#conversationBranchTitle {{ color: {TEXT}; }}
+QPushButton#conversationPrChip {{ background: {ACCENT_DIM}; border: 1px solid {BORDER}; color: {ACCENT}; border-radius: 8px; padding: 1px 6px; font-size: {FONT_XS}px; }}
+QPushButton#conversationPrChip:disabled {{ color: {TEXT_FAINT}; background: {SURFACE_2}; }}
 QDialog#commandPalette QListWidget {{ background: {SURFACE_2}; }}
 
 /* ChatGPT-style sidebar & vertical navigation */

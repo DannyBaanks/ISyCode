@@ -2080,14 +2080,44 @@ class ChatPanel(QWidget):
         self._scroll_to_bottom()
         return card
 
+    def add_steer_queued(self, text: str) -> None:
+        queue = getattr(self, "_steer_queue", None)
+        if queue is None:
+            queue = self._steer_queue = []
+        queue.append(text)
+        self._render_steer_queue()
+
+    def mark_steer_applied(self, text: str) -> None:
+        queue = getattr(self, "_steer_queue", [])
+        if text in queue:
+            queue.remove(text)
+        self._render_steer_queue()
+        self.add_user_message(text)
+
+    def clear_steer_queue(self) -> None:
+        self._steer_queue = []
+        self._render_steer_queue()
+
+    def _render_steer_queue(self) -> None:
+        queue = getattr(self, "_steer_queue", [])
+        if not queue:
+            self.clear_composer_notice("steer")
+            return
+        lines = "\n".join(f"↪ steer en cola: {item}" for item in queue)
+        self.set_composer_notice("steer", lines + "\nEntra en el siguiente paso, sin detener el turno.")
+
     def set_status_working(self) -> None:
         if not self._progress_timer.isActive():
             self.set_agent_progress({"phase": "provider_wait", "step": 1})
-        self.send_button.setEnabled(False)
-        self.send_button.setVisible(False)
+        # Steer, like the TUI: the composer stays editable while it works;
+        # sending queues an instruction for the next step, never cancels.
+        self.send_button.setEnabled(True)
+        self.send_button.setVisible(True)
+        self.send_button.setToolTip("Enviar steer · entra en el siguiente paso sin detener el turno")
         self.stop_button.setEnabled(True)
         self.stop_button.setVisible(True)
-        self.input.setReadOnly(True)
+        self.input.setReadOnly(False)
+        self.input.setPlaceholderText("Escribe un steer… entra en el siguiente paso sin detenerlo")
 
     def finish_turn(self, happy: bool = True) -> None:
         """The real turn ended; only then does the scenery celebrate or rest."""
@@ -2108,6 +2138,8 @@ class ChatPanel(QWidget):
         self.stop_button.setVisible(False)
         self.stop_button.setText("Detener")
         self.input.setReadOnly(False)
+        self.input.setPlaceholderText("Pide un cambio o haz una pregunta…")
+        self.send_button.setToolTip("Enviar · Enter")
         self.input.setFocus()
 
     def set_status_error(self, message: str) -> None:
@@ -2121,6 +2153,8 @@ class ChatPanel(QWidget):
         self.stop_button.setEnabled(False)
         self.stop_button.setVisible(False)
         self.input.setReadOnly(False)
+        self.input.setPlaceholderText("Pide un cambio o haz una pregunta…")
+        self.send_button.setToolTip("Enviar · Enter")
 
     def set_agent_progress(self, event: dict) -> None:
         phase = event.get("phase", "provider_wait")

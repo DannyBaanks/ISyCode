@@ -179,6 +179,7 @@ class MainWindow(QMainWindow):
         super().__init__()
         self.controller = controller or AppController()
         self._worker: AgentWorker | None = None
+        self._workers: dict[tuple[str, str], AgentWorker] = {}
         self._flight = None     # an approved diff whose change has not been applied yet
         self._stream_active = False
         self._tool_cards: dict[str, object] = {}
@@ -610,7 +611,10 @@ class MainWindow(QMainWindow):
 
         self.conversations_panel = ConversationsPanel(self.controller)
         self.conversations_panel.new_requested.connect(self._new_session)
-        self.conversations_panel.session_selected.connect(self._resume_session)
+        self.conversations_panel.session_selected_in.connect(
+            lambda folder, sid: self._resume_session(sid, folder=folder))
+        self.conversations_panel.pr_requested.connect(self._open_pr_from_branch)
+        self.conversations_panel.groups_provider = self._conversation_groups
         self.panel_bar.add_panel("Conversaciones", self.conversations_panel, status="")
 
         self.github_panel = GitHubPanel(self.controller, busy_guard=self._agent_busy_for)
@@ -840,14 +844,14 @@ class MainWindow(QMainWindow):
         self._update_statusbar()
 
     def _new_session(self) -> None:
-        if self._worker is not None and self._worker.isRunning():
-            self._pending_new_session = True
-            self._stop_agent()
-            return
+        # A running turn keeps going in its own branch; this only opens a new one.
+        self._worker = None
+        self.chat.set_status_ready()
+        self.chat.clear_steer_queue()
         self._set_permissions("normal")
         self._bash_allow_session = None
         self._session_id = None
-        self.conversations_panel.set_current(self._session_id)
+        self.conversations_panel.set_current(None, str(self.controller.working_dir.resolve()))
         self._provider_replacement_required = False
         self.panel_bar.conversation_title.setText("Nueva conversación")
         self.chat.clear_log()
@@ -877,16 +881,18 @@ class MainWindow(QMainWindow):
             elif item["type"] == "command_decided":
                 self.chat.add_system_message("Comando · " + _status_es(item.get("status", "desconocido")) + " · permiso " + item.get("scope", "sin permiso"))
 
-    def _resume_session(self, session_id: str) -> None:
-        if self._worker is not None and self._worker.isRunning():
-            self.chat.add_system_message("Detén el turno actual antes de cambiar de conversación.")
-            return
+    def _resume_session(self, session_id: str, folder: str | None = None) -> None:
+        if folder and Path(folder).resolve() != self.controller.working_dir.resolve():
+            self._switch_workspace(folder)
+            if Path(folder).resolve() != self.controller.working_dir.resolve():
+                return  # switch refused (dirty editor / Git writing); said why there
         if session_id not in {item["id"] for item in self.controller.conversations.list()}:
             return
         self._set_permissions("normal")
         self._bash_allow_session = None
         self._session_id = session_id
-        self.conversations_panel.set_current(self._session_id)
+        self._worker = self._running_worker(self.controller.working_dir, session_id)
+        self.conversations_panel.set_current(self._session_id, str(self.controller.working_dir.resolve()))
         selected = next(item for item in self.controller.conversations.list() if item["id"] == session_id)
         self.panel_bar.conversation_title.setText(selected["title"])
         self.chat.clear_log()
@@ -994,7 +1000,11 @@ class MainWindow(QMainWindow):
         self.controller.ui_state_bus.emit("session_changed", session=session_id)
         self._total_tokens_estimated = tokens
         self._update_context_meter(tokens)
-        if status in {"interrupted", "cancelled", "failed"}:
+        if self._worker is not None:
+            self.chat.live = True
+            self.chat.set_status_working()
+            self.chat.add_system_message("Este turno sigue corriendo en esta conversación; puedes escribir un steer o cambiar de branch sin detenerlo.")
+        elif status in {"interrupted", "cancelled", "failed"}:
             actions = []
             if last_user_prompt:
                 actions.append(("Reintentar último turno", lambda p=last_user_prompt: self._retry_last_prompt(p)))
@@ -1283,8 +1293,10 @@ class MainWindow(QMainWindow):
     def _toggle_mode(self) -> None:
         self._set_mode("coder" if self.controller.mode() == "plan" else "plan")
 
-    def _agent_busy(self) -> bool:
-        return self._worker is not None and self._worker.isRunning()
+    def _agent_busy(self, folder=None, session_id=None) -> bool:
+        if folder is None and session_id is None:
+            return any(w.isRunning() for w in getattr(self, "_workers", {}).values())
+        return self._running_worker(folder, session_id) is not None
 
     def _agent_busy_for(self, folder=None) -> bool:
         """True only when a running turn or host tool works in that same folder.
@@ -1292,16 +1304,84 @@ class MainWindow(QMainWindow):
         The agent's tool calls run in its own isolated process inside the open
         workspace; another repository's Git panel does not share those files.
         """
-        if not (self._agent_busy() or self._host_tool_busy()):
-            return False
         if folder is None:
-            return True
+            return self._agent_busy() or self._host_tool_busy()
         try:
             target = Path(folder).resolve()
-            working = self.controller.working_dir.resolve()
         except (OSError, TypeError):
             return True
-        return target == working or working in target.parents or target in working.parents
+        for worker in getattr(self, "_workers", {}).values():
+            if not worker.isRunning():
+                continue
+            working = Path(worker.working_dir).resolve()
+            if target == working or working in target.parents or target in working.parents:
+                return True
+        if not getattr(self, "_workers", None) and self._agent_busy():
+            working = self.controller.working_dir.resolve()
+            return target == working or working in target.parents or target in working.parents
+        return self._host_tool_busy() and target == self.controller.working_dir.resolve()
+
+    def _worker_key(self, folder, session_id) -> tuple[str, str]:
+        return (str(Path(folder).resolve()), str(session_id or ""))
+
+    def _running_worker(self, folder=None, session_id=None):
+        if session_id is not None:
+            worker = self._workers.get(self._worker_key(folder or self.controller.working_dir, session_id))
+            return worker if worker is not None and worker.isRunning() else None
+        return next((w for w in self._workers.values() if w.isRunning()), None)
+
+    def _is_current_worker(self, worker) -> bool:
+        return worker is not None and worker is self._worker and \
+            self._worker_key(worker.working_dir, worker.session_id) == \
+            self._worker_key(self.controller.working_dir, self._session_id)
+
+    def _conversation_groups(self) -> list[dict]:
+        """Folders as repos, conversations as their branch nodes."""
+        from core.conversations import ConversationStore
+        from core.github_cache import load_overview
+        folders: list[tuple[str, str]] = []  # folder, repo
+        current = str(self.controller.working_dir.resolve())
+        folders.append((current, ""))
+        try:
+            for link in self.github_panel.service.links.list():
+                folder = str(link.get("folder", "")).strip()
+                if folder and Path(folder).expanduser().is_dir():
+                    resolved = str(Path(folder).expanduser().resolve())
+                    if resolved not in {f for f, _ in folders}:
+                        folders.append((resolved, str(link.get("repo", ""))))
+                    elif link.get("repo"):
+                        folders = [(f, str(link["repo"]) if f == resolved else r) for f, r in folders]
+        except Exception:
+            pass
+        groups = []
+        for folder, repo in folders:
+            sessions = ConversationStore(folder).list()
+            if repo:
+                pulls = (load_overview(repo) or {}).get("pulls") or []
+                by_head = {str(pull.get("head", "")): pull for pull in pulls if isinstance(pull, dict)}
+                for session in sessions:
+                    if not session.get("pr_number") and session.get("branch") in by_head:
+                        pull = by_head[session["branch"]]
+                        session["pr_number"] = pull.get("number")
+                        session["pr_state"] = pull.get("state", "")
+            running = {sid for (f, sid), w in self._workers.items()
+                       if f == folder and w.isRunning()}
+            groups.append({"folder": folder, "label": Path(folder).name or folder,
+                           "repo": repo, "sessions": sessions,
+                           "current": folder == current, "running": running})
+        groups.sort(key=lambda g: max((str(x.get("updated", "")) for x in g["sessions"]), default=""), reverse=True)
+        groups.sort(key=lambda g: not g["current"])
+        return groups
+
+    def _open_pr_from_branch(self, folder: str, number: int) -> None:
+        if Path(folder).resolve() != self.controller.working_dir.resolve():
+            self._switch_workspace(folder)
+        self.panel_bar.show_title("GitHub")
+        opener = getattr(self.github_panel, "open_pull", None)
+        if callable(opener):
+            opener(number)
+        else:
+            self.chat.add_system_message(f"PR #{number}: ábrelo en la vista GitHub de este repo.")
 
     def _host_tool_busy(self) -> bool:
         panel = getattr(self, "tests_panel", None)
@@ -1417,8 +1497,8 @@ class MainWindow(QMainWindow):
 
     def _branch_from_message(self, index: int) -> None:
         """Seguir desde aquí en un chat nuevo, sin tocar esta conversación."""
-        if self._worker is not None and self._worker.isRunning():
-            self.chat.add_system_message("Detén el turno actual antes de ramificar.")
+        if self._running_worker(self.controller.working_dir, self._session_id):
+            self.chat.add_system_message("Detén el turno de esta conversación antes de ramificarla.")
             return
         records = self.chat.message_records()
         if not 0 <= index < len(records):
@@ -1434,8 +1514,8 @@ class MainWindow(QMainWindow):
 
     def _retry_from_message(self, index: int) -> None:
         """Reintentar regenerando en una rama nueva; el historial no se pierde."""
-        if self._worker is not None and self._worker.isRunning():
-            self.chat.add_system_message("Detén el turno actual antes de reintentar.")
+        if self._running_worker(self.controller.working_dir, self._session_id):
+            self.chat.add_system_message("Detén el turno de esta conversación antes de reintentar.")
             return
         records = self.chat.message_records()
         if not 0 <= index < len(records):
@@ -1470,8 +1550,8 @@ class MainWindow(QMainWindow):
         if not prompt:
             self.chat.add_system_message("No puedo reintentar: no quedó guardado el mensaje de ese turno. Escríbelo otra vez y lo lanzo.")
             return
-        if self._worker is not None and self._worker.isRunning():
-            self.chat.add_system_message("No puedo reintentar todavía: el turno sigue en marcha o reconectando. Espera o pulsa Detener.")
+        if self._running_worker(self.controller.working_dir, self._session_id):
+            self.chat.add_system_message("No puedo reintentar todavía: el turno de esta conversación sigue en marcha o reconectando. Espera o pulsa Detener.")
             return
         self._start_agent(self._RESUME_PROMPT if resume else prompt, compact_first=compact)
 
@@ -1505,8 +1585,8 @@ class MainWindow(QMainWindow):
             self._switch_workspace(chosen)
 
     def _switch_workspace(self, chosen: str) -> None:
-        if self._agent_busy() or self._github_busy() or self._host_tool_busy():
-            self.chat.add_system_message("Espera a que termine el turno o la operación Git antes de cambiar de proyecto.")
+        if self._github_busy() or self._host_tool_busy():
+            self.chat.add_system_message("Espera a que termine la operación Git de esta carpeta antes de cambiar de proyecto. Los turnos del agente siguen en su branch.")
             return
         if self.editor_panel.dirty():
             self.chat.add_system_message("Conserva o guarda el borrador del editor antes de cambiar de proyecto.")
@@ -1547,7 +1627,10 @@ class MainWindow(QMainWindow):
         self._set_permissions("normal")
         self._bash_allow_session = None
         self._session_id = None
-        self.conversations_panel.set_current(self._session_id)
+        self._worker = None
+        self.chat.set_status_ready()
+        self.chat.clear_steer_queue()
+        self.conversations_panel.set_current(None, str(chosen))
         self._provider_replacement_required = False
         self._total_tokens_estimated = 0
         self.context_meter.reset()
@@ -1701,8 +1784,14 @@ class MainWindow(QMainWindow):
             self.chat.input.setPlainText(prompt)
             self.chat.add_system_message("Espera a que termine la operación Git antes de enviar otro turno.")
             return
-        if self._worker is not None and self._worker.isRunning():
-            self.chat.add_system_message("El agente sigue trabajando; espera o pulsa Detener.")
+        running = self._running_worker(self.controller.working_dir, self._session_id)
+        if running is not None:
+            # Steer like the TUI: queue it for the next step, never cancel.
+            if running.queue_steer(prompt):
+                self.chat.add_steer_queued(prompt)
+            else:
+                self.chat.input.setPlainText(prompt)
+                self.chat.add_system_message("Cola de steer llena (8); tu texto quedó en la caja.")
             return
         if self._provider_replacement_required:
             self.chat.input.setPlainText(prompt)
@@ -1726,8 +1815,18 @@ class MainWindow(QMainWindow):
             self.open_providers()
             return
         if self._session_id is None:
-            self._session_id = self.controller.conversations.create()
-            self.conversations_panel.set_current(self._session_id)
+            branch = ""
+            try:
+                import subprocess as _sp
+                branch = _sp.run(["git", "-C", str(self.controller.working_dir),
+                                  "rev-parse", "--abbrev-ref", "HEAD"],
+                                 capture_output=True, text=True, timeout=2).stdout.strip()
+                if branch == "HEAD":
+                    branch = ""
+            except Exception:
+                branch = ""
+            self._session_id = self.controller.conversations.create(branch=branch)
+            self.conversations_panel.set_current(self._session_id, str(self.controller.working_dir.resolve()))
         self.chat.live = True
         self._flight = None
         self.context_meter.begin_turn()
@@ -1770,19 +1869,24 @@ class MainWindow(QMainWindow):
         session_key = (self._session_id, str(self.controller.working_dir.resolve()))
         self._worker.allow_bash_session = self._bash_allow_session == session_key
         self.permissions.setEnabled(False)
-        self._worker.text_chunk.connect(self._on_chunk)
-        self._worker.usage_reported.connect(self._on_usage_reported)
-        self._worker.traffic.connect(self.context_meter.feed)
-        self._worker.progress.connect(self._on_meter_progress)
-        self._worker.reasoning_chunk.connect(self._on_reasoning)
-        self._worker.progress.connect(self.chat.set_agent_progress)
-        self._worker.tool_call.connect(self._on_tool_call)
-        self._worker.tool_result.connect(self._on_tool_result)
-        self._worker.approval_requested.connect(self._on_approval_requested)
-        self._worker.session_done.connect(self._on_session_done)
-        self._worker.agent_error.connect(self._on_agent_error)
-        self._worker.finished.connect(self._worker_finished)
-        self._worker.start()
+        worker = self._worker
+        self._workers[self._worker_key(worker.working_dir, worker.session_id)] = worker
+        worker.text_chunk.connect(lambda chunk, w=worker: self._on_chunk(chunk) if self._is_current_worker(w) else None)
+        worker.usage_reported.connect(lambda event, w=worker: self._on_usage_reported(event) if self._is_current_worker(w) else None)
+        worker.traffic.connect(lambda n, w=worker: self.context_meter.feed(n) if self._is_current_worker(w) else None)
+        worker.progress.connect(lambda event, w=worker: self._on_meter_progress(event) if self._is_current_worker(w) else None)
+        worker.reasoning_chunk.connect(lambda chunk, w=worker: self._on_reasoning(chunk) if self._is_current_worker(w) else None)
+        worker.progress.connect(lambda event, w=worker: self.chat.set_agent_progress(event) if self._is_current_worker(w) else None)
+        worker.tool_call.connect(lambda event, w=worker: self._on_tool_call(event) if self._is_current_worker(w) else None)
+        worker.tool_result.connect(lambda event, w=worker: self._on_tool_result(event) if self._is_current_worker(w) else None)
+        worker.approval_requested.connect(lambda *a, w=worker: self._on_approval_requested(*a, worker=w))
+        worker.session_done.connect(lambda sid, w=worker: self._on_session_done(sid, worker=w))
+        worker.agent_error.connect(lambda msg, w=worker: self._on_agent_error(msg, worker=w))
+        worker.steer_applied.connect(lambda text, w=worker: self.chat.mark_steer_applied(text) if self._is_current_worker(w) else None)
+        worker.steer_leftover.connect(lambda text, w=worker: self._on_steer_leftover(text, w))
+        worker.finished.connect(lambda w=worker: self._worker_finished(w))
+        self.conversations_panel.refresh()
+        worker.start()
 
     def _on_chunk(self, chunk: str) -> None:
         if not self._stream_active:
@@ -1798,11 +1902,18 @@ class MainWindow(QMainWindow):
             self._stream_active = True
         self.chat.append_reasoning(chunk)
 
-    def _on_approval_requested(self, approval_id: str, tool_name: str, args: dict, diff: str) -> None:
+    def _on_steer_leftover(self, text: str, worker) -> None:
+        # Already persisted for the next turn by ConversationService; say so.
+        if self._is_current_worker(worker):
+            self.chat.clear_steer_queue()
+            self.chat.add_system_message(f"Steer guardado para el siguiente turno (llegó al cerrar): {text}")
+        self.conversations_panel.refresh()
+
+    def _on_approval_requested(self, approval_id: str, tool_name: str, args: dict, diff: str, worker=None) -> None:
         kind = args.get("approval_kind")
         if kind in {"bash", "share_output"}:
-            worker = self._worker
-            if not worker or self.sender() is not worker:
+            worker = worker or self._worker
+            if not worker:
                 return
             from PySide6.QtWidgets import QCheckBox, QPlainTextEdit
             dialog = QDialog(self)
@@ -1854,19 +1965,20 @@ class MainWindow(QMainWindow):
             accepted = dialog.exec() == QDialog.DialogCode.Accepted
             allow_for_session = accepted and session_switch is not None and session_switch.isChecked()
             dialog.deleteLater()
-            if worker is self._worker and worker.isRunning():
+            if worker.isRunning():
                 decision = "conversation" if allow_for_session else accepted
                 if allow_for_session:
-                    session_key = (self._session_id, str(self.controller.working_dir.resolve()))
+                    session_key = (worker.session_id, str(Path(worker.working_dir).resolve()))
                     self._bash_allow_session = session_key
                     worker.allow_bash_session = True
                 worker.resolve_approval(approval_id, decision)
             return
         self.changes_panel.refresh()
         card = self.chat.add_approval_card(approval_id, tool_name, args, diff)
+        owner = worker or self._worker
         card.decision_made.connect(
-            lambda approved, aid=approval_id: self._worker.resolve_approval(aid, approved)
-            if self._worker is not None else None
+            lambda approved, aid=approval_id, w=owner: w.resolve_approval(aid, approved)
+            if w is not None else None
         )
         # Drawn after the answer is on its way: the scenery can never hold a decision.
         card.decision_made.connect(lambda approved, c=card: self._approval_answered(c, approved))
@@ -1958,18 +2070,27 @@ class MainWindow(QMainWindow):
                 self.editor_panel.open_file(str(self.editor_panel.current_path))
                 self._refresh_diff()
 
-    def _on_session_done(self, session_id: str) -> None:
+    def _on_session_done(self, session_id: str, worker=None) -> None:
+        if worker is not None and not self._is_current_worker(worker):
+            self.conversations_panel.refresh()
+            return
         self.chat.end_assistant_stream()
         self._stream_active = False
         cancelled = self._worker is not None and self._worker._cancelled
         self.chat.finish_turn(not cancelled)
-        if cancelled:  # a normal finish is already shown by the status line; only flag the exception
+        self.chat.set_status_ready()
+        if cancelled:
             self.chat.add_system_message("Turno detenido · respuesta parcial conservada")
         self._update_statusbar()
         self.resident_panel._refresh_lists()
         self.conversations_panel.refresh()
 
-    def _worker_finished(self) -> None:
+    def _worker_finished(self, worker=None) -> None:
+        if worker is not None:
+            self._workers.pop(self._worker_key(worker.working_dir, worker.session_id), None)
+            if not self._is_current_worker(worker):
+                self.conversations_panel.refresh()
+                return
         self.context_meter.end_turn()
         self.systems_panel.set_activity()
         self.permissions.setEnabled(True)
@@ -1983,7 +2104,10 @@ class MainWindow(QMainWindow):
             self._pending_new_session = False
             self._new_session()
 
-    def _on_agent_error(self, message: str) -> None:
+    def _on_agent_error(self, message: str, worker=None) -> None:
+        if worker is not None and not self._is_current_worker(worker):
+            self.conversations_panel.refresh()
+            return
         self.chat.end_assistant_stream()
         self.chat.finish_turn(False)
         self._stream_active = False
@@ -2085,7 +2209,7 @@ class MainWindow(QMainWindow):
 
     def _running_workers(self) -> list:
         """Every QThread worker the window owns that is currently running."""
-        candidates = []
+        candidates = list(self._workers.values())
         for owner, attr in ((self, "_worker"), (self, "_ping_worker"), (self.config_panel, "_worker"),
                             (self.config_panel.subscriptions, "_worker"),
                             (self.github_panel, "_worker"), (self.tests_panel, "_worker"),
