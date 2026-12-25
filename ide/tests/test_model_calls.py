@@ -25,7 +25,7 @@ LIMIT = b'{"error":{"message":"Inference rate limit reached for this user; retry
 
 @pytest.mark.parametrize("config, status, body, kind, words", [
     (ADAPTION, 429, LIMIT, "rate", "esperar 60 s"),
-    (ADAPTION, 400, LIMIT, "rate", "límite de uso"),          # this gateway sends its limit as a 400
+    (ADAPTION, 400, LIMIT, "rate", "tokens por minuto de tu cuenta"),          # this gateway sends its limit as a 400
     (SPUR, 402, b'{"error":"purchased credit only"}', "credit", "saldo"),
     (SPUR, 404, b"", "model", "no tiene disponible el modelo spur-deepseek-v4"),
     (SPUR, 401, b"", "key", "clave API"),
@@ -47,7 +47,8 @@ def test_waits_what_the_provider_asks_and_gives_up_on_what_waiting_cannot_fix():
     assert retry_wait(http_failure(ADAPTION, 429, {"retry-after": "60"}, b""), 0) == 60
     assert retry_wait(http_failure(ADAPTION, 429, {"retry-after": "3600"}, b""), 0) is None
     assert retry_wait(http_failure(SPUR, 402, {}, b""), 0) is None
-    assert retry_wait(httpx.ReadTimeout(""), 0) and retry_wait(httpx.ReadTimeout(""), 1) is None
+    assert retry_wait(httpx.ReadTimeout(""), 0) == 5
+    assert retry_wait(httpx.ReadTimeout(""), 180) is None  # reconnection window used up
     assert stream_failure(SPUR, {"message": "rate limit"}).kind == "rate"
 
 
@@ -74,7 +75,7 @@ def _done(text="", calls=None, usage=None):
 def no_waiting(monkeypatch):
     pauses = []
 
-    async def pause(self, seconds, why):
+    async def pause(self, seconds, why, **kw):
         pauses.append((seconds, why))
     monkeypatch.setattr(run_module.Agent, "_pause", pause)
     monkeypatch.setattr(run_module, "PACE", Pace())

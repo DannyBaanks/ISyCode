@@ -32,6 +32,9 @@ class ChangeProposal:
     after: str
     file_mode: int
     created: str
+    # 1-based file line where the replaced fragment starts (edit), 1 for write.
+    # Records written before this field existed read back with the default.
+    line_start: int = 1
 
     @property
     def diff(self) -> str:
@@ -109,6 +112,7 @@ class ProposalService:
             raise ProposalError("INVALID_OPERATION: solo write/edit generan propuestas")
         path = self._path(arguments.get("path"))
         before, digest, mode = self._read(path)
+        line_start = 1
         if operation == "write":
             after = arguments.get("content")
         else:
@@ -120,10 +124,11 @@ class ProposalService:
             if before.count(old) != 1:
                 raise ProposalError("EDIT_AMBIGUOUS: old debe aparecer exactamente una vez; añade contexto")
             after = before.replace(old, new, 1)
+            line_start = before.count("\n", 0, before.index(old)) + 1
         if not isinstance(after, str) or len(after.encode("utf-8")) > 2_000_000:
             raise ProposalError("CONTENT_REQUIRED: el contenido debe ser texto UTF-8 de hasta 2 MB")
         proposal = ChangeProposal(uuid.uuid4().hex, str(path.relative_to(self.workspace)), operation,
-                                  digest, before, after, mode, utc_now())
+                                  digest, before, after, mode, utc_now(), line_start)
         self._record(proposal, "pending")
         return proposal
 
@@ -167,7 +172,7 @@ class ProposalService:
             finally:
                 if os.path.exists(temporary):
                     os.unlink(temporary)  # Only this operation's own staging file.
-            result = {"proposal_id": proposal.id, "path": proposal.path,
+            result = {"proposal_id": proposal.id, "path": proposal.path, "line_start": proposal.line_start,
                       "before_sha256": proposal.before_sha256,
                       "after_sha256": hashlib.sha256(proposal.after.encode("utf-8")).hexdigest()}
             self._record(proposal, "applied", decided=utc_now(), receipt=result)
@@ -286,12 +291,14 @@ class ProposalService:
             for item in changes:
                 if not isinstance(item, dict) or any(not isinstance(item.get(k), str) for k in ("id", "path", "before", "after", "created", "operation")):
                     raise ProposalError("INVALID_PROPOSAL: archivo del grupo no válido")
-                parsed.append(ChangeProposal(**{k: item[k] for k in ChangeProposal.__dataclass_fields__}))
+                parsed.append(ChangeProposal(**{k: item.get(k, 1 if k == "line_start" else None)
+                                                for k in ChangeProposal.__dataclass_fields__}))
             batch = ChangeSet(record["id"], tuple(parsed), record["created"], record.get("source", "command"))
             return {**record, "diff": batch.diff, "batch": batch}
         if any(not isinstance(record.get(key), str) for key in ("path", "operation", "before", "after", "created", "status")):
             raise ProposalError("INVALID_PROPOSAL: campos no válidos")
         if record.get("before_sha256") is not None and not isinstance(record["before_sha256"], str):
             raise ProposalError("INVALID_PROPOSAL: hash no válido")
-        proposal = ChangeProposal(**{key: record[key] for key in ChangeProposal.__dataclass_fields__})
+        proposal = ChangeProposal(**{key: record.get(key, 1 if key == "line_start" else None)
+                                     for key in ChangeProposal.__dataclass_fields__})
         return {**record, "diff": proposal.diff}

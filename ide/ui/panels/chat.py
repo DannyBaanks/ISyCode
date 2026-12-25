@@ -101,6 +101,24 @@ def unified_diff(old: str, new: str, path: str) -> str:
         fromfile=f"a/{path}", tofile=f"b/{path}", lineterm="", n=3))
 
 
+def _shrinkable(label: QLabel) -> QLabel:
+    """A wrapping label that never forces its card wider than the column.
+
+    A QLabel's minimum width is its longest unbreakable line (a URL, a JSON
+    row, a path). Inside the chat scroll area that minimum grows the whole
+    transcript container past the viewport, and with the horizontal bar off
+    the card is clipped at the right instead of wrapping. Ignored horizontal
+    policy lets the layout hand it the column width; wordWrap does the rest.
+    """
+    label.setWordWrap(True)
+    policy = QSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
+    # Without this the layout prices the label at one line and squashes the
+    # card vertically when the transcript overflows the viewport.
+    policy.setHeightForWidth(True)
+    label.setSizePolicy(policy)
+    return label
+
+
 class AutoTextBrowser(QTextBrowser):
     """Read-only rich text that grows to fit its content (no inner scroll)."""
 
@@ -302,13 +320,17 @@ class ApprovalCard(QFrame):
 
     decision_made = Signal(object)
 
-    def __init__(self, approval_id: str, tool_name: str, arguments: dict, diff: str, parent=None):
+    def __init__(self, approval_id: str, tool_name: str, arguments: dict, diff: str,
+                 parent=None, origin: str = ""):
         super().__init__(parent)
         self.setObjectName("approvalCard")
         self.approval_id = approval_id
         self.tool_name = tool_name
         self.arguments = arguments
         self.diff = diff
+        # Qué conversación pide esto: con turnos en paralelo la tarjeta
+        # puede aparecer viendo otra conversación; debe decir de quién es.
+        self.origin = origin
         self._decided = False
         self._compact_mode = False
         self._approval_shortcuts = []
@@ -342,6 +364,7 @@ class ApprovalCard(QFrame):
         title.setObjectName("approvalTitle")
         title.setTextFormat(Qt.TextFormat.PlainText)
         title.setToolTip(cwd if command else file_target)
+        _shrinkable(title)
         self._title_label = title
         header.addWidget(title)
         added, removed = _diff_counts(self.diff) if not command else (0, 0)
@@ -402,6 +425,14 @@ class ApprovalCard(QFrame):
         self._wide_need = max(560, title.sizeHint().width() + self._actions.sizeHint().width() + 160)
         header.addWidget(self._actions)
         layout.addWidget(head)
+        self.origin_label = QLabel(f"Conversación: {self.origin}" if self.origin else "")
+        self.origin_label.setObjectName("approvalOrigin")
+        self.origin_label.setTextFormat(Qt.TextFormat.PlainText)
+        self.origin_label.setContentsMargins(14, 0, 14, 6)
+        _shrinkable(self.origin_label)
+        theme.set_role(self.origin_label, "muted")
+        self.origin_label.setVisible(bool(self.origin))
+        layout.addWidget(self.origin_label)
 
         detail = self.diff or json.dumps(self.arguments, indent=2, ensure_ascii=False)
         if command:
@@ -424,7 +455,7 @@ class ApprovalCard(QFrame):
         technical_layout.setContentsMargins(14, 0, 14, 8)
         path_label = QLabel(("Carpeta: " + cwd) if command else ("Archivo: " + file_target))
         path_label.setTextFormat(Qt.TextFormat.PlainText)
-        path_label.setWordWrap(True)
+        _shrinkable(path_label)
         theme.set_role(path_label, "muted")
         self._path_label = path_label
         technical_layout.addWidget(path_label)
@@ -434,7 +465,7 @@ class ApprovalCard(QFrame):
         technical_layout.addWidget(base_label)
         if command:
             argv_label = QLabel("Argumentos: " + (json.dumps(argv, ensure_ascii=False) if isinstance(argv, (list, dict)) else str(argv)))
-            argv_label.setWordWrap(True)
+            _shrinkable(argv_label)
             theme.set_role(argv_label, "muted")
             technical_layout.addWidget(argv_label)
             profile_label = QLabel("Perfil del aislamiento: " + str(profile))
@@ -614,6 +645,8 @@ class ToolCard(QFrame):
         self._arguments = arguments
         self._result: str | None = None
         self._success = True
+        # The card takes the reading column's width, never the longest line's.
+        self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred)
         self._build()
 
     def _build(self) -> None:
@@ -637,11 +670,12 @@ class ToolCard(QFrame):
         self.header_label = QLabel()
         self.header_label.setTextFormat(Qt.TextFormat.PlainText)
         self.header_label.setObjectName("actionTitle")
-        self.header_label.setWordWrap(True)
+        _shrinkable(self.header_label)
         self.header_label.setToolTip(self._tool_name)
         top.addWidget(self.header_label, 1)
         self.status_label = QLabel()
         self.status_label.setTextFormat(Qt.TextFormat.PlainText)
+        _shrinkable(self.status_label)
         top.addWidget(self.status_label)
         self.expand_button = QPushButton("Detalles ▸")
         self.expand_button.setProperty("variant", "ghost")
@@ -653,7 +687,7 @@ class ToolCard(QFrame):
         self.args_label.setTextFormat(Qt.TextFormat.PlainText)
         self.args_label.setObjectName("actionContext")
         self.args_label.setContentsMargins(28, 0, 0, 2)
-        self.args_label.setWordWrap(True)
+        _shrinkable(self.args_label)
         self.args_label.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
         layout.addWidget(self.args_label)
         self._present(present_tool(self._tool_name, self._arguments), "idle")
@@ -664,7 +698,7 @@ class ToolCard(QFrame):
         self.console.setObjectName("consolePreview")
         self.console.setStyleSheet(f"QLabel#consolePreview {{ background: {theme.BG}; border-radius: 6px; padding: 8px 10px;"
                                    f" font-family: {theme.MONO}; font-size: 12px; }}")
-        self.console.setWordWrap(True)
+        _shrinkable(self.console)
         self.console.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
         self.console.hide()
         layout.addWidget(self.console)
@@ -676,6 +710,7 @@ class ToolCard(QFrame):
         self.detail_area = QTextBrowser()
         self.detail_area.setOpenLinks(False)
         self.detail_area.setObjectName("toolDetails")
+        self.detail_area.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
         self.detail_area.setMinimumHeight(220)
         self.detail_area.setMaximumHeight(420)
         box.addWidget(self.detail_area)
@@ -959,6 +994,7 @@ class MessageBubble(QFrame):
 
     def __init__(self, text: str, is_user: bool, parent=None, attachments: list[str] | None = None):
         super().__init__(parent)
+        self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred)
         self._is_user = is_user
         self._text = text
         self._attachments = list(attachments or [])
@@ -1040,8 +1076,8 @@ class MessageBubble(QFrame):
             self.actions.setSizePolicy(policy)
             self.actions.setVisible(False)
             column.addWidget(self.actions)
-            outer.addLayout(column, 5)
-            outer.addStretch(1)
+            # Assistant text spans the same centred column as the composer.
+            outer.addLayout(column, 1)
 
 
 class StreamingAssistantBubble(QFrame):
@@ -1052,6 +1088,7 @@ class StreamingAssistantBubble(QFrame):
 
     def __init__(self, parent=None):
         super().__init__(parent)
+        self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred)
         self._buffer = ""
         self._visible_text = ""
         self.recommendations: list[str] = []
@@ -1105,6 +1142,7 @@ class StreamingAssistantBubble(QFrame):
         self.reasoning_toggle.setProperty("variant", "ghost")
         self.reasoning_toggle.setToolTip("Lo que el modelo devolvió como razonamiento, aparte de la respuesta. No autoriza acciones ni prueba resultados.")
         self.reasoning_toggle.setVisible(False)
+        self.reasoning_toggle.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
         inner.addWidget(self.reasoning_toggle)
         self.reasoning_body = QPlainTextEdit()
         self.reasoning_body.setReadOnly(True)
@@ -1138,7 +1176,8 @@ class StreamingAssistantBubble(QFrame):
 
         self.tools_box = QWidget(self)
         self.tools_container = QVBoxLayout(self.tools_box)
-        self.tools_container.setContentsMargins(12, 0, 0, 0)
+        # Tool cards align with the composer edges, not indented past them.
+        self.tools_container.setContentsMargins(0, 0, 0, 0)
         self.tools_container.setSpacing(4)
         self.tools_toggle.toggled.connect(self._on_tools_toggled)
         self.main_layout.addWidget(self.tools_box)
@@ -1354,6 +1393,8 @@ class ChatPanel(QWidget):
     # new branch; branch forks the conversation up to and including it.
     message_retry_requested = Signal(int)
     message_branch_requested = Signal(int)
+    #: Skip the reconnection wait (only offered when the provider allows it).
+    retry_now_requested = Signal()
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -1406,6 +1447,8 @@ class ChatPanel(QWidget):
         self.messages_layout.setSpacing(12)
         self.messages_layout.addStretch(1)
         self.scroll.setWidget(self.messages_container)
+        # Scrollbar showing/hiding resizes the viewport without resizing us.
+        self.scroll.viewport().installEventFilter(self)
         self.stack.addWidget(self.scroll)
         layout.addWidget(self.stack, stretch=1)
 
@@ -1454,17 +1497,24 @@ class ChatPanel(QWidget):
         self.status_label.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
         status_row.addWidget(self.status_label, 1)
         c_layout.addLayout(status_row)
-        # MainWindow places the token counter here, over the box where the next message is written.
-        self.meter_slot = QVBoxLayout()
-        self.meter_slot.setContentsMargins(0, 0, 0, 2)
-        c_layout.addLayout(self.meter_slot)
 
-        # One rounded box, like Claude or ChatGPT: text on top, tools and send below.
+        # One rounded box for meter and composer alike: the token counter is
+        # the strip at its top, the blue context line divides it from the
+        # writing area, and tools and send sit below. No second border, no gap.
         self.composer_box = QFrame(composer)
         self.composer_box.setObjectName("composerBox")
         box = QVBoxLayout(self.composer_box)
-        box.setContentsMargins(12, 8, 10, 8)
-        box.setSpacing(4)
+        box.setContentsMargins(0, 0, 0, 0)
+        box.setSpacing(0)
+        # MainWindow places the token counter here, inside the box.
+        self.meter_slot = QVBoxLayout()
+        self.meter_slot.setContentsMargins(0, 0, 0, 0)
+        self.meter_slot.setSpacing(0)
+        box.addLayout(self.meter_slot)
+        writing = QVBoxLayout()
+        writing.setContentsMargins(12, 6, 10, 8)
+        writing.setSpacing(4)
+        box.addLayout(writing)
         self.input = PromptComposer(self)
         self.input.submit_requested.connect(self._submit)
         self.input.textChanged.connect(self._update_stats)
@@ -1472,7 +1522,7 @@ class ChatPanel(QWidget):
         self.input.image_pasted.connect(self.attach_image_bytes)
         self.input.files_dropped.connect(self.attach_files)
         self.input.focus_changed.connect(self._on_input_focus)
-        box.addWidget(self.input)
+        writing.addWidget(self.input)
         tools_row = QHBoxLayout()
         tools_row.setSpacing(6)
         self.attach_button = QPushButton()
@@ -1501,6 +1551,14 @@ class ChatPanel(QWidget):
         self.stop_button.setEnabled(False)
         self.stop_button.setVisible(False)
         tools_row.addWidget(self.stop_button)
+        self.retry_now_button = QPushButton("Reintentar ya")
+        self.retry_now_button.setProperty("variant", "ghost")
+        self.retry_now_button.setToolTip("Saltar la espera de reconexión")
+        self.retry_now_button.setVisible(False)
+        # clicked(bool) must never reach a callback that expects its own args:
+        # that is exactly how "Reintentar mismo modelo" died (prompt=False).
+        self.retry_now_button.clicked.connect(lambda _checked=False: self.retry_now_requested.emit())
+        tools_row.addWidget(self.retry_now_button)
         self.send_button = QPushButton()
         self.send_button.setObjectName("composerSend")
         self.send_button.setIcon(icon("send", color=theme.BG))
@@ -1510,7 +1568,7 @@ class ChatPanel(QWidget):
         self.send_button.setToolTip("Enviar · Enter")
         self.send_button.clicked.connect(self._submit)
         tools_row.addWidget(self.send_button)
-        box.addLayout(tools_row)
+        writing.addLayout(tools_row)
         c_layout.addWidget(self.composer_box)
         layout.addWidget(composer)
         layout.addWidget(self.empty_state.footer, stretch=1)
@@ -1529,6 +1587,13 @@ class ChatPanel(QWidget):
         cursor.movePosition(QTextCursor.MoveOperation.End)
         self.input.setTextCursor(cursor)
         self.input.setFocus()
+
+    def set_meter(self, meter) -> None:
+        """MainWindow's token counter, inside the composer box; the cat's
+        border wave reads its live speed and its flat figure zones."""
+        self.meter_slot.addWidget(meter)
+        self.life.meter = meter
+        self._sync_empty_layout()
 
     def _on_input_focus(self, focused: bool) -> None:
         self.composer_box.setProperty("focused", focused)
@@ -1580,14 +1645,32 @@ class ChatPanel(QWidget):
         """Keep transcript and composer in one centered reading column."""
         base = 12 if self._compact else 24
         width = self.width()
-        inset = max(base, (width - self.READING_WIDTH) // 2)
-        self.messages_layout.setContentsMargins(inset, 16, inset, 16)
+        column = min(self.READING_WIDTH, max(0, width - 2 * base))
+        inset = max(base, (width - column) // 2)
+        # The transcript viewport is narrower than the panel by the scrollbar
+        # when it shows; derive the right margin from the real viewport so
+        # card and composer right edges land on the same line either way.
+        viewport = self.scroll.viewport().width() if hasattr(self, "scroll") else width
+        right = viewport - inset - column
+        if right < 0:  # viewport not laid out yet; next resize/range fixes it
+            right = inset
+        margins = self.messages_layout.contentsMargins()
+        if (margins.left(), margins.right()) != (inset, right):
+            self.messages_layout.setContentsMargins(inset, 16, right, 16)
         if hasattr(self, "composer"):
             self.composer.layout().setContentsMargins(inset, 10, inset, 12)
+
+    def eventFilter(self, watched, event) -> bool:
+        if watched is self.scroll.viewport() and event.type() == event.Type.Resize:
+            self._apply_reading_width()
+        return super().eventFilter(watched, event)
 
     def resizeEvent(self, event) -> None:
         super().resizeEvent(event)
         self._apply_reading_width()
+        # The viewport (and its scrollbar) settles after this event; re-derive
+        # the right margin once layout has run so the column stays centred.
+        QTimer.singleShot(0, self._apply_reading_width)
         self._sync_empty_layout()
 
     def _show_conversation(self) -> None:
@@ -1621,6 +1704,8 @@ class ChatPanel(QWidget):
         self.scroll_bottom_btn.setVisible(away)
 
     def _on_range_changed(self, _min: int, maximum: int) -> None:
+        # Scrollbar appearing/disappearing changes the viewport width.
+        self._apply_reading_width()
         # Content grew: keep following unless the user scrolled away.
         if not self._user_scrolled_up:
             self._set_scroll_value(maximum)
@@ -1770,7 +1855,7 @@ class ChatPanel(QWidget):
         if action_label:
             btn = QPushButton(action_label, notice)
             if callable(callback):
-                btn.clicked.connect(callback)
+                btn.clicked.connect(lambda _checked=False, cb=callback: cb())
             row.addWidget(btn)
             notice.action_button = btn
         self._composer_notices[key] = notice
@@ -1813,8 +1898,9 @@ class ChatPanel(QWidget):
 
     # --- approvals ----------------------------------------------------------
 
-    def add_approval_card(self, approval_id: str, tool_name: str, arguments: dict, diff: str) -> ApprovalCard:
-        card = ApprovalCard(approval_id, tool_name, arguments, diff, self)
+    def add_approval_card(self, approval_id: str, tool_name: str, arguments: dict,
+                          diff: str, origin: str = "") -> ApprovalCard:
+        card = ApprovalCard(approval_id, tool_name, arguments, diff, self, origin=origin)
         card.set_compact(self._compact)
         self._active_approval_card = card
         self._insert(card)
@@ -1877,6 +1963,21 @@ class ChatPanel(QWidget):
         self._scroll_to_bottom()
         return card
 
+    def add_replayed_tool(self, segment: dict) -> None:
+        """A saved tool call, as a compact card like the live one."""
+        card = self.add_tool_call(segment.get("name", "herramienta"), segment.get("arguments") or {})
+        if card is None:
+            return
+        success = segment.get("success")
+        result = segment.get("result") or ""
+        duration = segment.get("duration")
+        if duration is not None:
+            result = (result + f"\n\nDuración guardada: {duration:.1f} s").strip()
+        card.set_result(bool(success) if success is not None else True, result, "",
+                        error_code=segment.get("error_code", ""))
+        if success is None:
+            card.status_label.setText("guardada · sin estado")
+
     def end_assistant_stream(self, reasoning_status="turno cerrado · puede ser parcial") -> None:
         if self._streaming_bubble is not None:
             bubble = self._streaming_bubble
@@ -1896,7 +1997,7 @@ class ChatPanel(QWidget):
     def add_system_message(self, text: str) -> None:
         label = QLabel(html.escape(text))
         label.setObjectName("systemMessage")
-        label.setWordWrap(True)
+        _shrinkable(label)
         label.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self._insert(label)
         self._scroll_to_bottom()
@@ -1907,29 +2008,31 @@ class ChatPanel(QWidget):
         detail: str,
         actions: list[tuple[str, callable]] | None = None,
         model_switcher: tuple[list[str], str, callable] | None = None,
+        provider_switcher: tuple[list[str], str, callable] | None = None,
     ) -> QFrame:
         """Actionable recovery card when a turn fails, cancels, or hits a workspace guard."""
         from PySide6.QtWidgets import QComboBox
         card = QFrame(self)
         card.setObjectName("approvalCard")
+        card.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred)
         box = QVBoxLayout(card)
         box.setContentsMargins(14, 10, 14, 10)
         box.setSpacing(8)
         hdr = QLabel(title)
         hdr.setObjectName("approvalTitle")
         hdr.setTextFormat(Qt.TextFormat.PlainText)
-        hdr.setWordWrap(True)
+        _shrinkable(hdr)
         box.addWidget(hdr)
         body = QLabel(detail)
         body.setTextFormat(Qt.TextFormat.PlainText)
-        body.setWordWrap(True)
+        _shrinkable(body)
         body.setStyleSheet(f"color: {theme.TEXT_DIM}; font-size: 12px;")
         box.addWidget(body)
         if model_switcher is not None:
             models, current_model, on_retry_model = model_switcher
             sw_lbl = QLabel("Cambiar modelo del mismo provider y reintentar:")
             sw_lbl.setStyleSheet(f"color: {theme.TEXT_DIM}; font-size: 11px;")
-            sw_lbl.setWordWrap(True)
+            _shrinkable(sw_lbl)
             box.addWidget(sw_lbl)
             combo = QComboBox(card)
             combo.setEditable(True)
@@ -1951,14 +2054,38 @@ class ChatPanel(QWidget):
             sw_btn.clicked.connect(lambda _=False, c=combo, cb=on_retry_model: cb(c.currentText().strip()))
             card.switch_retry_button = sw_btn
             box.addWidget(sw_btn)
+        if provider_switcher is not None:
+            providers, current_provider, on_retry_provider = provider_switcher
+            sw_lbl = QLabel("Cambiar de proveedor y reintentar (otro modelo del mismo proveedor no evita un límite de cuenta):")
+            sw_lbl.setStyleSheet(f"color: {theme.TEXT_DIM}; font-size: 11px;")
+            _shrinkable(sw_lbl)
+            box.addWidget(sw_lbl)
+            combo = QComboBox(card)
+            combo.setMinimumWidth(140)
+            for name in providers:
+                if name != current_provider:
+                    combo.addItem(name)
+            card.provider_combo = combo
+            box.addWidget(combo)
+            sw_btn = QPushButton("Cambiar de proveedor y reintentar")
+            sw_btn.setProperty("variant", "primary")
+            sw_btn.setEnabled(combo.count() > 0)
+            if combo.count() == 0:
+                sw_btn.setToolTip("No hay otro proveedor configurado; configúralo en Conexiones")
+            sw_btn.clicked.connect(lambda _checked=False, c=combo, cb=on_retry_provider: cb(c.currentText().strip()))
+            card.provider_retry_button = sw_btn
+            box.addWidget(sw_btn)
         if actions:
             row = QHBoxLayout()
             row.setSpacing(8)
             for idx, (label, callback) in enumerate(actions):
                 btn = QPushButton(label)
-                if idx == 0 and model_switcher is None:
+                if idx == 0 and model_switcher is None and provider_switcher is None:
                     btn.setProperty("variant", "primary")
-                btn.clicked.connect(callback)
+                # clicked(bool) would overwrite the callback's first argument
+                # (the saved prompt became False and retry silently did nothing).
+                btn.clicked.connect(lambda _checked=False, cb=callback: cb())
+                card.__dict__.setdefault("action_buttons", []).append(btn)
                 row.addWidget(btn)
             row.addStretch(1)
             box.addLayout(row)
@@ -1966,14 +2093,44 @@ class ChatPanel(QWidget):
         self._scroll_to_bottom()
         return card
 
+    def add_steer_queued(self, text: str) -> None:
+        queue = getattr(self, "_steer_queue", None)
+        if queue is None:
+            queue = self._steer_queue = []
+        queue.append(text)
+        self._render_steer_queue()
+
+    def mark_steer_applied(self, text: str) -> None:
+        queue = getattr(self, "_steer_queue", [])
+        if text in queue:
+            queue.remove(text)
+        self._render_steer_queue()
+        self.add_user_message(text)
+
+    def clear_steer_queue(self) -> None:
+        self._steer_queue = []
+        self._render_steer_queue()
+
+    def _render_steer_queue(self) -> None:
+        queue = getattr(self, "_steer_queue", [])
+        if not queue:
+            self.clear_composer_notice("steer")
+            return
+        lines = "\n".join(f"↪ steer en cola: {item}" for item in queue)
+        self.set_composer_notice("steer", lines + "\nEntra en el siguiente paso, sin detener el turno.")
+
     def set_status_working(self) -> None:
         if not self._progress_timer.isActive():
             self.set_agent_progress({"phase": "provider_wait", "step": 1})
-        self.send_button.setEnabled(False)
-        self.send_button.setVisible(False)
+        # Steer, like the TUI: the composer stays editable while it works;
+        # sending queues an instruction for the next step, never cancels.
+        self.send_button.setEnabled(True)
+        self.send_button.setVisible(True)
+        self.send_button.setToolTip("Enviar steer · entra en el siguiente paso sin detener el turno")
         self.stop_button.setEnabled(True)
         self.stop_button.setVisible(True)
-        self.input.setReadOnly(True)
+        self.input.setReadOnly(False)
+        self.input.setPlaceholderText("Escribe un steer… entra en el siguiente paso sin detenerlo")
 
     def finish_turn(self, happy: bool = True) -> None:
         """The real turn ended; only then does the scenery celebrate or rest."""
@@ -1984,6 +2141,8 @@ class ChatPanel(QWidget):
 
     def set_status_ready(self) -> None:
         self._progress_timer.stop()
+        if hasattr(self, "retry_now_button"):
+            self.retry_now_button.setVisible(False)
         self._progress_phase = ""
         self._set_state("ready", "Listo")
         self.send_button.setEnabled(True)
@@ -1992,10 +2151,14 @@ class ChatPanel(QWidget):
         self.stop_button.setVisible(False)
         self.stop_button.setText("Detener")
         self.input.setReadOnly(False)
+        self.input.setPlaceholderText("Pide un cambio o haz una pregunta…")
+        self.send_button.setToolTip("Enviar · Enter")
         self.input.setFocus()
 
     def set_status_error(self, message: str) -> None:
         self._progress_timer.stop()
+        if hasattr(self, "retry_now_button"):
+            self.retry_now_button.setVisible(False)
         self._progress_phase = ""
         self._set_state("error", f"Error: {message}")
         self.send_button.setEnabled(True)
@@ -2003,6 +2166,8 @@ class ChatPanel(QWidget):
         self.stop_button.setEnabled(False)
         self.stop_button.setVisible(False)
         self.input.setReadOnly(False)
+        self.input.setPlaceholderText("Pide un cambio o haz una pregunta…")
+        self.send_button.setToolTip("Enviar · Enter")
 
     def set_agent_progress(self, event: dict) -> None:
         phase = event.get("phase", "provider_wait")
@@ -2016,7 +2181,13 @@ class ChatPanel(QWidget):
         self._progress_phase, self._progress_tool = phase, tool
         self._progress_step = event.get("step", self._progress_step)
         self._progress_max_steps = event.get("max_steps", self._progress_max_steps)
-        self._progress_note = event.get("note", "")
+        # A chain note ("Respondió X vía la cadena") stays for the step;
+        # retry/compact notes always replace it with their own clock text.
+        if event.get("note") or phase in {"retrying", "compacting", "provider_wait"}:
+            self._progress_note = event.get("note", "")
+        self._retry_event = event if phase == "retrying" else {}
+        if hasattr(self, "retry_now_button"):
+            self.retry_now_button.setVisible(phase == "retrying" and bool(event.get("can_retry_now")))
         self._progress_timer.start()
         self._render_progress()
         if self.live:
@@ -2027,9 +2198,9 @@ class ChatPanel(QWidget):
     def _render_progress(self) -> None:
         labels = {"provider_wait": "Esperando respuesta del modelo",
                   "project": "Preparando la vista del proyecto",
-                  "provider_activity": "Recibiendo actividad del modelo",
+                  "provider_activity": self._progress_note or "Recibiendo actividad del modelo",
                   "tool_arguments": "Recibiendo una llamada de herramienta",
-                  "text": "Recibiendo texto",
+                  "text": "Recibiendo texto" + (f" · {self._progress_note}" if self._progress_note.startswith("Respondió ") else ""),
                   "reasoning": "Recibiendo razonamiento del modelo",
                   "finalizing": "Solicitando respuesta final · descubrimiento repetido",
                   "tool": f"Ejecutando {self._progress_tool}",
@@ -2048,7 +2219,12 @@ class ChatPanel(QWidget):
         quiet = int(now - self._activity_at)
         waiting = f" · sin nuevos eventos {quiet}s" if quiet >= 15 and phase != "approval" else ""
         if phase == "retrying":  # its own countdown is the only clock that matters
-            self._set_state("working", labels[phase] + step)
+            retry = getattr(self, "_retry_event", {})
+            clock = ""
+            if retry.get("attempt"):
+                clock = (f" · reconexión {retry.get('elapsed', 0)}s de 180s"
+                         f" · quedan {retry.get('remaining', 0)}s de intentos")
+            self._set_state("working", labels[phase] + clock + step)
         else:
             self._set_state("working", f"{labels.get(phase, 'Preparando turno')} · {elapsed}s{step}{waiting}")
         self.status_label.setToolTip("Este estado refleja eventos recibidos del agente. La ausencia de texto no demuestra que el modelo esté pensando ni que haya terminado.")

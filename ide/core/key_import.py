@@ -247,7 +247,18 @@ def connection_for(source: KeySource, provider: str) -> dict:
     if preset is not None:
         endpoint, protocol = preset.endpoint, preset.protocol
     if not endpoint.startswith("https://"):
-        return {}  # A key never travels in the clear, nor to an address nobody wrote down.
+        # A key never travels in the clear, nor to an address nobody wrote
+        # down; the one exception is a literal loopback router (FreeLLMAPI),
+        # whose local key never leaves this machine.
+        import ipaddress
+        from urllib.parse import urlsplit
+        parsed = urlsplit(endpoint)
+        try:
+            loopback = parsed.scheme == "http" and ipaddress.ip_address(parsed.hostname or "").is_loopback
+        except ValueError:
+            loopback = False
+        if not loopback:
+            return {}
     return {"provider": protocol, "endpoint": endpoint, "models": [model for model in models if model]}
 
 

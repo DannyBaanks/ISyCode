@@ -9,6 +9,7 @@ import os
 import re
 import shlex
 import shutil
+import time
 import uuid
 from dataclasses import dataclass
 from pathlib import Path
@@ -290,12 +291,31 @@ class GitSyncService:
             raise GitHubError("La operación Git no terminó. Revisa la carpeta, la red y sus permisos.") from None
         if result.returncode and not allow_failure:
             if b"index.lock" in result.stderr:
-                raise GitHubError("Git no pudo bloquear el índice (index.lock). Espera a que termine la otra operación "
-                                  "y vuelve a intentarlo. Si persiste, revisa el bloqueo y los permisos de la carpeta.")
+                raise GitHubError(self._index_lock_message())
             if b"Author identity unknown" in result.stderr:
                 raise GitHubError("Configura tu nombre y correo en Git antes de crear el commit.")
             raise GitHubError(f"Git rechazó {arguments[0]} (código {result.returncode}). Revisa la carpeta antes de reintentar.")
         return result
+
+    def _index_lock_message(self) -> str:
+        """A lock left by a dead Git looks exactly like a live one to Git.
+
+        Name its age so the person can tell them apart: a fresh lock means
+        wait, an old one with no Git running is a leftover they can remove.
+        The lock itself is never deleted here.
+        """
+        base = ("Git no pudo bloquear el índice (index.lock). Espera a que termine la otra operación "
+                "y vuelve a intentarlo.")
+        try:
+            lock = self.folder / ".git" / "index.lock"
+            age = time.time() - lock.stat().st_mtime
+        except OSError:
+            return base + " Si persiste, revisa el bloqueo y los permisos de la carpeta."
+        if age < 120:
+            return base
+        minutes = int(age // 60)
+        return (base + f" Ese bloqueo lleva {minutes} min ahí: si no hay otro Git trabajando en esta "
+                "carpeta, es un resto de una operación muerta y puedes borrar .git/index.lock y reintentar.")
 
     async def _supported(self):
         top = (await self._git(["rev-parse", "--show-toplevel"])).stdout.decode().strip()

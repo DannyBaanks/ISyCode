@@ -14,6 +14,7 @@ from core.github_hub import tone_of
 from . import theme
 from .gh_widgets import (MERGED, ROW, TONES, VIEW, Card, DiffView, Flow, LanguageBar, Prose, RowList, YearLights, ago, button, clock,
                          full_date, lasted, pill, plain, set_pill, split_diff)
+from .gh_home import RepoHome
 from .gh_map import MapView
 from .gh_steps import StepsView
 from .icons import icon
@@ -295,8 +296,10 @@ class RepoRail(QWidget):
                 pills.append((f"↓{state.behind}", "warn"))
             elif state.news:
                 pills.append(("↓", "warn"))
-            if state.dirty:
-                pills.append((f"{state.dirty} Δ", "none"))
+            if state.pending:
+                pills.append((f"{state.pending} Δ", "none"))
+            elif state.excluded:
+                pills.append((f"{state.excluded} excluido" + ("s" if state.excluded != 1 else ""), "warn"))
         if repo["pulls"]:
             pills.append((f"{repo['pulls']} PR", "ok"))
         marks = [state_symbol(repo["ci"])] if repo.get("ci") else []
@@ -320,7 +323,7 @@ class RepoRail(QWidget):
         if self.search.text().strip().casefold() not in (repo["name"] + " " + repo["language"]).casefold():
             return False
         return {"all": True, "here": bool(repo.get("folder")), "pulls": bool(repo["pulls"]), "red": tone_of(repo.get("ci", "")) == "err",
-                "push": state is not None and bool(state.ahead or state.dirty or state.behind or state.news)}[self.mode]
+                "push": state is not None and bool(state.ahead or state.pending or state.behind or state.news)}[self.mode]
 
     def _apply(self, name: str) -> None:
         item = self.items[name]
@@ -474,7 +477,8 @@ class Home(QWidget):
             words = [many(state.ahead, "commit por subir", "commits por subir") if state.ahead else "",
                      many(state.behind, "por bajar", "por bajar") if state.behind else "",
                      "GitHub tiene commits nuevos" if state.news and not state.behind else "",
-                     many(state.dirty, "cambio sin commit", "cambios sin commit") if state.dirty else ""]
+                     many(state.pending, "cambio sin commit", "cambios sin commit") if state.pending else "",
+                     many(state.excluded, "excluido que no sube", "excluidos que no suben") if state.excluded and not state.pending else ""]
             rows.append((("repo", repo["name"], 0), {
                 "symbol": "alert" if state.conflicts else "laptop", "color": theme.ERR if state.conflicts else theme.TEXT_DIM,
                 "title": repo["name"].split("/", 1)[1], "sub": f"{state.branch or 'sin rama'} · " + ", ".join(word for word in words if word),
@@ -573,12 +577,15 @@ class LocalStrip(QFrame):
                 self.copies.setCurrentIndex(self.copies.count() - 1)
         self.copies.setVisible(len(copies) > 1)
         self.copies.blockSignals(False)
-        dirty = state.dirty if state else status.local_changes if status else 0
+        dirty = state.pending if state else status.local_changes if status else 0
         set_pill(self.pills["ahead"], many(ahead, "commit por subir", "commits por subir") if here and ahead else "", "run")
         set_pill(self.pills["behind"], many(behind, "commit por bajar", "commits por bajar") if here and behind else "", "warn")
         conflicts = state.conflicts if state else 0
+        excluded = state.excluded if state else 0
         set_pill(self.pills["dirty"], many(conflicts, "conflicto", "conflictos") if conflicts else
-                 many(dirty, "cambio sin commit", "cambios sin commit") if here and dirty else "", "err" if conflicts else "none")
+                 many(dirty, "cambio sin commit", "cambios sin commit") if here and dirty else
+                 many(excluded, "excluido que no puede subir", "excluidos que no pueden subir") if here and excluded else "",
+                 "err" if conflicts else "warn" if excluded and not dirty else "none")
         news = state is not None and state.news and not behind and not (status is not None and status.fresh)
         clean = here and state is not None and not dirty and not ahead and not behind and not news and bool(state.upstream)
         fresh = status is not None and status.fresh
@@ -590,7 +597,7 @@ class LocalStrip(QFrame):
         current = next((pull for pull in (overview or {}).get("pulls", []) if not pull["fork"] and pull["head"] == branch), None)
         writable = overview is None or overview["permission"] in {"ADMIN", "MAINTAIN", "WRITE"}
         unpublished = here and state is not None and bool(branch) and not state.published
-        shown = {"commit": here and bool(branch) and bool(dirty) and not conflicts, "edit": here and active, "open": here and not active, "clone": not here, "link": not here, "check": here, "space": here and bool(state), "pull": here and bool(behind),
+        shown = {"commit": here and bool(branch) and bool(dirty or (state.excluded if state else 0)) and not conflicts, "edit": here and active, "open": here and not active, "clone": not here, "link": not here, "check": here, "space": here and bool(state), "pull": here and bool(behind),
                  "push": here and writable and (bool(ahead) or unpublished), "diff": here and status is not None and bool(status.target) and status.head != status.target,
                  "create": here and bool(default) and bool(branch) and branch != default and current is None,
                  "current": here and current is not None and branch != default}
@@ -616,7 +623,7 @@ class RepoPage(QWidget):
     new_issue = Signal()
     web = Signal(str)
 
-    TABS = (("pulls", "Pull requests"), ("map", "Mapa"), ("issues", "Issues"), ("runs", "CI"), ("commits", "Commits"), ("releases", "Versiones"), ("readme", "Léeme"))
+    TABS = (("home", "Inicio"), ("pulls", "Pull requests"), ("map", "Mapa"), ("issues", "Issues"), ("runs", "CI"), ("commits", "Commits"), ("releases", "Versiones"), ("readme", "Léeme"))
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -676,7 +683,13 @@ class RepoPage(QWidget):
             note.setContentsMargins(6, 10, 6, 10)
             self.notes[key] = note
             inner.addWidget(note)
-            if key == "readme":
+            if key == "home":
+                self.home = RepoHome()
+                self.home.row_opened.connect(self.row_opened)
+                self.home.tab_requested.connect(self.show_tab)
+                self.home.web.connect(self.web)
+                inner.addWidget(self.home, 1)
+            elif key == "readme":
                 self.readme = Prose("README del repositorio")
                 self.readme.hide()
                 inner.addWidget(self.readme, 1)
@@ -712,7 +725,8 @@ class RepoPage(QWidget):
         self.languages.hide()
         for key, _ in self.TABS:
             self._count(key, repo.get({"pulls": "pulls", "issues": "issues"}.get(key, ""), 0) or None)
-            self.wait(key)
+            if key != "home":
+                self.wait(key)
         for choice in self.filters.values():
             choice.setCurrentIndex(0)
 
@@ -732,7 +746,8 @@ class RepoPage(QWidget):
             label.setVisible(bool(values[key]))
         self.fact["ci"].setStyleSheet(f"color: {TONES.get(tone, theme.TEXT_DIM)};")
 
-    def show_overview(self, data: dict) -> None:
+    def show_overview(self, data: dict, *, cached: bool = False, stale: str = "") -> None:
+        self.home.show_data(self.repo, data, cached=cached, stale=stale)
         self.show_facts(data)
         self.languages.set_parts(data["languages"])
         self._count("pulls", data["pull_total"])
@@ -740,6 +755,8 @@ class RepoPage(QWidget):
         self.issue_button.setVisible(data["has_issues"])
 
     def wait(self, key: str) -> None:
+        if key == "home":
+            return
         self.notes[key].setText("Consultando GitHub…")
         self.notes[key].show()
         (self.readme if key == "readme" else self.lists[key]).hide()
@@ -758,7 +775,10 @@ class RepoPage(QWidget):
         self.notes["readme"].setText("Este repositorio no tiene README.")
         self.notes["readme"].setVisible(not text)
         self.readme.setVisible(bool(text))
-        self.readme.set_markdown(text)
+        if text:
+            from core.github_hub import resolve_readme
+            self.readme.set_markdown(resolve_readme(text, self.repo, self.home.data.get("branch", "main")))
+        self.home.show_readme(text)
 
 
 # --- detail pages -----------------------------------------------------------------------------------------------

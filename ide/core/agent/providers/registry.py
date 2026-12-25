@@ -101,14 +101,15 @@ def validate_config(name: str, config: dict) -> dict:
     if auth not in {"none", "api_key", "subscription"}:
         raise ValueError("Autenticación no soportada por este transporte.")
     if parsed.scheme == "http":
-        if auth != "none":
-            raise ValueError("Los endpoints autenticados requieren HTTPS.")
+        # Plaintext never leaves this machine: only a literal loopback IP
+        # (a local router holding its own local key, e.g. FreeLLMAPI).
+        # "localhost" and remote HTTP stay rejected: keys require HTTPS.
         try:
             loopback = ipaddress.ip_address(parsed.hostname).is_loopback
         except ValueError:
             loopback = False
         if not loopback:
-            raise ValueError("HTTP solo se admite sin autenticación en una dirección IP de loopback.")
+            raise ValueError("Los endpoints autenticados requieren HTTPS; HTTP solo se admite en una dirección IP de loopback literal.")
     if kind in SUBSCRIPTION_ENDPOINTS:
         if auth != "subscription" or endpoint.rstrip("/") != SUBSCRIPTION_ENDPOINTS[kind]:
             raise ValueError("La suscripción usa su conector y endpoint fijo; no admite claves API ni routing alternativo.")

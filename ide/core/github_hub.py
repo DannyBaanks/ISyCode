@@ -93,10 +93,21 @@ query($after: String) { viewer { repositories(
 OVERVIEW = _PULL + _ISSUE + """
 query($owner: String!, $name: String!) { repository(owner: $owner, name: $name) {
   nameWithOwner description isPrivate isArchived isFork pushedAt stargazerCount forkCount diskUsage homepageUrl
+  owner { login avatarUrl }
+  watchers { totalCount }
+  repositoryTopics(first: 12) { nodes { topic { name } } }
+  branches: refs(refPrefix: "refs/heads/") { totalCount }
+  tags: refs(refPrefix: "refs/tags/") { totalCount }
+  collaborators(first: 20) { totalCount nodes { login avatarUrl } }
+  releases(first: 1, orderBy: {field: CREATED_AT, direction: DESC}) { totalCount nodes {
+    name tagName isPrerelease publishedAt createdAt author { login } description } }
   viewerPermission viewerHasStarred hasIssuesEnabled autoMergeAllowed
   squashMergeAllowed mergeCommitAllowed rebaseMergeAllowed
   licenseInfo { spdxId } parent { nameWithOwner }
-  defaultBranchRef { name target { ... on Commit { statusCheckRollup { state } } } }
+  defaultBranchRef { name target { ... on Commit { statusCheckRollup { state }
+    history(first: 8) { nodes { oid messageHeadline committedDate author { name user { login avatarUrl } }
+      statusCheckRollup { state } } }
+    tree { entries { name type } } } } }
   languages(first: 8, orderBy: {field: SIZE, direction: DESC}) { totalSize edges { size node { name color } } }
   pullRequests(states: OPEN, first: 50, orderBy: {field: UPDATED_AT, direction: DESC}) { totalCount nodes { ...pull } }
   issues(states: OPEN, first: 50, orderBy: {field: UPDATED_AT, direction: DESC}) { totalCount nodes { ...issue } }
@@ -469,6 +480,22 @@ def merge_gate(pull: dict, checks: list[dict], *, permission: str, login: str, a
     return {"blockers": blockers, "notes": notes, "required": required, "approvals": approvals,
             "bypass": bypass, "bypass_reason": reason, "protected": protected}
 
+def _avatar(value) -> str:
+    url = str(value or "")
+    return url if url.startswith("https://avatars.githubusercontent.com/") and " " not in url else ""
+
+
+def resolve_readme(text: str, repo: str, branch: str) -> str:
+    """Relative links of a README point at the repository; pictures stay as their alt text."""
+    base = f"https://github.com/{repo}/blob/{branch or 'main'}/"
+    def fix(match):
+        label, target = match.group(1), match.group(2).strip()
+        if not target or target.startswith(("#", "http://", "https://", "mailto:")):
+            return match.group(0)
+        return f"[{label}]({base}{target.lstrip('./')})"
+    return re.sub(r"(?<!!)\[([^\]]*)\]\(([^)\s]+)\)", fix, text or "")
+
+
 class GitHubHub(GitHubService):
     """The service of the view: the old catalog, plus everything above."""
 
@@ -705,18 +732,97 @@ class GitHubHub(GitHubService):
                 break
         return states
 
+    async def _contributors(self, repo: str):
+        """Contributors by commits (REST), cached ten minutes; honest when it fails."""
+        import time as _time
+        cache = self.__dict__.setdefault("_contrib_cache", {})
+        hit = cache.get(repo)
+        if hit and _time.time() - hit[0] < 600:
+            return hit[1], hit[2]
+        data, why = await self._rest(f"repos/{repo}/contributors?per_page=20&anon=0")
+        rows = []
+        if isinstance(data, list):
+            for row in data:
+                if isinstance(row, dict) and isinstance(row.get("login"), str):
+                    rows.append({"login": _login(row), "avatar": _avatar(row.get("avatar_url")),
+                                 "contributions": count(row.get("contributions"))})
+            why = ""
+        cache[repo] = (_time.time(), rows, why)
+        return rows, why
+
+    async def _avatars(self, urls) -> dict:
+        """Small avatar pictures, cached; a failure leaves initials in the view."""
+        cache = self.__dict__.setdefault("_avatar_cache", {})
+        wanted = [url for url in dict.fromkeys(urls) if url and url not in cache][:24]
+        if wanted:
+            try:
+                import httpx
+                async with httpx.AsyncClient(timeout=5, follow_redirects=True) as client:
+                    async def one(url):
+                        try:
+                            answer = await client.get(url + ("&" if "?" in url else "?") + "s=64")
+                            if answer.status_code == 200 and len(answer.content) <= 200_000:
+                                cache[url] = answer.content
+                        except Exception:
+                            pass
+                    await asyncio.gather(*(one(url) for url in wanted))
+            except Exception:
+                pass
+        return {url: cache[url] for url in urls if url in cache}
+
     async def overview(self, repo: str) -> dict:
         node = await self._repository(OVERVIEW, repo)
         languages = node.get("languages") or {}
         total = count(languages.get("totalSize")) or 1
         default = node.get("defaultBranchRef") or {}
+        target = default.get("target") or {}
+        owner = node.get("owner") or {}
+        collaborators = node.get("collaborators")
+        releases = _nodes(node.get("releases"))
+        latest = releases[0] if releases else {}
+        commits = []
+        for commit in _nodes(target.get("history")):
+            sha = str(commit.get("oid") or "")
+            author = commit.get("author") or {}
+            user = author.get("user") or {}
+            if SHA.fullmatch(sha):
+                commits.append({"sha": sha, "title": line(commit.get("messageHeadline")) or "Sin título",
+                                "author": _login(user) if user else line(author.get("name"), 60),
+                                "avatar": _avatar(user.get("avatarUrl")),
+                                "updated": line(commit.get("committedDate")), "ci": _rollup(commit),
+                                "url": f"https://github.com/{repo}/commit/{sha}"})
+        tree = [{"name": line(entry.get("name"), 200), "type": line(entry.get("type"), 20)}
+                for entry in ((target.get("tree") or {}).get("entries") or []) if isinstance(entry, dict)]
+        contributors, contrib_why = await self._contributors(repo)
+        people = [{"login": _login(person), "avatar": _avatar(person.get("avatarUrl"))}
+                  for person in _nodes(collaborators)] if isinstance(collaborators, dict) else []
+        avatars = await self._avatars([_avatar(owner.get("avatarUrl"))]
+                                      + [person["avatar"] for person in people + contributors]
+                                      + [commit["avatar"] for commit in commits])
         return {"repo": github_identity("https://github.com/" + str(node.get("nameWithOwner"))), "checked": utc_now(),
                 "description": line(node.get("description"), 1000), "private": bool(node.get("isPrivate")),
                 "archived": bool(node.get("isArchived")), "fork": bool(node.get("isFork")),
                 "parent": line((node.get("parent") or {}).get("nameWithOwner")), "pushed": line(node.get("pushedAt")),
                 "stars": count(node.get("stargazerCount")), "forks": count(node.get("forkCount")),
+                "watchers": count((node.get("watchers") or {}).get("totalCount")),
+                "owner": _login(owner), "owner_avatar": _avatar(owner.get("avatarUrl")),
+                "homepage": line(node.get("homepageUrl"), 300), "size_kb": count(node.get("diskUsage")),
+                "topics": [line((topic.get("topic") or {}).get("name"), 60)
+                           for topic in _nodes(node.get("repositoryTopics")) if (topic.get("topic") or {}).get("name")],
+                "branches": count((node.get("branches") or {}).get("totalCount")),
+                "tags": count((node.get("tags") or {}).get("totalCount")),
+                "release_total": count((node.get("releases") or {}).get("totalCount")),
+                "latest_release": {"title": line(latest.get("name")) or line(latest.get("tagName")),
+                                   "tag": line(latest.get("tagName"), 200),
+                                   "updated": line(latest.get("publishedAt") or latest.get("createdAt")),
+                                   "author": _login(latest.get("author")) if latest.get("author") else "",
+                                   "body": prose(latest.get("description"), 2000)} if latest else {},
+                "collaborators": people,
+                "collaborator_total": count(collaborators.get("totalCount")) if isinstance(collaborators, dict) else None,
+                "contributors": contributors, "contributors_why": contrib_why,
+                "commits": commits, "tree": tree, "avatars": avatars,
                 "license": line((node.get("licenseInfo") or {}).get("spdxId"), 40),
-                "branch": line(default.get("name")), "ci": _rollup(default.get("target")),
+                "branch": line(default.get("name")), "ci": _rollup(target),
                 "permission": str(node.get("viewerPermission") or ""), "has_issues": bool(node.get("hasIssuesEnabled")),
                 "languages": [(line(edge["node"].get("name"), 40), _color(edge["node"].get("color")), count(edge.get("size")) / total)
                               for edge in languages.get("edges") or [] if isinstance(edge, dict) and isinstance(edge.get("node"), dict)],

@@ -166,12 +166,12 @@ class FakeGh:
             return {"data": {"repository": {"viewerPermission": "ADMIN", "issue": ISSUES[0] | {
                 "body": "En 1024 px el gato queda encima.", "createdAt": past(days=3), "viewerCanUpdate": True, "viewerDidAuthor": False,
                 "thread": {"totalCount": 0, "nodes": []}}}}}
-        if "history(first" in text:
+        if "history(first: 50)" in text:
             nodes = [{"oid": SHA[:-1] + str(index), "messageHeadline": title, "committedDate": past(hours=3 * index + 1), "additions": 40, "deletions": 6,
                       "author": {"name": "Fixture", "user": {"login": "Fixture"}}, "statusCheckRollup": {"state": state}}
                      for index, (title, state) in enumerate((("La marea se calma al terminar", "SUCCESS"), ("Primer faro", "FAILURE")))]
             return {"data": {"repository": {"defaultBranchRef": {"name": "main", "target": {"history": {"nodes": nodes}}}}}}
-        if "releases(first" in text:
+        if "releases(first: 20" in text:
             return {"data": {"repository": {"releases": {"totalCount": 1, "nodes": [
                 {"name": "Faro 1.0", "tagName": "v1.0", "isDraft": False, "isPrerelease": False, "isLatest": True, "publishedAt": past(days=9), "author": {"login": "Fixture"},
                  "description": "Primera versión.", "releaseAssets": {"totalCount": 1, "nodes": [{"name": "faro.AppImage", "size": 81_000_000, "downloadCount": 12}]}}]}}}}
@@ -185,7 +185,17 @@ class FakeGh:
         if "languages(first" in text:
             return {"data": {"repository": repository(REPOS[0], 0) | {
                 "forkCount": 2, "viewerPermission": "ADMIN", "viewerHasStarred": False, "hasIssuesEnabled": True, "autoMergeAllowed": True, "licenseInfo": {"spdxId": "MIT"},
-                "parent": None, "defaultBranchRef": {"name": "main", "target": {"statusCheckRollup": {"state": "FAILURE"}}},
+                "parent": None, "owner": {"login": "Fixture", "avatarUrl": ""}, "watchers": {"totalCount": 4},
+                "repositoryTopics": {"nodes": [{"topic": {"name": "agentes"}}]},
+                "branches": {"totalCount": 3}, "tags": {"totalCount": 1}, "diskUsage": 2048, "homepageUrl": "",
+                "collaborators": {"totalCount": 1, "nodes": [{"login": "Fixture", "avatarUrl": ""}]},
+                "releases": {"totalCount": 1, "nodes": [{"name": "Faro 1.0", "tagName": "v1.0", "isPrerelease": False,
+                             "publishedAt": past(days=9), "author": {"login": "Fixture"}, "description": "Primera."}]},
+                "defaultBranchRef": {"name": "main", "target": {"statusCheckRollup": {"state": "FAILURE"},
+                    "history": {"nodes": [{"oid": SHA, "messageHeadline": "La marea se calma", "committedDate": past(hours=1),
+                                           "author": {"name": "Fixture", "user": {"login": "Fixture", "avatarUrl": ""}},
+                                           "statusCheckRollup": {"state": "SUCCESS"}}]},
+                    "tree": {"entries": [{"name": "faro", "type": "tree"}, {"name": "README.md", "type": "blob"}]}}},
                 "languages": {"totalSize": 1000, "edges": [{"size": 820, "node": {"name": "Python", "color": "#3572A5"}}, {"size": 180, "node": {"name": "Shell", "color": "#89e051"}}]},
                 "pullRequests": {"totalCount": 3, "nodes": PULLS}, "issues": {"totalCount": 2, "nodes": ISSUES}}}}
         if "PullRequestState" in text:
@@ -199,6 +209,9 @@ class FakeGh:
             return "github.com\n  ✓ Logged in to github.com account Fixture (keyring)\n  - Active account: true\n  - Token: gho_secret\n\n  ✓ Logged in to github.com account otra (keyring)\n  - Active account: false\n"
         if arguments[:2] == ["pr", "diff"] or "vnd.github.diff" in text:
             return DIFF
+        if "/contributors" in text:
+            return [{"login": "Fixture", "avatar_url": "", "contributions": 42},
+                    {"login": "marea", "avatar_url": "", "contributions": 7}]
         if "/readme" in text:
             return README
         if "notifications" in text:

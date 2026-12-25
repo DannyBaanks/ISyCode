@@ -42,10 +42,12 @@ class AgentWorker(QThread):
     approval_requested = Signal(str, str, dict, str)  # (approval_id, tool_name, args, diff_summary)
     agent_error = Signal(str)
     session_done = Signal(str)
+    steer_applied = Signal(str)
+    steer_leftover = Signal(str)
 
     def __init__(self, controller, prompt: str, provider: str, model: str,
                  max_turns: int | None = None, parent=None, session_id: str = "",
-                 attachments: list[str] | None = None):
+                 attachments: list[str] | None = None, compact_first: bool = False):
         super().__init__(parent)
         self._controller = controller
         self.prompt = prompt
@@ -53,6 +55,9 @@ class AgentWorker(QThread):
         self.model = model
         self.max_turns = max_turns
         self.attachments = list(attachments or [])
+        self.compact_first = compact_first
+        self._agent = None
+        self.last_diagnostic: dict = {}
         self._cancelled = False
         self._loop: asyncio.AbstractEventLoop | None = None
         self._task: asyncio.Task | None = None
@@ -74,6 +79,7 @@ class AgentWorker(QThread):
         self._reasoning_truncated = False
         self._reasoning_handle = None
         self.allow_bash_session = False
+        self._early_steers: list[str] = []
 
     def _count(self, chars: int, *, last=False) -> None:
         """Characters received, for the wave of the counter: at most twelve signals a second."""
@@ -113,6 +119,30 @@ class AgentWorker(QThread):
             self._reasoning_pending += "\n[Vista de razonamiento limitada a 32 KB.]"
         if self._reasoning_handle is None:
             self._reasoning_handle = self._loop.call_later(0.1, self._flush_reasoning)
+
+    @property
+    def session_id(self) -> str:
+        return self._session_id
+
+    @property
+    def working_dir(self):
+        return self._working_dir
+
+    def queue_steer(self, text: str) -> bool:
+        """Steer from the GUI thread; buffered until the agent exists."""
+        if self._cancelled or not str(text).strip():
+            return False
+        if self._agent is not None:
+            return self._agent.queue_steer(text)
+        if len(self._early_steers) >= 8:
+            return False
+        self._early_steers.append(str(text).strip())
+        return True
+
+    def retry_now(self) -> bool:
+        """Skip the reconnection wait if the provider did not ask for it."""
+        agent = self._agent
+        return bool(agent is not None and agent.request_retry_now())
 
     def cancel(self) -> None:
         with self._approval_lock:
@@ -253,6 +283,7 @@ class AgentWorker(QThread):
                 plan_context=self._plan_context,
                 session_id=self._session_id,
                 provider_config=self._provider_config,
+                compact_first=self.compact_first,
             )
             agent = ObservableAgent(
                 context,
@@ -264,12 +295,17 @@ class AgentWorker(QThread):
                 on_event=self._on_agent_event,
                 on_approval=self._handle_approval,
             )
+            self._agent = agent
             agent.tool_execution.desktop_enabled = True
             if self.approval_mode == "ask":
                 agent.tool_execution.grants = _AskEveryTime(self._working_dir)
             agent.on_progress = self._on_progress
             agent.on_reasoning = self._on_reasoning
             agent.on_usage = lambda event: self.usage_reported.emit(event)
+            agent.steer_applied_hook = lambda text: self.steer_applied.emit(text)
+            for text in self._early_steers:
+                agent.queue_steer(text)
+            self._early_steers = []
             stream = (ConversationService(self._conversations).run_agent(agent, self.prompt, attachments=self.attachments)
                       if self._session_id else agent.run(self.prompt))
             try:
@@ -281,6 +317,8 @@ class AgentWorker(QThread):
             finally:
                 await stream.aclose()
                 self._flush_reasoning()
+            for text in getattr(agent, "steer_leftovers", []):
+                self.steer_leftover.emit(text)
             self.session_done.emit(agent.session_id)
         except asyncio.CancelledError:
             self._flush_reasoning()
@@ -288,6 +326,12 @@ class AgentWorker(QThread):
         except Exception as exc:
             self._flush_reasoning()
             diagnostic = agent_failure(exc, agent)
+            self.last_diagnostic = diagnostic
+            if self._session_id:
+                try:
+                    self._conversations.append_diagnostic(self._session_id, diagnostic)
+                except Exception:
+                    pass  # The card still names the cause; storage is best-effort here.
             self.agent_error.emit(f"{diagnostic['code']} · {diagnostic['message']} · paso {diagnostic['step']} · {diagnostic['phase']}")
 
 

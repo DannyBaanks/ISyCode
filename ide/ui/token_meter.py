@@ -1,13 +1,16 @@
-"""The token counter above the composer: a wave of what the model writes, the context
-that is full, the speed, and the total of the conversation.
+"""The token counter inside the composer's box: the context that is full, the speed,
+and the total of the conversation, over the blue line that fills with the context.
+
+Meter and composer are one box; the filled line is the only divider between them.
+The wave the cat used to surf here now ripples the box's top border (see cat.py),
+guided by this meter's live speed.
 
 It is the IDE's version of the terminal's panel (context, rail, traffic trace, speed),
 with a smooth drawing instead of Braille cells. Same rules of honesty: a figure the
 provider reported is shown as it is, ``~`` is a local estimate, ``≥`` means some answers
 reported no usage, and a price appears only when it is known.
 
-The wave moves on the shared clock only while a turn runs. At rest nothing ticks: the
-last trace stays drawn.
+The figures refresh on the shared clock only while a turn runs. At rest nothing ticks.
 """
 
 from __future__ import annotations
@@ -17,7 +20,7 @@ import time
 from collections import deque
 
 from PySide6.QtCore import QPointF, QRectF, Qt, QTimer
-from PySide6.QtGui import QColor, QFont, QFontMetricsF, QLinearGradient, QPainter, QPainterPath, QPen, QRadialGradient
+from PySide6.QtGui import QColor, QFont, QFontMetricsF, QPainter
 from PySide6.QtWidgets import QDialog, QFrame, QGridLayout, QLabel, QSizePolicy, QVBoxLayout, QWidget
 
 from core.token_usage import UsageBook, UsageBucket, compact_tokens, estimated_cost_usd, prices
@@ -51,7 +54,7 @@ def _bucket_line(label: str, bucket: UsageBucket) -> str:
 
 
 class TokenMeter(QWidget):
-    HEIGHT = 58
+    HEIGHT = 54
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -65,8 +68,8 @@ class TokenMeter(QWidget):
         self._live = False
         self._phase = 0.0
         self._energy = 0.0      # 1 while a turn runs, falls to 0 when it ends
-        self._still: list[float] = []
         self._note = ""
+        self._flat = (150.0, 0.0)  # figure zones the border wave must not ripple
         self.setObjectName("tokenMeter")
         self.setFixedHeight(self.HEIGHT)
         self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
@@ -91,7 +94,7 @@ class TokenMeter(QWidget):
     def begin_turn(self) -> None:
         self.book.begin_turn()
         self._fed.clear()
-        self._live, self._energy, self._note, self._still = True, 1.0, "", []
+        self._live, self._energy, self._note = True, 1.0, ""
         self._rate = None
         if motion().moves():
             motion().start(self, FAST)
@@ -122,7 +125,6 @@ class TokenMeter(QWidget):
     def end_turn(self) -> None:
         if not self._live:
             return
-        self._still = self._samples(time.monotonic())
         self._live, self._note = False, ""
         self._slow.stop()
         if not motion().moves():
@@ -133,7 +135,7 @@ class TokenMeter(QWidget):
     def reset(self) -> None:
         self.book.reset()
         self._fed.clear()
-        self._still, self._live, self._energy, self._rate, self._note = [], False, 0.0, None, ""
+        self._live, self._energy, self._rate, self._note = False, 0.0, None, ""
         self._slow.stop()
         motion().stop(self)
         self.refresh()
@@ -149,18 +151,38 @@ class TokenMeter(QWidget):
     def _redraw_still(self) -> None:
         self.update()
 
+    def flat_zones(self) -> tuple[float, float]:
+        """(left figures end, right figures start) in this strip's coordinates.
+
+        The composer box's top border ripples only between them, so the wave
+        never fights the numbers; the cat sleeps over the right-hand zone.
+        """
+        left, right = self._flat
+        if right <= left:  # not painted yet: reserve a generous margin each side
+            return 150.0, max(150.0, self.width() - 150.0)
+        return left, right
+
     def percent(self) -> int | None:
         if self._context_used is None or not self._context_limit:
             return None
         return min(100, round(self._context_used * 100 / self._context_limit))
 
     def speed(self) -> tuple[float | None, bool]:
-        """(tokens per second, estimated). Live, it is what arrived in the last seconds."""
+        """(tokens per second, estimated). Live, it is what arrived in the last seconds.
+
+        While a turn runs but nothing has arrived inside the window -- the
+        provider is thinking silently, a tool is executing, the next step
+        has not started -- there is no live speed to show, so the figure is
+        a dash. Falling back to the previous answer's reported rate here
+        presented that stale number, without "~", as the current speed:
+        a short answer after a long silent span read as ~3 tok/s through
+        the whole next wait, with every provider. The reported rate is
+        shown again once the turn rests.
+        """
         if self._live:
             since = time.monotonic() - SPEED_WINDOW
             recent = sum(tokens for at, tokens in self._fed if at >= since)
-            if recent:
-                return recent / SPEED_WINDOW, True
+            return (recent / SPEED_WINDOW, True) if recent else (None, True)
         return self._rate, self._rate_estimated
 
     def cost(self) -> tuple[float | None, bool]:
@@ -217,117 +239,22 @@ class TokenMeter(QWidget):
         self.update()
 
     # -- drawing ---------------------------------------------------------------
-    def _samples(self, now: float) -> list[float]:
-        """Tokens per bucket over SPAN, oldest first."""
-        count = int(SPAN / BUCKET)
-        rows = [0.0] * count
-        for at, tokens in self._fed:
-            index = count - 1 - int((now - at) / BUCKET)
-            if 0 <= index < count:
-                rows[index] += tokens
-        return rows
-
-    def _heights(self) -> list[float]:
-        now = time.monotonic()
-        rows = self._samples(now) if self._live else self._still
-        if not rows:
-            return []
-        # A soft bell over the neighbours turns bursts of chunks into swells.
-        weights = (0.06, 0.24, 0.4, 0.24, 0.06)
-        smooth = [sum(weight * rows[min(len(rows) - 1, max(0, i + k - 2))] for k, weight in enumerate(weights))
-                  for i in range(len(rows))]
-        peak = max(max(smooth), 4.0)  # a trickle must look like one
-        return [(value / peak) ** 0.75 for value in smooth]
-
-    def _wave(self, box: QRectF, heights: list[float], phase: float, lift: float) -> QPainterPath:
-        steps = max(24, int(box.width() / 6))
-        points = []
-        for i in range(steps + 1):
-            along = i / steps
-            height = 0.0
-            if heights:
-                place = along * (len(heights) - 1)
-                left = int(place)
-                right = min(left + 1, len(heights) - 1)
-                blend = place - left
-                blend = blend * blend * (3 - 2 * blend)
-                height = heights[left] * (1 - blend) + heights[right] * blend
-            swell = math.sin(along * 15 + phase) * 0.6 + math.sin(along * 27 - phase * 1.4) * 0.4
-            level = height * (0.80 + 0.16 * swell * self._energy) * lift + 0.06 * (1 + swell) * self._energy
-            points.append(QPointF(box.left() + along * box.width(), box.bottom() - max(0.0, min(1.0, level)) * box.height()))
-        path = QPainterPath(points[0])
-        for before, after in zip(points, points[1:]):
-            path.quadTo(before, QPointF((before.x() + after.x()) / 2, (before.y() + after.y()) / 2))
-        path.lineTo(points[-1])
-        return path
-
     def paintEvent(self, event) -> None:  # noqa: N802 (Qt API)
+        # No frame of its own: the composer box is the one box, and the rail
+        # at the bottom of this strip is the divider above the writing area.
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
-        frame = QRectF(self.rect()).adjusted(0.5, 0.5, -0.5, -0.5)
-        shape = QPainterPath()
-        shape.addRoundedRect(frame, 12, 12)
-        painter.fillPath(shape, QColor(theme.SIDEBAR))
-        painter.setClipPath(shape)
-
+        frame = QRectF(self.rect())
         percent = self.percent()
         tone = QColor(theme.ERR if (percent or 0) >= 85 else theme.WARN if (percent or 0) >= 60 or self._note else theme.ACCENT)
         left, right = self._paint_words(painter, frame, percent, tone)
-        self._paint_wave(painter, QRectF(left, frame.top() + 9, max(1.0, right - left), frame.height() - 14), tone)
+        self._flat = (left, right)
         self._paint_note(painter, frame, left, right)
         self._paint_rail(painter, frame, percent, tone)
-
-        painter.setClipping(False)
-        painter.setPen(QPen(QColor(theme.ACCENT if self.hasFocus() else theme.BORDER), 1))
-        painter.setBrush(Qt.BrushStyle.NoBrush)
-        painter.drawPath(shape)
         painter.end()
 
-    def _paint_wave(self, painter: QPainter, box: QRectF, tone: QColor) -> None:
-        heights = self._heights()
-        if not heights and not self._energy:
-            return
-        if box.width() < 60:
-            return
-        rest = 0.30 if self._note else 0.55 + 0.45 * self._energy
-        for phase, lift, fill, stroke in ((self._phase * 1.1 + 1.7, 0.72, 34, 0), (self._phase * 2.2, 1.0, 96, 235)):
-            path = self._wave(box, heights, phase, lift)
-            body = QPainterPath(path)
-            body.lineTo(box.right(), box.bottom() + 2)
-            body.lineTo(box.left(), box.bottom() + 2)
-            body.closeSubpath()
-            shade = QLinearGradient(box.left(), 0, box.right(), 0)
-            for at, alpha in ((0.0, 0.0), (0.25, 0.45), (1.0, 1.0)):
-                color = QColor(tone)
-                color.setAlpha(int(fill * rest * alpha))
-                shade.setColorAt(at, color)
-            painter.fillPath(body, shade)
-            if stroke:
-                # The oldest part fades out, the newest shines.
-                line = QLinearGradient(box.left(), 0, box.right(), 0)
-                for at, alpha in ((0.0, 0.0), (0.25, 0.35), (1.0, 1.0)):
-                    color = QColor(tone)
-                    color.setAlpha(int(stroke * rest * alpha))
-                    line.setColorAt(at, color)
-                painter.setPen(QPen(line, 1.8))
-                painter.setBrush(Qt.BrushStyle.NoBrush)
-                painter.drawPath(path)
-                if self._energy and not self._note:  # the point being written now
-                    tip = path.currentPosition()
-                    glow = QRadialGradient(tip, 9)
-                    halo = QColor(tone)
-                    halo.setAlpha(int(150 * self._energy))
-                    glow.setColorAt(0, halo)
-                    halo.setAlpha(0)
-                    glow.setColorAt(1, halo)
-                    painter.setPen(Qt.PenStyle.NoPen)
-                    painter.setBrush(glow)
-                    painter.drawEllipse(tip, 9, 9)
-                    painter.setBrush(QColor(theme.TEXT))
-                    painter.drawEllipse(tip, 2.2, 2.2)
-
     def _paint_rail(self, painter: QPainter, frame: QRectF, percent: int | None, tone: QColor) -> None:
-        """How full the context is, along the bottom edge."""
+        """How full the context is: the blue line dividing meter from composer."""
         rail = QRectF(frame.left(), frame.bottom() - 3, frame.width(), 3)
         painter.fillRect(rail, QColor(theme.BORDER_SOFT))
         if percent is not None:
