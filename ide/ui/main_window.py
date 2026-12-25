@@ -7,7 +7,7 @@ from pathlib import Path
 from PySide6.QtCore import Qt, QTimer, QSize, QRectF
 from PySide6.QtGui import QKeySequence, QShortcut, QPixmap, QPainter, QPen, QColor
 from PySide6.QtWidgets import (QApplication, QCheckBox, QComboBox, QDialog, QFileDialog, QFrame, QHBoxLayout, QLabel, QLineEdit,
-                                QListWidget, QListWidgetItem, QMainWindow, QMenu, QMessageBox,
+                                QInputDialog, QListWidget, QListWidgetItem, QMainWindow, QMenu, QMessageBox,
                                 QPushButton, QSizePolicy, QToolBar,
                                 QToolButton, QVBoxLayout, QWidget)
 
@@ -180,6 +180,7 @@ class MainWindow(QMainWindow):
         self.controller = controller or AppController()
         self._worker: AgentWorker | None = None
         self._workers: dict[tuple[str, str], AgentWorker] = {}
+        self._known_folders: list[str] = []  # folders seen this session; they stay in the sidebar
         self._flight = None     # an approved diff whose change has not been applied yet
         self._stream_active = False
         self._tool_cards: dict[str, object] = {}
@@ -189,6 +190,8 @@ class MainWindow(QMainWindow):
         self._discovered_models: dict[str, list[str]] = {}
         self._session_id: str | None = None
         self._bash_allow_session: tuple[str, str] | None = None
+        # Permiso Bash por (sesión, carpeta): en paralelo no se pisan.
+        self._bash_allow_sessions: set[tuple[str, str]] = set()
         self._provider_replacement_required = False
         self._pending_new_session = False
         self._close_retries = 0
@@ -614,6 +617,13 @@ class MainWindow(QMainWindow):
         self.conversations_panel.session_selected_in.connect(
             lambda folder, sid: self._resume_session(sid, folder=folder))
         self.conversations_panel.pr_requested.connect(self._open_pr_from_branch)
+        self.conversations_panel.add_folder_requested.connect(self._add_folder_from_sidebar)
+        self.conversations_panel.folder_open_requested.connect(self._open_folder_from_sidebar)
+        self.conversations_panel.folder_remove_requested.connect(self._remove_folder_from_sidebar)
+        self.conversations_panel.new_in_folder.connect(self._new_session_in_folder)
+        self.conversations_panel.rename_requested.connect(self._rename_conversation)
+        self.conversations_panel.duplicate_requested.connect(self._duplicate_conversation)
+        self.conversations_panel.delete_requested.connect(self._delete_conversation)
         self.conversations_panel.groups_provider = self._conversation_groups
         self.panel_bar.add_panel("Conversaciones", self.conversations_panel, status="")
 
@@ -666,9 +676,12 @@ class MainWindow(QMainWindow):
 
         # Tests panel
         self.tests_panel = TestsPanel(self.controller)
-        self.tests_panel.busy_guard = lambda: self._agent_busy() or self._github_busy()
+        self.tests_panel.busy_guard = lambda: (
+            self._agent_busy_for(self.controller.working_dir) or self._github_busy())
         self.tests_panel.result_ready.connect(self._host_tool_finished)
-        self.changes_panel.busy_guard = lambda: self._agent_busy() or self._github_busy() or self._host_tool_busy()
+        self.changes_panel.busy_guard = lambda: (
+            self._agent_busy_for(self.controller.working_dir)
+            or self._github_busy() or self._host_tool_busy())
         self.tests_collapsible = self.panel_bar.add_panel(
             "Tests", self.tests_panel, status="")
 
@@ -890,6 +903,8 @@ class MainWindow(QMainWindow):
             return
         self._set_permissions("normal")
         self._bash_allow_session = None
+        self._bash_allow_sessions.discard(
+            (session_id, str(self.controller.working_dir.resolve())))
         self._session_id = session_id
         self._worker = self._running_worker(self.controller.working_dir, session_id)
         self.conversations_panel.set_current(self._session_id, str(self.controller.working_dir.resolve()))
@@ -1014,6 +1029,10 @@ class MainWindow(QMainWindow):
                 "Puedes reintentar el último mensaje en el proyecto activo o abrir una carpeta de proyecto concreta antes de continuar.",
                 actions,
             )
+        # Entering a chat from the sidebar must land on that chat, whatever
+        # page/view was in front: resuming into a hidden chat looked like
+        # the IDE wanted to open yet another conversation.
+        self.panel_bar.show_title("Conversaciones")
 
     # --- provider / model selection ------------------------------------
 
@@ -1284,7 +1303,9 @@ class MainWindow(QMainWindow):
             self._refresh_model_window()  # the list also brought the size of its context
 
     def _set_mode(self, mode) -> None:
-        if self._agent_busy():
+        # El modo vive en un archivo por carpeta y cada turno captura el
+        # suyo al arrancar: solo un turno en ESTA carpeta conserva su modo.
+        if self._running_in_folder(self.controller.working_dir):
             self.chat.add_system_message("El modo del turno activo se conserva hasta que termine.")
         else:
             self.controller.set_mode(mode)
@@ -1294,9 +1315,19 @@ class MainWindow(QMainWindow):
         self._set_mode("coder" if self.controller.mode() == "plan" else "plan")
 
     def _agent_busy(self, folder=None, session_id=None) -> bool:
+        """Sin argumentos: ¿corre algún turno? Con sesión: solo esa."""
         if folder is None and session_id is None:
             return any(w.isRunning() for w in getattr(self, "_workers", {}).values())
         return self._running_worker(folder, session_id) is not None
+
+    def _running_in_folder(self, folder) -> list:
+        """Turnos corriendo en esa carpeta exacta, cualquier conversación."""
+        try:
+            target = Path(folder).resolve()
+        except (OSError, TypeError):
+            return []
+        return [w for w in getattr(self, "_workers", {}).values()
+                if w.isRunning() and Path(w.working_dir).resolve() == target]
 
     def _agent_busy_for(self, folder=None) -> bool:
         """True only when a running turn or host tool works in that same folder.
@@ -1325,10 +1356,36 @@ class MainWindow(QMainWindow):
         return (str(Path(folder).resolve()), str(session_id or ""))
 
     def _running_worker(self, folder=None, session_id=None):
-        if session_id is not None:
-            worker = self._workers.get(self._worker_key(folder or self.controller.working_dir, session_id))
-            return worker if worker is not None and worker.isRunning() else None
-        return next((w for w in self._workers.values() if w.isRunning()), None)
+        """El turno de ESA conversación, o None.
+
+        Sin sesión (conversación nueva, aún sin id) no hay turno propio:
+        devolver «cualquier worker corriendo» hacía que el primer mensaje
+        de una conversación nueva en otra carpeta entrara como steer en
+        el turno ajeno en vez de arrancar el suyo (reporte 24 dic 2026).
+        """
+        if not session_id:
+            return None
+        worker = self._workers.get(
+            self._worker_key(folder or self.controller.working_dir, session_id))
+        return worker if worker is not None and worker.isRunning() else None
+
+    def _worker_origin(self, worker) -> str:
+        """«Carpeta · título» del turno dueño, para aprobaciones."""
+        folder = Path(getattr(worker, "working_dir", None) or self.controller.working_dir)
+        session = str(getattr(worker, "session_id", "") or "")
+        title = ""
+        if session:
+            try:
+                from core.conversations import ConversationStore
+                title = next((str(item.get("title") or "")
+                              for item in ConversationStore(folder).list()
+                              if item.get("id") == session), "")
+            except Exception:
+                title = ""
+        label = folder.name or str(folder)
+        if title and title != "Nueva conversación":
+            return f"{label} · {title[:60]}"
+        return label
 
     def _is_current_worker(self, worker) -> bool:
         return worker is not None and worker is self._worker and \
@@ -1339,20 +1396,30 @@ class MainWindow(QMainWindow):
         """Folders as repos, conversations as their branch nodes."""
         from core.conversations import ConversationStore
         from core.github_cache import load_overview
-        folders: list[tuple[str, str]] = []  # folder, repo
         current = str(self.controller.working_dir.resolve())
-        folders.append((current, ""))
+        repos: dict[str, str] = {}
         try:
             for link in self.github_panel.service.links.list():
                 folder = str(link.get("folder", "")).strip()
                 if folder and Path(folder).expanduser().is_dir():
                     resolved = str(Path(folder).expanduser().resolve())
-                    if resolved not in {f for f, _ in folders}:
-                        folders.append((resolved, str(link.get("repo", ""))))
-                    elif link.get("repo"):
-                        folders = [(f, str(link["repo"]) if f == resolved else r) for f, r in folders]
+                    if resolved not in self._known_folders:
+                        self._known_folders.append(resolved)
+                    if link.get("repo"):
+                        repos[resolved] = str(link["repo"])
         except Exception:
             pass
+        if current not in self._known_folders:
+            self._known_folders.append(current)
+        # Every folder seen this session stays listed: switching away must not
+        # make the previous folder vanish from the sidebar.
+        folders = [(f, repos.get(f, "")) for f in self._known_folders if Path(f).is_dir()]
+        # A folder with a turn running stays visible even if it was never
+        # opened/linked this session, so its "N corriendo" is never hidden.
+        for (folder, _session), worker in list(self._workers.items()):
+            if (worker.isRunning() and folder not in {f for f, _ in folders}
+                    and Path(folder).is_dir()):
+                folders.append((folder, repos.get(folder, "")))
         groups = []
         for folder, repo in folders:
             sessions = ConversationStore(folder).list()
@@ -1369,9 +1436,128 @@ class MainWindow(QMainWindow):
             groups.append({"folder": folder, "label": Path(folder).name or folder,
                            "repo": repo, "sessions": sessions,
                            "current": folder == current, "running": running})
+        # Stable order: by recent activity, label breaks ties. The current
+        # folder is NOT pinned first, so switching folders never reorders
+        # the sidebar under the user's cursor.
+        groups.sort(key=lambda g: str(g["label"]).lower())
         groups.sort(key=lambda g: max((str(x.get("updated", "")) for x in g["sessions"]), default=""), reverse=True)
-        groups.sort(key=lambda g: not g["current"])
         return groups
+
+    # --- sidebar context menu / add folder ------------------------------
+
+    @staticmethod
+    def _store_for(folder: str):
+        from core.conversations import ConversationStore
+        return ConversationStore(folder)
+
+    def _add_folder_from_sidebar(self) -> None:
+        # Same existing flow as Ctrl+O: pick a folder, it becomes the
+        # workspace and heads the sidebar groups. No parallel registry.
+        self._open_workspace()
+        self.panel_bar.show_title("Conversaciones")
+        self.conversations_panel.refresh()
+
+    def _open_folder_from_sidebar(self, folder: str) -> None:
+        if folder and Path(folder).resolve() != self.controller.working_dir.resolve():
+            self._switch_workspace(folder)
+        self.panel_bar.show_title("Conversaciones")
+
+    def _new_session_in_folder(self, folder: str) -> None:
+        if folder and Path(folder).resolve() != self.controller.working_dir.resolve():
+            self._switch_workspace(folder)
+            if Path(folder).resolve() != self.controller.working_dir.resolve():
+                return
+        self._new_session()
+        self.panel_bar.show_title("Conversaciones")
+
+    def _remove_folder_from_sidebar(self, folder: str) -> None:
+        if not folder:
+            return
+        if Path(folder).resolve() == self.controller.working_dir.resolve():
+            self.chat.add_system_message("Esa es la carpeta abierta ahora; abre otra antes de quitar esta del sidebar.")
+            return
+        answer = QMessageBox.question(
+            self, "Quitar carpeta del sidebar",
+            f"¿Quitar {folder} del sidebar?\n\n"
+            "Solo sale del registro de la IDE: la carpeta real, su contenido "
+            "y sus conversaciones guardadas NO se borran del disco.",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.Cancel,
+            QMessageBox.StandardButton.Cancel)
+        if answer != QMessageBox.StandardButton.Yes:
+            return
+        try:
+            self.github_panel.service.links.unlink(folder)
+        except Exception as exc:
+            self.chat.add_system_message(f"No pude quitar la carpeta del sidebar: {exc}")
+            return
+        self.conversations_panel.refresh()
+        self.chat.add_system_message(f"{folder} salió del sidebar. La carpeta y su contenido siguen en el disco.")
+
+    def _rename_conversation(self, folder: str, session_id: str) -> None:
+        store = self._store_for(folder)
+        row = next((x for x in store.list() if x["id"] == session_id), None)
+        if row is None:
+            self.chat.add_system_message("Esa conversación ya no existe.")
+            self.conversations_panel.refresh()
+            return
+        title, accepted = QInputDialog.getText(
+            self, "Renombrar conversación", "Título:", text=row["title"])
+        if not accepted:
+            return
+        try:
+            clean = store.rename(session_id, title)
+        except ValueError as exc:
+            self.chat.add_system_message(str(exc))
+            return
+        if session_id == self._session_id and Path(folder).resolve() == self.controller.working_dir.resolve():
+            self.panel_bar.conversation_title.setText(clean)
+        self.conversations_panel.refresh()
+
+    def _duplicate_conversation(self, folder: str, session_id: str) -> None:
+        store = self._store_for(folder)
+        row = next((x for x in store.list() if x["id"] == session_id), None)
+        if row is None:
+            self.chat.add_system_message("Esa conversación ya no existe.")
+            self.conversations_panel.refresh()
+            return
+        try:
+            forked = store.fork(session_id, title=f"{row['title']} (copia)")
+        except ValueError as exc:
+            self.chat.add_system_message(str(exc))
+            return
+        self.conversations_panel.refresh()
+        self._resume_session(forked, folder=folder)
+
+    def _delete_conversation(self, folder: str, session_id: str) -> None:
+        if self._running_worker(Path(folder), session_id):
+            self.chat.add_system_message("Esa conversación tiene un turno corriendo; espera a que termine o cancélalo antes de eliminarla.")
+            return
+        store = self._store_for(folder)
+        row = next((x for x in store.list() if x["id"] == session_id), None)
+        if row is None:
+            self.chat.add_system_message("Esa conversación ya no existe.")
+            self.conversations_panel.refresh()
+            return
+        answer = QMessageBox.question(
+            self, "Eliminar conversación",
+            f"¿Eliminar «{row['title']}»?\n\n"
+            "Se borra solo del historial de conversaciones de esta carpeta. "
+            "No se toca ningún archivo del proyecto. No se puede deshacer.",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.Cancel,
+            QMessageBox.StandardButton.Cancel)
+        if answer != QMessageBox.StandardButton.Yes:
+            return
+        was_active = (session_id == self._session_id
+                      and Path(folder).resolve() == self.controller.working_dir.resolve())
+        try:
+            store.delete(session_id)
+        except ValueError as exc:
+            self.chat.add_system_message(str(exc))
+            return
+        if was_active:
+            self._new_session()
+        self.conversations_panel.refresh()
+        self.chat.add_system_message(f"Conversación «{row['title']}» eliminada del historial.")
 
     def _open_pr_from_branch(self, folder: str, number: int) -> None:
         if Path(folder).resolve() != self.controller.working_dir.resolve():
@@ -1435,6 +1621,10 @@ class MainWindow(QMainWindow):
                     seen.add(resolved)
         except Exception:
             pass
+        for known in self._known_folders:
+            if known not in seen and Path(known).is_dir():
+                self.project_combo.addItem(icon("folder"), Path(known).name or known, known)
+                seen.add(known)
         self.project_combo.addItem(icon("folder"), "Abrir otra carpeta…", "__OPEN__")
         self.project_combo.setCurrentIndex(0)
         self.project_combo.setToolTip(f"Proyecto activo: {current}\nCtrl+O para abrir otro")
@@ -1637,7 +1827,8 @@ class MainWindow(QMainWindow):
         self._update_context_meter(0)
         self.panel_bar.conversation_title.setText("Nueva conversación")
         self.chat.clear_log()
-        self.conversations_panel.refresh()
+        # set_current above already rebuilt the sidebar; a second refresh
+        # only froze the switch (and the wipe) for another full rebuild.
         self.workspace.set_root(str(chosen))
         self.chat.bay.set_project(chosen)
         if getattr(self, "worktrees_panel", None) is not None:
@@ -1782,7 +1973,10 @@ class MainWindow(QMainWindow):
             return
         if self._github_busy() or self._host_tool_busy():
             self.chat.input.setPlainText(prompt)
-            self.chat.add_system_message("Espera a que termine la operación Git antes de enviar otro turno.")
+            self.chat.add_system_message(
+                "Espera a que termine la operación Git de esta carpeta antes de enviar otro turno."
+                if self._github_busy() else
+                "Espera a que terminen las pruebas en curso antes de enviar otro turno.")
             return
         running = self._running_worker(self.controller.working_dir, self._session_id)
         if running is not None:
@@ -1859,6 +2053,24 @@ class MainWindow(QMainWindow):
         self.chat.add_system_message(
             f"Inicio de turno · provider: {provider}, modelo: {model}, "
             f"modo: {self.controller.mode()}, {turns_text}")
+        others = [w for w in self._workers.values() if w.isRunning()]
+        if others:
+            same_folder = [w for w in others if Path(w.working_dir).resolve()
+                           == self.controller.working_dir.resolve()]
+            if same_folder:
+                self.chat.add_system_message(
+                    "Turno en paralelo en la misma carpeta: otro turno sigue "
+                    "corriendo aquí. Las escrituras se serializan con el lock "
+                    "de edición de la carpeta y una propuesta preparada sobre "
+                    "una base ya cambiada se niega como STALE_PROPOSAL; nada "
+                    "se pisa en silencio.")
+            else:
+                names = ", ".join(sorted({
+                    Path(w.working_dir).name or str(w.working_dir) for w in others}))
+                self.chat.add_system_message(
+                    f"Turno en paralelo: {len(others)} turno(s) sigue(n) "
+                    f"corriendo en {names}; este arranca el suyo en "
+                    f"{self.controller.working_dir.name}.")
 
         self._worker = AgentWorker(
             self.controller, prompt, provider, model,
@@ -1867,7 +2079,9 @@ class MainWindow(QMainWindow):
             attachments=staged_attachments or None, compact_first=compact_first)
         self._worker.approval_mode = self._permissions
         session_key = (self._session_id, str(self.controller.working_dir.resolve()))
-        self._worker.allow_bash_session = self._bash_allow_session == session_key
+        self._worker.allow_bash_session = (
+            session_key in self._bash_allow_sessions
+            or self._bash_allow_session == session_key)
         self.permissions.setEnabled(False)
         worker = self._worker
         self._workers[self._worker_key(worker.working_dir, worker.session_id)] = worker
@@ -1916,12 +2130,16 @@ class MainWindow(QMainWindow):
             if not worker:
                 return
             from PySide6.QtWidgets import QCheckBox, QPlainTextEdit
+            origin = self._worker_origin(worker)
             dialog = QDialog(self)
             dialog.resize(720, 500 if kind == "bash" else 450)
             dialog.setWindowTitle(
-                "Bash" if kind == "bash" else "Revisar salida privada"
-            )
+                ("Bash" if kind == "bash" else "Revisar salida privada")
+                + f" · {origin}")
             layout = QVBoxLayout(dialog)
+            origin_label = QLabel(f"Conversación: {origin}")
+            origin_label.setObjectName("approvalOrigin")
+            layout.addWidget(origin_label)
             session_switch = None
             if kind == "bash":
                 warning = QLabel(BASH_WARNING[False])
@@ -1968,14 +2186,20 @@ class MainWindow(QMainWindow):
             if worker.isRunning():
                 decision = "conversation" if allow_for_session else accepted
                 if allow_for_session:
-                    session_key = (worker.session_id, str(Path(worker.working_dir).resolve()))
+                    session_key = (
+                        str(getattr(worker, "session_id", "") or self._session_id or ""),
+                        str(Path(getattr(worker, "working_dir", None)
+                                 or self.controller.working_dir).resolve()))
                     self._bash_allow_session = session_key
+                    self._bash_allow_sessions.add(session_key)
                     worker.allow_bash_session = True
                 worker.resolve_approval(approval_id, decision)
             return
         self.changes_panel.refresh()
-        card = self.chat.add_approval_card(approval_id, tool_name, args, diff)
         owner = worker or self._worker
+        card = self.chat.add_approval_card(
+            approval_id, tool_name, args, diff,
+            origin=self._worker_origin(owner) if owner is not None else "")
         card.decision_made.connect(
             lambda approved, aid=approval_id, w=owner: w.resolve_approval(aid, approved)
             if w is not None else None
@@ -2196,12 +2420,15 @@ class MainWindow(QMainWindow):
             self.config_panel.discover_models_silent(provider, _fill_card)
 
     def _stop_agent(self) -> None:
-        if self._worker is not None and self._worker.isRunning():
-            if self._worker._cancelled:
-                return
-            self.chat.set_status_stopping()
-            self._worker.cancel()
-            self.chat.add_system_message("Detención solicitada · se conservará la respuesta parcial recibida.")
+        # Solo el turno de la conversación visible, resuelto por su clave:
+        # con turnos en paralelo, Detener nunca cancela el de otra.
+        worker = self._running_worker(self.controller.working_dir, self._session_id)
+        if worker is None or getattr(worker, "_cancelled", False):
+            return
+        self._worker = worker
+        self.chat.set_status_stopping()
+        worker.cancel()
+        self.chat.add_system_message("Detención solicitada · se conservará la respuesta parcial recibida.")
 
     #: Bounded close: never wait longer than this per worker, never retry more than this.
     CLOSE_WAIT_MS = 1500

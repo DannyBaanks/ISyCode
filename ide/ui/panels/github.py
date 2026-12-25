@@ -1585,7 +1585,7 @@ class GitHubPanel(QWidget):
             dialog.set_busy(True, "Creando el commit…")
             if not self._job(lambda: sync.commit_review(result, message, operator_approved=True),
                              lambda head: written(head, result.branch, push), mutating=True, failed=refused,
-                             notice="Creando el commit…"):
+                             notice="Creando el commit…", folder=folder):
                 dialog.fail(self.notice.text() or "No se pudo crear el commit: hay otra operación en curso. Espera y vuelve a intentarlo.")
 
         def refused(text):
