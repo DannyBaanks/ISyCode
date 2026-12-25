@@ -948,7 +948,7 @@ pub fn summarize(a: Allocator, evs: []const Event, total_lines: u32, opt: Option
     try section(a, &out, "## Next Move", lists.getPtr(.siguiente));
     try section(a, &out, "## Relevant Files", &archivos);
     if (opt.texto.len > 0) {
-        try lists.getPtr(.contexto).append(a, .{ .order = std.math.maxInt(u64), .text = try std.fmt.allocPrint(a, "- Nada se borró: la conversación completa ({d} líneas) está en `{s}`. L123 es su línea 123; busca lo que falte con `zigrep -n \"texto\" \"{s}\"`.", .{ total_lines, opt.texto, opt.texto }) });
+        try lists.getPtr(.contexto).append(a, .{ .order = std.math.maxInt(u64), .text = try std.fmt.allocPrint(a, "- Nada se borró: la conversación completa ({d} líneas) está en `{s}`. L123 es su línea 123: lee desde ahí, o busca lo que falte con `zigrep -n \"texto\" \"{s}\"`.", .{ total_lines, opt.texto, opt.texto }) });
     }
     try section(a, &out, "## Important Context", lists.getPtr(.contexto));
     return out.items;

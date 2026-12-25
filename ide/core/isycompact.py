@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -114,6 +115,24 @@ def write_full_text(directory: str | Path, stem: str, text: str) -> Path | None:
     return None
 
 
+def read_full_text(directory: str, stem: str, path: object) -> str | None:
+    """The text behind ``path`` when it is the one kept for ``stem``, or None.
+
+    Agent tools never enter the host's folder; this opens only what the same
+    conversation already said. One line of the result is one cited line.
+    """
+    if not directory or not stem or not isinstance(path, str):
+        return None
+    kept = Path(path)
+    if kept.parent != Path(directory) or not re.fullmatch(re.escape(stem) + r"(?:-\d{1,2})?\.txt", kept.name):
+        return None
+    try:
+        text = None if kept.is_symlink() else kept.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return None
+    return None if text is None else re.sub("[\r\x0b\x0c\x1c-\x1e\x85\u2028\u2029]", " ", text)
+
+
 def compact_history(messages: list[dict], *, texto_path: str | Path | None = None) -> list[dict] | None:
     """System, checkpoint and recent messages, or None to send as-is.
 
@@ -128,13 +147,58 @@ def compact_history(messages: list[dict], *, texto_path: str | Path | None = Non
             return default
         return value if value > 0 else default
 
-    result = _run("historial", messages, {
+    return _history(messages, {
         "max-chars": limit("ISYCODE_ISYCOMPACT_MAX_CHARS", 12_000),
         "limite-chars": limit("ISYCODE_ISYCOMPACT_LIMITE_CHARS", 96_000),
         "reciente-chars": limit("ISYCODE_ISYCOMPACT_RECIENTE_CHARS", 32_000),
         "herramienta-chars": 6_000,
         "texto": texto_path,
     })
+
+
+def fit_history(messages: list[dict], budget_tokens: int, *,
+                texto_path: str | Path | None = None) -> list[dict] | None:
+    """``messages`` inside ``budget_tokens`` for the middle of a turn, or None.
+
+    Lands at three quarters of the budget, like ``mincmd.compact_history``,
+    so that the next steps do not compact again and the provider's cache
+    lives. What the person asked last goes whole after the checkpoint when
+    the cut left it behind.
+    """
+    head = 0
+    while head < len(messages) and messages[head].get("role") in {"system", "developer"}:
+        head += 1
+    system = len(json.dumps(messages[:head], ensure_ascii=False))
+    # Four characters a token, less what the JSON around the text adds.
+    room = budget_tokens * 4 * 95 // 100 - system
+    asked = next((message for message in reversed(messages[head:]) if _is_request(message)), None)
+    asked_size = len(json.dumps(asked, ensure_ascii=False)) if asked else 0
+    if asked_size > room // 4:
+        asked, asked_size = None, 0  # the checkpoint carries as much of it as fits
+    room -= asked_size
+    if room < 8_000:
+        return None
+    checkpoint = min(12_000, room // 3)
+    out = _history(messages, {
+        "max-chars": checkpoint, "limite-chars": room,
+        "reciente-chars": max(1, room * 3 // 4 - checkpoint),
+        "herramienta-chars": 6_000, "texto": texto_path})
+    if out is not None and asked is not None and asked not in out:
+        out.insert(head + 1, asked)
+    return out
+
+
+def _is_request(message: dict) -> bool:
+    content = message.get("content")
+    if message.get("role") != "user" or not content:
+        return False
+    if isinstance(content, str):
+        return not content.startswith(("[host]", "<conversation-checkpoint>"))
+    return not any(isinstance(block, dict) and block.get("type") == "tool_result" for block in content)
+
+
+def _history(messages: list[dict], options: dict) -> list[dict] | None:
+    result = _run("historial", messages, options)
     if result is None:
         return None
     receipt = result.stderr.decode("utf-8", errors="replace")
