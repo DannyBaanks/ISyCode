@@ -8,6 +8,7 @@ import uuid
 import json
 import hashlib
 import shutil
+import threading
 import time
 from pathlib import Path
 
@@ -23,7 +24,7 @@ from ..tool_execution import ToolExecutionService
 from ..mincmd import (compact_history, compact_payload, context_budget, estimate_tokens, page_lines, root_schemas,
                       translate as translate_root)
 from ..token_usage import compact_tokens, normalize_usage
-from .providers.failures import RETRIES, failure_kind, retry_wait, wait_text
+from .providers.failures import RETRY_OFFSETS, RETRY_WINDOW, failure_kind, retry_wait, wait_text
 from .providers.pace import PACE
 
 #: How each protocol says that the answer ran out of output tokens.
@@ -46,6 +47,9 @@ class AgentContext:
     plan_context: dict | None = None
     history: list[dict] = field(default_factory=list)
     provider_config: object | None = None
+    #: Shrink old tool output hard before the first call (the error card's
+    #: "compactar contexto" exit after an account rate limit).
+    compact_first: bool = False
 
 
 # Available tools for the agent
@@ -505,11 +509,48 @@ class Agent:
         self.on_progress = None
         self.on_reasoning = None
         self.on_usage = None
-        self._tight_budget = None
+        self.on_steer_applied = None
+        self.steer_leftovers: list[str] = []
+        self._steer_lock = threading.Lock()
+        self._pending_steers: list[str] = []
+        self._tight_budget = 20_000 if context.compact_first else None
         self._writing_seconds = 0.0
+        self._clock = time.monotonic
+        #: Last reconnection state, for the error card and diagnostics.
+        self.retry_state: dict = {}
+        self._retry_now = threading.Event()
+        self._retry_not_before = 0.0
+        self._retry_waiting = False
         self.phase = "initializing"
         self.tool_execution = ToolExecutionService(context.working_dir, policy_engine, runtime_registry)
     
+    def queue_steer(self, text: str) -> bool:
+        """Queue a mid-turn instruction; applied at the next step, never cancels."""
+        text = str(text).strip()
+        if not text:
+            return False
+        with self._steer_lock:
+            if len(self._pending_steers) >= 8:
+                return False
+            self._pending_steers.append(text)
+        return True
+
+    def drain_steers(self) -> list[str]:
+        with self._steer_lock:
+            pending, self._pending_steers = self._pending_steers, []
+        return pending
+
+    def _apply_steers(self) -> list[str]:
+        applied = self.drain_steers()
+        for text in applied:
+            self.messages.append({"role": "user", "content": text})
+            if self.on_steer_applied is not None:
+                try:
+                    self.on_steer_applied(text)
+                except Exception:
+                    pass
+        return applied
+
     def _get_provider(self):
         if self.provider is None:
             self.provider = (self.provider_registry.from_config(self.ctx.provider_config)
@@ -578,12 +619,46 @@ class Agent:
             self.on_progress({"phase": phase, "step": self.turn + 1,
                               "max_steps": self._turn_limit or 0, **extra})
 
-    async def _pause(self, seconds: float, note: str) -> None:
-        """Wait in sight of the user; stopping the turn cancels it at once."""
-        deadline = time.monotonic() + seconds
-        while (left := deadline - time.monotonic()) > 0:
-            self._report_progress("retrying", note=f"{note} · sigo en {wait_text(left)}")
-            await asyncio.sleep(min(1.0, left))
+    def request_retry_now(self) -> bool:
+        """Skip the rest of a reconnection wait, unless the provider asked for it.
+
+        Returns False when there is no wait to skip or the provider's own
+        retry-after has not elapsed yet: never retry before it asked.
+        """
+        if not self._retry_waiting or self._clock() < self._retry_not_before:
+            return False
+        self._retry_now.set()
+        return True
+
+    async def _pause(self, seconds: float, note: str, *, not_before: float = 0.0,
+                     attempt: int = 0, elapsed: float = 0.0) -> None:
+        """Wait in sight of the user; stopping the turn cancels it at once.
+
+        The progress event carries the countdown facts (attempt, elapsed and
+        remaining of the reconnection window, whether retrying now is allowed)
+        so the UI never has to guess them from the note text. The seconds
+        left lead the note: the meter strip elides on the right, and a
+        countdown riding at the end of a long reason was cut off in live use
+        (24 dic 2026), making a healthy wait look frozen.
+        """
+        self._retry_now.clear()
+        self._retry_not_before = self._clock() + max(0.0, not_before)
+        self._retry_waiting = True
+        deadline = self._clock() + seconds
+        try:
+            while (left := deadline - self._clock()) > 0:
+                if self._retry_now.is_set() and self._clock() >= self._retry_not_before:
+                    break
+                spent = elapsed + (seconds - left)
+                self._report_progress(
+                    "retrying", note=f"sigo en {wait_text(left)} · {note}",
+                    attempt=attempt, attempts_total=len(RETRY_OFFSETS),
+                    elapsed=round(spent), remaining=round(max(0.0, RETRY_WINDOW - spent)),
+                    countdown=round(left), can_retry_now=self._clock() >= self._retry_not_before)
+                await asyncio.sleep(min(0.25, left))
+        finally:
+            self._retry_waiting = False
+            self._retry_now.clear()
 
     def _fit_context(self, config, tools) -> int:
         """Shorten old tool output when the context is over its budget; returns the size to send."""
@@ -598,18 +673,21 @@ class Agent:
         return estimate_tokens(self.messages) + extra
 
     async def _ask_model(self, final_only: bool):
-        """The events of one answer. A temporary failure waits and tries again instead of
-        ending the turn; text already received is kept and the model continues from it."""
+        """The events of one answer. A temporary failure reconnects on Danny's
+        schedule (every 5 s to 0:30, every 10 s to 1:30, every 30 s to 3:00,
+        from the first failure) instead of ending the turn. Only this model
+        call is retried: tools already done are never re-executed, and text
+        already received is kept and continued from."""
         chosen = self.ctx.provider_config or getattr(self._get_provider(), "config", None)
         tools = None if final_only or getattr(chosen, "supports_tools", True) is False else self._available_tools()
-        attempts, shortened = {}, False
+        attempts, shortened, first_failure = 0, False, None
         while True:
             provider = self._get_provider()
             config = getattr(provider, "config", None)
             size = self._fit_context(config, tools)
             delay = PACE.delay(config, size) if config else 0.0
             if delay:
-                await self._pause(delay, f"{config.name} deja unos {compact_tokens(PACE.ceiling(config))} tokens por minuto")
+                await self._pause(delay, f"{config.name} deja unos {compact_tokens(PACE.ceiling(config))} tokens por minuto", not_before=delay)
             self._report_progress("finalizing" if final_only else "provider_wait")
             said, first, self._writing_seconds = [], None, 0.0
             stream = provider.stream_completion(self.messages, tools)
@@ -633,16 +711,38 @@ class Agent:
                     continue
                 if kind == "rate" and config:
                     PACE.refused(config, size)
-                wait = retry_wait(exc, attempts.get(kind, 0))
+                now = self._clock()
+                if first_failure is None:
+                    first_failure = now
+                elapsed = now - first_failure
+                wait = retry_wait(exc, elapsed)
+                snapshot = PACE.snapshot(config) if config else {}
+                self.retry_state = {
+                    "kind": kind, "attempts": attempts, "elapsed": round(elapsed),
+                    "exhausted": wait is None and kind in {"rate", "server", "transport", "timeout"},
+                    "context_tokens": size,
+                    "used_last_minute": snapshot.get("used_last_minute"),
+                    "ceiling": snapshot.get("ceiling"),
+                    "provider_wait": getattr(exc, "wait", None),
+                }
                 if wait is None:
                     raise
-                attempts[kind] = attempts.get(kind, 0) + 1
+                attempts += 1
+                self.retry_state["attempts"] = attempts
                 if "".join(said).strip():
                     self.messages.append({"role": "assistant", "content": "".join(said)[-12000:]})
                     self.messages.append({"role": "user", "content": "[host] La conexión se cortó a media respuesta. Continúa exactamente desde ahí, sin repetir lo ya dicho."})
-                reason = {"rate": "llegó a su límite de uso", "server": "falló", "timeout": "no contestó"}.get(kind, "cortó la conexión")
+                reason = {"rate": "llegó al límite de tokens por minuto de tu cuenta",
+                          "server": "falló", "timeout": "no contestó"}.get(kind, "cortó la conexión")
                 who = config.name if config else "El proveedor"
-                await self._pause(wait, f"{who} {reason}; reintento {attempts[kind]} de {RETRIES[kind]}")
+                asked = getattr(exc, "wait", None)
+                note = f"{who} {reason}; reintento {attempts} de {len(RETRY_OFFSETS)}"
+                if kind == "rate" and snapshot.get("used_last_minute"):
+                    note += f" · ~{compact_tokens(snapshot['used_last_minute'])} tok/min enviados por este IDE (estimado)"
+                if asked is not None and asked > 0:
+                    note += f" · el proveedor pidió esperar {wait_text(asked)}"
+                await self._pause(wait, note, not_before=min(wait, asked or 0.0),
+                                  attempt=attempts, elapsed=elapsed)
             finally:
                 close = getattr(stream, "aclose", None)
                 if close is not None:
@@ -691,6 +791,7 @@ class Agent:
             if self._turn_limit is not None and turn_idx >= self._turn_limit:
                 max_turns_reached = True
                 break
+            self._apply_steers()
             # 1. Get model response
             response = None
             async for event in self._ask_model(final_only):
@@ -702,7 +803,7 @@ class Agent:
                     if self.on_reasoning is not None:
                         self.on_reasoning(event.text)
                 elif event.kind == "activity":
-                    self._report_progress(event.text, size=event.size)
+                    self._report_progress(event.text, size=event.size, note=event.note)
                 elif event.kind == "completed":
                     response = event.response
                     if self.on_usage is not None:
@@ -852,6 +953,9 @@ class Agent:
             if not (response.content or "").strip():
                 raise ProviderError("PROVIDER_EMPTY_ANSWER", "El provider terminó sin respuesta textual. El razonamiento recibido no sustituye la respuesta final.")
             self.messages.append({"role": "assistant", "content": response.content or ""})
+            if self._apply_steers():
+                turn_idx += 1
+                continue
             break
         
         if max_turns_reached:

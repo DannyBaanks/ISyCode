@@ -6,8 +6,8 @@ from pathlib import Path
 
 from PySide6.QtCore import Qt, QTimer, QSize, QRectF
 from PySide6.QtGui import QKeySequence, QShortcut, QPixmap, QPainter, QPen, QColor
-from PySide6.QtWidgets import (QCheckBox, QComboBox, QDialog, QFileDialog, QFrame, QHBoxLayout, QLabel, QLineEdit,
-                                QListWidget, QListWidgetItem, QMainWindow, QMenu, QMessageBox,
+from PySide6.QtWidgets import (QApplication, QCheckBox, QComboBox, QDialog, QFileDialog, QFrame, QHBoxLayout, QLabel, QLineEdit,
+                                QInputDialog, QListWidget, QListWidgetItem, QMainWindow, QMenu, QMessageBox,
                                 QPushButton, QSizePolicy, QToolBar,
                                 QToolButton, QVBoxLayout, QWidget)
 
@@ -37,6 +37,7 @@ from .motion import motion
 from .panels.settings import SettingsPanel
 from .panels.modelo import ModeloPanel
 from .panels.systems import SystemsPanel
+from .panels.processes import ProcessesPanel
 import os
 from core.desktop_tools import talks_to_github
 from core.provider_service import ModelPingStore, PingResult, ProviderService
@@ -178,6 +179,8 @@ class MainWindow(QMainWindow):
         super().__init__()
         self.controller = controller or AppController()
         self._worker: AgentWorker | None = None
+        self._workers: dict[tuple[str, str], AgentWorker] = {}
+        self._known_folders: list[str] = []  # folders seen this session; they stay in the sidebar
         self._flight = None     # an approved diff whose change has not been applied yet
         self._stream_active = False
         self._tool_cards: dict[str, object] = {}
@@ -187,6 +190,8 @@ class MainWindow(QMainWindow):
         self._discovered_models: dict[str, list[str]] = {}
         self._session_id: str | None = None
         self._bash_allow_session: tuple[str, str] | None = None
+        # Permiso Bash por (sesión, carpeta): en paralelo no se pisan.
+        self._bash_allow_sessions: set[tuple[str, str]] = set()
         self._provider_replacement_required = False
         self._pending_new_session = False
         self._close_retries = 0
@@ -569,6 +574,7 @@ class MainWindow(QMainWindow):
         self.chat.message_retry_requested.connect(self._retry_from_message)
         self.chat.message_branch_requested.connect(self._branch_from_message)
         self.chat.stop_button.clicked.connect(self._stop_agent)
+        self.chat.retry_now_requested.connect(self._retry_now)
         self.chat.input.escape_pressed.connect(self._stop_agent)
         self.workspace = WorkspacePanel()
         self.workspace.set_root(self.controller.working_dir)
@@ -608,7 +614,17 @@ class MainWindow(QMainWindow):
 
         self.conversations_panel = ConversationsPanel(self.controller)
         self.conversations_panel.new_requested.connect(self._new_session)
-        self.conversations_panel.session_selected.connect(self._resume_session)
+        self.conversations_panel.session_selected_in.connect(
+            lambda folder, sid: self._resume_session(sid, folder=folder))
+        self.conversations_panel.pr_requested.connect(self._open_pr_from_branch)
+        self.conversations_panel.add_folder_requested.connect(self._add_folder_from_sidebar)
+        self.conversations_panel.folder_open_requested.connect(self._open_folder_from_sidebar)
+        self.conversations_panel.folder_remove_requested.connect(self._remove_folder_from_sidebar)
+        self.conversations_panel.new_in_folder.connect(self._new_session_in_folder)
+        self.conversations_panel.rename_requested.connect(self._rename_conversation)
+        self.conversations_panel.duplicate_requested.connect(self._duplicate_conversation)
+        self.conversations_panel.delete_requested.connect(self._delete_conversation)
+        self.conversations_panel.groups_provider = self._conversation_groups
         self.panel_bar.add_panel("Conversaciones", self.conversations_panel, status="")
 
         self.github_panel = GitHubPanel(self.controller, busy_guard=self._agent_busy_for)
@@ -621,6 +637,15 @@ class MainWindow(QMainWindow):
 
         self.systems_panel = SystemsPanel(self.controller)
         self.panel_bar.add_panel("Sistemas", self.systems_panel, status="")
+
+        self.processes_panel = ProcessesPanel(self.controller)
+        self.panel_bar.add_panel("Procesos", self.processes_panel, status="")
+        self.github_panel.processes_requested.connect(lambda: self.panel_bar.show_title("Procesos"))
+        self._process_badge = QTimer(self)
+        self._process_badge.setInterval(1000)
+        self._process_badge.timeout.connect(
+            lambda: self.panel_bar.set_nav_badge("Procesos", self.processes_panel.registry.active_count()))
+        self._process_badge.start()
 
         # Editor panel
         self.editor_panel = EditorPanel(self.controller)
@@ -651,9 +676,12 @@ class MainWindow(QMainWindow):
 
         # Tests panel
         self.tests_panel = TestsPanel(self.controller)
-        self.tests_panel.busy_guard = lambda: self._agent_busy() or self._github_busy()
+        self.tests_panel.busy_guard = lambda: (
+            self._agent_busy_for(self.controller.working_dir) or self._github_busy())
         self.tests_panel.result_ready.connect(self._host_tool_finished)
-        self.changes_panel.busy_guard = lambda: self._agent_busy() or self._github_busy() or self._host_tool_busy()
+        self.changes_panel.busy_guard = lambda: (
+            self._agent_busy_for(self.controller.working_dir)
+            or self._github_busy() or self._host_tool_busy())
         self.tests_collapsible = self.panel_bar.add_panel(
             "Tests", self.tests_panel, status="")
 
@@ -736,7 +764,7 @@ class MainWindow(QMainWindow):
         self.statusBar().addWidget(self.status_label, stretch=1)
         self.context_meter = TokenMeter()
         self._model_window: tuple = ("", "", None)
-        self.chat.meter_slot.addWidget(self.context_meter)
+        self.chat.set_meter(self.context_meter)
         self.context_meter.setVisible(False)
         self.git_notice = QLabel("Git")
         theme.set_role(self.git_notice, "muted")
@@ -795,9 +823,9 @@ class MainWindow(QMainWindow):
         if state.ahead is not None:
             words.append(f"{state.ahead} por subir")
         self.git_notice.setText(" · ".join(words))
-        self.git_notice.setToolTip(f"{state.folder}\nCambios locales: {state.dirty}")
+        self.git_notice.setToolTip(f"{state.folder}\nCambios que caben en un commit: {state.pending}" + (f" · excluidos: {state.excluded}" if state.excluded else ""))
         self.workspace.git_label.setText(state.branch or "HEAD separado")
-        self.workspace.git_label.setToolTip(f"{state.dirty} cambios locales\n{self.git_notice.text()}")
+        self.workspace.git_label.setToolTip(f"{state.pending} cambios locales\n{self.git_notice.text()}")
 
     def _load_appearance(self) -> None:
         try:
@@ -829,14 +857,14 @@ class MainWindow(QMainWindow):
         self._update_statusbar()
 
     def _new_session(self) -> None:
-        if self._worker is not None and self._worker.isRunning():
-            self._pending_new_session = True
-            self._stop_agent()
-            return
+        # A running turn keeps going in its own branch; this only opens a new one.
+        self._worker = None
+        self.chat.set_status_ready()
+        self.chat.clear_steer_queue()
         self._set_permissions("normal")
         self._bash_allow_session = None
         self._session_id = None
-        self.conversations_panel.set_current(self._session_id)
+        self.conversations_panel.set_current(None, str(self.controller.working_dir.resolve()))
         self._provider_replacement_required = False
         self.panel_bar.conversation_title.setText("Nueva conversación")
         self.chat.clear_log()
@@ -866,16 +894,20 @@ class MainWindow(QMainWindow):
             elif item["type"] == "command_decided":
                 self.chat.add_system_message("Comando · " + _status_es(item.get("status", "desconocido")) + " · permiso " + item.get("scope", "sin permiso"))
 
-    def _resume_session(self, session_id: str) -> None:
-        if self._worker is not None and self._worker.isRunning():
-            self.chat.add_system_message("Detén el turno actual antes de cambiar de conversación.")
-            return
+    def _resume_session(self, session_id: str, folder: str | None = None) -> None:
+        if folder and Path(folder).resolve() != self.controller.working_dir.resolve():
+            self._switch_workspace(folder)
+            if Path(folder).resolve() != self.controller.working_dir.resolve():
+                return  # switch refused (dirty editor / Git writing); said why there
         if session_id not in {item["id"] for item in self.controller.conversations.list()}:
             return
         self._set_permissions("normal")
         self._bash_allow_session = None
+        self._bash_allow_sessions.discard(
+            (session_id, str(self.controller.working_dir.resolve())))
         self._session_id = session_id
-        self.conversations_panel.set_current(self._session_id)
+        self._worker = self._running_worker(self.controller.working_dir, session_id)
+        self.conversations_panel.set_current(self._session_id, str(self.controller.working_dir.resolve()))
         selected = next(item for item in self.controller.conversations.list() if item["id"] == session_id)
         self.panel_bar.conversation_title.setText(selected["title"])
         self.chat.clear_log()
@@ -915,7 +947,8 @@ class MainWindow(QMainWindow):
         # that turn instead of piling them up after the whole transcript.
         events_by_turn: dict[str, list[dict]] = {}
         for event in self.controller.conversations.events(session_id):
-            events_by_turn.setdefault(event.get("turn") or "", []).append(event["payload"])
+            events_by_turn.setdefault(event.get("turn") or "", []).append(event)
+        wires = self.controller.conversations.turn_wires(session_id)
         answered = {item.get("turn") for item in transcript if item["role"] == "assistant"}
         tokens = 0
         last_user_prompt = ""
@@ -925,28 +958,68 @@ class MainWindow(QMainWindow):
             tokens += max(1, len(content) // 4) if content else 0
             if item["role"] == "user":
                 last_user_prompt = content
-                attached = [path for event in events_by_turn.get(turn, []) if event["type"] == "user_attachments"
-                            for path in event.get("paths", [])]
+                attached = [path for event in events_by_turn.get(turn, [])
+                            if event["payload"]["type"] == "user_attachments"
+                            for path in event["payload"].get("paths", [])]
                 self.chat.add_user_message(content, attachments=attached or None)
                 if turn and turn not in answered:
-                    self._replay_turn_events(events_by_turn.pop(turn, []))
+                    leftover = events_by_turn.pop(turn, [])
+                    from core.conversations import replay_segments
+                    segments = replay_segments(wires.get(turn, []), leftover)
+                    if segments:
+                        self.chat.start_assistant_stream()
+                        for segment in segments:
+                            if segment["kind"] == "tool":
+                                self.chat.add_replayed_tool(segment)
+                            elif segment["text"].strip():
+                                self.chat.append_chunk(segment["text"])
+                        self.chat.end_assistant_stream()
+                    self._replay_turn_events([e["payload"] for e in leftover
+                                              if e["payload"]["type"] not in {"tool_started", "tool_finished", "usage"}])
             elif item["role"] == "assistant":
                 turn_events = events_by_turn.pop(turn, []) if turn else []
-                reasoning = [e for e in turn_events if e["type"] == "provider_reasoning"]
+                reasoning = [e["payload"] for e in turn_events if e["payload"]["type"] == "provider_reasoning"]
+                from core.conversations import replay_segments
+                segments = replay_segments(wires.get(turn, []), turn_events)
                 self.chat.start_assistant_stream()
                 for event in reasoning:
                     self.chat.append_reasoning(event.get("text", ""))
-                self.chat.append_chunk(content)
+                shown_text = False
+                for segment in segments:
+                    if segment["kind"] == "tool":
+                        self.chat.add_replayed_tool(segment)
+                    elif segment["text"].strip():
+                        self.chat.append_chunk(segment["text"])
+                        shown_text = True
+                if not shown_text and content:
+                    self.chat.append_chunk(content)
                 self.chat.end_assistant_stream(self._reasoning_status(reasoning[-1]) if reasoning else
                                                "turno cerrado · puede ser parcial")
-                self._replay_turn_events([e for e in turn_events if e["type"] != "provider_reasoning"])
-        for leftover in events_by_turn.values():
-            self._replay_turn_events(leftover)
+                self._replay_turn_events([e["payload"] for e in turn_events
+                                          if e["payload"]["type"] not in {"provider_reasoning", "tool_started",
+                                                                           "tool_finished", "usage"}])
+        for turn, leftover in events_by_turn.items():
+            from core.conversations import replay_segments
+            segments = replay_segments(wires.get(turn, []), leftover)
+            if segments:
+                self.chat.start_assistant_stream()
+                for segment in segments:
+                    if segment["kind"] == "tool":
+                        self.chat.add_replayed_tool(segment)
+                    elif segment["text"].strip():
+                        self.chat.append_chunk(segment["text"])
+                self.chat.end_assistant_stream()
+            self._replay_turn_events([e["payload"] for e in leftover
+                                      if e["payload"]["type"] not in {"tool_started", "tool_finished", "usage"}])
         self._last_prompt = last_user_prompt
         self.controller.ui_state_bus.emit("session_changed", session=session_id)
         self._total_tokens_estimated = tokens
         self._update_context_meter(tokens)
-        if status in {"interrupted", "cancelled", "failed"}:
+        if self._worker is not None:
+            self.chat.live = True
+            self.chat.set_status_working()
+            self.chat.add_system_message("Este turno sigue corriendo en esta conversación; puedes escribir un steer o cambiar de branch sin detenerlo.")
+        elif status in {"interrupted", "cancelled", "failed"}:
             actions = []
             if last_user_prompt:
                 actions.append(("Reintentar último turno", lambda p=last_user_prompt: self._retry_last_prompt(p)))
@@ -956,6 +1029,10 @@ class MainWindow(QMainWindow):
                 "Puedes reintentar el último mensaje en el proyecto activo o abrir una carpeta de proyecto concreta antes de continuar.",
                 actions,
             )
+        # Entering a chat from the sidebar must land on that chat, whatever
+        # page/view was in front: resuming into a hidden chat looked like
+        # the IDE wanted to open yet another conversation.
+        self.panel_bar.show_title("Conversaciones")
 
     # --- provider / model selection ------------------------------------
 
@@ -1226,7 +1303,9 @@ class MainWindow(QMainWindow):
             self._refresh_model_window()  # the list also brought the size of its context
 
     def _set_mode(self, mode) -> None:
-        if self._agent_busy():
+        # El modo vive en un archivo por carpeta y cada turno captura el
+        # suyo al arrancar: solo un turno en ESTA carpeta conserva su modo.
+        if self._running_in_folder(self.controller.working_dir):
             self.chat.add_system_message("El modo del turno activo se conserva hasta que termine.")
         else:
             self.controller.set_mode(mode)
@@ -1235,8 +1314,20 @@ class MainWindow(QMainWindow):
     def _toggle_mode(self) -> None:
         self._set_mode("coder" if self.controller.mode() == "plan" else "plan")
 
-    def _agent_busy(self) -> bool:
-        return self._worker is not None and self._worker.isRunning()
+    def _agent_busy(self, folder=None, session_id=None) -> bool:
+        """Sin argumentos: ¿corre algún turno? Con sesión: solo esa."""
+        if folder is None and session_id is None:
+            return any(w.isRunning() for w in getattr(self, "_workers", {}).values())
+        return self._running_worker(folder, session_id) is not None
+
+    def _running_in_folder(self, folder) -> list:
+        """Turnos corriendo en esa carpeta exacta, cualquier conversación."""
+        try:
+            target = Path(folder).resolve()
+        except (OSError, TypeError):
+            return []
+        return [w for w in getattr(self, "_workers", {}).values()
+                if w.isRunning() and Path(w.working_dir).resolve() == target]
 
     def _agent_busy_for(self, folder=None) -> bool:
         """True only when a running turn or host tool works in that same folder.
@@ -1244,16 +1335,239 @@ class MainWindow(QMainWindow):
         The agent's tool calls run in its own isolated process inside the open
         workspace; another repository's Git panel does not share those files.
         """
-        if not (self._agent_busy() or self._host_tool_busy()):
-            return False
         if folder is None:
-            return True
+            return self._agent_busy() or self._host_tool_busy()
         try:
             target = Path(folder).resolve()
-            working = self.controller.working_dir.resolve()
         except (OSError, TypeError):
             return True
-        return target == working or working in target.parents or target in working.parents
+        for worker in getattr(self, "_workers", {}).values():
+            if not worker.isRunning():
+                continue
+            working = Path(worker.working_dir).resolve()
+            if target == working or working in target.parents or target in working.parents:
+                return True
+        if not getattr(self, "_workers", None) and self._agent_busy():
+            working = self.controller.working_dir.resolve()
+            return target == working or working in target.parents or target in working.parents
+        return self._host_tool_busy() and target == self.controller.working_dir.resolve()
+
+    def _worker_key(self, folder, session_id) -> tuple[str, str]:
+        return (str(Path(folder).resolve()), str(session_id or ""))
+
+    def _running_worker(self, folder=None, session_id=None):
+        """El turno de ESA conversación, o None.
+
+        Sin sesión (conversación nueva, aún sin id) no hay turno propio:
+        devolver «cualquier worker corriendo» hacía que el primer mensaje
+        de una conversación nueva en otra carpeta entrara como steer en
+        el turno ajeno en vez de arrancar el suyo (reporte 24 dic 2026).
+        """
+        if not session_id:
+            return None
+        worker = self._workers.get(
+            self._worker_key(folder or self.controller.working_dir, session_id))
+        return worker if worker is not None and worker.isRunning() else None
+
+    def _worker_origin(self, worker) -> str:
+        """«Carpeta · título» del turno dueño, para aprobaciones."""
+        folder = Path(getattr(worker, "working_dir", None) or self.controller.working_dir)
+        session = str(getattr(worker, "session_id", "") or "")
+        title = ""
+        if session:
+            try:
+                from core.conversations import ConversationStore
+                title = next((str(item.get("title") or "")
+                              for item in ConversationStore(folder).list()
+                              if item.get("id") == session), "")
+            except Exception:
+                title = ""
+        label = folder.name or str(folder)
+        if title and title != "Nueva conversación":
+            return f"{label} · {title[:60]}"
+        return label
+
+    def _is_current_worker(self, worker) -> bool:
+        return worker is not None and worker is self._worker and \
+            self._worker_key(worker.working_dir, worker.session_id) == \
+            self._worker_key(self.controller.working_dir, self._session_id)
+
+    def _conversation_groups(self) -> list[dict]:
+        """Folders as repos, conversations as their branch nodes."""
+        from core.conversations import ConversationStore
+        from core.github_cache import load_overview
+        current = str(self.controller.working_dir.resolve())
+        repos: dict[str, str] = {}
+        try:
+            for link in self.github_panel.service.links.list():
+                folder = str(link.get("folder", "")).strip()
+                if folder and Path(folder).expanduser().is_dir():
+                    resolved = str(Path(folder).expanduser().resolve())
+                    if resolved not in self._known_folders:
+                        self._known_folders.append(resolved)
+                    if link.get("repo"):
+                        repos[resolved] = str(link["repo"])
+        except Exception:
+            pass
+        if current not in self._known_folders:
+            self._known_folders.append(current)
+        # Every folder seen this session stays listed: switching away must not
+        # make the previous folder vanish from the sidebar.
+        folders = [(f, repos.get(f, "")) for f in self._known_folders if Path(f).is_dir()]
+        # A folder with a turn running stays visible even if it was never
+        # opened/linked this session, so its "N corriendo" is never hidden.
+        for (folder, _session), worker in list(self._workers.items()):
+            if (worker.isRunning() and folder not in {f for f, _ in folders}
+                    and Path(folder).is_dir()):
+                folders.append((folder, repos.get(folder, "")))
+        groups = []
+        for folder, repo in folders:
+            sessions = ConversationStore(folder).list()
+            if repo:
+                pulls = (load_overview(repo) or {}).get("pulls") or []
+                by_head = {str(pull.get("head", "")): pull for pull in pulls if isinstance(pull, dict)}
+                for session in sessions:
+                    if not session.get("pr_number") and session.get("branch") in by_head:
+                        pull = by_head[session["branch"]]
+                        session["pr_number"] = pull.get("number")
+                        session["pr_state"] = pull.get("state", "")
+            running = {sid for (f, sid), w in self._workers.items()
+                       if f == folder and w.isRunning()}
+            groups.append({"folder": folder, "label": Path(folder).name or folder,
+                           "repo": repo, "sessions": sessions,
+                           "current": folder == current, "running": running})
+        # Stable order: by recent activity, label breaks ties. The current
+        # folder is NOT pinned first, so switching folders never reorders
+        # the sidebar under the user's cursor.
+        groups.sort(key=lambda g: str(g["label"]).lower())
+        groups.sort(key=lambda g: max((str(x.get("updated", "")) for x in g["sessions"]), default=""), reverse=True)
+        return groups
+
+    # --- sidebar context menu / add folder ------------------------------
+
+    @staticmethod
+    def _store_for(folder: str):
+        from core.conversations import ConversationStore
+        return ConversationStore(folder)
+
+    def _add_folder_from_sidebar(self) -> None:
+        # Same existing flow as Ctrl+O: pick a folder, it becomes the
+        # workspace and heads the sidebar groups. No parallel registry.
+        self._open_workspace()
+        self.panel_bar.show_title("Conversaciones")
+        self.conversations_panel.refresh()
+
+    def _open_folder_from_sidebar(self, folder: str) -> None:
+        if folder and Path(folder).resolve() != self.controller.working_dir.resolve():
+            self._switch_workspace(folder)
+        self.panel_bar.show_title("Conversaciones")
+
+    def _new_session_in_folder(self, folder: str) -> None:
+        if folder and Path(folder).resolve() != self.controller.working_dir.resolve():
+            self._switch_workspace(folder)
+            if Path(folder).resolve() != self.controller.working_dir.resolve():
+                return
+        self._new_session()
+        self.panel_bar.show_title("Conversaciones")
+
+    def _remove_folder_from_sidebar(self, folder: str) -> None:
+        if not folder:
+            return
+        if Path(folder).resolve() == self.controller.working_dir.resolve():
+            self.chat.add_system_message("Esa es la carpeta abierta ahora; abre otra antes de quitar esta del sidebar.")
+            return
+        answer = QMessageBox.question(
+            self, "Quitar carpeta del sidebar",
+            f"¿Quitar {folder} del sidebar?\n\n"
+            "Solo sale del registro de la IDE: la carpeta real, su contenido "
+            "y sus conversaciones guardadas NO se borran del disco.",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.Cancel,
+            QMessageBox.StandardButton.Cancel)
+        if answer != QMessageBox.StandardButton.Yes:
+            return
+        try:
+            self.github_panel.service.links.unlink(folder)
+        except Exception as exc:
+            self.chat.add_system_message(f"No pude quitar la carpeta del sidebar: {exc}")
+            return
+        self.conversations_panel.refresh()
+        self.chat.add_system_message(f"{folder} salió del sidebar. La carpeta y su contenido siguen en el disco.")
+
+    def _rename_conversation(self, folder: str, session_id: str) -> None:
+        store = self._store_for(folder)
+        row = next((x for x in store.list() if x["id"] == session_id), None)
+        if row is None:
+            self.chat.add_system_message("Esa conversación ya no existe.")
+            self.conversations_panel.refresh()
+            return
+        title, accepted = QInputDialog.getText(
+            self, "Renombrar conversación", "Título:", text=row["title"])
+        if not accepted:
+            return
+        try:
+            clean = store.rename(session_id, title)
+        except ValueError as exc:
+            self.chat.add_system_message(str(exc))
+            return
+        if session_id == self._session_id and Path(folder).resolve() == self.controller.working_dir.resolve():
+            self.panel_bar.conversation_title.setText(clean)
+        self.conversations_panel.refresh()
+
+    def _duplicate_conversation(self, folder: str, session_id: str) -> None:
+        store = self._store_for(folder)
+        row = next((x for x in store.list() if x["id"] == session_id), None)
+        if row is None:
+            self.chat.add_system_message("Esa conversación ya no existe.")
+            self.conversations_panel.refresh()
+            return
+        try:
+            forked = store.fork(session_id, title=f"{row['title']} (copia)")
+        except ValueError as exc:
+            self.chat.add_system_message(str(exc))
+            return
+        self.conversations_panel.refresh()
+        self._resume_session(forked, folder=folder)
+
+    def _delete_conversation(self, folder: str, session_id: str) -> None:
+        if self._running_worker(Path(folder), session_id):
+            self.chat.add_system_message("Esa conversación tiene un turno corriendo; espera a que termine o cancélalo antes de eliminarla.")
+            return
+        store = self._store_for(folder)
+        row = next((x for x in store.list() if x["id"] == session_id), None)
+        if row is None:
+            self.chat.add_system_message("Esa conversación ya no existe.")
+            self.conversations_panel.refresh()
+            return
+        answer = QMessageBox.question(
+            self, "Eliminar conversación",
+            f"¿Eliminar «{row['title']}»?\n\n"
+            "Se borra solo del historial de conversaciones de esta carpeta. "
+            "No se toca ningún archivo del proyecto. No se puede deshacer.",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.Cancel,
+            QMessageBox.StandardButton.Cancel)
+        if answer != QMessageBox.StandardButton.Yes:
+            return
+        was_active = (session_id == self._session_id
+                      and Path(folder).resolve() == self.controller.working_dir.resolve())
+        try:
+            store.delete(session_id)
+        except ValueError as exc:
+            self.chat.add_system_message(str(exc))
+            return
+        if was_active:
+            self._new_session()
+        self.conversations_panel.refresh()
+        self.chat.add_system_message(f"Conversación «{row['title']}» eliminada del historial.")
+
+    def _open_pr_from_branch(self, folder: str, number: int) -> None:
+        if Path(folder).resolve() != self.controller.working_dir.resolve():
+            self._switch_workspace(folder)
+        self.panel_bar.show_title("GitHub")
+        opener = getattr(self.github_panel, "open_pull", None)
+        if callable(opener):
+            opener(number)
+        else:
+            self.chat.add_system_message(f"PR #{number}: ábrelo en la vista GitHub de este repo.")
 
     def _host_tool_busy(self) -> bool:
         panel = getattr(self, "tests_panel", None)
@@ -1270,7 +1584,7 @@ class MainWindow(QMainWindow):
 
     def _github_busy(self) -> bool:
         """Only what writes holds the agent; the queries of the GitHub view run next to it."""
-        return self.github_panel._worker is not None and self.github_panel._worker.isRunning()
+        return self.github_panel._writing(str(self.controller.working_dir))
 
     def _take_github_prompt(self, text: str, folder: str) -> None:
         """Leave a request in the composer. It was made with text from GitHub, so the user reads it and sends it."""
@@ -1307,6 +1621,10 @@ class MainWindow(QMainWindow):
                     seen.add(resolved)
         except Exception:
             pass
+        for known in self._known_folders:
+            if known not in seen and Path(known).is_dir():
+                self.project_combo.addItem(icon("folder"), Path(known).name or known, known)
+                seen.add(known)
         self.project_combo.addItem(icon("folder"), "Abrir otra carpeta…", "__OPEN__")
         self.project_combo.setCurrentIndex(0)
         self.project_combo.setToolTip(f"Proyecto activo: {current}\nCtrl+O para abrir otro")
@@ -1369,8 +1687,8 @@ class MainWindow(QMainWindow):
 
     def _branch_from_message(self, index: int) -> None:
         """Seguir desde aquí en un chat nuevo, sin tocar esta conversación."""
-        if self._worker is not None and self._worker.isRunning():
-            self.chat.add_system_message("Detén el turno actual antes de ramificar.")
+        if self._running_worker(self.controller.working_dir, self._session_id):
+            self.chat.add_system_message("Detén el turno de esta conversación antes de ramificarla.")
             return
         records = self.chat.message_records()
         if not 0 <= index < len(records):
@@ -1386,8 +1704,8 @@ class MainWindow(QMainWindow):
 
     def _retry_from_message(self, index: int) -> None:
         """Reintentar regenerando en una rama nueva; el historial no se pierde."""
-        if self._worker is not None and self._worker.isRunning():
-            self.chat.add_system_message("Detén el turno actual antes de reintentar.")
+        if self._running_worker(self.controller.working_dir, self._session_id):
+            self.chat.add_system_message("Detén el turno de esta conversación antes de reintentar.")
             return
         records = self.chat.message_records()
         if not 0 <= index < len(records):
@@ -1411,17 +1729,44 @@ class MainWindow(QMainWindow):
         self.chat.add_system_message("Reintentando en una rama nueva; la conversación original quedó intacta.")
         self._start_agent(prompt)
 
-    def _retry_last_prompt(self, prompt: str) -> None:
-        if prompt:
-            self._start_agent(prompt)
+    #: Resuming sends this instead of the original prompt: the failed turn's
+    #: wire (tools already done included) is already in the conversation, so
+    #: repeating the prompt would duplicate it and invite redoing the tools.
+    _RESUME_PROMPT = ("Continúa exactamente desde donde quedó el turno anterior, que se cortó "
+                      "por un fallo del proveedor. No repitas las herramientas ya hechas ni "
+                      "lo ya dicho; sigue con el paso que faltaba.")
+
+    def _retry_last_prompt(self, prompt: str, *, resume: bool = False, compact: bool = False) -> None:
+        if not prompt:
+            self.chat.add_system_message("No puedo reintentar: no quedó guardado el mensaje de ese turno. Escríbelo otra vez y lo lanzo.")
+            return
+        if self._running_worker(self.controller.working_dir, self._session_id):
+            self.chat.add_system_message("No puedo reintentar todavía: el turno de esta conversación sigue en marcha o reconectando. Espera o pulsa Detener.")
+            return
+        self._start_agent(self._RESUME_PROMPT if resume else prompt, compact_first=compact)
+
+    def _retry_now(self) -> None:
+        if self._worker is None or not self._worker.isRunning() or not self._worker.retry_now():
+            self.chat.add_system_message("No se puede reintentar ya: el proveedor pidió esa espera o ya no hay reconexión en curso.")
 
     def _retry_with_model(self, new_model: str) -> None:
         if new_model:
             if self.model_combo.findText(new_model) < 0:
                 self.model_combo.addItem(model_icon(new_model), new_model)
             self.model_combo.setCurrentText(new_model)
-        if self._last_prompt:
-            self._start_agent(self._last_prompt)
+        self._retry_last_prompt(self._last_prompt, resume=True)
+
+    def _retry_with_provider(self, new_provider: str) -> None:
+        index = self.provider_combo.findData(new_provider)
+        if index < 0:
+            self.chat.add_system_message(f"No puedo cambiar a {new_provider}: ya no está en tus conexiones. Revísalas en Conexiones.")
+            self.open_providers()
+            return
+        self.provider_combo.setCurrentIndex(index)  # fills its models
+        if not self.model_combo.currentText().strip():
+            self.chat.add_system_message(f"{new_provider} no tiene modelo elegido; elige uno y pulsa Reintentar mismo modelo.")
+            return
+        self._retry_last_prompt(self._last_prompt, resume=True)
 
     def _open_workspace(self) -> None:
         chosen = QFileDialog.getExistingDirectory(
@@ -1430,8 +1775,8 @@ class MainWindow(QMainWindow):
             self._switch_workspace(chosen)
 
     def _switch_workspace(self, chosen: str) -> None:
-        if self._agent_busy() or self._github_busy() or self._host_tool_busy():
-            self.chat.add_system_message("Espera a que termine el turno o la operación Git antes de cambiar de proyecto.")
+        if self._github_busy() or self._host_tool_busy():
+            self.chat.add_system_message("Espera a que termine la operación Git de esta carpeta antes de cambiar de proyecto. Los turnos del agente siguen en su branch.")
             return
         if self.editor_panel.dirty():
             self.chat.add_system_message("Conserva o guarda el borrador del editor antes de cambiar de proyecto.")
@@ -1472,14 +1817,18 @@ class MainWindow(QMainWindow):
         self._set_permissions("normal")
         self._bash_allow_session = None
         self._session_id = None
-        self.conversations_panel.set_current(self._session_id)
+        self._worker = None
+        self.chat.set_status_ready()
+        self.chat.clear_steer_queue()
+        self.conversations_panel.set_current(None, str(chosen))
         self._provider_replacement_required = False
         self._total_tokens_estimated = 0
         self.context_meter.reset()
         self._update_context_meter(0)
         self.panel_bar.conversation_title.setText("Nueva conversación")
         self.chat.clear_log()
-        self.conversations_panel.refresh()
+        # set_current above already rebuilt the sidebar; a second refresh
+        # only froze the switch (and the wipe) for another full rebuild.
         self.workspace.set_root(str(chosen))
         self.chat.bay.set_project(chosen)
         if getattr(self, "worktrees_panel", None) is not None:
@@ -1617,17 +1966,26 @@ class MainWindow(QMainWindow):
             self.model_ping_button.setVisible(not compact_text and not self.chat._compact)
             self.model_ping_badge.setVisible(not compact_menu and getattr(self, "_ping_badge_requested", False))
 
-    def _start_agent(self, prompt: str) -> None:
+    def _start_agent(self, prompt: str, *, compact_first: bool = False) -> None:
         if self.controller.working_dir.resolve() in {Path.home().resolve(), Path("/")}:
             self.chat.input.setPlainText(prompt)
             self.chat.add_system_message("Abre una carpeta concreta como proyecto (Ctrl+O) antes de enviar. La carpeta personal y la raíz del sistema no se exponen al modelo como proyecto.")
             return
         if self._github_busy() or self._host_tool_busy():
             self.chat.input.setPlainText(prompt)
-            self.chat.add_system_message("Espera a que termine la operación Git antes de enviar otro turno.")
+            self.chat.add_system_message(
+                "Espera a que termine la operación Git de esta carpeta antes de enviar otro turno."
+                if self._github_busy() else
+                "Espera a que terminen las pruebas en curso antes de enviar otro turno.")
             return
-        if self._worker is not None and self._worker.isRunning():
-            self.chat.add_system_message("El agente sigue trabajando; espera o pulsa Detener.")
+        running = self._running_worker(self.controller.working_dir, self._session_id)
+        if running is not None:
+            # Steer like the TUI: queue it for the next step, never cancel.
+            if running.queue_steer(prompt):
+                self.chat.add_steer_queued(prompt)
+            else:
+                self.chat.input.setPlainText(prompt)
+                self.chat.add_system_message("Cola de steer llena (8); tu texto quedó en la caja.")
             return
         if self._provider_replacement_required:
             self.chat.input.setPlainText(prompt)
@@ -1651,8 +2009,18 @@ class MainWindow(QMainWindow):
             self.open_providers()
             return
         if self._session_id is None:
-            self._session_id = self.controller.conversations.create()
-            self.conversations_panel.set_current(self._session_id)
+            branch = ""
+            try:
+                import subprocess as _sp
+                branch = _sp.run(["git", "-C", str(self.controller.working_dir),
+                                  "rev-parse", "--abbrev-ref", "HEAD"],
+                                 capture_output=True, text=True, timeout=2).stdout.strip()
+                if branch == "HEAD":
+                    branch = ""
+            except Exception:
+                branch = ""
+            self._session_id = self.controller.conversations.create(branch=branch)
+            self.conversations_panel.set_current(self._session_id, str(self.controller.working_dir.resolve()))
         self.chat.live = True
         self._flight = None
         self.context_meter.begin_turn()
@@ -1685,29 +2053,54 @@ class MainWindow(QMainWindow):
         self.chat.add_system_message(
             f"Inicio de turno · provider: {provider}, modelo: {model}, "
             f"modo: {self.controller.mode()}, {turns_text}")
+        others = [w for w in self._workers.values() if w.isRunning()]
+        if others:
+            same_folder = [w for w in others if Path(w.working_dir).resolve()
+                           == self.controller.working_dir.resolve()]
+            if same_folder:
+                self.chat.add_system_message(
+                    "Turno en paralelo en la misma carpeta: otro turno sigue "
+                    "corriendo aquí. Las escrituras se serializan con el lock "
+                    "de edición de la carpeta y una propuesta preparada sobre "
+                    "una base ya cambiada se niega como STALE_PROPOSAL; nada "
+                    "se pisa en silencio.")
+            else:
+                names = ", ".join(sorted({
+                    Path(w.working_dir).name or str(w.working_dir) for w in others}))
+                self.chat.add_system_message(
+                    f"Turno en paralelo: {len(others)} turno(s) sigue(n) "
+                    f"corriendo en {names}; este arranca el suyo en "
+                    f"{self.controller.working_dir.name}.")
 
         self._worker = AgentWorker(
             self.controller, prompt, provider, model,
             max_turns=(configured_turns if configured_turns > 0 else None),
             session_id=self._session_id,
-            attachments=staged_attachments or None)
+            attachments=staged_attachments or None, compact_first=compact_first)
         self._worker.approval_mode = self._permissions
         session_key = (self._session_id, str(self.controller.working_dir.resolve()))
-        self._worker.allow_bash_session = self._bash_allow_session == session_key
+        self._worker.allow_bash_session = (
+            session_key in self._bash_allow_sessions
+            or self._bash_allow_session == session_key)
         self.permissions.setEnabled(False)
-        self._worker.text_chunk.connect(self._on_chunk)
-        self._worker.usage_reported.connect(self._on_usage_reported)
-        self._worker.traffic.connect(self.context_meter.feed)
-        self._worker.progress.connect(self._on_meter_progress)
-        self._worker.reasoning_chunk.connect(self._on_reasoning)
-        self._worker.progress.connect(self.chat.set_agent_progress)
-        self._worker.tool_call.connect(self._on_tool_call)
-        self._worker.tool_result.connect(self._on_tool_result)
-        self._worker.approval_requested.connect(self._on_approval_requested)
-        self._worker.session_done.connect(self._on_session_done)
-        self._worker.agent_error.connect(self._on_agent_error)
-        self._worker.finished.connect(self._worker_finished)
-        self._worker.start()
+        worker = self._worker
+        self._workers[self._worker_key(worker.working_dir, worker.session_id)] = worker
+        worker.text_chunk.connect(lambda chunk, w=worker: self._on_chunk(chunk) if self._is_current_worker(w) else None)
+        worker.usage_reported.connect(lambda event, w=worker: self._on_usage_reported(event) if self._is_current_worker(w) else None)
+        worker.traffic.connect(lambda n, w=worker: self.context_meter.feed(n) if self._is_current_worker(w) else None)
+        worker.progress.connect(lambda event, w=worker: self._on_meter_progress(event) if self._is_current_worker(w) else None)
+        worker.reasoning_chunk.connect(lambda chunk, w=worker: self._on_reasoning(chunk) if self._is_current_worker(w) else None)
+        worker.progress.connect(lambda event, w=worker: self.chat.set_agent_progress(event) if self._is_current_worker(w) else None)
+        worker.tool_call.connect(lambda event, w=worker: self._on_tool_call(event) if self._is_current_worker(w) else None)
+        worker.tool_result.connect(lambda event, w=worker: self._on_tool_result(event) if self._is_current_worker(w) else None)
+        worker.approval_requested.connect(lambda *a, w=worker: self._on_approval_requested(*a, worker=w))
+        worker.session_done.connect(lambda sid, w=worker: self._on_session_done(sid, worker=w))
+        worker.agent_error.connect(lambda msg, w=worker: self._on_agent_error(msg, worker=w))
+        worker.steer_applied.connect(lambda text, w=worker: self.chat.mark_steer_applied(text) if self._is_current_worker(w) else None)
+        worker.steer_leftover.connect(lambda text, w=worker: self._on_steer_leftover(text, w))
+        worker.finished.connect(lambda w=worker: self._worker_finished(w))
+        self.conversations_panel.refresh()
+        worker.start()
 
     def _on_chunk(self, chunk: str) -> None:
         if not self._stream_active:
@@ -1723,19 +2116,30 @@ class MainWindow(QMainWindow):
             self._stream_active = True
         self.chat.append_reasoning(chunk)
 
-    def _on_approval_requested(self, approval_id: str, tool_name: str, args: dict, diff: str) -> None:
+    def _on_steer_leftover(self, text: str, worker) -> None:
+        # Already persisted for the next turn by ConversationService; say so.
+        if self._is_current_worker(worker):
+            self.chat.clear_steer_queue()
+            self.chat.add_system_message(f"Steer guardado para el siguiente turno (llegó al cerrar): {text}")
+        self.conversations_panel.refresh()
+
+    def _on_approval_requested(self, approval_id: str, tool_name: str, args: dict, diff: str, worker=None) -> None:
         kind = args.get("approval_kind")
         if kind in {"bash", "share_output"}:
-            worker = self._worker
-            if not worker or self.sender() is not worker:
+            worker = worker or self._worker
+            if not worker:
                 return
             from PySide6.QtWidgets import QCheckBox, QPlainTextEdit
+            origin = self._worker_origin(worker)
             dialog = QDialog(self)
             dialog.resize(720, 500 if kind == "bash" else 450)
             dialog.setWindowTitle(
-                "Bash" if kind == "bash" else "Revisar salida privada"
-            )
+                ("Bash" if kind == "bash" else "Revisar salida privada")
+                + f" · {origin}")
             layout = QVBoxLayout(dialog)
+            origin_label = QLabel(f"Conversación: {origin}")
+            origin_label.setObjectName("approvalOrigin")
+            layout.addWidget(origin_label)
             session_switch = None
             if kind == "bash":
                 warning = QLabel(BASH_WARNING[False])
@@ -1779,19 +2183,26 @@ class MainWindow(QMainWindow):
             accepted = dialog.exec() == QDialog.DialogCode.Accepted
             allow_for_session = accepted and session_switch is not None and session_switch.isChecked()
             dialog.deleteLater()
-            if worker is self._worker and worker.isRunning():
+            if worker.isRunning():
                 decision = "conversation" if allow_for_session else accepted
                 if allow_for_session:
-                    session_key = (self._session_id, str(self.controller.working_dir.resolve()))
+                    session_key = (
+                        str(getattr(worker, "session_id", "") or self._session_id or ""),
+                        str(Path(getattr(worker, "working_dir", None)
+                                 or self.controller.working_dir).resolve()))
                     self._bash_allow_session = session_key
+                    self._bash_allow_sessions.add(session_key)
                     worker.allow_bash_session = True
                 worker.resolve_approval(approval_id, decision)
             return
         self.changes_panel.refresh()
-        card = self.chat.add_approval_card(approval_id, tool_name, args, diff)
+        owner = worker or self._worker
+        card = self.chat.add_approval_card(
+            approval_id, tool_name, args, diff,
+            origin=self._worker_origin(owner) if owner is not None else "")
         card.decision_made.connect(
-            lambda approved, aid=approval_id: self._worker.resolve_approval(aid, approved)
-            if self._worker is not None else None
+            lambda approved, aid=approval_id, w=owner: w.resolve_approval(aid, approved)
+            if w is not None else None
         )
         # Drawn after the answer is on its way: the scenery can never hold a decision.
         card.decision_made.connect(lambda approved, c=card: self._approval_answered(c, approved))
@@ -1883,18 +2294,27 @@ class MainWindow(QMainWindow):
                 self.editor_panel.open_file(str(self.editor_panel.current_path))
                 self._refresh_diff()
 
-    def _on_session_done(self, session_id: str) -> None:
+    def _on_session_done(self, session_id: str, worker=None) -> None:
+        if worker is not None and not self._is_current_worker(worker):
+            self.conversations_panel.refresh()
+            return
         self.chat.end_assistant_stream()
         self._stream_active = False
         cancelled = self._worker is not None and self._worker._cancelled
         self.chat.finish_turn(not cancelled)
-        if cancelled:  # a normal finish is already shown by the status line; only flag the exception
+        self.chat.set_status_ready()
+        if cancelled:
             self.chat.add_system_message("Turno detenido · respuesta parcial conservada")
         self._update_statusbar()
         self.resident_panel._refresh_lists()
         self.conversations_panel.refresh()
 
-    def _worker_finished(self) -> None:
+    def _worker_finished(self, worker=None) -> None:
+        if worker is not None:
+            self._workers.pop(self._worker_key(worker.working_dir, worker.session_id), None)
+            if not self._is_current_worker(worker):
+                self.conversations_panel.refresh()
+                return
         self.context_meter.end_turn()
         self.systems_panel.set_activity()
         self.permissions.setEnabled(True)
@@ -1908,14 +2328,44 @@ class MainWindow(QMainWindow):
             self._pending_new_session = False
             self._new_session()
 
-    def _on_agent_error(self, message: str) -> None:
+    def _on_agent_error(self, message: str, worker=None) -> None:
+        if worker is not None and not self._is_current_worker(worker):
+            self.conversations_panel.refresh()
+            return
         self.chat.end_assistant_stream()
         self.chat.finish_turn(False)
         self._stream_active = False
         self.chat.set_status_error(message)
+        diagnostic = getattr(self._worker, "last_diagnostic", {}) or {}
+        kind = diagnostic.get("kind", "")
+        retry = diagnostic.get("retry", {}) or {}
+        # A rate limit is an account limit: the honest exits are waiting,
+        # shrinking the context each step resends, or another provider.
+        # Another model of the same provider is a dead end and is not offered.
+        if kind == "rate" or "PROVIDER_HTTP_429" in message:
+            kind = "rate"
+            lines = [message]
+            if retry.get("exhausted"):
+                lines.append(f"La reconexión automática ya lo intentó {retry.get('attempts', 0)} veces "
+                             f"durante {retry.get('elapsed', 0)} s (horario 5 s → 10 s → 30 s hasta 3:00) y el límite sigue.")
+            if retry.get("used_last_minute"):
+                ceiling = retry.get("ceiling")
+                lines.append(f"Estimado por este IDE: ~{round(retry['used_last_minute'] / 1000)}k tok/min enviados "
+                             "en el último minuto" + (f", techo aprendido ~{round(ceiling / 1000)}k tok/min." if ceiling
+                             else "; el proveedor no declara su límite exacto y otros programas con la misma clave no se ven desde aquí."))
+            if retry.get("context_tokens"):
+                lines.append(f"Cada paso reenvía ~{round(retry['context_tokens'] / 1000)}k tokens de contexto; "
+                             "compactarlo deja sitio dentro del minuto.")
+            if retry.get("provider_wait"):
+                lines.append(f"El proveedor pidió esperar {round(retry['provider_wait'])} s; no se reintenta antes de eso.")
+            message = chr(10).join(lines)
         actions = []
         if self._last_prompt:
-            actions.append(("Reintentar mismo modelo", lambda p=self._last_prompt: self._retry_last_prompt(p)))
+            actions.append(("Reintentar mismo modelo",
+                            lambda p=self._last_prompt: self._retry_last_prompt(p, resume=True)))
+            if kind == "rate":
+                actions.append(("Compactar contexto y reintentar",
+                                lambda p=self._last_prompt: self._retry_last_prompt(p, resume=True, compact=True)))
         actions.append(("Revisar Providers", self.open_providers))
 
         provider = self.provider_combo.currentData() or ""
@@ -1947,8 +2397,13 @@ class MainWindow(QMainWindow):
                 if m not in candidates:
                     candidates.append(m)
 
-        switcher = (candidates, current_model, self._retry_with_model) if self._last_prompt else None
-        card = self.chat.add_recovery_card("Error en el turno del agente", message, actions, model_switcher=switcher)
+        switcher = (candidates, current_model, self._retry_with_model) if self._last_prompt and kind != "rate" else None
+        provider_switcher = None
+        if kind == "rate" and self._last_prompt:
+            others = [name for name in self.controller.providers() if name != provider]
+            provider_switcher = (others, provider, self._retry_with_provider)
+        card = self.chat.add_recovery_card("Error en el turno del agente", message, actions,
+                                           model_switcher=switcher, provider_switcher=provider_switcher)
         # Trigger background model discovery for this provider if we don't have its live catalog yet
         if provider and provider not in self._discovered_models and hasattr(self.config_panel, "discover_models_silent"):
             def _fill_card(models_list, c=card, cur=current_model):
@@ -1965,12 +2420,15 @@ class MainWindow(QMainWindow):
             self.config_panel.discover_models_silent(provider, _fill_card)
 
     def _stop_agent(self) -> None:
-        if self._worker is not None and self._worker.isRunning():
-            if self._worker._cancelled:
-                return
-            self.chat.set_status_stopping()
-            self._worker.cancel()
-            self.chat.add_system_message("Detención solicitada · se conservará la respuesta parcial recibida.")
+        # Solo el turno de la conversación visible, resuelto por su clave:
+        # con turnos en paralelo, Detener nunca cancela el de otra.
+        worker = self._running_worker(self.controller.working_dir, self._session_id)
+        if worker is None or getattr(worker, "_cancelled", False):
+            return
+        self._worker = worker
+        self.chat.set_status_stopping()
+        worker.cancel()
+        self.chat.add_system_message("Detención solicitada · se conservará la respuesta parcial recibida.")
 
     #: Bounded close: never wait longer than this per worker, never retry more than this.
     CLOSE_WAIT_MS = 1500
@@ -1978,7 +2436,7 @@ class MainWindow(QMainWindow):
 
     def _running_workers(self) -> list:
         """Every QThread worker the window owns that is currently running."""
-        candidates = []
+        candidates = list(self._workers.values())
         for owner, attr in ((self, "_worker"), (self, "_ping_worker"), (self.config_panel, "_worker"),
                             (self.config_panel.subscriptions, "_worker"),
                             (self.github_panel, "_worker"), (self.tests_panel, "_worker"),

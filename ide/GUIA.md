@@ -120,12 +120,25 @@ sesiones con cuenta (OAuth) no son claves y no se copian.
 ### Cuando el proveedor falla
 
 El error dice la causa: límite de uso, saldo, clave, permiso, modelo que ya no
-existe o conversación que no cabe. Un límite de uso, una caída o un corte se
-reintentan solos: el contador muestra cuánto falta y **Detener** funciona durante
-la espera. Lo que el modelo ya había escrito y los pasos que ya hizo se conservan.
-Algunos proveedores limitan los tokens por minuto de toda la cuenta; cuando el IDE
-recibe ese aviso aprende el tope, espacia los pasos y acorta los resultados viejos
-de herramientas. Nunca acorta lo que escribiste tú.
+existe o conversación que no cabe. Un límite de uso, una caída del servidor, un
+corte de red o un timeout se reconectan solos durante tres minutos desde el
+primer fallo: cada 5 s hasta los 30 s, cada 10 s hasta 1:30 y cada 30 s hasta
+3:00. Si el proveedor pide esperar más (retry-after), se respeta y nunca se
+reintenta antes. La espera muestra intento, cuenta atrás y cuánto queda de
+reconexión; **Detener** cancela de verdad y **Reintentar ya** salta la espera
+solo cuando el proveedor no la pidió. Solo se reintenta la llamada que falló:
+las herramientas ya hechas no se repiten y lo ya escrito se conserva. Clave
+inválida, saldo, permiso, modelo inexistente y petición inválida no se
+reintentan: fallan rápido con su causa.
+
+Algunos proveedores (Adaption) limitan los tokens por minuto de toda la cuenta,
+entre todos sus modelos: cambiar de modelo dentro del mismo proveedor no lo
+evita, porque cada paso reenvía la conversación completa. Cuando el IDE recibe
+ese aviso aprende el tope, espacia los pasos, acorta los resultados viejos de
+herramientas y muestra una estimación de los tok/min que él mismo envió. Si la
+reconexión se agota, la tarjeta ofrece reintentar el mismo modelo continuando
+el turno, compactar el contexto y reintentar, o cambiar de proveedor. Nunca se
+acorta lo que escribiste tú.
 
 ### Actualizar el IDE
 

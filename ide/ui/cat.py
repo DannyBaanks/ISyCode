@@ -1,4 +1,5 @@
-"""The cat from the logo, walking on the composer, over a line that moves with the model's text."""
+"""The cat from the logo, walking on the composer box, whose top border ripples
+with the model's token speed; at rest it sleeps over the tok/s counter."""
 
 from __future__ import annotations
 
@@ -16,6 +17,30 @@ from .motion import FAST, motion
 
 READ = {"read", "list", "glob", "grep", "search", "tree", "find", "query", "scan", "git", "recall"}
 WRITE = {"write", "edit", "patch", "multi_edit", "apply_patch"}
+
+
+def border_amplitude(rate: float | None) -> float:
+    """How high the box's top border ripples, in pixels, for a live tok/s.
+
+    Nothing at rest, a swell for a trickle, capped so a fast model cannot
+    throw the border into the status line. Log-shaped: 10 tok/s already
+    shows, 150 tok/s is nearly the cap.
+    """
+    if not rate or rate <= 0:
+        return 0.0
+    return min(9.0, 4.5 * math.log10(1 + rate / 4.0))
+
+
+def wave_envelope(x: float, width: float, left_flat: float, right_flat: float) -> float:
+    """0 over the figure zones at both ends, 1 in the middle stretch.
+
+    The border stays flat where the numbers live (context left, tok/s
+    right) and ripples only between them, easing in over 70 px.
+    """
+    def ramp(distance: float) -> float:
+        t = max(0.0, min(1.0, distance / 70.0))
+        return t * t * (3 - 2 * t)
+    return ramp(x - left_flat) * ramp(right_flat - x)
 
 
 def pose_for(phase: str, tool: str = "") -> str:
@@ -203,14 +228,16 @@ def draw_malbolgato(p: QPainter, x: float, y: float, facing: int, pose: str,
 
 
 class ComposerLife(QWidget):
-    """A transparent strip over the composer's top edge: the cat, and the tide under its paws.
+    """A transparent strip over the composer box's top edge: the cat, and the
+    border rippling under its paws with the live token speed.
 
-    The tide only rises when text really arrives, so a flat line means the
-    model has sent nothing.
+    The ripple only rises while tokens really arrive, so a flat border
+    means the model has sent nothing. It stays flat over the figure zones;
+    the cat's home is the flat stretch over the tok/s counter, where it sleeps.
     """
 
     RISE = 80       # keeps the full jump arc inside the transparent overlay
-    DEPTH = 22      # how far the light of the tide reaches into the box
+    DEPTH = 22      # how far below the top edge the overlay may paint
     JUMP_HEIGHT = 36
     GESTURE = 0.6   # seconds each gesture lasts at least: real tools finish in milliseconds
 
@@ -229,7 +256,9 @@ class ComposerLife(QWidget):
         self.x = -1.0
         self.facing = -1
         self.energy = 0.0       # letters received lately
-        self.level = 0.0        # height of the tide, 0 to 1
+        self.level = 0.0        # fallback ripple height, 0 to 1, without a meter
+        self.meter = None       # TokenMeter inside the box, set by ChatPanel.set_meter
+        self._amp = 0.0         # border ripple amplitude in px, smoothed
         self.phase = 0.0
         self._jumping = False
         self._jump_elapsed = 0.0
@@ -319,7 +348,7 @@ class ComposerLife(QWidget):
         self.setVisible(motion().shows())
         alive = (
             self.busy or self.queue or self._jumping or self.pose in {"joy", "home"}
-            or self.level > 0.02 or self.energy > 1
+            or self.level > 0.02 or self.energy > 1 or self._amp > 0.05
         )
         if alive and motion().moves():
             motion().start(self, FAST)
@@ -333,10 +362,16 @@ class ComposerLife(QWidget):
         self.hold = max(0.0, self.hold - dt)
         if self.hold == 0 and self.queue:
             self._turn_to(self.queue.pop(0))
-        # Letters received lately become the height of the tide.
+        # Letters received lately become the fallback ripple; with a meter,
+        # the border is guided by its live tok/s, estimated or reported.
         self.energy *= math.exp(-dt * 2.2)
         self.level += (min(1.0, self.energy / 70) - self.level) * (1 - math.exp(-dt * 5))
-        self.phase += dt * (1.6 + 5 * self.level)
+        rate = self.meter.speed()[0] if self.meter is not None else None
+        target = border_amplitude(rate) if self.meter is not None else self.level * 9.0
+        self._amp += (target - self._amp) * (1 - math.exp(-dt * 4))
+        if self._amp < 0.02:
+            self._amp = 0.0
+        self.phase += dt * (1.6 + 0.55 * self._amp)
         before = self._cat_rect()
         if self._jumping:
             self._jump_elapsed += dt
@@ -360,7 +395,7 @@ class ComposerLife(QWidget):
                     self.x, self.facing = right, -1
                     if self.pose == "home":
                         self._turn_to("sleep")
-        if self.level > 0.02:
+        if self._amp > 0.02:
             self._repaint(self.rect())
         else:  # only the cat moved
             self.level = 0.0
@@ -384,7 +419,7 @@ class ComposerLife(QWidget):
             return
         if end + 40.0 < self.x:
             return
-        right = max(34.0, self.width() - 38.0)
+        right = self.home_x()
         target = min(right, max(self.x + 45.0, end + 48.0))
         if not motion().moves():
             self.x = target
@@ -407,59 +442,57 @@ class ComposerLife(QWidget):
             return None
         return max(0.0, min(1.0, self._jump_elapsed / self._jump_duration))
 
+    def home_x(self) -> float:
+        """Over the tok/s counter at the right end: where the cat sleeps."""
+        return max(38.0, self.width() - 64.0)
+
     def _track(self) -> tuple[float, float]:
-        right = self.width() - 38.0
+        right = self.home_x()
         return min(right, 34.0 if self.step else max(34.0, self._text_end() + 40)), right
 
-    def _wave(self, x: float, back: bool = False) -> float:
-        """Height of the water at ``x``, below zero towards the chat."""
-        if self.level <= 0.02:
+    def _flat_zones(self) -> tuple[float, float]:
+        if self.meter is not None and self.meter.isVisible():
+            left, right = self.meter.flat_zones()
+            return left + 1, right + 1  # the strip sits inside the box border
+        return max(150.0, self._text_end() + 40), max(150.0, self.width() - 150.0)
+
+    def _border_lift(self, x: float) -> float:
+        """How far the top border rises at ``x``; flat over the figures."""
+        if self._amp <= 0.02:
             return 0.0
-        edge = min(1.0, max(0.0, min(x - 14, self.width() - 14 - x) / 60))
-        if back:
-            swell = 6.5 * math.sin(x * 0.023 + self.phase * 1.3 + 1) + 2.5 * math.sin(x * 0.052 - self.phase * 2)
-        else:
-            swell = 6.0 * math.sin(x * 0.031 - self.phase * 1.7) + 3.0 * math.sin(x * 0.067 + self.phase * 2.3)
-        # It stays low under the status text, and grows past it.
-        calm = min(1.0, max(0.0, (self._calm + 50 - x) / 50)) if self._calm else 0.0
-        swell += (math.sqrt(swell * swell + 4) * 0.8 - swell) * calm
-        return edge * self.level * (swell + 1.5)
+        left_flat, right_flat = self._flat_zones()
+        swell = 0.62 + 0.38 * math.sin(x * 0.045 - self.phase * 2.2) * math.sin(x * 0.013 + self.phase)
+        return self._amp * wave_envelope(x, self.width(), left_flat, right_flat) * swell
 
-    _calm = 0.0
+    def _paint_border_wave(self, p: QPainter) -> None:
+        """The box's top border, rippling between the figure zones.
 
-    def _paint_tide(self, p: QPainter) -> None:
+        Filled with the box's own colour down to the straight border, so the
+        edge itself seems to swell; the crest carries the accent line.
+        """
         width = self.width()
-        self._calm = self._text_end()
         ground = self.RISE + 0.5
-        clear = QColor(theme.ACCENT)
-        clear.setAlpha(0)
-        for back, color, alpha in ((True, "#7a7cff", 120), (False, theme.ACCENT, 150)):
-            crest = QPainterPath(QPointF(14, ground))
-            x = 14.0
-            while x < width - 14:
-                x = min(width - 14.0, x + 12)
-                crest.lineTo(x, ground + self._wave(x, back))
-            water = QPainterPath(crest)
-            foot = ground + self.DEPTH - 1
-            water.quadTo(width - 24, foot, width - 80, foot)
-            water.lineTo(80, foot)
-            water.quadTo(24, foot, 14, ground)
-            fill = QLinearGradient(0, ground - 9, 0, ground + self.DEPTH - 1)
-            tone = QColor(color)
-            tone.setAlpha(round(alpha * self.level))
-            fill.setColorAt(0, tone)
-            fill.setColorAt(1, clear)
-            p.fillPath(water, fill)
-            if not back:
-                line = QLinearGradient(0, 0, width, 0)
-                for stop, shade, opacity in ((0, theme.ACCENT, 0), (0.1, theme.ACCENT, 255), (0.5, "#b7c2ff", 255),
-                                             (0.9, theme.ACCENT, 255), (1, theme.ACCENT, 0)):
-                    tone = QColor(shade)
-                    tone.setAlpha(round(opacity * min(1, self.level * 1.8)))
-                    line.setColorAt(stop, tone)
-                p.setPen(QPen(line, 2))
-                p.setBrush(Qt.BrushStyle.NoBrush)
-                p.drawPath(crest)
+        crest = QPainterPath(QPointF(14, ground - self._border_lift(14)))
+        x = 14.0
+        while x < width - 14:
+            x = min(width - 14.0, x + 8)
+            crest.lineTo(x, ground - self._border_lift(x))
+        body = QPainterPath(crest)
+        body.lineTo(width - 14, ground + 2)
+        body.lineTo(14, ground + 2)
+        body.closeSubpath()
+        p.setPen(Qt.PenStyle.NoPen)
+        p.setBrush(QColor(theme.SURFACE_2))
+        p.fillPath(body, QColor(theme.SURFACE_2))
+        line = QLinearGradient(0, 0, width, 0)
+        for stop, shade, opacity in ((0, theme.ACCENT, 0), (0.12, theme.ACCENT, 255), (0.5, "#b7c2ff", 255),
+                                     (0.88, theme.ACCENT, 255), (1, theme.ACCENT, 0)):
+            tone = QColor(shade)
+            tone.setAlpha(round(opacity * min(1.0, self._amp / 3.0)))
+            line.setColorAt(stop, tone)
+        p.setPen(QPen(line, 2))
+        p.setBrush(Qt.BrushStyle.NoBrush)
+        p.drawPath(crest)
 
     def paintEvent(self, event) -> None:  # noqa: N802 (Qt API)
         if not motion().running():
@@ -474,12 +507,14 @@ class ComposerLife(QWidget):
         # first (see _repaint), so the cat lands on fresh background pixels.
         p = QPainter(self)
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
-        if self.level > 0.02 and motion().moves():
+        if self._amp > 0.02 and motion().moves():
             p.save()
             p.translate(0, self.step)
-            self._paint_tide(p)
+            self._paint_border_wave(p)
             p.restore()
-        y = self.RISE + 0.5 + (0 if self.step else self._wave(self.x))
+        y = self.RISE + 0.5 - (0 if self.step else self._border_lift(self.x))
+        if self.pose != "sleep" and self._amp > 0.02 and not self.step:
+            y -= abs(math.sin(self.phase * 1.7)) * min(2.0, self._amp * 0.25)  # rocked by the ripple
         if not self.step and self._text_end() > right - 26 and not self._jumping:
             p.end()
             return

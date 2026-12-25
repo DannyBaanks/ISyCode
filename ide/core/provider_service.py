@@ -32,6 +32,7 @@ class ProviderPreset:
     endpoint: str
     category: str = "API"
     auth: str = "api_key"
+    homepage: str = ""
 
 
 PRESETS = (
@@ -58,7 +59,12 @@ PRESETS = (
     ProviderPreset("lmstudio", "LM Studio", "openai-compatible", "http://127.0.0.1:1234/v1", "Local", "none"),
     ProviderPreset("spur", "SPUR Compute", "openai-compatible", "https://ai.spuric.com/v1"),
     ProviderPreset("adaption", "Adaption", "openai-compatible", "https://api.prod.adaptionlabs.ai/api/v1"),
+    ProviderPreset("utim", "UTIM", "openai-compatible", "https://api.utim.dev/v1", homepage="https://utim.dev/"),
     ProviderPreset("isyco-web", "ISyCo Web", "openai-compatible", "http://127.0.0.1:8792/v1", "Local", "none"),
+    # FreeLLMAPI: router local que encadena las claves free de Danny en muchos
+    # proveedores con failover y cooldown por clave; la IDE solo conoce la
+    # clave local del router y el modelo "auto" deja que la cadena elija.
+    ProviderPreset("freellmapi", "FreeLLMAPI (cadena local)", "openai-compatible", "http://127.0.0.1:3001/v1", "Local", homepage="http://127.0.0.1:3001/"),
 )
 
 
@@ -229,6 +235,87 @@ class ProviderService:
             return ConnectionReport(name, "network_error", "No se pudo conectar. Revisa el endpoint, la red o el servidor local.")
         except (ValueError, TypeError):
             return ConnectionReport(name, "invalid_response", "El endpoint no devolvió un catálogo válido.")
+
+    async def utim_account(self, name: str = "UTIM") -> dict:
+        """Plan and quota of a UTIM account, from its own API with the saved key.
+
+        UTIM has no documented third-party OAuth: its device flow exists for
+        its CLI and hands back the account API key. The IDE therefore uses
+        that key (pasted, or brought with consent from another program) and
+        only reads account state here. Never returns credential material.
+        """
+        key = self.registry.secret_broker.get(name)
+        if not key:
+            return {"state": "credentials_required", "message": "Falta la clave API de UTIM."}
+        headers = {"X-API-Key": key, "Accept": "application/json"}
+        try:
+            async with httpx.AsyncClient(timeout=15, follow_redirects=False) as client:
+                plan = await client.get("https://api.utim.dev/api/user-plan", headers=headers)
+                usage = await client.get("https://api.utim.dev/api/usage", headers=headers)
+        except httpx.RequestError:
+            return {"state": "network_error", "message": "No se pudo consultar la cuenta UTIM."}
+        if plan.status_code in {401, 403}:
+            return {"state": "auth_error", "message": "UTIM rechazó la clave guardada."}
+        if plan.status_code >= 300 or usage.status_code >= 300:
+            return {"state": "http_error", "message": f"UTIM no dio el estado de cuenta (HTTP {plan.status_code}/{usage.status_code})."}
+        try:
+            p, u = plan.json(), usage.json()
+        except ValueError:
+            return {"state": "invalid_response", "message": "UTIM devolvió un estado de cuenta inválido."}
+        return {"state": "ok", "plan": str(p.get("plan_display_name") or p.get("plan") or ""),
+                "is_subscribed": bool(p.get("is_subscribed")),
+                "percent_remaining": u.get("percent_remaining"),
+                "free_requests_remaining": u.get("free_model_requests_remaining"),
+                "free_requests_limit": u.get("free_model_requests_limit")}
+
+    async def freellm_status(self, name: str = "FreeLLMAPI") -> dict:
+        """Estado de la cadena local FreeLLMAPI con la clave guardada.
+
+        El router encadena claves free de muchos proveedores y hace failover
+        solo; aquí solo se comprueba que responde y cuántos modelos ofrece.
+        Nunca devuelve material de credencial.
+        """
+        key = self.registry.secret_broker.get(name)
+        if not key:
+            return {"state": "credentials_required", "message": "Falta la clave local de FreeLLMAPI."}
+        headers = {"Authorization": f"Bearer {key}", "Accept": "application/json"}
+        try:
+            async with httpx.AsyncClient(timeout=10, follow_redirects=False) as client:
+                resp = await client.get("http://127.0.0.1:3001/v1/models", headers=headers)
+        except httpx.RequestError:
+            return {"state": "network_error", "message": "FreeLLMAPI no responde en 127.0.0.1:3001; ¿está corriendo el router?"}
+        if resp.status_code in {401, 403}:
+            return {"state": "auth_error", "message": "FreeLLMAPI rechazó la clave local guardada."}
+        if resp.status_code >= 300:
+            return {"state": "http_error", "message": f"FreeLLMAPI no dio su catálogo (HTTP {resp.status_code})."}
+        try:
+            data = resp.json()
+            ids = [m.get("id") for m in data.get("data", []) if isinstance(m, dict)]
+        except (ValueError, AttributeError):
+            return {"state": "invalid_response", "message": "FreeLLMAPI devolvió un catálogo inválido."}
+        return {"state": "ok", "models": len(ids), "auto": "auto" in ids}
+
+    async def validate_utim_key(self, key: str) -> dict:
+        """Check a pasted UTIM key against the official API before saving it.
+
+        One read-only GET on the models catalog; the key travels only in
+        headers and is never returned, logged or stored here. Saving is
+        the caller's job, and only on state "ok".
+        """
+        key = (key or "").strip()
+        if not key:
+            return {"state": "credentials_required", "message": "Pega primero tu clave API de UTIM."}
+        headers = {"Authorization": f"Bearer {key}", "X-API-Key": key, "Accept": "application/json"}
+        try:
+            async with httpx.AsyncClient(timeout=15, follow_redirects=False) as client:
+                response = await client.get("https://api.utim.dev/v1/models", headers=headers)
+        except httpx.RequestError:
+            return {"state": "network_error", "message": "No se pudo validar la clave: sin conexión con api.utim.dev. No se guardó nada."}
+        if response.status_code in {401, 403}:
+            return {"state": "auth_error", "message": "UTIM rechazó la clave pegada. No se guardó nada; revisa que sea la clave API de tu cuenta."}
+        if response.status_code >= 300:
+            return {"state": "http_error", "message": f"UTIM no pudo validar la clave (HTTP {response.status_code}). No se guardó nada."}
+        return {"state": "ok", "message": "Clave UTIM válida."}
 
     async def ping_model(self, name: str, model: str, *, store: ModelPingStore | None = None) -> PingResult:
         """Send a minimal 'pong' probe to verify live model response and persist latency or error."""

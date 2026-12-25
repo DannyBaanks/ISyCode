@@ -15,8 +15,13 @@ from .base import ProviderError
 
 # Hosts that send their rate limit as HTTP 400 (same list as the terminal).
 RATE_LIMIT_AS_400 = ("adaptionlabs.ai",)
-MAX_WAIT = 90.0
+#: How long automatic reconnection keeps trying, from the first failure.
+RETRY_WINDOW = 180.0
+#: Retry instants (seconds after the first failure): every 5 s to 0:30,
+#: every 10 s to 1:30, every 30 s to 3:00.
+RETRY_OFFSETS = (5, 10, 15, 20, 25, 30, 40, 50, 60, 70, 80, 90, 120, 150, 180)
 _RATE = re.compile(r"rate.?limit|too many requests|quota", re.I)
+_TPM = re.compile(r"tokens? per minute|tokens?/min|tpm\b|per.minute.*token", re.I)
 _WAIT = re.compile(r"(?:retry|try again|wait)[^0-9]{0,24}(\d{1,6}(?:\.\d+)?)\s*(ms|m(?:in)?|s|$|\b)", re.I)
 _CONTEXT = re.compile(r"context.{0,24}(?:length|window|limit)|too many tokens|maximum.{0,24}tokens.{0,40}prompt|prompt is too long", re.I)
 _OUTPUT = re.compile(r"max_(?:completion_)?tokens|maxOutputTokens|num_predict", re.I)
@@ -83,8 +88,16 @@ def http_failure(config, status: int, headers, body: bytes | str) -> ProviderHTT
     limited_400 = status == 400 and host.endswith(RATE_LIMIT_AS_400) and _RATE.search(text)
     if status == 429 or limited_400:
         kind = "rate"
-        message = f"{name} puso un límite de uso (HTTP {status})." + (
-            f" Pide esperar {wait_text(wait)}." if wait else " Espera un poco o cambia de modelo.")
+        # Some gateways cap tokens per minute for the whole account, across
+        # every model (measured on Adaption): switching model cannot help,
+        # and the card must say so instead of offering that dead end.
+        if host.endswith(RATE_LIMIT_AS_400) or _TPM.search(text):
+            message = (f"{name} llegó al límite de tokens por minuto de tu cuenta (HTTP {status}). "
+                       f"Cambiar de modelo dentro de {name} no lo evita: cada paso reenvía "
+                       "la conversación completa y el límite es de la cuenta.")
+        else:
+            message = f"{name} puso un límite de uso (HTTP {status})."
+        message += f" Pide esperar {wait_text(wait)}." if wait else " La reconexión automática sigue intentando."
         if signals.code in {"insufficient_quota", "billing_hard_limit_reached"}:
             kind, message = "credit", f"Tu cuenta de {name} se quedó sin saldo o cuota para {model}."
     elif status == 401:
@@ -127,9 +140,9 @@ def wait_text(seconds: float) -> str:
     return f"{seconds} s" if seconds < 120 else f"{round(seconds / 60)} min"
 
 
-#: Attempts after the first one, by kind of failure.
-RETRIES = {"rate": 4, "server": 3, "transport": 3, "timeout": 1}
-_BACKOFF = {"rate": (5, 15, 30, 60), "server": (2, 6, 15), "transport": (1, 4, 10), "timeout": (1,)}
+#: Failures waiting can fix. Auth, credit, permission, a missing model and a
+#: malformed request fail fast with their real cause instead.
+TRANSIENT = {"rate", "server", "transport", "timeout"}
 
 
 def failure_kind(exc: Exception) -> str:
@@ -142,15 +155,29 @@ def failure_kind(exc: Exception) -> str:
     return ""
 
 
-def retry_wait(exc: Exception, attempt: int) -> float | None:
-    """Seconds to wait before attempt ``attempt + 1``, or None when retrying cannot help."""
-    kind = failure_kind(exc)
-    if attempt >= RETRIES.get(kind, 0):
+def retry_wait(exc: Exception, elapsed: float = 0.0) -> float | None:
+    """Seconds to wait before the next attempt, or None when waiting cannot help
+    or the three minutes of reconnection are used up.
+
+    ``elapsed`` is measured from the first failure of this model call, so the
+    attempts land on RETRY_OFFSETS. A provider ``retry-after`` larger than the
+    next slot wins: never retry before the provider asked, and if it asks for
+    more than the window has left, give up to the manual card instead of
+    pretending the schedule still applies.
+    """
+    if failure_kind(exc) not in TRANSIENT:
+        return None
+    elapsed = max(0.0, float(elapsed))
+    target = next((float(offset) for offset in RETRY_OFFSETS if offset > elapsed + 0.001), None)
+    if target is None:
         return None
     asked = getattr(exc, "wait", None)
     if asked is not None:
-        return None if asked > MAX_WAIT else max(1.0, asked)
-    return float(_BACKOFF[kind][attempt])
+        target = max(target, elapsed + max(0.0, float(asked)))
+    if target > RETRY_WINDOW + 0.001:
+        return None
+    return max(0.0, target - elapsed)
 
 
-__all__ = ["ProviderHTTPError", "failure_kind", "http_failure", "retry_wait", "stream_failure", "wait_text"]
+__all__ = ["ProviderHTTPError", "RETRY_OFFSETS", "RETRY_WINDOW", "TRANSIENT",
+           "failure_kind", "http_failure", "retry_wait", "stream_failure", "wait_text"]

@@ -20,6 +20,7 @@ from pathlib import Path
 from core.github_service import GitHubError, GitSyncService, github_identity
 from core.ide_state import atomic_write, state_home, state_lock
 from core.processes import capture_process
+from core.sensitive_paths import has_sensitive_path_part
 from core.resident.store import utc_now
 
 SKIP = frozenset({"node_modules", "target", "venv", "env", "__pycache__", "site-packages", "zig-out",
@@ -57,12 +58,18 @@ class LocalState:
     changed: int
     untracked: int
     conflicts: int
+    excluded: int = 0       # changes a commit from here can not take (>1 MB, binary, private)
     news: bool = False      # GitHub's main branch is not where this folder last saw it
     copied: bool = False    # GitHub has a branch with this name, whoever pushed it
 
     @property
     def dirty(self) -> int:
         return self.changed + self.untracked + self.conflicts
+
+    @property
+    def pending(self) -> int:
+        """What could actually go in a commit. Excluded files never wait forever as pending."""
+        return max(0, self.dirty - self.excluded)
 
     @property
     def published(self) -> bool:
@@ -270,6 +277,26 @@ def copies_of(repo: str, copies) -> list[LocalCopy]:
     return sorted((copy for copy in copies if copy.matches(repo)), key=rank)
 
 
+def _excluded(folder: Path, name: str) -> bool:
+    """Same reasons the commit dialog gives, cheap enough for a badge."""
+    if name.endswith("/") or has_sensitive_path_part(Path(name)):
+        return True
+    file = folder / name
+    try:
+        if file.is_symlink() or not file.is_file():
+            return True
+        if file.stat().st_size > 1_000_000:
+            return True
+        with file.open("rb") as stream:
+            content = stream.read(1_000_001)
+        if b"\0" in content:
+            return True
+        content.decode("utf-8")
+        return False
+    except (OSError, UnicodeDecodeError):
+        return True
+
+
 async def local_state(folder: str, main: tuple[str, str] | None = None) -> LocalState | None:
     """Offline status. It writes nothing, not even the index of the checkout.
 
@@ -293,7 +320,8 @@ async def local_state(folder: str, main: tuple[str, str] | None = None) -> Local
         return None
     branch = upstream = ""
     ahead = behind = None
-    changed = untracked = conflicts = 0
+    changed = untracked = conflicts = excluded = 0
+    root = Path(folder)
     rows = iter(output.stdout.split(b"\0"))
     for row in rows:
         if row.startswith(b"# branch.head "):
@@ -305,6 +333,10 @@ async def local_state(folder: str, main: tuple[str, str] | None = None) -> Local
             ahead, behind = int(plus), abs(int(minus))
         elif row.startswith(b"1 "):
             changed += 1
+            name = os.fsdecode(row.split(b" ", 8)[8]) if row.count(b" ") >= 8 else ""
+            gone = row[3:5].decode(errors="replace")
+            if name and "D" not in gone and changed + untracked <= 200 and _excluded(root, name):
+                excluded += 1
         elif row.startswith(b"2 "):
             changed += 1
             next(rows, None)  # -z puts the old name of a rename in its own field
@@ -312,6 +344,9 @@ async def local_state(folder: str, main: tuple[str, str] | None = None) -> Local
             conflicts += 1
         elif row.startswith(b"? "):
             untracked += 1
+            name = os.fsdecode(row[2:])
+            if name and changed + untracked <= 200 and _excluded(root, name):
+                excluded += 1
     branch = "" if branch == "(detached)" else branch
 
     async def ask(*arguments):
@@ -343,7 +378,7 @@ async def local_state(folder: str, main: tuple[str, str] | None = None) -> Local
                         break
     except (OSError, TimeoutError, ValueError):
         pass
-    return LocalState(folder, branch, upstream, ahead, behind, changed, untracked, conflicts, news, copied)
+    return LocalState(folder, branch, upstream, ahead, behind, changed, untracked, conflicts, excluded, news, copied)
 
 
 async def local_states(folders, mains: dict | None = None) -> dict[str, LocalState]:
