@@ -7,7 +7,7 @@ appears only when the branch/PR association is actually known.
 
 from pathlib import Path
 
-from PySide6.QtCore import QSize, Qt, Signal
+from PySide6.QtCore import QSize, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QPainter, QPen
 from PySide6.QtWidgets import (QFrame, QHBoxLayout, QLabel, QPushButton,
                                QScrollArea, QVBoxLayout, QWidget)
@@ -107,6 +107,8 @@ class ConversationsPanel(QWidget):
                  "current": True, "running": set()}]
 
     def refresh(self):
+        bar = self.scroll.verticalScrollBar()
+        scroll = bar.value()
         while self._body_layout.count():
             item = self._body_layout.takeAt(0)
             if item.widget():
@@ -117,6 +119,9 @@ class ConversationsPanel(QWidget):
         for group in groups:
             self._body_layout.addWidget(self._group_widget(group))
         self._body_layout.addStretch(1)
+        if scroll:
+            # Rebuilding the rows must not throw the list back to the top.
+            QTimer.singleShot(0, lambda: bar.setValue(min(scroll, bar.maximum())))
 
     def _group_widget(self, group: dict) -> QWidget:
         folder = str(group.get("folder") or "")
