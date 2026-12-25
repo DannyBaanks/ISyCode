@@ -10,7 +10,7 @@ _REAL_CLIENT = httpx.AsyncClient
 
 def test_freellm_preset_is_local_chain():
     preset = next(p for p in PRESETS if p.id == "freellmapi")
-    assert preset.endpoint == "http://localhost:3001/v1"
+    assert preset.endpoint == "http://127.0.0.1:3001/v1"
     assert preset.protocol == "openai-compatible"
     assert preset.category == "Local"
 
@@ -58,7 +58,7 @@ def test_routed_via_header_names_the_chain_link():
         def inject_into_headers(self, name, headers):
             return {**headers, 'Authorization': 'Bearer fixture-key'}
     async def run():
-        provider = OpenAIProvider(ProviderConfig("FreeLLMAPI", "openai-compatible", "auto", "http://localhost:3001/v1"), Creds())
+        provider = OpenAIProvider(ProviderConfig("FreeLLMAPI", "openai-compatible", "auto", "http://127.0.0.1:3001/v1"), Creds())
         await provider.client.aclose()
         frames = [{"choices": [{"delta": {"content": "ok"}, "finish_reason": "stop"}]}]
         def handle(request):

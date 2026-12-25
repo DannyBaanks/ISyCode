@@ -64,7 +64,7 @@ PRESETS = (
     # FreeLLMAPI: router local que encadena las claves free de Danny en muchos
     # proveedores con failover y cooldown por clave; la IDE solo conoce la
     # clave local del router y el modelo "auto" deja que la cadena elija.
-    ProviderPreset("freellmapi", "FreeLLMAPI (cadena local)", "openai-compatible", "http://localhost:3001/v1", "Local", homepage="http://localhost:3001/"),
+    ProviderPreset("freellmapi", "FreeLLMAPI (cadena local)", "openai-compatible", "http://127.0.0.1:3001/v1", "Local", homepage="http://127.0.0.1:3001/"),
 )
 
 
@@ -281,9 +281,9 @@ class ProviderService:
         headers = {"Authorization": f"Bearer {key}", "Accept": "application/json"}
         try:
             async with httpx.AsyncClient(timeout=10, follow_redirects=False) as client:
-                resp = await client.get("http://localhost:3001/v1/models", headers=headers)
+                resp = await client.get("http://127.0.0.1:3001/v1/models", headers=headers)
         except httpx.RequestError:
-            return {"state": "network_error", "message": "FreeLLMAPI no responde en localhost:3001; ¿está corriendo el router?"}
+            return {"state": "network_error", "message": "FreeLLMAPI no responde en 127.0.0.1:3001; ¿está corriendo el router?"}
         if resp.status_code in {401, 403}:
             return {"state": "auth_error", "message": "FreeLLMAPI rechazó la clave local guardada."}
         if resp.status_code >= 300:

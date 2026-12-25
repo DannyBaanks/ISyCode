@@ -327,7 +327,7 @@ class ConfigPanel(QWidget):
             self.model_input.setCurrentText("auto")  # la cadena elige eslabón
         self.profile_title.setText(f"Nueva conexión · {preset.label}")
         self.profile_logo.setPixmap(provider_icon(preset.id, size=28).pixmap(28, 28))
-        self.profile_hint.setText("Cadena local FreeLLMAPI: pega su clave local; con modelo auto el router encadena tus claves free y hace failover solo. Debe estar corriendo en localhost:3001." if preset.id == "freellmapi" else "Conexión local: inicia el servidor antes de consultar." if preset.category == "Local" else "La cuenta UTIM vive en la pestaña Suscripciones (UTIM · cuenta): ahí conectas tu clave y ves plan y cuota. Aquí solo queda la conexión técnica y sus modelos." if preset.id == "utim" else "Introduce tu clave API. No se importan cuentas de suscripción.")
+        self.profile_hint.setText("Cadena local FreeLLMAPI: pega su clave local; con modelo auto el router encadena tus claves free y hace failover solo. Debe estar corriendo en 127.0.0.1:3001." if preset.id == "freellmapi" else "Conexión local: inicia el servidor antes de consultar." if preset.category == "Local" else "La cuenta UTIM vive en la pestaña Suscripciones (UTIM · cuenta): ahí conectas tu clave y ves plan y cuota. Aquí solo queda la conexión técnica y sus modelos." if preset.id == "utim" else "Introduce tu clave API. No se importan cuentas de suscripción.")
         self.remove_button.setEnabled(False)
         self.remove_button.setVisible(False)
         self.add_button.setText("2. Guardar conexión")
