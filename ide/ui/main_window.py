@@ -189,6 +189,8 @@ class MainWindow(QMainWindow):
         self._discovered_models: dict[str, list[str]] = {}
         self._session_id: str | None = None
         self._bash_allow_session: tuple[str, str] | None = None
+        # Permiso Bash por (sesión, carpeta): en paralelo no se pisan.
+        self._bash_allow_sessions: set[tuple[str, str]] = set()
         self._provider_replacement_required = False
         self._pending_new_session = False
         self._close_retries = 0
@@ -666,9 +668,12 @@ class MainWindow(QMainWindow):
 
         # Tests panel
         self.tests_panel = TestsPanel(self.controller)
-        self.tests_panel.busy_guard = lambda: self._agent_busy() or self._github_busy()
+        self.tests_panel.busy_guard = lambda: (
+            self._agent_busy_for(self.controller.working_dir) or self._github_busy())
         self.tests_panel.result_ready.connect(self._host_tool_finished)
-        self.changes_panel.busy_guard = lambda: self._agent_busy() or self._github_busy() or self._host_tool_busy()
+        self.changes_panel.busy_guard = lambda: (
+            self._agent_busy_for(self.controller.working_dir)
+            or self._github_busy() or self._host_tool_busy())
         self.tests_collapsible = self.panel_bar.add_panel(
             "Tests", self.tests_panel, status="")
 
@@ -890,6 +895,8 @@ class MainWindow(QMainWindow):
             return
         self._set_permissions("normal")
         self._bash_allow_session = None
+        self._bash_allow_sessions.discard(
+            (session_id, str(self.controller.working_dir.resolve())))
         self._session_id = session_id
         self._worker = self._running_worker(self.controller.working_dir, session_id)
         self.conversations_panel.set_current(self._session_id, str(self.controller.working_dir.resolve()))
@@ -1284,7 +1291,9 @@ class MainWindow(QMainWindow):
             self._refresh_model_window()  # the list also brought the size of its context
 
     def _set_mode(self, mode) -> None:
-        if self._agent_busy():
+        # El modo vive en un archivo por carpeta y cada turno captura el
+        # suyo al arrancar: solo un turno en ESTA carpeta conserva su modo.
+        if self._running_in_folder(self.controller.working_dir):
             self.chat.add_system_message("El modo del turno activo se conserva hasta que termine.")
         else:
             self.controller.set_mode(mode)
@@ -1294,9 +1303,19 @@ class MainWindow(QMainWindow):
         self._set_mode("coder" if self.controller.mode() == "plan" else "plan")
 
     def _agent_busy(self, folder=None, session_id=None) -> bool:
+        """Sin argumentos: ¿corre algún turno? Con sesión: solo esa."""
         if folder is None and session_id is None:
             return any(w.isRunning() for w in getattr(self, "_workers", {}).values())
         return self._running_worker(folder, session_id) is not None
+
+    def _running_in_folder(self, folder) -> list:
+        """Turnos corriendo en esa carpeta exacta, cualquier conversación."""
+        try:
+            target = Path(folder).resolve()
+        except (OSError, TypeError):
+            return []
+        return [w for w in getattr(self, "_workers", {}).values()
+                if w.isRunning() and Path(w.working_dir).resolve() == target]
 
     def _agent_busy_for(self, folder=None) -> bool:
         """True only when a running turn or host tool works in that same folder.
@@ -1325,10 +1344,36 @@ class MainWindow(QMainWindow):
         return (str(Path(folder).resolve()), str(session_id or ""))
 
     def _running_worker(self, folder=None, session_id=None):
-        if session_id is not None:
-            worker = self._workers.get(self._worker_key(folder or self.controller.working_dir, session_id))
-            return worker if worker is not None and worker.isRunning() else None
-        return next((w for w in self._workers.values() if w.isRunning()), None)
+        """El turno de ESA conversación, o None.
+
+        Sin sesión (conversación nueva, aún sin id) no hay turno propio:
+        devolver «cualquier worker corriendo» hacía que el primer mensaje
+        de una conversación nueva en otra carpeta entrara como steer en
+        el turno ajeno en vez de arrancar el suyo (reporte 24 dic 2026).
+        """
+        if not session_id:
+            return None
+        worker = self._workers.get(
+            self._worker_key(folder or self.controller.working_dir, session_id))
+        return worker if worker is not None and worker.isRunning() else None
+
+    def _worker_origin(self, worker) -> str:
+        """«Carpeta · título» del turno dueño, para aprobaciones."""
+        folder = Path(getattr(worker, "working_dir", None) or self.controller.working_dir)
+        session = str(getattr(worker, "session_id", "") or "")
+        title = ""
+        if session:
+            try:
+                from core.conversations import ConversationStore
+                title = next((str(item.get("title") or "")
+                              for item in ConversationStore(folder).list()
+                              if item.get("id") == session), "")
+            except Exception:
+                title = ""
+        label = folder.name or str(folder)
+        if title and title != "Nueva conversación":
+            return f"{label} · {title[:60]}"
+        return label
 
     def _is_current_worker(self, worker) -> bool:
         return worker is not None and worker is self._worker and \
@@ -1353,6 +1398,10 @@ class MainWindow(QMainWindow):
                         folders = [(f, str(link["repo"]) if f == resolved else r) for f, r in folders]
         except Exception:
             pass
+        for (folder, _session), worker in list(self._workers.items()):
+            if (worker.isRunning() and folder not in {f for f, _ in folders}
+                    and Path(folder).is_dir()):
+                folders.append((folder, ""))
         groups = []
         for folder, repo in folders:
             sessions = ConversationStore(folder).list()
@@ -1782,7 +1831,10 @@ class MainWindow(QMainWindow):
             return
         if self._github_busy() or self._host_tool_busy():
             self.chat.input.setPlainText(prompt)
-            self.chat.add_system_message("Espera a que termine la operación Git antes de enviar otro turno.")
+            self.chat.add_system_message(
+                "Espera a que termine la operación Git de esta carpeta antes de enviar otro turno."
+                if self._github_busy() else
+                "Espera a que terminen las pruebas en curso antes de enviar otro turno.")
             return
         running = self._running_worker(self.controller.working_dir, self._session_id)
         if running is not None:
@@ -1859,6 +1911,24 @@ class MainWindow(QMainWindow):
         self.chat.add_system_message(
             f"Inicio de turno · provider: {provider}, modelo: {model}, "
             f"modo: {self.controller.mode()}, {turns_text}")
+        others = [w for w in self._workers.values() if w.isRunning()]
+        if others:
+            same_folder = [w for w in others if Path(w.working_dir).resolve()
+                           == self.controller.working_dir.resolve()]
+            if same_folder:
+                self.chat.add_system_message(
+                    "Turno en paralelo en la misma carpeta: otro turno sigue "
+                    "corriendo aquí. Las escrituras se serializan con el lock "
+                    "de edición de la carpeta y una propuesta preparada sobre "
+                    "una base ya cambiada se niega como STALE_PROPOSAL; nada "
+                    "se pisa en silencio.")
+            else:
+                names = ", ".join(sorted({
+                    Path(w.working_dir).name or str(w.working_dir) for w in others}))
+                self.chat.add_system_message(
+                    f"Turno en paralelo: {len(others)} turno(s) sigue(n) "
+                    f"corriendo en {names}; este arranca el suyo en "
+                    f"{self.controller.working_dir.name}.")
 
         self._worker = AgentWorker(
             self.controller, prompt, provider, model,
@@ -1867,7 +1937,9 @@ class MainWindow(QMainWindow):
             attachments=staged_attachments or None, compact_first=compact_first)
         self._worker.approval_mode = self._permissions
         session_key = (self._session_id, str(self.controller.working_dir.resolve()))
-        self._worker.allow_bash_session = self._bash_allow_session == session_key
+        self._worker.allow_bash_session = (
+            session_key in self._bash_allow_sessions
+            or self._bash_allow_session == session_key)
         self.permissions.setEnabled(False)
         worker = self._worker
         self._workers[self._worker_key(worker.working_dir, worker.session_id)] = worker
@@ -1916,12 +1988,16 @@ class MainWindow(QMainWindow):
             if not worker:
                 return
             from PySide6.QtWidgets import QCheckBox, QPlainTextEdit
+            origin = self._worker_origin(worker)
             dialog = QDialog(self)
             dialog.resize(720, 500 if kind == "bash" else 450)
             dialog.setWindowTitle(
-                "Bash" if kind == "bash" else "Revisar salida privada"
-            )
+                ("Bash" if kind == "bash" else "Revisar salida privada")
+                + f" · {origin}")
             layout = QVBoxLayout(dialog)
+            origin_label = QLabel(f"Conversación: {origin}")
+            origin_label.setObjectName("approvalOrigin")
+            layout.addWidget(origin_label)
             session_switch = None
             if kind == "bash":
                 warning = QLabel(BASH_WARNING[False])
@@ -1968,14 +2044,20 @@ class MainWindow(QMainWindow):
             if worker.isRunning():
                 decision = "conversation" if allow_for_session else accepted
                 if allow_for_session:
-                    session_key = (worker.session_id, str(Path(worker.working_dir).resolve()))
+                    session_key = (
+                        str(getattr(worker, "session_id", "") or self._session_id or ""),
+                        str(Path(getattr(worker, "working_dir", None)
+                                 or self.controller.working_dir).resolve()))
                     self._bash_allow_session = session_key
+                    self._bash_allow_sessions.add(session_key)
                     worker.allow_bash_session = True
                 worker.resolve_approval(approval_id, decision)
             return
         self.changes_panel.refresh()
-        card = self.chat.add_approval_card(approval_id, tool_name, args, diff)
         owner = worker or self._worker
+        card = self.chat.add_approval_card(
+            approval_id, tool_name, args, diff,
+            origin=self._worker_origin(owner) if owner is not None else "")
         card.decision_made.connect(
             lambda approved, aid=approval_id, w=owner: w.resolve_approval(aid, approved)
             if w is not None else None
@@ -2196,12 +2278,15 @@ class MainWindow(QMainWindow):
             self.config_panel.discover_models_silent(provider, _fill_card)
 
     def _stop_agent(self) -> None:
-        if self._worker is not None and self._worker.isRunning():
-            if self._worker._cancelled:
-                return
-            self.chat.set_status_stopping()
-            self._worker.cancel()
-            self.chat.add_system_message("Detención solicitada · se conservará la respuesta parcial recibida.")
+        # Solo el turno de la conversación visible, resuelto por su clave:
+        # con turnos en paralelo, Detener nunca cancela el de otra.
+        worker = self._running_worker(self.controller.working_dir, self._session_id)
+        if worker is None or getattr(worker, "_cancelled", False):
+            return
+        self._worker = worker
+        self.chat.set_status_stopping()
+        worker.cancel()
+        self.chat.add_system_message("Detención solicitada · se conservará la respuesta parcial recibida.")
 
     #: Bounded close: never wait longer than this per worker, never retry more than this.
     CLOSE_WAIT_MS = 1500

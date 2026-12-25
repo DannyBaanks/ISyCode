@@ -320,13 +320,17 @@ class ApprovalCard(QFrame):
 
     decision_made = Signal(object)
 
-    def __init__(self, approval_id: str, tool_name: str, arguments: dict, diff: str, parent=None):
+    def __init__(self, approval_id: str, tool_name: str, arguments: dict, diff: str,
+                 parent=None, origin: str = ""):
         super().__init__(parent)
         self.setObjectName("approvalCard")
         self.approval_id = approval_id
         self.tool_name = tool_name
         self.arguments = arguments
         self.diff = diff
+        # Qué conversación pide esto: con turnos en paralelo la tarjeta
+        # puede aparecer viendo otra conversación; debe decir de quién es.
+        self.origin = origin
         self._decided = False
         self._compact_mode = False
         self._approval_shortcuts = []
@@ -421,6 +425,14 @@ class ApprovalCard(QFrame):
         self._wide_need = max(560, title.sizeHint().width() + self._actions.sizeHint().width() + 160)
         header.addWidget(self._actions)
         layout.addWidget(head)
+        self.origin_label = QLabel(f"Conversación: {self.origin}" if self.origin else "")
+        self.origin_label.setObjectName("approvalOrigin")
+        self.origin_label.setTextFormat(Qt.TextFormat.PlainText)
+        self.origin_label.setContentsMargins(14, 0, 14, 6)
+        _shrinkable(self.origin_label)
+        theme.set_role(self.origin_label, "muted")
+        self.origin_label.setVisible(bool(self.origin))
+        layout.addWidget(self.origin_label)
 
         detail = self.diff or json.dumps(self.arguments, indent=2, ensure_ascii=False)
         if command:
@@ -1886,8 +1898,9 @@ class ChatPanel(QWidget):
 
     # --- approvals ----------------------------------------------------------
 
-    def add_approval_card(self, approval_id: str, tool_name: str, arguments: dict, diff: str) -> ApprovalCard:
-        card = ApprovalCard(approval_id, tool_name, arguments, diff, self)
+    def add_approval_card(self, approval_id: str, tool_name: str, arguments: dict,
+                          diff: str, origin: str = "") -> ApprovalCard:
+        card = ApprovalCard(approval_id, tool_name, arguments, diff, self, origin=origin)
         card.set_compact(self._compact)
         self._active_approval_card = card
         self._insert(card)
