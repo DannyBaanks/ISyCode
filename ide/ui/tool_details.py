@@ -368,6 +368,14 @@ def _flat(value, prefix=""):
 def evidence_rows(evidence: dict | None) -> list[tuple[str, str, str]]:
     """(label, value, tone) in the order a person asks. What it does not know keeps its own name."""
     left = json.loads(json.dumps(evidence if isinstance(evidence, dict) else {}, default=str))
+    # The full previous text rides in the receipt only so the diff can show
+    # it; dumping it again as a metadata row would bury the evidence.
+    for holder in (left.get("proposal"), left.get("changeset")):
+        if isinstance(holder, dict):
+            holder.pop("before", None); holder.pop("after", None)
+            for change in holder.get("files") or []:
+                if isinstance(change, dict):
+                    change.pop("before", None); change.pop("after", None)
     rows: list[tuple[str, str, str]] = []
 
     def take(key):
@@ -445,7 +453,14 @@ def details_html(tool: str, arguments, *, done=False, success=True, stdout="", s
     command = command_line(tool, arguments)
     parts, printed = [], []
     args = arguments if isinstance(arguments, dict) else {}
-    edit_old = args.get("old") if tool == "edit" else "" if tool == "write" else None
+    receipt = evidence.get("proposal") if isinstance(evidence, dict) else None
+    # A whole-file write carries no "old" in its arguments: the previous text
+    # travels in the proposal receipt (UI copy only), or Anterior is empty
+    # and an overwrite looks like a brand-new file.
+    before = receipt.get("before") if isinstance(receipt, dict) else None
+    edit_old = (args.get("old") if tool == "edit"
+                else before if tool == "write" and isinstance(before, str)
+                else "" if tool == "write" else None)
     edit_new = args.get("new") if tool == "edit" else args.get("content") if tool == "write" else None
     if command:
         printed.append(f'<span style="color:{theme.ACCENT}">$</span> <b>{html.escape(command)}</b>')
@@ -455,7 +470,6 @@ def details_html(tool: str, arguments, *, done=False, success=True, stdout="", s
             parts += [_section("Lo que pidió"), _rows([(label, value, "") for label, value in _flat(rest)])]
         # The real file line travels in the proposal receipt; older edits and
         # replays without it number the fragment and say so, never invent.
-        receipt = evidence.get("proposal") if isinstance(evidence, dict) else None
         start = receipt.get("line_start") if isinstance(receipt, dict) else None
         real = isinstance(start, int) and not isinstance(start, bool) and start >= 1
         parts += [_section("Cambio"),

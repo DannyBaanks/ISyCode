@@ -123,3 +123,15 @@ def test_diff_keeps_red_green_with_syntax_on_top():
     assert theme.DIFF_DEL_BG in html and theme.DIFF_ADD_BG in html
     assert "#569cd6" in html  # const coloreado sobre el fondo
     assert ">5<" in html
+
+
+def test_write_overwrite_shows_what_it_replaced():
+    # Sobrescribir el archivo completo: "old" no viaja en los argumentos,
+    # el texto anterior llega en el recibo de la propuesta (copia de UI).
+    evidence = {"proposal": {"proposal_id": "a" * 32, "path": "x.py", "line_start": 1,
+                             "before": "viejo = 1\n", "before_sha256": "b" * 64}}
+    html = details_html("write", {"path": "x.py", "content": "nuevo = 2\n"},
+                        done=True, success=True, stdout="Cambio aplicado: x.py", evidence=evidence)
+    assert "Anterior" in html and "viejo" in html and "nuevo" in html
+    # el texto anterior va en el diff, no volcado como fila de metadatos
+    assert "proposal · before</td>" not in html
