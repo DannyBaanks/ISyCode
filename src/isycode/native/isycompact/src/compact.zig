@@ -1169,6 +1169,8 @@ fn files(b: *Builder, out: *List(Line), share: usize) Allocator.Error!void {
         var full = x.show[0 .. x.show.len - name.len];
         if (home.len > 0 and std.mem.startsWith(u8, full, home) and full.len > home.len and full[home.len] == '/')
             full = try std.mem.concat(a, u8, &.{ "~", full[home.len..] });
+        if (std.mem.startsWith(u8, full, "./") and full.len > 2) full = full[2..];
+        if (std.mem.eql(u8, full, "/")) full = "";
         // `../` only means something next to a `cd` that is not shown.
         const dir = if (std.mem.startsWith(u8, full, ".") and std.mem.trimStart(u8, full, "./").len == 0) "" else full;
         const mark = if (x.edits > 0) "*" else "";
@@ -1316,7 +1318,27 @@ fn percent(i: usize, total: usize) u32 {
 }
 
 fn stripBullet(s: []const u8) []const u8 {
-    return std.mem.trimStart(u8, trim(s), "#>-* \t");
+    const t = std.mem.trimStart(u8, trim(s), "#>-* \t");
+    return if (t.len > 0 and t[0] == '|') std.mem.trim(u8, t, "| \t") else t;
+}
+
+/// Bold marks cost characters and break when a piece is cut; `**/` globs and code stay.
+fn withoutBold(a: Allocator, s: []const u8) Allocator.Error![]const u8 {
+    if (std.mem.indexOf(u8, s, "**") == null) return s;
+    var out: List(u8) = .empty;
+    var code = false;
+    var i: usize = 0;
+    while (i < s.len) : (i += 1) {
+        if (s[i] == '`') code = !code;
+        if (!code and std.mem.startsWith(u8, s[i..], "**") and
+            !(i > 0 and s[i - 1] == '/') and !(i + 2 < s.len and s[i + 2] == '/'))
+        {
+            i += 1;
+            continue;
+        }
+        try out.append(a, s[i]);
+    }
+    return out.items;
 }
 
 /// Cuts an answer into pieces that read on their own: a short paragraph or list
@@ -1328,17 +1350,24 @@ const Pieces = struct {
     max: usize,
     out: List([]const u8) = .empty,
 
+    const lead_max = 70;
+
     fn run(self: *Pieces) Allocator.Error![]const []const u8 {
         var it = std.mem.splitScalar(u8, self.s, '\n');
         var block: List([]const u8) = .empty;
         var fenced = false;
         while (it.next()) |raw| {
-            const l = trim(raw);
+            const l = try withoutBold(self.a, trim(raw));
             if (std.mem.startsWith(u8, l, "```")) {
                 fenced = !fenced;
                 continue;
             }
-            if (fenced or std.mem.startsWith(u8, l, "|--") or std.mem.startsWith(u8, l, "| --") or std.mem.startsWith(u8, l, "|:-")) continue;
+            if (fenced) continue;
+            if (startsWithAny(l, &.{ "|--", "| --", "|:-", "| :-" })) {
+                // The rule under a header: neither says anything by itself.
+                if (block.items.len > 0 and block.items[block.items.len - 1][0] == '|') _ = block.pop();
+                continue;
+            }
             // A lead stays with its list across the blank line between them.
             const leads = block.items.len == 1 and std.mem.endsWith(u8, block.items[0], ":");
             if (l.len == 0) {
@@ -1361,12 +1390,17 @@ const Pieces = struct {
             if (i > 0) try whole.appendSlice(self.a, if (std.mem.endsWith(u8, lines[i - 1], ":")) " " else if (isItem(l)) " · " else " ");
             try whole.appendSlice(self.a, if (i > 0) stripBullet(l) else l);
         }
-        if (chars(whole.items) <= self.max) return self.out.append(self.a, try oneLine(self.a, stripBullet(whole.items)));
+        if (chars(whole.items) <= self.max) {
+            const one = try oneLine(self.a, stripBullet(whole.items));
+            // `Lo que falta:` with nothing after it is a loose heading.
+            if (std.mem.endsWith(u8, one, ":") and chars(one) <= lead_max) return;
+            return self.out.append(self.a, one);
+        }
         var lead: []const u8 = "";
         for (lines) |l| {
             const t = try oneLine(self.a, stripBullet(l));
             if (std.mem.endsWith(u8, t, ":")) {
-                lead = if (chars(t) <= 70) t else "";
+                lead = if (chars(t) <= lead_max) t else "";
                 if (lead.len == 0) try self.out.append(self.a, t);
                 continue;
             }
@@ -1591,7 +1625,7 @@ test "respuestas: listas con su encabezado, sin código ni reglas de tabla, y lo
     const got = try p.run();
     try testing.expectEqual(@as(usize, 3), got.len);
     try testing.expectEqualStrings("Lo que falta: probar en Windows con la carpeta de red", got[0]);
-    try testing.expectEqualStrings("| a | b | Corto y ya.", got[2]);
+    try testing.expectEqualStrings("Corto y ya.", got[2]);
     const paste = try withoutPaste(a, "mira <pasted_content id=\"x\">uno dos</pasted_content id=\"x\"> y dime");
     try testing.expectEqualStrings("mira [pegó: uno dos] y dime", paste);
 }
@@ -1664,4 +1698,22 @@ test "entradas raras: vacía, sin contenido, bloques de Anthropic, JSON roto" {
     const out = try testSummary(a, "[{\"role\":\"assistant\",\"content\":[{\"type\":\"tool_use\",\"id\":\"t\",\"name\":\"Write\",\"input\":{\"file_path\":\"/a/b.zig\",\"content\":\"x\"}}]},{\"role\":\"user\",\"content\":[{\"type\":\"tool_result\",\"tool_use_id\":\"t\",\"content\":\"ok\"}]}]", .{});
     try testing.expect(std.mem.indexOf(u8, out, "`/a/` b.zig*") != null);
     try testing.expectError(error.BadJson, parseMessages(a, "{no"));
+}
+
+test "pieces drop bold marks, loose headings and table headers" {
+    var arena = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena.deinit();
+    var p = Pieces{ .a = arena.allocator(), .max = 300, .s =
+        \\**Qué se perdió:**
+        \\
+        \\| Caso | Estado |
+        \\|------|--------|
+        \\| **uno** | falla en `a**b` |
+        \\
+        \\Revisé src/**/*.zig y **pasan** todas.
+    };
+    const got = try p.run();
+    try testing.expectEqual(@as(usize, 2), got.len);
+    try testing.expectEqualStrings("Qué se perdió: uno | falla en `a**b`", got[0]);
+    try testing.expectEqualStrings("Revisé src/**/*.zig y pasan todas.", got[1]);
 }
