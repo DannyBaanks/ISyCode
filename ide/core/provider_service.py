@@ -61,6 +61,10 @@ PRESETS = (
     ProviderPreset("adaption", "Adaption", "openai-compatible", "https://api.prod.adaptionlabs.ai/api/v1"),
     ProviderPreset("utim", "UTIM", "openai-compatible", "https://api.utim.dev/v1", homepage="https://utim.dev/"),
     ProviderPreset("isyco-web", "ISyCo Web", "openai-compatible", "http://127.0.0.1:8792/v1", "Local", "none"),
+    # FreeLLMAPI: router local que encadena las claves free de Danny en muchos
+    # proveedores con failover y cooldown por clave; la IDE solo conoce la
+    # clave local del router y el modelo "auto" deja que la cadena elija.
+    ProviderPreset("freellmapi", "FreeLLMAPI (cadena local)", "openai-compatible", "http://localhost:3001/v1", "Local", homepage="http://localhost:3001/"),
 )
 
 
@@ -263,6 +267,33 @@ class ProviderService:
                 "percent_remaining": u.get("percent_remaining"),
                 "free_requests_remaining": u.get("free_model_requests_remaining"),
                 "free_requests_limit": u.get("free_model_requests_limit")}
+
+    async def freellm_status(self, name: str = "FreeLLMAPI") -> dict:
+        """Estado de la cadena local FreeLLMAPI con la clave guardada.
+
+        El router encadena claves free de muchos proveedores y hace failover
+        solo; aquí solo se comprueba que responde y cuántos modelos ofrece.
+        Nunca devuelve material de credencial.
+        """
+        key = self.registry.secret_broker.get(name)
+        if not key:
+            return {"state": "credentials_required", "message": "Falta la clave local de FreeLLMAPI."}
+        headers = {"Authorization": f"Bearer {key}", "Accept": "application/json"}
+        try:
+            async with httpx.AsyncClient(timeout=10, follow_redirects=False) as client:
+                resp = await client.get("http://localhost:3001/v1/models", headers=headers)
+        except httpx.RequestError:
+            return {"state": "network_error", "message": "FreeLLMAPI no responde en localhost:3001; ¿está corriendo el router?"}
+        if resp.status_code in {401, 403}:
+            return {"state": "auth_error", "message": "FreeLLMAPI rechazó la clave local guardada."}
+        if resp.status_code >= 300:
+            return {"state": "http_error", "message": f"FreeLLMAPI no dio su catálogo (HTTP {resp.status_code})."}
+        try:
+            data = resp.json()
+            ids = [m.get("id") for m in data.get("data", []) if isinstance(m, dict)]
+        except (ValueError, AttributeError):
+            return {"state": "invalid_response", "message": "FreeLLMAPI devolvió un catálogo inválido."}
+        return {"state": "ok", "models": len(ids), "auto": "auto" in ids}
 
     async def ping_model(self, name: str, model: str, *, store: ModelPingStore | None = None) -> PingResult:
         """Send a minimal 'pong' probe to verify live model response and persist latency or error."""

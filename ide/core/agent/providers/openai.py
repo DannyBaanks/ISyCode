@@ -106,6 +106,12 @@ class OpenAIProvider(BaseProvider):
         async with self.client.stream("POST", self.config.url_for("/chat/completions"),
                                       headers=self._build_headers(), json=payload) as response:
             await self.ensure_ok(response)
+            routed = response.headers.get("x-routed-via", "").strip()
+            if routed and len(routed) <= 120 and all(ord(c) >= 32 for c in routed):
+                # A chaining gateway (FreeLLMAPI) names the link that answered;
+                # surface the alias, never any credential.
+                yield ProviderEvent("activity", "provider_activity",
+                                    note=f"Respondió {routed} vía la cadena")
             async for line in response.aiter_lines():
                 if not line.startswith("data:"):
                     continue

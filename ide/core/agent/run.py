@@ -800,7 +800,7 @@ class Agent:
                     if self.on_reasoning is not None:
                         self.on_reasoning(event.text)
                 elif event.kind == "activity":
-                    self._report_progress(event.text, size=event.size)
+                    self._report_progress(event.text, size=event.size, note=event.note)
                 elif event.kind == "completed":
                     response = event.response
                     if self.on_usage is not None:
