@@ -2,8 +2,11 @@
 
 from __future__ import annotations
 import json
+from contextlib import aclosing
+from dataclasses import replace
 from typing import AsyncIterator
-from .base import BaseProvider, ProviderConfig, CompletionResponse, ProviderEvent, ProviderError, ToolCall, convert_tool_calls_openai
+from .base import BaseProvider, ProviderConfig, CompletionResponse, ProviderEvent, ProviderError, ToolCall, convert_tool_calls_openai, sanitize_openai_messages
+from .failures import ProviderHTTPError, stream_failure
 import re
 
 _STRAY_TAG_RE = re.compile(r"</?(?:think|thought|tool_call|function)(?:\s+[^>]*)?>", re.IGNORECASE)
@@ -71,17 +74,38 @@ class _ThinkStreamSplitter:
 
 class OpenAIProvider(BaseProvider):
     async def stream_completion(self, messages: list[dict], tools: list = None):
-        payload = {"model": self.config.model, "messages": messages,
-                   "temperature": self.config.temperature, "max_tokens": self.config.max_tokens,
-                   "stream": True}
-        if tools:
-            payload.update({"tools": tools, "tool_choice": "auto"})
+        """One streamed answer. A gateway that refuses an optional field gets it removed once."""
+        config, include_usage = self.config, True
+        for _ in range(3):
+            payload = {"model": config.model, "messages": sanitize_openai_messages(messages),
+                       "temperature": config.temperature, "max_tokens": config.max_tokens,
+                       "stream": True}
+            if include_usage:  # without it most gateways never report the tokens of a stream
+                payload["stream_options"] = {"include_usage": True}
+            if config.reasoning_effort:
+                payload["reasoning_effort"] = config.reasoning_effort
+            if tools:
+                payload.update({"tools": tools, "tool_choice": "auto"})
+            try:
+                async with aclosing(self._stream_once(payload)) as events:
+                    async for event in events:
+                        yield event
+                return
+            except ProviderHTTPError as exc:  # always raised before the first event
+                if exc.kind == "usage_option" and include_usage:
+                    include_usage = False
+                elif exc.kind == "output_limit" and config.max_tokens > 4096:
+                    config = replace(config, max_tokens=4096)
+                else:
+                    raise
+
+    async def _stream_once(self, payload: dict):
         text, calls, usage, finish = [], {}, None, "stop"
         total, terminal, saw_choice = 0, False, False
         splitter = _ThinkStreamSplitter()
         async with self.client.stream("POST", self.config.url_for("/chat/completions"),
                                       headers=self._build_headers(), json=payload) as response:
-            response.raise_for_status()
+            await self.ensure_ok(response)
             async for line in response.aiter_lines():
                 if not line.startswith("data:"):
                     continue
@@ -98,8 +122,8 @@ class OpenAIProvider(BaseProvider):
                     raise ProviderError("PROVIDER_INVALID_JSON", "El provider envió un evento JSON inválido.") from exc
                 if not isinstance(chunk, dict):
                     raise ProviderError("PROVIDER_INVALID_EVENT", "El provider envió un evento con formato inválido.")
-                if "error" in chunk:
-                    raise ProviderError("PROVIDER_STREAM_ERROR", "El provider notificó un error durante el streaming.")
+                if chunk.get("error"):
+                    raise stream_failure(self.config, chunk["error"])
                 usage = chunk.get("usage") or usage
                 choices = chunk.get("choices", [])
                 if not choices:
@@ -131,7 +155,8 @@ class OpenAIProvider(BaseProvider):
                             text.append(piece)
                             yield ProviderEvent("text", piece)
                 for fragment in delta.get("tool_calls", []):
-                    yield ProviderEvent("activity", "tool_arguments")
+                    yield ProviderEvent("activity", "tool_arguments",
+                                        size=len((fragment.get("function") or {}).get("arguments") or ""))
                     index = fragment["index"]
                     if not isinstance(index, int) or not 0 <= index < 128:
                         raise ProviderError("PROVIDER_TOOL_ARGUMENTS", "Índice de herramienta inválido.")
@@ -152,10 +177,12 @@ class OpenAIProvider(BaseProvider):
                 yield ProviderEvent("text", piece)
         if not terminal or not saw_choice:
             raise ProviderError("PROVIDER_STREAM_INCOMPLETE", "El streaming terminó sin una respuesta completa. La salida recibida es parcial.")
-        if finish == "length":
-            raise ProviderError("PROVIDER_TOKEN_LIMIT", "El modelo agotó max_tokens. La salida es parcial; revisa el límite del provider. No se ejecutaron llamadas incompletas.")
+        # finish=length: no perder el trabajo parcial. Se entrega como
+        # respuesta completada con finish_reason=length y sin tool calls
+        # (incompletas nunca se ejecutan); el loop reintenta continuando
+        # desde el parcial con razonamiento breve.
         try:
-            tools_out = convert_tool_calls_openai([calls[index] for index in sorted(calls)]) if calls else None
+            tools_out = convert_tool_calls_openai([calls[index] for index in sorted(calls)]) if calls and finish != "length" else None
         except (ValueError, TypeError, KeyError) as exc:
             raise ProviderError("PROVIDER_TOOL_ARGUMENTS", "El modelo devolvió argumentos de herramienta inválidos. Esa respuesta no se ejecutó.") from exc
         for call in tools_out or []:
@@ -167,7 +194,7 @@ class OpenAIProvider(BaseProvider):
         headers = self._build_headers()
         payload = {
             "model": self.config.model,
-            "messages": messages,
+            "messages": sanitize_openai_messages(messages),
             "temperature": self.config.temperature,
             "max_tokens": self.config.max_tokens,
         }
@@ -180,7 +207,7 @@ class OpenAIProvider(BaseProvider):
             headers=headers,
             json=payload
         )
-        resp.raise_for_status()
+        await self.ensure_ok(resp)
         data = resp.json()
         choice = data["choices"][0]
         msg = choice["message"]
@@ -200,7 +227,7 @@ class OpenAIProvider(BaseProvider):
         headers = self._build_headers()
         payload = {
             "model": self.config.model,
-            "messages": messages,
+            "messages": sanitize_openai_messages(messages),
             "temperature": self.config.temperature,
             "max_tokens": self.config.max_tokens,
             "stream": True,
@@ -215,7 +242,7 @@ class OpenAIProvider(BaseProvider):
             headers=headers,
             json=payload
         ) as resp:
-            resp.raise_for_status()
+            await self.ensure_ok(resp)
             async for line in resp.aiter_lines():
                 if line.startswith("data: "):
                     data = line[6:]

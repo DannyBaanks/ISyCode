@@ -16,10 +16,12 @@ class ProviderConfig:
     model: str
     endpoint: str
     timeout: float = 30.0
-    max_tokens: int = 4096
+    max_tokens: int = 16384
     temperature: float = 0.7
     extra_headers: dict = field(default_factory=dict)
     auth: str = "api_key"
+    reasoning_effort: str = ""
+    supports_tools: bool = True
 
     def url_for(self, path: str) -> str:
         """The URL to call, whether `endpoint` is a base or already complete.
@@ -89,6 +91,7 @@ class ProviderEvent:
     kind: str
     text: str = ""
     response: CompletionResponse | None = None
+    size: int = 0  # characters received without a text of their own (tool arguments)
 
 
 @dataclass
@@ -98,12 +101,61 @@ class ToolCall:
     arguments: dict
 
 
+_ALLOWED_MESSAGE_KEYS = {
+    "system": {"role", "content"},
+    "user": {"role", "content"},
+    "assistant": {"role", "content", "tool_calls"},
+    "tool": {"role", "content", "tool_call_id"},
+}
+
+
+def sanitize_openai_messages(messages: list[dict]) -> list[dict]:
+    """Strip fields strict OpenAI-compatible gateways reject (Adaption 400).
+
+    Saved wire history from before the tool-message fix still carries
+    ``name``/``tool_name`` on tool messages, and it is reused across
+    providers sharing the openai-compatible protocol, so every retry
+    re-sent the poisoned field. Keep only the documented wire keys per
+    role; unknown roles pass through untouched.
+    """
+    cleaned = []
+    for message in messages or []:
+        if not isinstance(message, dict):
+            cleaned.append(message)
+            continue
+        allowed = _ALLOWED_MESSAGE_KEYS.get(message.get("role"))
+        if allowed is None:
+            cleaned.append(message)
+        else:
+            cleaned.append({k: v for k, v in message.items() if k in allowed})
+    return cleaned
+
 class BaseProvider(ABC):
     def __init__(self, config: ProviderConfig, secret_broker):
         self.config = config
         self.secret_broker = secret_broker
-        self.client = httpx.AsyncClient(timeout=config.timeout)
-    
+        # ``timeout`` is the longest silence allowed, and a reasoning model with a long
+        # conversation is silent for minutes before its first token: never below SILENCE.
+        self.client = httpx.AsyncClient(timeout=httpx.Timeout(
+            connect=15.0, read=max(float(config.timeout), self.SILENCE), write=60.0, pool=15.0))
+
+    SILENCE = 180.0
+
+    async def ensure_ok(self, response) -> None:
+        """Raise a classified, explainable failure instead of a bare status code."""
+        if response.status_code < 300:
+            return
+        from .failures import http_failure
+        body = bytearray()
+        try:
+            async for chunk in response.aiter_bytes():
+                body.extend(chunk)
+                if len(body) > 65536:
+                    break
+        except (httpx.HTTPError, httpx.StreamError):
+            pass  # The status alone still classifies it.
+        raise http_failure(self.config, response.status_code, response.headers, bytes(body))
+
     @abstractmethod
     async def complete(self, messages: list[dict], tools: list = None) -> CompletionResponse:
         pass

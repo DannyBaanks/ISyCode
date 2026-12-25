@@ -393,7 +393,7 @@ class LocalActions(GitSyncService):
     """Local writes the user confirms one by one. They never force, reset, stash or change the
     branch of a folder that is already in use."""
 
-    async def push_branch(self, expected_repo: str, *, operator_approved=False):
+    async def push_branch(self, expected_repo: str, *, operator_approved=False, expected_head=None):
         if operator_approved is not True:
             raise GitHubError("Confirma la rama y los commits antes de subirlos.")
         await self._supported()
@@ -404,7 +404,14 @@ class LocalActions(GitSyncService):
         # Always the same name on both sides: a branch that merely follows ``main`` must never land on it.
         reference = "refs/heads/" + state.branch
         await self._git(["check-ref-format", reference])
-        result = await self._git(["push", "--set-upstream", remote, f"{reference}:{reference}"],
+        if expected_head is not None:
+            head = await self._git(["rev-parse", "--verify", "HEAD"])
+            current_branch = await self._git(["symbolic-ref", "--quiet", "--short", "HEAD"], allow_failure=True)
+            if (head.stdout.decode().strip() != expected_head
+                    or current_branch.stdout.decode().strip() != state.branch):
+                raise GitHubError("La rama o el commit cambiaron. Revisa la subida de nuevo.")
+        source = expected_head or reference
+        result = await self._git(["push", "--set-upstream", remote, f"{source}:{reference}"],
                                  network=True, allow_failure=True)
         if result.returncode:
             detail = result.stderr.decode(errors="replace")
@@ -413,6 +420,13 @@ class LocalActions(GitSyncService):
             if "protected branch" in detail or "GH006" in detail or "GH013" in detail:
                 raise GitHubError("Esa rama está protegida en GitHub. Sube los cambios en otra rama y abre un PR.")
             raise GitHubError("GitHub rechazó la subida. Tu carpeta sigue igual.")
+        if expected_head is not None:
+            try:
+                await self._git(["update-ref", f"refs/remotes/{remote}/{state.branch}", expected_head])
+                await self._git(["config", f"branch.{state.branch}.remote", remote])
+                await self._git(["config", f"branch.{state.branch}.merge", reference])
+            except GitHubError:
+                raise GitHubError("GitHub recibió el commit, pero no se guardó el seguimiento local de la rama.") from None
         return await local_state(str(self.folder))
 
     async def fetch_branch(self, repo: str, branch: str) -> None:
@@ -446,6 +460,86 @@ class LocalActions(GitSyncService):
                 log = await self._git(["log", "--format=%s", f"--max-count={limit}", reference + "..HEAD"])
                 return log.stdout.decode("utf-8", errors="replace").splitlines()
         return []
+
+    # --- diverged branch: the exits GitHub/gh offer, with a rescue branch first ---
+    async def divergence(self, repo: str) -> dict:
+        """Fetch the branch and say exactly how it diverged: your commits and GitHub's."""
+        await self._supported()
+        state = await local_state(str(self.folder))
+        if state is None or not state.branch:
+            raise GitHubError("La carpeta no está en una rama.")
+        await self.fetch_branch(repo, state.branch)
+        remote = await self._remote_for(repo, state.branch, push=False)
+        ref = f"refs/remotes/{remote}/{state.branch}"
+        target = (await self._git(["rev-parse", "--verify", ref])).stdout.decode().strip()
+        head = (await self._git(["rev-parse", "--verify", "HEAD"])).stdout.decode().strip()
+        async def log(rng):
+            out = await self._git(["log", "--format=%h %s", "--max-count=30", rng])
+            return out.stdout.decode("utf-8", errors="replace").splitlines()
+        counts = (await self._git(["rev-list", "--left-right", "--count", head + "..." + target])).stdout.split()
+        return {"branch": state.branch, "remote": remote, "head": head, "target": target,
+                "ahead": int(counts[0]), "behind": int(counts[1]), "dirty": state.dirty,
+                "mine": await log(target + ".." + head), "theirs": await log(head + ".." + target)}
+
+    async def _rescue_branch(self, branch: str, head: str) -> str:
+        """A local branch pinning the current head, before anything rewrites it."""
+        stamp = time.strftime("%Y%m%d-%H%M%S")
+        name = f"rescate/{branch}-{stamp}-{head[:8]}"
+        await self._git(["branch", name, head])
+        return name
+
+    async def integrate_diverged(self, repo: str, mode: str, *, operator_approved=False) -> dict:
+        """Bring GitHub's commits in: rebase yours on top, or merge. Rescue branch first;
+        a conflict aborts cleanly and says so, leaving the folder as it was."""
+        if operator_approved is not True or mode not in {"rebase", "merge"}:
+            raise GitHubError("Elige cómo integrar y confírmalo antes.")
+        info = await self.divergence(repo)
+        if not info["behind"]:
+            raise GitHubError("GitHub ya no tiene commits por bajar; comprueba el remoto otra vez.")
+        if info["dirty"]:
+            raise GitHubError("Hay cambios sin commit en la carpeta. Haz commit o guárdalos antes de integrar.")
+        rescue = await self._rescue_branch(info["branch"], info["head"])
+        ref = f"refs/remotes/{info['remote']}/{info['branch']}"
+        args = ["rebase", ref] if mode == "rebase" else ["merge", "--no-edit", ref]
+        result = await self._git(args, allow_failure=True)
+        if result.returncode:
+            await self._git([mode, "--abort"], allow_failure=True)
+            raise GitHubError(
+                f"La integración chocó con los cambios de GitHub y se deshizo; tu carpeta quedó como estaba. "
+                f"Tu commit sigue en la rama de rescate {rescue}. Resuélvelo en la terminal o sube tu commit en otra rama con PR.")
+        return {**info, "rescue": rescue, "mode": mode,
+                "head": (await self._git(["rev-parse", "--verify", "HEAD"])).stdout.decode().strip()}
+
+    async def publish_as_branch(self, repo: str, name: str, *, operator_approved=False) -> str:
+        """Push the current head as a new branch, without touching the diverged one."""
+        if operator_approved is not True:
+            raise GitHubError("Confirma la rama nueva antes de subirla.")
+        await self._supported()
+        state = await local_state(str(self.folder))
+        if state is None or not state.branch or name == state.branch:
+            raise GitHubError("Elige un nombre de rama distinto al actual.")
+        await self._git(["check-ref-format", "refs/heads/" + name])
+        remote = await self._remote_for(repo, state.branch)
+        result = await self._git(["push", remote, f"HEAD:refs/heads/{name}"], network=True, allow_failure=True)
+        if result.returncode:
+            raise GitHubError("GitHub rechazó la rama nueva (¿ya existe con otros commits?). Tu carpeta sigue igual.")
+        return name
+
+    async def force_with_lease(self, repo: str, expected_target: str, *, operator_approved=False) -> dict:
+        """Overwrite GitHub's branch with yours, only if it is still exactly where you saw it.
+        A rescue branch pins your head first; the remote commits it replaces are named by the UI."""
+        if operator_approved is not True:
+            raise GitHubError("Confirma el force-with-lease antes de ejecutarlo.")
+        info = await self.divergence(repo)
+        if info["target"] != expected_target:
+            raise GitHubError("GitHub cambió desde que lo viste; no se forzó nada. Vuelve a revisar la divergencia.")
+        rescue = await self._rescue_branch(info["branch"], info["head"])
+        lease = f"--force-with-lease=refs/heads/{info['branch']}:{expected_target}"
+        result = await self._git(["push", lease, info["remote"], f"HEAD:refs/heads/{info['branch']}"],
+                                 network=True, allow_failure=True)
+        if result.returncode:
+            raise GitHubError("GitHub rechazó el force-with-lease (protección de rama o cambió en el intento). No se forzó nada.")
+        return {**info, "rescue": rescue}
 
     async def pull_copy(self, repo: str, number: int, *, operator_approved=False) -> str:
         """Put a pull request in its own worktree; the current folder is not touched."""

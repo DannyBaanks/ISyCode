@@ -131,6 +131,8 @@ class GitHubService:
     async def _gh(self, arguments):
         output = await self._run(arguments)
         if output.returncode:
+            if any(word in output.stderr for word in (b"error connecting", b"dial tcp", b"timeout", b"connection re", b"EOF", b"HTTP 502", b"HTTP 503", b"HTTP 504")):
+                raise GitHubError("No se pudo conectar con GitHub. Revisa la red y vuelve a intentar.")
             raise GitHubError("GitHub rechazó la consulta. Revisa la sesión o los permisos con gh auth status.")
         try:
             return json.loads(output.stdout)
@@ -265,10 +267,10 @@ class GitSyncService:
 
     def _env(self):
         env = {key: value for key, value in os.environ.items() if not key.startswith("GIT_")}
-        env.update(GIT_TERMINAL_PROMPT="0", GH_HOST="github.com", GH_PROMPT_DISABLED="1")
+        env.update(GIT_OPTIONAL_LOCKS="0", GIT_TERMINAL_PROMPT="0", GH_HOST="github.com", GH_PROMPT_DISABLED="1")
         return env
 
-    async def _git(self, arguments, *, allow_failure=False, network=False, limit=2_000_000):
+    async def _git(self, arguments, *, allow_failure=False, network=False, limit=2_000_000, data=None):
         binary = shutil.which("git")
         if not binary:
             raise GitHubError("Git no está instalado.")
@@ -283,11 +285,16 @@ class GitSyncService:
             options += ["-c", "credential.helper=", "-c", "credential.helper=!" + shlex.quote(gh) + " auth git-credential"]
         try:
             result = await capture_process([binary, *options, *arguments], cwd=self.folder,
-                                           env=self._env(), timeout=60 if network else 20, limit=limit)
+                                           env=self._env(), timeout=60 if network else 20, limit=limit, input_data=data)
         except (OSError, TimeoutError, ValueError):
             raise GitHubError("La operación Git no terminó. Revisa la carpeta, la red y sus permisos.") from None
         if result.returncode and not allow_failure:
-            raise GitHubError("Git rechazó la operación. El IDE conserva el trabajo local; consulta la carpeta en el terminal manual.")
+            if b"index.lock" in result.stderr:
+                raise GitHubError("Git no pudo bloquear el índice (index.lock). Espera a que termine la otra operación "
+                                  "y vuelve a intentarlo. Si persiste, revisa el bloqueo y los permisos de la carpeta.")
+            if b"Author identity unknown" in result.stderr:
+                raise GitHubError("Configura tu nombre y correo en Git antes de crear el commit.")
+            raise GitHubError(f"Git rechazó {arguments[0]} (código {result.returncode}). Revisa la carpeta antes de reintentar.")
         return result
 
     async def _supported(self):
@@ -308,13 +315,9 @@ class GitSyncService:
         # Check effective attributes instead; check-attr does not run drivers.
         listing = await self._git(["ls-tree", "-r", "-z", "--name-only", revision] if revision
                                   else ["ls-files", "-z"])
-        paths = [os.fsdecode(item) for item in listing.stdout.split(b"\0") if item]
-        for offset in range(0, len(paths), 100):
-            args = ["check-attr", "-z"]
-            if revision:
-                args += ["--source=" + revision]
-            output = await self._git([*args, "filter", "--", *paths[offset:offset + 100]])
-            parts = output.stdout.split(b"\0")
+        if listing.stdout:
+            args = ["check-attr", "-z", "--stdin", *(["--source=" + revision] if revision else []), "filter"]
+            parts = (await self._git(args, data=listing.stdout, limit=16_000_000)).stdout.split(b"\0")
             if any(value not in {b"unspecified", b"unset"} for value in parts[2::3]):
                 raise GitHubError("Este checkout usa filtros Git personalizados/LFS. Su sincronización requiere soporte adicional; usa el terminal manual.")
 

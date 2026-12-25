@@ -267,6 +267,15 @@ class SandboxRuntime(BaseRuntime):
         pattern = args.get("pattern")
         if not isinstance(pattern, str) or not pattern or len(pattern) > 512:
             return self._failure("INVALID_PATTERN", "grep necesita texto literal no vacío, de hasta 512 caracteres.")
+        try:
+            target = self._resolve_path(args.get("path", "."), allow_root=True)
+            rel = target.relative_to(self._root()).as_posix() or "."
+            from core.zigcore import search_text
+            found = search_text(pattern, self._root(), rel)
+            if found is not None:
+                return ExecutionResult(True, stdout=json.dumps(found, ensure_ascii=False))
+        except Exception:
+            pass  # fallback honesto a la búsqueda Python de abajo
         results, skipped, scanned, limited, output_size = [], 0, 0, False, 0
         try:
             async for file in ProjectView(self.working_dir).files(args.get("path", ".")):

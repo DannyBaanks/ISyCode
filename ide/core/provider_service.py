@@ -6,6 +6,8 @@ capabilities. Model listing is a connection diagnostic, not a generation test.
 
 from __future__ import annotations
 
+import asyncio
+from contextlib import aclosing
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 import json
@@ -14,7 +16,12 @@ import time
 import httpx
 
 from core.agent.providers.registry import ProviderRegistry, validate_config
+from core.model_facts import remember
 from core.ide_state import atomic_write, state_home, state_lock
+
+
+#: A probe of one word: a model that needs longer than this is not usable for a chat now.
+PING_SECONDS = 45
 
 
 @dataclass(frozen=True)
@@ -37,8 +44,20 @@ PRESETS = (
     ProviderPreset("groq", "Groq", "openai-compatible", "https://api.groq.com/openai/v1"),
     ProviderPreset("deepseek", "DeepSeek", "openai-compatible", "https://api.deepseek.com/v1"),
     ProviderPreset("mistral", "Mistral", "openai-compatible", "https://api.mistral.ai/v1"),
+    ProviderPreset("xai", "xAI Grok", "openai-compatible", "https://api.x.ai/v1"),
+    ProviderPreset("nebius", "Nebius Token Factory", "openai-compatible", "https://api.tokenfactory.us-central1.nebius.com/v1"),
+    ProviderPreset("huggingface", "Hugging Face", "openai-compatible", "https://router.huggingface.co/v1"),
+    ProviderPreset("fireworks", "Fireworks", "openai-compatible", "https://api.fireworks.ai/inference/v1"),
+    ProviderPreset("together", "Together", "openai-compatible", "https://api.together.xyz/v1"),
+    ProviderPreset("cerebras", "Cerebras", "openai-compatible", "https://api.cerebras.ai/v1"),
+    ProviderPreset("moonshot", "Kimi / Moonshot", "openai-compatible", "https://api.moonshot.ai/v1"),
+    ProviderPreset("zai", "Z.AI", "openai-compatible", "https://api.z.ai/api/coding/paas/v4"),
+    ProviderPreset("opencode-go", "OpenCode Go", "openai-compatible", "https://opencode.ai/zen/go/v1"),
+    ProviderPreset("venice", "Venice", "openai-compatible", "https://api.venice.ai/api/v1"),
     ProviderPreset("ollama", "Ollama", "ollama", "http://127.0.0.1:11434", "Local", "none"),
     ProviderPreset("lmstudio", "LM Studio", "openai-compatible", "http://127.0.0.1:1234/v1", "Local", "none"),
+    ProviderPreset("spur", "SPUR Compute", "openai-compatible", "https://ai.spuric.com/v1"),
+    ProviderPreset("adaption", "Adaption", "openai-compatible", "https://api.prod.adaptionlabs.ai/api/v1"),
     ProviderPreset("isyco-web", "ISyCo Web", "openai-compatible", "http://127.0.0.1:8792/v1", "Local", "none"),
 )
 
@@ -199,6 +218,10 @@ class ProviderService:
                     model = model.removeprefix("models/")
                 if isinstance(model, str) and 0 < len(model) <= 256 and all(ord(c) >= 32 for c in model) and not (key and key in model):
                     ids.add(model)
+            try:
+                remember(name, items[:1000])
+            except (OSError, ValueError):
+                pass  # The window and prices are a courtesy; the list itself is what was asked.
             return ConnectionReport(name, "catalog_available", "Catálogo consultado. La generación y las herramientas aún no se han comprobado.", tuple(sorted(ids)))
         except httpx.TimeoutException:
             return ConnectionReport(name, "timeout", "Se agotó el tiempo de conexión. Revisa el endpoint y el servicio.")
@@ -216,15 +239,16 @@ class ProviderService:
         try:
             provider = self.registry.get(name, model or None)
             reply_chunks: list[str] = []
-            async for event in provider.stream_completion(
+            async with asyncio.timeout(PING_SECONDS), aclosing(provider.stream_completion(
                 [{"role": "user", "content": "Reply with exactly one word: pong"}],
                 tools=None,
-            ):
-                if event.kind == "text" and event.text:
-                    reply_chunks.append(event.text)
-                elif event.kind == "completed" and event.response is not None:
-                    if not reply_chunks and event.response.content:
-                        reply_chunks.append(event.response.content)
+            )) as events:
+                async for event in events:
+                    if event.kind == "text" and event.text:
+                        reply_chunks.append(event.text)
+                    elif event.kind == "completed" and event.response is not None:
+                        if not reply_chunks and event.response.content:
+                            reply_chunks.append(event.response.content)
             elapsed_ms = max(1, int((time.perf_counter() - t0) * 1000))
             reply = "".join(reply_chunks).strip()
             result = PingResult(
@@ -238,7 +262,8 @@ class ProviderService:
             )
         except Exception as exc:
             elapsed_ms = max(1, int((time.perf_counter() - t0) * 1000))
-            err_text = str(exc).strip() or type(exc).__name__
+            err_text = (f"No contestó en {PING_SECONDS} s." if isinstance(exc, TimeoutError)
+                        else getattr(exc, "public_message", "") or str(exc).strip() or type(exc).__name__)
             result = PingResult(
                 provider=name,
                 model=model,

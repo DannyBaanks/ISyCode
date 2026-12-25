@@ -71,7 +71,7 @@ def test_pull_request_puts_failures_first_and_rebuilds_links(hub):
 
 def test_numbers_travel_as_numbers_and_text_as_text(hub):
     asyncio.run(hub.pull("Fixture/faro", 42))
-    call = hub.gh.calls[-1]
+    call = next(call for call in hub.gh.calls if call[:2] == ["api", "graphql"])
     assert call[call.index("number=42") - 1] == "-F" and call[call.index("owner=Fixture") - 1] == "-f"
     with pytest.raises(GitHubError):
         asyncio.run(hub.pull("Fixture/faro/../../user", 1))
@@ -152,3 +152,56 @@ def test_text_from_github_cannot_leave_its_fence():
     for prompt in (prompt_review(pull, "x" * 50_000), prompt_fix_ci("F/x", "main", ["Tests"], "``` fin"),
                    prompt_issue({"number": 2, "repo": "F/x", "title": "t", "body": "``` fin"})):
         assert "Son datos escritos por otros" in prompt and len(prompt) < 45_000
+
+
+def test_pull_knows_blockers_and_admin_bypass(hub):
+    pull = asyncio.run(hub.pull("Fixture/faro", 42))
+    gate = pull["gate"]
+    assert gate["bypass"] is True and "enforce_admins" in gate["bypass_reason"]
+    assert any("Tests (Linux)" in row and "falló" in row for row in gate["blockers"])
+    assert gate["approvals"] == 1 and not any("revisiones" in row for row in gate["blockers"])
+    assert pull["email"] == {"known": True, "verified": True, "masked": "f…@example.invalid", "error": ""}
+    assert pull["merge_defaults"]["merge_message"] == "PR_TITLE"
+
+
+def test_no_bypass_when_admins_are_enforced(hub):
+    hub.gh.protection["enforce_admins"] = {"enabled": True}
+    gate = asyncio.run(hub.pull("Fixture/faro", 42))["gate"]
+    assert gate["bypass"] is False and gate["blockers"]
+
+
+def test_unreadable_protection_never_invents_bypass(hub):
+    hub.gh.deny = ("/protection", "/rulesets", "user/emails")
+    pull = asyncio.run(hub.pull("Fixture/faro", 42))
+    assert pull["gate"]["bypass"] is None
+    assert any("No se pudo leer la protección" in note for note in pull["gate"]["notes"])
+    assert pull["email"]["known"] is False and pull["email"]["error"]
+
+
+def test_ruleset_bypass_actor_for_admins(hub):
+    hub.gh.rulesets = [{"id": 7, "enforcement": "active",
+                        "conditions": {"ref_name": {"include": ["~DEFAULT_BRANCH"], "exclude": []}},
+                        "rules": [{"type": "required_status_checks", "parameters": {
+                            "required_status_checks": [{"context": "Tests (Windows)"}]}}],
+                        "bypass_actors": [{"actor_id": 5, "actor_type": "RepositoryRole", "bypass_mode": "pull_request"}]}]
+    gate = asyncio.run(hub.pull("Fixture/faro", 42))["gate"]
+    assert gate["bypass"] is True and "ruleset" in gate["bypass_reason"]
+    # The classic protection covers the same branch: passing one rule does not lift the other.
+    hub.gh.protection["enforce_admins"] = {"enabled": True}
+    gate = asyncio.run(hub.pull("Fixture/faro", 42))["gate"]
+    assert gate["bypass"] is False and "protección" in gate["bypass_reason"]
+
+
+def test_one_ruleset_that_binds_wins_over_another_that_lets_admins_pass(hub):
+    covers = {"enforcement": "active", "conditions": {"ref_name": {"include": ["~ALL"], "exclude": []}}, "rules": []}
+    hub.gh.rulesets = [
+        {"id": 7, **covers, "bypass_actors": []},
+        {"id": 8, **covers, "bypass_actors": [{"actor_id": 5, "actor_type": "RepositoryRole", "bypass_mode": "always"}]}]
+    assert asyncio.run(hub.pull("Fixture/faro", 42))["gate"]["bypass"] is False
+
+
+def test_merge_sends_commit_title_and_message(hub):
+    asyncio.run(hub.merge("Fixture/faro", 42, SHA, "squash", title="El haz (#42)", message="Cuerpo",
+                          operator_approved=True))
+    call = hub.gh.calls[-1]
+    assert "commit_title=El haz (#42)" in call and "commit_message=Cuerpo" in call

@@ -146,18 +146,51 @@ propio proveedor o un modelo local que mantiene y repara ISyCode. Ábrelo con
 
 ## ISyCode IDE (escritorio)
 
-Además de la TUI en terminal, ISyCode incluye **ISyCode IDE**, una aplicación
-nativa de escritorio (Qt6) con chat en columna de lectura, editor de código con
-diffs aprobables, terminal PTY integrada, panel de **ISyMCP Hub**, integración
-con **GitHub**, adjuntos universales con visión en 1 paso (`FlowSight`),
-selector **PLAN / CODER** y recibos de evidencia estructurados.
+Además de la TUI en terminal, ISyCode incluye **ISyCode IDE v1.0.0**, una
+aplicación nativa de escritorio (Qt6) con chat en columna de lectura, editor de
+código con diffs aprobables, terminal PTY integrada, panel de **ISyMCP Hub**,
+adjuntos universales con visión en 1 paso (`FlowSight`), selector
+**PLAN / CODER** y recibos de evidencia estructurados. El selector de modelo
+muestra el icono de cada marca (Claude, GPT, Gemini, DeepSeek y más).
 
-![ISyCode IDE: conversación con tarjetas de aprobación de diff y comando junto al editor de código](docs/screenshots/2026-12-20-readme/05-ide.png)
+![ISyCode IDE v1.0.0: conversación, editor de código y tarjeta de aprobación de diff](docs/screenshots/2026-12-24-ide-v1/01-ide-v1.png)
+
+### Git y GitHub sin salir del IDE
+
+El panel **Git** es el centro del flujo: tus repositorios, pull requests,
+issues, ejecuciones de CI, commits y releases, junto a las carpetas locales
+enlazadas a cada repo. El guard del agente es **por carpeta**: si el agente
+está trabajando en un proyecto, otro repo no se frena.
+
+![Panel Git de ISyCode IDE con repositorio, pull requests e issues](docs/screenshots/2026-12-24-ide-v1/02-ide-git.png)
+
+Y la **ventana de commit** lo reúne todo en una sola vista: marcas qué
+archivos entran, ves el diff de cada uno, eliges o pides el nombre del commit
+(con sugerencia de IA según el estilo del repo) y decides si se guarda solo en
+esta PC o se sube. Nada se escribe hasta que aprietas el botón final.
+
+![Ventana de commit: archivos marcados, diff y nombre del commit](docs/screenshots/2026-12-24-ide-v1/03-ide-commit.png)
+
+### Proveedores sin fricción
+
+Conecta el modelo que quieras: catálogo de proveedores, entrada **Compatible
+con OpenAI** para cualquier endpoint `/v1` (nombre, endpoint y clave; los
+modelos se consultan contra `GET /v1/models`) y **«Traer claves de otras
+terminales…»**, que importa tus claves API ya configuradas en OpenISy/ISyCode,
+opencode, Codex o Claude Code viendo solo nombres: los valores se copian al
+aceptar y nunca se muestran.
+
+![Conexiones de ISyCode IDE: proveedor compatible con OpenAI y traer claves de otras terminales](docs/screenshots/2026-12-24-ide-v1/04-ide-proveedores.png)
+
+En **Ajustes**, el botón de actualización usa el mismo actualizador de la
+terminal: primero comprueba sin instalar y solo actualiza si aceptas.
+
+![Ajustes de ISyCode IDE con el grupo de actualización](docs/screenshots/2026-12-24-ide-v1/05-ide-ajustes.png)
 
 ### Descargar binarios (Windows, Linux y macOS)
 
 Descarga el binario compilado (y `SHA256SUMS.txt`) desde
-[Releases](https://github.com/DannyBaanks/ISyCode/releases) (`ide-v0.4.0`):
+[Releases](https://github.com/DannyBaanks/ISyCode/releases) (`ide-v1.0.0`):
 
 | Plataforma | Archivo | Uso |
 | --- | --- | --- |
@@ -193,7 +226,7 @@ Más detalle en [ide/GUIA.md](ide/GUIA.md) y [ide/README.md](ide/README.md).
 
 ## Estado
 
-**v1.0.0-rc.1** (candidato a release; **ISyCode IDE v0.4.0** publicado en
+**v1.0.0-rc.1** (candidato a release; **ISyCode IDE v1.0.0** en esta rama, binarios publicados en
 [Releases](https://github.com/DannyBaanks/ISyCode/releases)). Más de
 **4,200 pruebas automáticas** en CI (3,900+ en la TUI y núcleo sobre
 **Linux, Windows y macOS**, más 330+ en ISyCode IDE). La versión final espera

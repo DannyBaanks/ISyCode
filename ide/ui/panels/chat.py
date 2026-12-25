@@ -13,15 +13,17 @@ Features:
 
 from __future__ import annotations
 
+import base64
 import difflib
 import html
+import re
 import json
 import time
 from pathlib import Path
 
 import markdown
 from PySide6.QtCore import QBuffer, QIODevice, QPoint, QRect, QSize, Qt, QTimer, Signal
-from PySide6.QtGui import QGuiApplication, QImage, QKeySequence, QShortcut, QTextCursor, QPixmap
+from PySide6.QtGui import QColor, QDesktopServices, QFontMetrics, QGuiApplication, QImage, QKeySequence, QPainter, QPen, QShortcut, QTextCursor, QPixmap
 from PySide6.QtWidgets import (
     QApplication,
     QFileDialog,
@@ -29,6 +31,7 @@ from PySide6.QtWidgets import (
     QHBoxLayout,
     QLabel,
     QLineEdit,
+    QMenu,
     QPlainTextEdit,
     QPushButton,
     QScrollArea,
@@ -42,16 +45,38 @@ from PySide6.QtWidgets import (
 
 from .. import theme
 from ..cat import ComposerLife
-from ..icons import icon
+from ..icons import icon, model_icon
 from ..motion import motion
 from ..scenery import FaroCover, ProjectBay
 from ..tool_details import command_line, console_html, details_html
 from ..tool_presentation import present_tool
 
 
+_CODE_BLOCK = re.compile(r"<pre><code[^>]*>(.*?)</code></pre>", re.DOTALL)
+
+
+def _code_copy_href(code: str) -> str:
+    token = base64.urlsafe_b64encode(code.encode("utf-8")).decode("ascii")
+    return f"isycode-copy:{token}"
+
+
+def decode_code_copy_href(href: str) -> str | None:
+    if not href.startswith("isycode-copy:"):
+        return None
+    try:
+        return base64.urlsafe_b64decode(href.split(":", 1)[1].encode("ascii")).decode("utf-8")
+    except (ValueError, UnicodeDecodeError):
+        return None
+
+
 def _render_markdown(text: str) -> str:
-    body = markdown.markdown(text, extensions=["fenced_code", "tables"], output_format="html5")
-    return body
+    body = markdown.markdown(
+        text, extensions=["fenced_code", "tables", "sane_lists"], output_format="html5")
+    def _with_copy(match: re.Match) -> str:
+        code = html.unescape(match.group(1))
+        return (f'<div class="codeHead"><a href="{_code_copy_href(code)}">Copiar código</a></div>'
+                + match.group(0))
+    return _CODE_BLOCK.sub(_with_copy, body)
 
 
 def render_diff_html(text: str) -> str:
@@ -81,7 +106,7 @@ class AutoTextBrowser(QTextBrowser):
 
     def __init__(self, parent=None):
         super().__init__(parent)
-        self.setOpenExternalLinks(True)
+        self.setOpenLinks(False)  # _on_anchor decides: a model writes these links
         self.setReadOnly(True)
         self.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
@@ -89,6 +114,14 @@ class AutoTextBrowser(QTextBrowser):
         self.document().setDefaultStyleSheet(theme.DOCUMENT_CSS)
         self.document().setDocumentMargin(2)
         self.document().contentsChanged.connect(self._fit)
+        self.anchorClicked.connect(self._on_anchor)
+
+    def _on_anchor(self, url) -> None:
+        code = decode_code_copy_href(url.toString())
+        if code is not None:
+            QGuiApplication.clipboard().setText(code)
+        elif url.scheme().lower() in {"https", "http", "mailto"}:
+            QDesktopServices.openUrl(url)
 
     def setMarkdownHtml(self, body: str) -> None:
         self.setHtml(body)
@@ -730,14 +763,218 @@ class ToolCard(QFrame):
         self.console.setVisible(bool(shown) and not self._expanded)
 
 
+class MessageActionsBar(QWidget):
+    """Hover actions for one message: copy, share, retry, branch, more.
+
+    Copy/share/export are handled here from the text provider; retry and
+    branch are signals the panel wires to the conversation history.
+    """
+
+    retry_requested = Signal()
+    branch_requested = Signal()
+
+    def __init__(self, text_provider, parent=None):
+        super().__init__(parent)
+        self._text_provider = text_provider
+        row = QHBoxLayout(self)
+        row.setContentsMargins(0, 0, 0, 0)
+        row.setSpacing(2)
+        self._buttons: dict[str, QPushButton] = {}
+        for key, label, tip in (
+            ("copy", "Copiar", "Copiar el mensaje en Markdown"),
+            ("share", "Compartir", "Copiar el mensaje listo para pegar en otro lado"),
+            ("retry", "Reintentar", "Regenerar desde este punto en una rama nueva, sin tocar esta conversación"),
+            ("branch", "Ramificar", "Seguir desde aquí en una conversación nueva"),
+        ):
+            btn = QPushButton(label)
+            btn.setProperty("variant", "ghost")
+            btn.setObjectName("messageAction")
+            btn.setToolTip(tip)
+            btn.setCursor(Qt.CursorShape.PointingHandCursor)
+            row.addWidget(btn)
+            self._buttons[key] = btn
+        self._buttons["copy"].clicked.connect(lambda: self._copy("Copiado ✓"))
+        self._buttons["share"].clicked.connect(lambda: self._copy("Listo para pegar ✓"))
+        self._buttons["retry"].clicked.connect(self.retry_requested.emit)
+        self._buttons["branch"].clicked.connect(self.branch_requested.emit)
+        more = QPushButton("…")
+        more.setProperty("variant", "ghost")
+        more.setObjectName("messageAction")
+        more.setToolTip("Más opciones")
+        more.setCursor(Qt.CursorShape.PointingHandCursor)
+        more.clicked.connect(self._show_menu)
+        row.addWidget(more)
+        self.more_button = more
+        row.addStretch(1)
+        self._feedback_timer = QTimer(self)
+        self._feedback_timer.setSingleShot(True)
+        self._feedback_timer.timeout.connect(self._reset_labels)
+
+    def _reset_labels(self) -> None:
+        self._buttons["copy"].setText("Copiar")
+        self._buttons["share"].setText("Compartir")
+
+    def _copy(self, feedback: str) -> None:
+        text = self._text_provider() or ""
+        QGuiApplication.clipboard().setText(text)
+        key = "copy" if feedback.startswith("Copiado") else "share"
+        self._buttons[key].setText(feedback)
+        self._feedback_timer.start(1500)
+
+    def _show_menu(self) -> None:
+        menu = QMenu(self)
+        menu.addAction("Copiar", lambda: self._copy("Copiado ✓"))
+        menu.addAction("Compartir (copiar para pegar)", lambda: self._copy("Listo para pegar ✓"))
+        menu.addAction("Exportar mensaje como .md…", self._export)
+        menu.addSeparator()
+        menu.addAction("Reintentar desde aquí", self.retry_requested.emit)
+        menu.addAction("Seguir desde aquí en un chat nuevo", self.branch_requested.emit)
+        menu.exec(self.more_button.mapToGlobal(self.more_button.rect().bottomLeft()))
+
+    def _export(self) -> None:
+        path, _ = QFileDialog.getSaveFileName(self, "Exportar mensaje", "mensaje.md", "Markdown (*.md)")
+        if path:
+            Path(path).write_text(self._text_provider() or "", encoding="utf-8")
+
+    def set_history_actions_enabled(self, enabled: bool) -> None:
+        self._buttons["retry"].setEnabled(enabled)
+        self._buttons["branch"].setEnabled(enabled)
+
+
+class NeonRecommendationBubble(QWidget):
+    """One next-step suggestion: equal-size pill, neon marquee, full tooltip.
+
+    When the text does not fit it scrolls sideways like a neon sign;
+    hovering pauses it and shows the complete text in a rich tooltip.
+    Clicking sends the suggestion as the next message.
+    """
+
+    chosen = Signal(str)
+
+    def __init__(self, text: str, parent=None):
+        super().__init__(parent)
+        self._text = text
+        self._offset = 0
+        self._hover = False
+        self.setObjectName("neonRecommendation")
+        self.setFixedHeight(46)
+        self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
+        self.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.setToolTip(f'<div style="max-width:340px">{html.escape(text)}</div>')
+        self.setAccessibleName(f"Recomendación: {text}")
+        self._timer = QTimer(self)
+        self._timer.setInterval(40)
+        self._timer.timeout.connect(self._advance)
+
+    @property
+    def text(self) -> str:
+        return self._text
+
+    def _text_width(self) -> int:
+        return QFontMetrics(self.font()).horizontalAdvance(self._text)
+
+    def _overflows(self) -> bool:
+        return self._text_width() > max(0, self.width() - 28)
+
+    def _advance(self) -> None:
+        span = self._text_width() + 48
+        self._offset = (self._offset + 1) % max(1, span)
+        self.update()
+
+    def _sync_timer(self) -> None:
+        if self._overflows() and not self._hover:
+            if not self._timer.isActive():
+                self._timer.start()
+        else:
+            self._timer.stop()
+            if not self._overflows():
+                self._offset = 0
+
+    def resizeEvent(self, event) -> None:  # noqa: N802 (Qt API)
+        super().resizeEvent(event)
+        self._sync_timer()
+
+    def enterEvent(self, event) -> None:  # noqa: N802 (Qt API)
+        super().enterEvent(event)
+        self._hover = True
+        self._sync_timer()
+        self.update()
+
+    def leaveEvent(self, event) -> None:  # noqa: N802 (Qt API)
+        super().leaveEvent(event)
+        self._hover = False
+        self._sync_timer()
+        self.update()
+
+    def mouseReleaseEvent(self, event) -> None:  # noqa: N802 (Qt API)
+        super().mouseReleaseEvent(event)
+        if event.button() == Qt.MouseButton.LeftButton and self.rect().contains(event.position().toPoint()):
+            self.chosen.emit(self._text)
+
+    def paintEvent(self, event) -> None:  # noqa: N802 (Qt API)
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        rect = self.rect().adjusted(1, 1, -1, -1)
+        accent = QColor(theme.ACCENT)
+        painter.setPen(QPen(accent, 1.4 if self._hover else 1.0))
+        painter.setBrush(QColor(theme.SURFACE_2))
+        painter.drawRoundedRect(rect, 14, 14)
+        painter.setPen(accent if self._hover else QColor(theme.TEXT))
+        painter.setClipRect(rect.adjusted(10, 0, -10, 0))
+        metrics = QFontMetrics(self.font())
+        y = rect.center().y() + metrics.ascent() // 2 - 1
+        if self._overflows():
+            x = rect.left() + 14 - self._offset
+            painter.drawText(x, y, self._text)
+            painter.drawText(x + self._text_width() + 48, y, self._text)
+        else:
+            painter.drawText(rect, Qt.AlignmentFlag.AlignCenter, self._text)
+        painter.end()
+
+
+class RecommendationRow(QWidget):
+    """The three neon bubbles under a finished assistant message."""
+
+    chosen = Signal(str)
+
+    def __init__(self, recommendations: list[str], parent=None):
+        super().__init__(parent)
+        self.setObjectName("recommendationRow")
+        row = QHBoxLayout(self)
+        row.setContentsMargins(0, 2, 0, 2)
+        row.setSpacing(10)
+        self.bubbles: list[NeonRecommendationBubble] = []
+        for text in recommendations:
+            bubble = NeonRecommendationBubble(text, self)
+            bubble.chosen.connect(self.chosen.emit)
+            row.addWidget(bubble, 1)  # equal stretch: same size for all three
+            self.bubbles.append(bubble)
+
+
 class MessageBubble(QFrame):
     """A finished message bubble (user or assistant), optionally with attachment previews."""
+
+    retry_requested = Signal()
+    branch_requested = Signal()
 
     def __init__(self, text: str, is_user: bool, parent=None, attachments: list[str] | None = None):
         super().__init__(parent)
         self._is_user = is_user
+        self._text = text
         self._attachments = list(attachments or [])
         self._build(text)
+
+    @property
+    def text(self) -> str:
+        return self._text
+
+    def enterEvent(self, event) -> None:  # noqa: N802 (Qt API)
+        super().enterEvent(event)
+        self.actions.setVisible(True)
+
+    def leaveEvent(self, event) -> None:  # noqa: N802 (Qt API)
+        super().leaveEvent(event)
+        self.actions.setVisible(False)
 
     def _build(self, text: str) -> None:
         outer = QHBoxLayout(self)
@@ -780,6 +1017,14 @@ class MessageBubble(QFrame):
                 strip.addStretch(1)
                 column.addLayout(strip)
             column.addWidget(body)
+            self.actions = MessageActionsBar(lambda: self._text, self)
+            self.actions.retry_requested.connect(self.retry_requested.emit)
+            self.actions.branch_requested.connect(self.branch_requested.emit)
+            policy = self.actions.sizePolicy()
+            policy.setRetainSizeWhenHidden(True)
+            self.actions.setSizePolicy(policy)
+            self.actions.setVisible(False)
+            column.addWidget(self.actions)
             outer.addStretch(1)
             outer.addLayout(column, 4)
         else:
@@ -787,6 +1032,14 @@ class MessageBubble(QFrame):
             body.setMarkdownHtml(_render_markdown(text))
             column.addWidget(author)
             column.addWidget(body)
+            self.actions = MessageActionsBar(lambda: self._text, self)
+            self.actions.retry_requested.connect(self.retry_requested.emit)
+            self.actions.branch_requested.connect(self.branch_requested.emit)
+            policy = self.actions.sizePolicy()
+            policy.setRetainSizeWhenHidden(True)
+            self.actions.setSizePolicy(policy)
+            self.actions.setVisible(False)
+            column.addWidget(self.actions)
             outer.addLayout(column, 5)
             outer.addStretch(1)
 
@@ -794,9 +1047,15 @@ class MessageBubble(QFrame):
 class StreamingAssistantBubble(QFrame):
     """Assistant bubble that renders streaming markdown and hosts tool cards."""
 
+    retry_requested = Signal()
+    branch_requested = Signal()
+
     def __init__(self, parent=None):
         super().__init__(parent)
         self._buffer = ""
+        self._visible_text = ""
+        self.recommendations: list[str] = []
+        self.finished = False
         self._reasoning_buffer = ""
         self._tool_cards: list[ToolCard] = []
         self._build()
@@ -859,6 +1118,14 @@ class StreamingAssistantBubble(QFrame):
         self.content_browser = AutoTextBrowser()
         self.content_browser.setObjectName("assistantBody")
         inner.addWidget(self.content_browser)
+        self.actions = MessageActionsBar(lambda: self.visible_text(), self)
+        self.actions.retry_requested.connect(self.retry_requested.emit)
+        self.actions.branch_requested.connect(self.branch_requested.emit)
+        policy = self.actions.sizePolicy()
+        policy.setRetainSizeWhenHidden(True)
+        self.actions.setSizePolicy(policy)
+        self.actions.setVisible(False)
+        inner.addWidget(self.actions)
         self.main_layout.addWidget(bubble)
 
         self.tools_toggle = QPushButton("▾ Herramientas")
@@ -880,11 +1147,13 @@ class StreamingAssistantBubble(QFrame):
         super().enterEvent(event)
         if self._buffer:
             self.copy_btn.setVisible(True)
+            self.actions.setVisible(True)
 
     def leaveEvent(self, event) -> None:  # noqa: N802 (Qt API)
         super().leaveEvent(event)
         if not self._copy_timer.isActive():
             self.copy_btn.setVisible(False)
+        self.actions.setVisible(False)
 
     def _on_tools_toggled(self, expanded: bool) -> None:
         self.tools_box.setVisible(expanded)
@@ -922,9 +1191,21 @@ class StreamingAssistantBubble(QFrame):
         elif not self._render_timer.isActive():
             self._render_timer.start()
 
+    def visible_text(self) -> str:
+        from core.recommendations import split_recommendations
+        return split_recommendations(self._buffer)[0]
+
     def flush_text(self) -> None:
         self._render_timer.stop()
-        self.content_browser.setMarkdownHtml(_render_markdown(self._buffer))
+        self.content_browser.setMarkdownHtml(_render_markdown(self.visible_text()))
+
+    def finish(self) -> list[str]:
+        """Close the segment: strip the recommendations marker, return them."""
+        from core.recommendations import split_recommendations
+        self._visible_text, self.recommendations = split_recommendations(self._buffer)
+        self.finished = True
+        self.flush_text()
+        return self.recommendations
 
     def append_reasoning(self, text: str) -> None:
         self.reasoning_toggle.setVisible(True)
@@ -939,7 +1220,7 @@ class StreamingAssistantBubble(QFrame):
             self.reasoning_toggle.setText("▸ Razonamiento del modelo · " + status)
 
     def _copy_response(self) -> None:
-        QGuiApplication.clipboard().setText(self._buffer)
+        QGuiApplication.clipboard().setText(self.visible_text())
         self.copy_btn.setVisible(True)
         self.copy_btn.setText("Copiado ✓")
         self._copy_timer.start(1500)
@@ -1069,6 +1350,10 @@ class ChatPanel(QWidget):
     prompt_submitted = Signal(str)
     provider_setup_requested = Signal()
     open_project_requested = Signal()
+    # Index into message_records(): retry regenerates from that message in a
+    # new branch; branch forks the conversation up to and including it.
+    message_retry_requested = Signal(int)
+    message_branch_requested = Signal(int)
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -1076,11 +1361,13 @@ class ChatPanel(QWidget):
         self._active_approval_card: ApprovalCard | None = None
         self._composer_notices: dict[str, QFrame] = {}
         self._user_scrolled_up = False
+        self._message_records: list[dict] = []
         self._auto_scrolling = False
         self._compact = False
         self._build()
         self._progress_phase = ""
         self._progress_tool = ""
+        self._progress_note = ""
         self._progress_step = 0
         self._progress_max_steps = 0
         self._activity_at = self._phase_at = time.monotonic()
@@ -1167,6 +1454,10 @@ class ChatPanel(QWidget):
         self.status_label.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
         status_row.addWidget(self.status_label, 1)
         c_layout.addLayout(status_row)
+        # MainWindow places the token counter here, over the box where the next message is written.
+        self.meter_slot = QVBoxLayout()
+        self.meter_slot.setContentsMargins(0, 0, 0, 2)
+        c_layout.addLayout(self.meter_slot)
 
         # One rounded box, like Claude or ChatGPT: text on top, tools and send below.
         self.composer_box = QFrame(composer)
@@ -1247,6 +1538,8 @@ class ChatPanel(QWidget):
         """While empty, the question sits right above a centred composer and the suggestions below it."""
         empty = self.stack.currentWidget() is self.empty_state
         self.empty_state.footer.setVisible(empty)
+        for index in range(self.meter_slot.count()):
+            self.meter_slot.itemAt(index).widget().setVisible(not empty)
         # In a short or narrow window the conversation needs the room more.
         roomy = self.height() >= self.BAY_MIN_HEIGHT and self.width() >= 360
         self.bay_slot.setVisible(not empty and motion().shows() and roomy)
@@ -1497,6 +1790,27 @@ class ChatPanel(QWidget):
             self.composer_notices_container.hide()
         return True
 
+    # --- message records / actions -----------------------------------------
+
+    def message_records(self) -> list[dict]:
+        """Ordered [{role, content}] as shown; index = action target."""
+        return [dict(item) for item in self._message_records]
+
+    def _register_message(self, role: str, content: str, widget) -> int:
+        index = len(self._message_records)
+        self._message_records.append({"role": role, "content": content})
+        widget.retry_requested.connect(lambda i=index: self.message_retry_requested.emit(i))
+        widget.branch_requested.connect(lambda i=index: self.message_branch_requested.emit(i))
+        return index
+
+    def _choose_recommendation(self, text: str) -> None:
+        # Clicking a neon bubble sends it as the next message; while a turn
+        # is running it lands in the composer instead of being lost.
+        if self.stop_button.isVisible():
+            self._use_suggestion(text)
+        else:
+            self.prompt_submitted.emit(text)
+
     # --- approvals ----------------------------------------------------------
 
     def add_approval_card(self, approval_id: str, tool_name: str, arguments: dict, diff: str) -> ApprovalCard:
@@ -1522,7 +1836,9 @@ class ChatPanel(QWidget):
     # --- public message API ---------------------------------------------------
 
     def add_user_message(self, text: str, attachments: list[str] | None = None) -> None:
-        self._insert(MessageBubble(text, is_user=True, attachments=attachments))
+        bubble = MessageBubble(text, is_user=True, attachments=attachments)
+        self._register_message("user", text, bubble)
+        self._insert(bubble)
         self._scroll_to_bottom_forced()
 
     def start_assistant_stream(self) -> None:
@@ -1534,9 +1850,12 @@ class ChatPanel(QWidget):
     def append_chunk(self, chunk: str) -> None:
         if self._streaming_bubble is None or self._streaming_bubble._tool_cards:
             if self._streaming_bubble is not None:
-                self._streaming_bubble.flush_text()
-                self._streaming_bubble.finish_reasoning("paso previo")
-                self._streaming_bubble.collapse_tools()
+                previous = self._streaming_bubble
+                previous.finish()
+                previous.finish_reasoning("paso previo")
+                previous.collapse_tools()
+                if previous.visible_text().strip():
+                    self._register_message("assistant", previous.visible_text(), previous)
             self.start_assistant_stream()
         self._streaming_bubble.append_chunk(chunk)
         if self.live:
@@ -1560,9 +1879,16 @@ class ChatPanel(QWidget):
 
     def end_assistant_stream(self, reasoning_status="turno cerrado · puede ser parcial") -> None:
         if self._streaming_bubble is not None:
-            self._streaming_bubble.flush_text()
-            self._streaming_bubble.finish_reasoning(reasoning_status)
-            self._streaming_bubble.collapse_tools()
+            bubble = self._streaming_bubble
+            recommendations = bubble.finish()
+            bubble.finish_reasoning(reasoning_status)
+            bubble.collapse_tools()
+            if bubble.visible_text().strip():
+                self._register_message("assistant", bubble.visible_text(), bubble)
+            if recommendations:
+                row = RecommendationRow(recommendations, self)
+                row.chosen.connect(self._choose_recommendation)
+                self._insert(row)
         self._streaming_bubble = None
         self.set_status_ready()
         self._scroll_to_bottom()
@@ -1613,7 +1939,7 @@ class ChatPanel(QWidget):
             if current_model and current_model not in ordered:
                 ordered.append(current_model)
             for m in ordered:
-                combo.addItem(m)
+                combo.addItem(model_icon(m), m)
             if ordered:
                 combo.setCurrentIndex(0)
             elif current_model:
@@ -1690,6 +2016,7 @@ class ChatPanel(QWidget):
         self._progress_phase, self._progress_tool = phase, tool
         self._progress_step = event.get("step", self._progress_step)
         self._progress_max_steps = event.get("max_steps", self._progress_max_steps)
+        self._progress_note = event.get("note", "")
         self._progress_timer.start()
         self._render_progress()
         if self.live:
@@ -1707,6 +2034,8 @@ class ChatPanel(QWidget):
                   "finalizing": "Solicitando respuesta final · descubrimiento repetido",
                   "tool": f"Ejecutando {self._progress_tool}",
                   "approval": "Esperando tu aprobación",
+                  "retrying": self._progress_note or "Reintentando",
+                  "compacting": self._progress_note or "Acortando el contexto",
                   "stopping": "Deteniendo el agente"}
         phase = self._progress_phase
         now = time.monotonic()
@@ -1718,7 +2047,10 @@ class ChatPanel(QWidget):
         )
         quiet = int(now - self._activity_at)
         waiting = f" · sin nuevos eventos {quiet}s" if quiet >= 15 and phase != "approval" else ""
-        self._set_state("working", f"{labels.get(phase, 'Preparando turno')} · {elapsed}s{step}{waiting}")
+        if phase == "retrying":  # its own countdown is the only clock that matters
+            self._set_state("working", labels[phase] + step)
+        else:
+            self._set_state("working", f"{labels.get(phase, 'Preparando turno')} · {elapsed}s{step}{waiting}")
         self.status_label.setToolTip("Este estado refleja eventos recibidos del agente. La ausencia de texto no demuestra que el modelo esté pensando ni que haya terminado.")
 
     def set_status_stopping(self) -> None:
@@ -1733,6 +2065,7 @@ class ChatPanel(QWidget):
                 item.widget().deleteLater()
         self._streaming_bubble = None
         self._active_approval_card = None
+        self._message_records = []
         self.bay.rest()
         self.stack.setCurrentWidget(self.empty_state)
         self._sync_empty_layout()

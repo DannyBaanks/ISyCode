@@ -3,10 +3,12 @@
 from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import AsyncIterator, Optional
+import asyncio
 import uuid
 import json
 import hashlib
 import shutil
+import time
 from pathlib import Path
 
 from ..policy import PolicyEngine, PolicyDecision, ActionType, RuntimeLayer
@@ -18,6 +20,14 @@ from .providers.base import ProviderError
 from ..resident import ResidentRecorder
 from ..resident import ResidentReader
 from ..tool_execution import ToolExecutionService
+from ..mincmd import (compact_history, compact_payload, context_budget, estimate_tokens, page_lines, root_schemas,
+                      translate as translate_root)
+from ..token_usage import compact_tokens, normalize_usage
+from .providers.failures import RETRIES, failure_kind, retry_wait, wait_text
+from .providers.pace import PACE
+
+#: How each protocol says that the answer ran out of output tokens.
+OUTPUT_LIMIT_REASONS = {"length", "max_tokens", "MAX_TOKENS"}
 
 
 VISION_FOLLOWUP_TOOLS = {"isycode_mcp_discover", "isycode_mcp_describe", "isycode_mcp_execute", "isycode_motor"}
@@ -55,11 +65,13 @@ AVAILABLE_TOOLS = [
         "type": "function",
         "function": {
             "name": "read",
-            "description": "Read file contents",
+            "description": "Read file contents. A long file comes in pages of whole lines; ask for the next one with offset.",
             "parameters": {
                 "type": "object",
                 "properties": {
-                    "path": {"type": "string", "description": "File path relative to working directory"}
+                    "path": {"type": "string", "description": "File path relative to working directory"},
+                    "offset": {"type": "integer", "minimum": 1, "description": "First line to read, from 1"},
+                    "limit": {"type": "integer", "minimum": 1, "description": "How many lines"}
                 },
                 "required": ["path"]
             }
@@ -261,11 +273,11 @@ AVAILABLE_TOOLS = [
         "type": "function",
         "function": {
             "name": "isycode_mcp_discover",
-            "description": "Discover live MCP tools in ISyMCP Hub (requires user approval because it consumes context tokens). NEVER guess server names: use query='<keyword>' with a small limit, or use an exact server name from tool_guide.isymcp_hub.servers. Do not call twice in one turn.",
+            "description": "Discover live MCP tools in ISyMCP Hub (requires user approval because it consumes context tokens). NEVER guess server names: use query='<keyword>' with a small limit, or an exact server name that a previous result named. Do not call twice in one turn.",
             "parameters": {
                 "type": "object",
                 "properties": {
-                    "server": {"type": "string", "description": "Optional exact MCP server name from tool_guide.isymcp_hub.servers"},
+                    "server": {"type": "string", "description": "Optional exact MCP server name taken from a previous result"},
                     "query": {"type": "string", "description": "Keyword search across MCP tools (preferred over guessing server)"},
                     "include_idle": {"type": "boolean", "default": False},
                     "limit": {"type": "integer", "minimum": 1, "maximum": 50, "default": 12}
@@ -417,6 +429,7 @@ AVAILABLE_TOOLS = [
 
 DEFAULT_SYSTEM_PROMPT = """You are the ISyCode IDE agent.
 
+You see only six root commands (buscar, leer, editar, ejecutar, git, sistemas), each with an accion and args. Everything else is discovered progressively: sistemas(accion="descubrir", args={"query": "..."}) finds hub tools, sistemas(accion="describir") fetches one exact schema, sistemas(accion="delegar") executes it via ISyMCP Hub. Tool results arrive compacted with an omission marker; repeat narrower to see the rest.
 You have access to a sandboxed environment + ISyMCP Hub + OpenISy-style guided motors:
 - File operations (project_tree, read, write, edit, glob, grep)
 - Guided composite motors (isycode_motor) that run multi-step work for you in 1 call:
@@ -444,10 +457,17 @@ Guidelines:
 - File adapters run in Layer A; it is best-effort, not a security boundary
 - Use run_command for project tests; verify only inspects IDE internal contracts
 - Keep changes minimal and focused
-- Explain your reasoning
+- Reason briefly and act early: long reasoning burns the output budget (max_tokens) before any tool call. Plan in a few lines, call tools, then explain.
 - The system decides WHERE your commands execute (Layer A/B/C) based on policy
 
-You propose actions. The IDE host authorizes and executes. Execution success does not prove correctness."""
+You propose actions. The IDE host authorizes and executes. Execution success does not prove correctness.
+
+Next-step recommendations: end your FINAL answer of a turn with exactly one
+trailing line of the form <!--isycode-next:["...", "...", "..."]--> holding
+exactly three short, distinct, standalone next-step prompts the user could
+send next, in the user's language. The IDE hides that line and shows the
+three prompts as buttons. Omit the line only if no sensible next step
+exists; never mention it in the visible text."""
 
 
 class Agent:
@@ -484,6 +504,9 @@ class Agent:
         self.emit_tool_text = True
         self.on_progress = None
         self.on_reasoning = None
+        self.on_usage = None
+        self._tight_budget = None
+        self._writing_seconds = 0.0
         self.phase = "initializing"
         self.tool_execution = ToolExecutionService(context.working_dir, policy_engine, runtime_registry)
     
@@ -495,12 +518,13 @@ class Agent:
         return self.provider
     
     def _build_initial_messages(self, user_input: str) -> list[dict]:
-        from ..isycode_motors import build_tool_guide
+        # Entrada = tres documentos (AGENTS.md + isymem + ISyMCP). Sin
+        # tool_guide ni catálogos volcados: se descubre bajo demanda.
+        from ..tres_docs import compose_system_prompt
         mode_context = {
             "mode": self.ctx.mode,
             "plan": self.ctx.plan_context or {"plan_id": None, "records": []},
             "resident": ResidentReader(Path(self.ctx.working_dir)).context_pack(),
-            "tool_guide": build_tool_guide(getattr(self, "_hub_summary", None)),
         }
         mode_context["project_view"] = getattr(self, "_project_snapshot", None)
         searcher = next((name for name in ("ziggrep", "zigrep") if shutil.which(name)), None)
@@ -521,7 +545,13 @@ class Agent:
                 "In Coder use bash for git, gh, the network and anything that needs the user's own terminal environment. "
                 "It runs in the project with immediate effects. The IDE handles permission prompts. "
                 "Never ask for secrets or retry a denied disclosure. " + SIGNATURE_GUIDE)
-        system = self.ctx.system_prompt + "\n\nISYCODE CONTEXT:\n" + json.dumps(mode_context, ensure_ascii=False)
+        system = compose_system_prompt(self.ctx.working_dir)
+        # The three documents replace the old default prompt, not what the turn adds to it
+        # (the note that tells the model which files the user attached).
+        extra = self.ctx.system_prompt.removeprefix(DEFAULT_SYSTEM_PROMPT)
+        if extra != self.ctx.system_prompt and extra.strip():
+            system += "\n\n" + extra.strip()
+        system += "\n\nISYCODE CONTEXT:\n" + json.dumps(mode_context, ensure_ascii=False)
         return [
             {"role": "system", "content": system},
             *(self.ctx.history or []),
@@ -536,15 +566,87 @@ class Agent:
             from ..desktop_tools import CI
             tools = tools + [t for t in self.tool_execution.settings.desktop()
                              if self.ctx.mode == "coder" or t["function"]["name"] == CI]
-        return [tool for tool in tools
-                if tool["function"]["name"] not in denied
-                and self.tool_execution.settings.enabled(tool["function"]["name"])]
+        allowed = {tool["function"]["name"] for tool in tools
+                   if tool["function"]["name"] not in denied
+                   and self.tool_execution.settings.enabled(tool["function"]["name"])}
+        # Superficie mínima: el modelo ve raíces, no 29 schemas.
+        return root_schemas(allowed)
 
-    def _report_progress(self, phase: str) -> None:
+    def _report_progress(self, phase: str, **extra) -> None:
         self.phase = phase
         if self.on_progress is not None:
             self.on_progress({"phase": phase, "step": self.turn + 1,
-                              "max_steps": self._turn_limit or 0})
+                              "max_steps": self._turn_limit or 0, **extra})
+
+    async def _pause(self, seconds: float, note: str) -> None:
+        """Wait in sight of the user; stopping the turn cancels it at once."""
+        deadline = time.monotonic() + seconds
+        while (left := deadline - time.monotonic()) > 0:
+            self._report_progress("retrying", note=f"{note} · sigo en {wait_text(left)}")
+            await asyncio.sleep(min(1.0, left))
+
+    def _fit_context(self, config, tools) -> int:
+        """Shorten old tool output when the context is over its budget; returns the size to send."""
+        extra = estimate_tokens(tools or [])
+        budget = context_budget(config)
+        limits = [value for value in (self._tight_budget, PACE.budget(config) if config else None) if value]
+        self.messages, report = compact_history(self.messages, max(4000, min([budget, *limits]) - extra))
+        if report:
+            self._report_progress("compacting", note=(
+                f"Acorté {report['messages_compacted']} resultados viejos: de ~{compact_tokens(report['before_tokens_est'])} "
+                f"a ~{compact_tokens(report['after_tokens_est'])} tokens"))
+        return estimate_tokens(self.messages) + extra
+
+    async def _ask_model(self, final_only: bool):
+        """The events of one answer. A temporary failure waits and tries again instead of
+        ending the turn; text already received is kept and the model continues from it."""
+        chosen = self.ctx.provider_config or getattr(self._get_provider(), "config", None)
+        tools = None if final_only or getattr(chosen, "supports_tools", True) is False else self._available_tools()
+        attempts, shortened = {}, False
+        while True:
+            provider = self._get_provider()
+            config = getattr(provider, "config", None)
+            size = self._fit_context(config, tools)
+            delay = PACE.delay(config, size) if config else 0.0
+            if delay:
+                await self._pause(delay, f"{config.name} deja unos {compact_tokens(PACE.ceiling(config))} tokens por minuto")
+            self._report_progress("finalizing" if final_only else "provider_wait")
+            said, first, self._writing_seconds = [], None, 0.0
+            stream = provider.stream_completion(self.messages, tools)
+            try:
+                async for event in stream:
+                    if first is None and event.kind != "completed":
+                        first = time.monotonic()
+                    if event.kind == "text":
+                        said.append(event.text)
+                    elif event.kind == "completed":
+                        self._writing_seconds = time.monotonic() - first if first is not None else 0.0
+                        if config:
+                            usage = normalize_usage(getattr(event.response, "usage", None))
+                            PACE.sent(config, usage.total if usage else size)
+                    yield event
+                return
+            except Exception as exc:
+                kind = failure_kind(exc)
+                if kind == "context" and not shortened:
+                    shortened, self._tight_budget = True, max(4000, size // 2)
+                    continue
+                if kind == "rate" and config:
+                    PACE.refused(config, size)
+                wait = retry_wait(exc, attempts.get(kind, 0))
+                if wait is None:
+                    raise
+                attempts[kind] = attempts.get(kind, 0) + 1
+                if "".join(said).strip():
+                    self.messages.append({"role": "assistant", "content": "".join(said)[-12000:]})
+                    self.messages.append({"role": "user", "content": "[host] La conexión se cortó a media respuesta. Continúa exactamente desde ahí, sin repetir lo ya dicho."})
+                reason = {"rate": "llegó a su límite de uso", "server": "falló", "timeout": "no contestó"}.get(kind, "cortó la conexión")
+                who = config.name if config else "El proveedor"
+                await self._pause(wait, f"{who} {reason}; reintento {attempts[kind]} de {RETRIES[kind]}")
+            finally:
+                close = getattr(stream, "aclose", None)
+                if close is not None:
+                    await close()
 
     async def run(self, user_input: str) -> AsyncIterator[str]:
         """Own the provider client for this asyncio loop, including cancellation."""
@@ -572,6 +674,7 @@ class Agent:
         # discovery enablement and operator approval (M06).
         self._hub_summary = None
         self.messages = self._build_initial_messages(user_input)
+        self._tight_budget = None
         if self.resident_recorder and not self._session_started:
             self.resident_recorder.session_start(self.session_id, user_input[:200])
             self._session_started = True
@@ -582,6 +685,7 @@ class Agent:
         final_only = False
         max_turns_reached = False
         turn_idx = 0
+        length_retries = 0
         while True:
             self.turn = turn_idx
             if self._turn_limit is not None and turn_idx >= self._turn_limit:
@@ -589,8 +693,7 @@ class Agent:
                 break
             # 1. Get model response
             response = None
-            self._report_progress("finalizing" if final_only else "provider_wait")
-            async for event in self._get_provider().stream_completion(self.messages, None if final_only else self._available_tools()):
+            async for event in self._ask_model(final_only):
                 if event.kind == "text":
                     self._report_progress("text")
                     yield event.text
@@ -599,11 +702,29 @@ class Agent:
                     if self.on_reasoning is not None:
                         self.on_reasoning(event.text)
                 elif event.kind == "activity":
-                    self._report_progress(event.text)
+                    self._report_progress(event.text, size=event.size)
                 elif event.kind == "completed":
                     response = event.response
+                    if self.on_usage is not None:
+                        self.on_usage({"provider": self.ctx.provider_name,
+                                       "model": self.ctx.model or "",
+                                       "usage": getattr(response, "usage", None),
+                                       "seconds": round(self._writing_seconds, 3)})
             if response is None:
                 raise ValueError("El provider no completó la respuesta.")
+            if getattr(response, "finish_reason", "") in OUTPUT_LIMIT_REASONS:
+                # Murió pensando/escribiendo: conservar el parcial y
+                # reintentar continuando, con razonamiento breve, en vez
+                # de perder el turno entero con PROVIDER_TOKEN_LIMIT.
+                partial = (response.content or "").strip()
+                if length_retries >= 2:
+                    raise ProviderError("PROVIDER_TOKEN_LIMIT", "El modelo agotó max_tokens dos reintentos seguidos. La salida parcial quedó en la conversación; sube max_tokens en la pestaña Modelo o pide pasos más chicos.")
+                length_retries += 1
+                if partial:
+                    self.messages.append({"role": "assistant", "content": partial[-12000:]})
+                self.messages.append({"role": "user", "content": "[host] Tu respuesta anterior se cortó por límite de salida (max_tokens). Continúa desde ahí sin repetir lo ya dicho, con razonamiento muy breve: emite la siguiente llamada a herramienta o la respuesta final directamente, en pasos chicos."})
+                self._report_progress("retrying", note=f"Se acabó la salida del modelo; sigo desde donde quedó ({length_retries} de 2)")
+                continue
             
             # 2. Handle tool calls
             if response.tool_calls:
@@ -613,7 +734,21 @@ class Agent:
                     max_turns_reached = True
                     break
                 tool_results = []
-                for tool_call in response.tool_calls:
+                for raw_call in response.tool_calls:
+                    try:
+                        translated = translate_root(raw_call.name, raw_call.arguments)
+                    except ValueError as exc:
+                        translated = None
+                        tool_call = raw_call
+                        result = ExecutionResult(False, stderr=str(exc), returncode=1,
+                                                 error_code="INVALID_ROOT_ACTION")
+                        tool_results.append({"tool_call_id": raw_call.id, "name": raw_call.name,
+                                             "content": json.dumps({"success": False, "stdout": "", "stderr": str(exc), "returncode": 1, "error_code": "INVALID_ROOT_ACTION", "evidence": {}}, ensure_ascii=False)})
+                        if self.emit_tool_text:
+                            yield f"\n❌ {raw_call.name}: {exc}"
+                        continue
+                    tool_call = (ToolCall(translated[0], translated[1], raw_call.id)
+                                 if translated else raw_call)
                     self._report_progress("tool")
                     if vision_done and tool_call.name in VISION_FOLLOWUP_TOOLS and "flowsight" in json.dumps(tool_call.arguments or {}).lower():
                         result = ExecutionResult(
@@ -671,14 +806,17 @@ class Agent:
                                 "verified" if result.success else "failed",
                                 ["IDE built-in formal contracts; not project tests"],
                             )
-                    payload = {
+                    shown = result.stdout
+                    if result.success and tool_call.name == "read":
+                        shown = page_lines(shown, tool_call.arguments.get("offset"), tool_call.arguments.get("limit"))
+                    payload = compact_payload({
                         "success": result.success,
-                        "stdout": result.stdout,
+                        "stdout": shown,
                         "stderr": result.stderr,
                         "returncode": result.returncode,
                         "error_code": result.error_code,
                         "evidence": result.evidence or {},
-                    }
+                    })
                     if not result.success:
                         from ..isycode_motors import error_recovery_hint
                         hint = error_recovery_hint(tool_call.name, result.error_code or "", result.stderr or "")
@@ -687,7 +825,7 @@ class Agent:
                     result_content = json.dumps(payload, ensure_ascii=False)
                     tool_results.append({
                         "tool_call_id": tool_call.id,
-                        "name": tool_call.name,
+                        "name": raw_call.name,
                         "content": result_content,
                     })
                     if self.emit_tool_text:
@@ -696,15 +834,12 @@ class Agent:
                         else:
                             yield f"\n❌ {tool_call.name}: {result.stderr[:200]}"
 
-                # Preserve the provider-specific assistant/tool protocol, ensuring tool
-                # result messages retain the tool name for Gemini/Anthropic pairing.
+                # Providers with their own wire shape (Google, Anthropic, Ollama)
+                # attach the tool name in their build_tool_messages override. The
+                # OpenAI-compatible wire is role/tool_call_id/content only: strict
+                # gateways (for example Adaption) reject messages[].name on tool
+                # messages with HTTP 400 invalid_request.
                 built_messages = self._get_provider().build_tool_messages(response, tool_results)
-                tool_names = {tc.id: tc.name for tc in response.tool_calls}
-                for msg in built_messages:
-                    if isinstance(msg, dict) and msg.get("role") == "tool" and not msg.get("name"):
-                        call_name = tool_names.get(msg.get("tool_call_id")) or msg.get("tool_name")
-                        if call_name:
-                            msg["name"] = call_name
                 self.messages.extend(built_messages)
                 if final_only:
                     # Some providers accept only the first system message.
@@ -730,6 +865,13 @@ class Agent:
             )
     
     async def _execute_tool(self, tool_call) -> ExecutionResult:
+        try:
+            translated = translate_root(tool_call.name, tool_call.arguments)
+        except ValueError as exc:
+            return ExecutionResult(False, stderr=str(exc), returncode=1,
+                                   error_code="INVALID_ROOT_ACTION")
+        if translated:
+            tool_call = ToolCall(translated[0], translated[1], tool_call.id)
         return await self.tool_execution.execute(
             tool_call, mode=self.ctx.mode, actor="AGENT", plan=self.ctx.plan_context,
             approve=self.on_approval, provider_recipient=self.ctx.provider_name,
