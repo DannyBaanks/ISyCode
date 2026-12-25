@@ -13,15 +13,13 @@ pub const pedido_ultimo = 2500;
 pub const pedido_reciente = 420;
 pub const pedido_minimo = 90;
 
-pub const archivo_editado = 40;
-
 pub const frase = 6;
 pub const frase_resultado = 14;
 pub const frase_pendiente = 16;
 pub const frase_decision = 14;
 pub const frase_cierre = 14;
 pub const frase_previo = 10;
-pub const frase_max = 260;
+pub const frase_max = 300;
 pub const comando = 4;
 pub const comando_max = 170;
 pub const salida = 10;
@@ -84,5 +82,6 @@ pub const cue_salida = [_][]const u8{
 
 /// Commands whose verdict matters more than their text.
 pub const cue_prueba = [_][]const u8{
-    "\\b(pytest|tests?|build|check|lint|typecheck|tsc|clippy|mypy|ruff|verify[a-z_]*|xcodebuild|ctest|smoke)\\b",
+    "^((sudo|nice|time|timeout|env|rtk|[A-Z_]+=[^ ]*|-[^ ]*|[0-9]+s?) +)*([^ ]*/)?(pytest|make|tsc|ruff|mypy|ctest|xcodebuild|zig (build|test)|cargo (test|build|check|clippy)|go (test|build|vet)|swift (build|test)|(npm|pnpm|yarn|bun)( run)? [^ ]*(test|build|check|lint)|gh pr|git (push|merge|rebase))\\b",
+    "^((sudo|nice|time|timeout|env|rtk|[A-Z_]+=[^ ]*|-[^ ]*|[0-9]+s?) +)*(python3?|bash|sh|node|bun) +(-m +)?[^ ]*(pytest|unittest|test|verify|check|build|gate|smoke)",
 };
