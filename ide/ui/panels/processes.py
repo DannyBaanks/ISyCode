@@ -160,8 +160,7 @@ class ProcessesPanel(QWidget):
         layout.addWidget(scroll, 1)
         self._timer = QTimer(self)
         self._timer.setInterval(500)
-        self._timer.timeout.connect(self.refresh)
-        self.refresh()
+        self._timer.timeout.connect(self.refresh)  # the cards are made when it is first shown
 
     def showEvent(self, event) -> None:
         super().showEvent(event)
