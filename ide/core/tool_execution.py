@@ -5,9 +5,11 @@ from __future__ import annotations
 import asyncio
 import copy
 import json
+import os
 from pathlib import Path
 
 from core import desktop_tools as desktop
+from core import isycompact
 from core.policy import RuntimeLayer
 from core.proposals import ProposalError, ProposalService
 from core.resident import ResidentReader, SelfScanner
@@ -30,6 +32,10 @@ from core.isycode_tools import (
 )
 
 
+#: (folder, conversation, provider) that may read the shared memory until the IDE closes.
+_MEMORY_GRANTS: set[tuple[str, str, str]] = set()
+
+
 class ToolExecutionService:
     def __init__(self, workspace, policy, runtimes):
         self.workspace = Path(workspace).resolve()
@@ -41,6 +47,31 @@ class ToolExecutionService:
         self.on_event = None
         self._event_error = False
         self.grants = GrantStore(self.workspace)
+        self.conversation = ""  # whose compacted text may be read back
+
+    def _own_text(self, name, arguments):
+        """The numbered text that compaction kept of THIS conversation, or None.
+
+        The host's folder is closed to agent tools. This is its only opening: read-only,
+        one conversation, one file name, no links. Without it the checkpoint cites lines
+        that the model can never open.
+        """
+        raw = arguments.get("path")
+        if name not in {"read", "grep"} or not self.conversation or not isinstance(raw, str):
+            return None
+        folder = self.workspace / ".isycode-ide" / "isycompact"
+        text = None if folder.is_symlink() else isycompact.read_full_text(
+            str(folder), self.conversation, os.path.abspath(self.workspace / raw))
+        if text is None:
+            return None
+        if name == "read":
+            return ExecutionResult(True, stdout=text)
+        wanted = str(arguments.get("pattern") or "").casefold()
+        if not wanted:
+            return self._deny("PATTERN_REQUIRED", "Falta la palabra que quieres buscar.")
+        found = [f"{number}: {line[:400]}" for number, line in enumerate(text.splitlines(), 1) if wanted in line.casefold()]
+        more = f"\n[{len(found) - 80} líneas más; busca algo más preciso]" if len(found) > 80 else ""
+        return ExecutionResult(True, stdout="\n".join(found[:80]) + more if found else "Sin coincidencias.")
 
     def _emit(self, kind, **metadata):
         if self.on_event is not None:
@@ -87,14 +118,17 @@ class ToolExecutionService:
                 "INVALID_ARGUMENTS",
                 "La consulta de memoria contiene filtros no válidos.",
             )
-        memory_root = self._selected_isymem_root()
-        if memory_root is None:
-            return None
-        try:
-            memory_root.relative_to(self.workspace)
-            return None
-        except ValueError:
-            pass
+        from core import isymem_cli
+        shared = isymem_cli.command() is not None
+        memory_root = None if shared else self._selected_isymem_root()
+        if not shared:
+            if memory_root is None:
+                return None
+            try:
+                memory_root.relative_to(self.workspace)
+                return None
+            except ValueError:
+                pass
         if actor != "AGENT":
             return self._deny(
                 "MEMORY_ACCESS_DENIED",
@@ -110,6 +144,9 @@ class ToolExecutionService:
                 "MEMORY_PROVIDER_REQUIRED",
                 "La memoria externa requiere identificar el provider destinatario.",
             )
+        grant = (str(self.workspace), self.conversation, recipient)
+        if shared and self.conversation and grant in _MEMORY_GRANTS:
+            return ISyMemAccess(self.workspace, None, recipient, query, project, limit)
         if approve is None:
             return self._deny(
                 "APPROVAL_REQUIRED",
@@ -126,11 +163,22 @@ class ToolExecutionService:
             f"  project: {json.dumps(project, ensure_ascii=False)}\n"
             f"  limit: {limit}"
         )
+        if shared:
+            asked = str(recall_arguments.get("slug") or query or project or "lista de proyectos")
+            preview.prepared_diff = (
+                f"Dejar que {recipient} lea tu memoria compartida (ISyMem)"
+                + (" en esta conversación, sin volver a preguntar:\n" if self.conversation else ":\n")
+                + f"  proyecto abierto: {json.dumps(str(self.workspace), ensure_ascii=False)}\n"
+                f"  primera consulta: {json.dumps(asked[:300], ensure_ascii=False)}")
         if await approve(preview) is not True:
             return self._deny(
                 "USER_REJECTED",
                 "El operador rechazó compartir memoria externa con este provider.",
             )
+        if shared:
+            if self.conversation:
+                _MEMORY_GRANTS.add(grant)
+            return ISyMemAccess(self.workspace, None, recipient, query, project, limit)
         current_root = self._selected_isymem_root()
         if current_root != memory_root:
             return self._deny(
@@ -184,7 +232,7 @@ class ToolExecutionService:
                     return self._deny("PROTECTED_ZONE_REQUIRES_APPROVAL", "Esta ruta requiere un plan aprobado que la incluya.")
         action = {"write": "write", "edit": "write", "verify": "verify", "run_command": "execute",
                   "isycode_mkdir": "write", "isycode_rmdir": "write", "isycode_move_file": "write", "isycode_delete_file": "write",
-                  "isycode_mcp_execute": "write"}.get(name, "read")
+                  "isycode_mcp_execute": "write", "isycode_isymem_note": "write"}.get(name, "read")
         decision = self.policy.evaluate(action, name, {"tool": name, "args": arguments,
                                                       "trusted": name != "run_command", "isolated_linux": name == "run_command",
                                                       "mode": mode, "actor": actor})
@@ -335,6 +383,8 @@ class ToolExecutionService:
                 result = await desktop.bash(self.workspace, arguments, call_id, provider_recipient, approve, recheck)
             elif name == "run_command":
                 result = await self._command(arguments, call_id, mode, actor, plan, approve, decision)
+            elif (own_text := self._own_text(name, arguments)) is not None:
+                result = own_text
             elif name in {"write", "edit"}:
                 proposal = self.proposals.prepare(name, arguments)
                 self._emit("proposal_prepared", proposal_id=proposal.id, paths=[proposal.path], call_id=call_id)
@@ -429,7 +479,10 @@ class ToolExecutionService:
                 decision = self._gate(name, arguments, mode, actor, plan)
                 if isinstance(decision, ExecutionResult):
                     return decision
-                if name == "isycode_mcp_execute":
+                if name == "isycode_isymem_note":
+                    from core import isymem_cli
+                    result = await isymem_cli.write(prepared.snapshot["arguments"])
+                elif name == "isycode_mcp_execute":
                     result = await execute_isycode_mcp_tool(self.workspace, arguments, prepared=prepared)
                 else:
                     result = execute_isycode_mutating_tool(self.workspace, name, arguments, prepared=prepared)

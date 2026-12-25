@@ -90,3 +90,23 @@ def test_systems_are_asked_off_the_window(qapp, qtbot, monkeypatch):
     assert where[0] is not threading.main_thread() and panel.refresh_button.isEnabled()
     panel.set_activity("tool", "grep")
     assert "ZiGrep" in panel.cat_label.text()
+
+
+def test_a_connection_saved_with_a_model_of_another_provider_starts_on_one_that_exists(qapp, tmp_path):
+    from ui.app import AppController
+    from ui.main_window import MainWindow
+    project = tmp_path / "proyecto"
+    project.mkdir()
+    controller = AppController(project)
+    controller.provider_registry.add("SPUR", "openai-compatible", "deepseek-v4.1-flash-1017", endpoint="https://ai.spuric.com/v1")
+    window = MainWindow(controller)
+    window._refresh_provider_models()
+    window.provider_combo.setCurrentIndex(window.provider_combo.findData("SPUR"))
+    offered = ["hari-rlm", "spur-auto", "spur-glm-5-3"]
+    window._on_models_discovered("SPUR", offered)
+    assert window.model_combo.currentText() == "spur-glm-5-3"
+    window.model_combo.setCurrentText("spur-auto")
+    window._on_models_discovered("SPUR", offered)
+    assert window.model_combo.currentText() == "spur-auto"  # what the person picks stays
+    window.close()
+    window.deleteLater()

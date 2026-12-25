@@ -115,6 +115,22 @@ def write_full_text(directory: str | Path, stem: str, text: str) -> Path | None:
     return None
 
 
+_HINT = re.compile(r'(?:lee desde ahí, o )?busca lo que falte con `zigrep -n "texto" "([^"`]+)"`')
+
+
+def point_to_tools(messages: list[dict]) -> list[dict]:
+    """The engine tells the model to run zigrep; in the IDE it reads that text with its own tools."""
+    out = []
+    for message in messages:
+        text = message.get("content")
+        if isinstance(text, str) and "<conversation-checkpoint>" in text:
+            message = {**message, "content": _HINT.sub(
+                lambda found: ('léela con leer(accion="archivo", args={"path": "%s", "offset": 123}) o busca con '
+                               'buscar(accion="texto", args={"pattern": "palabra", "path": "%s"})') % (found[1], found[1]), text)}
+        out.append(message)
+    return out
+
+
 def read_full_text(directory: str, stem: str, path: object) -> str | None:
     """The text behind ``path`` when it is the one kept for ``stem``, or None.
 
@@ -221,4 +237,4 @@ def _history(messages: list[dict], options: dict) -> list[dict] | None:
         return None
     if messages and compacted[-1] != messages[-1]:
         return None
-    return compacted
+    return point_to_tools(compacted)

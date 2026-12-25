@@ -257,14 +257,34 @@ AVAILABLE_TOOLS = [
         "type": "function",
         "function": {
             "name": "isycode_isymem_recall",
-            "description": "Search the shared ISyCo isymem memory bank for relevant project facts, rules, or prior findings.",
+            "description": "Read the person's shared memory (ISyMem): recall by task, one project's card with its open lines and rules, or one full note.",
             "parameters": {
                 "type": "object",
                 "properties": {
-                    "query": {"type": "string", "description": "Keywords to search"},
-                    "project": {"type": "string", "description": "Optional project filter (e.g. isycode, isyinfer)"},
+                    "query": {"type": "string", "description": "What you are about to do"},
+                    "project": {"type": "string", "description": "Project card (e.g. isycode, isyinfer)"},
+                    "slug": {"type": "string", "description": "One full note"},
                     "limit": {"type": "integer", "minimum": 1, "maximum": 15, "default": 6}
                 },
+                "additionalProperties": False
+            }
+        }
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "isycode_isymem_note",
+            "description": "Write in the person's shared memory (ISyMem), with approval: one line of a project, closing a line, or a longer note.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "kind": {"type": "string", "enum": ["fail", "todo", "rule", "state", "idea", "close", "save"]},
+                    "project": {"type": "string"}, "text": {"type": "string"}, "link": {"type": "string"},
+                    "id": {"type": "string"}, "note": {"type": "string"},
+                    "slug": {"type": "string"}, "name": {"type": "string"}, "desc": {"type": "string"},
+                    "type": {"type": "string"}, "body": {"type": "string"}, "why": {"type": "string"}, "how": {"type": "string"}
+                },
+                "required": ["kind"],
                 "additionalProperties": False
             }
         }
@@ -437,7 +457,7 @@ AVAILABLE_TOOLS = [
 
 DEFAULT_SYSTEM_PROMPT = """You are the ISyCode IDE agent.
 
-You see only six root commands (buscar, leer, editar, ejecutar, git, sistemas), each with an accion and args. Everything else is discovered progressively: sistemas(accion="descubrir", args={"query": "..."}) finds hub tools, sistemas(accion="describir") fetches one exact schema, sistemas(accion="delegar") executes it via ISyMCP Hub. Tool results arrive compacted with an omission marker; repeat narrower to see the rest.
+You see only eight root commands (buscar, leer, editar, ejecutar, git, isymem, isymcp, sistemas), each with an accion and args. Everything else is discovered progressively: isymcp(accion="buscar", args={"query": "..."}) finds hub tools, isymcp(accion="ver") fetches one exact schema, isymcp(accion="usar") executes it via ISyMCP Hub. Tool results arrive compacted with an omission marker; repeat narrower to see the rest.
 You have access to a sandboxed environment + ISyMCP Hub + OpenISy-style guided motors:
 - File operations (project_tree, read, write, edit, glob, grep)
 - Guided composite motors (isycode_motor) that run multi-step work for you in 1 call:
@@ -539,6 +559,10 @@ class Agent:
             self._pending_steers.append(text)
         return True
 
+    def waiting_steers(self) -> list[str]:
+        with self._steer_lock:
+            return list(self._pending_steers)
+
     def drain_steers(self) -> list[str]:
         with self._steer_lock:
             pending, self._pending_steers = self._pending_steers, []
@@ -565,7 +589,7 @@ class Agent:
     def _build_initial_messages(self, user_input: str) -> list[dict]:
         # Entrada = tres documentos (AGENTS.md + isymem + ISyMCP). Sin
         # tool_guide ni catálogos volcados: se descubre bajo demanda.
-        from ..tres_docs import compose_system_prompt
+        from ..tres_docs import compose_system_prompt, named_systems
         mode_context = {
             "mode": self.ctx.mode,
             "plan": self.ctx.plan_context or {"plan_id": None, "records": []},
@@ -596,6 +620,7 @@ class Agent:
         extra = self.ctx.system_prompt.removeprefix(DEFAULT_SYSTEM_PROMPT)
         if extra != self.ctx.system_prompt and extra.strip():
             system += "\n\n" + extra.strip()
+        system += named_systems(user_input, {tool["function"]["name"] for tool in self._available_tools()})
         system += "\n\nISYCODE CONTEXT:\n" + json.dumps(mode_context, ensure_ascii=False)
         return [
             {"role": "system", "content": system},
@@ -741,7 +766,9 @@ class Agent:
                 if first_failure is None:
                     first_failure = now
                 elapsed = now - first_failure
-                wait = retry_wait(exc, elapsed)
+                # A model that never sent a byte is not there: asking again only doubles the silence.
+                silent = kind == "timeout" and first is None
+                wait = None if silent else retry_wait(exc, elapsed)
                 snapshot = PACE.snapshot(config) if config else {}
                 self.retry_state = {
                     "kind": kind, "attempts": attempts, "elapsed": round(elapsed),

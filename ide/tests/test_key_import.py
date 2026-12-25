@@ -128,6 +128,7 @@ def test_reuses_the_connection_that_already_exists():
 
 def test_first_model_is_one_that_can_chat():
     assert default_model(["ya-no-existe"], ["text-embedding-3", "glm-5"]) == "glm-5"
+    assert default_model([], ["amazon/ergo", "beam-contributor", "qwen4-35b"]) == "qwen4-35b"
     assert default_model(["glm-5"], []) == "glm-5" and default_model([], []) == ""
 
 

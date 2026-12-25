@@ -3,8 +3,8 @@
 El modelo ve pocos comandos raíz (buscar/leer/editar/ejecutar/git/sistemas)
 y descubre el resto de forma progresiva: el catálogo corto va en la
 superficie, el schema exacto de una herramienta del hub solo se pide con
-sistemas(accion='descubrir'|'describir') y la ejecución delega al hub
-ISyMCP con sistemas(accion='delegar'). Internamente cada raíz se traduce a
+isymcp(accion='buscar'|'ver') y la ejecución delega al hub
+ISyMCP con isymcp(accion='usar'). Internamente cada raíz se traduce a
 la herramienta real de siempre, así policy, aprobaciones Sentinel/ishyp,
 guard por carpeta y credenciales negadas no cambian.
 
@@ -32,11 +32,20 @@ ROOT_ACTIONS: dict[str, dict[str, str]] = {
         "estado": "isycode_git_status", "diff": "isycode_git_diff", "log": "isycode_git_log",
         "worktrees": "isycode_worktrees", "ci": "isycode_github_ci",
     },
-    "sistemas": {
-        "memoria": "isycode_isymem_recall", "residente": "resident_query", "escaneo": "resident_scan",
-        "hub": "isycode_mcp_servers", "descubrir": "isycode_mcp_discover",
-        "describir": "isycode_mcp_describe", "delegar": "isycode_mcp_execute", "motor": "isycode_motor",
-    },
+    # The person's two systems have a name of their own: "con isymcp" must match a tool the
+    # model can see, not the sixth action of a generic one.
+    "isymem": {"recordar": "isycode_isymem_recall", "proyecto": "isycode_isymem_recall", "ver": "isycode_isymem_recall",
+               "anotar": "isycode_isymem_note", "cerrar": "isycode_isymem_note", "guardar": "isycode_isymem_note"},
+    "isymcp": {"buscar": "isycode_mcp_discover", "ver": "isycode_mcp_describe", "usar": "isycode_mcp_execute",
+               "servidores": "isycode_mcp_servers"},
+    "sistemas": {"residente": "resident_query", "escaneo": "resident_scan", "motor": "isycode_motor"},
+}
+
+#: Names that older conversations and guides still use. They work; the model is not shown them.
+OLD_ACTIONS = {
+    ("sistemas", "memoria"): ("isymem", "recordar"), ("sistemas", "hub"): ("isymcp", "servidores"),
+    ("sistemas", "descubrir"): ("isymcp", "buscar"), ("sistemas", "describir"): ("isymcp", "ver"),
+    ("sistemas", "delegar"): ("isymcp", "usar"),
 }
 
 # Pista corta de argumentos por herramienta real (catálogo, no schema completo).
@@ -48,7 +57,9 @@ ARG_HINTS = {
     "run_command": "argv[],cwd?,timeout?", "bash": "command", "verify": "target?",
     "isycode_git_status": "", "isycode_git_diff": "staged?,path?", "isycode_git_log": "limit?",
     "isycode_worktrees": "", "isycode_github_ci": "run_id?,failed_log?",
-    "isycode_isymem_recall": "query,project?,limit?", "resident_query": "intent,category?",
+    "isymem.recordar": "query,limit?", "isymem.proyecto": "project", "isymem.ver": "slug",
+    "isymem.anotar": "project,kind=fail|todo|rule|state|idea,text,link?", "isymem.cerrar": "id,note",
+    "isymem.guardar": "slug,name,desc,body,type=project|feedback|user|reference,project?", "resident_query": "intent,category?",
     "resident_scan": "", "isycode_mcp_servers": "",
     "isycode_mcp_discover": "query|server,limit?", "isycode_mcp_describe": "server,tool",
     "isycode_mcp_execute": "server,tool,arguments", "isycode_motor": "motor,query?,target?",
@@ -60,7 +71,9 @@ ROOT_DESCRIPTIONS = {
     "editar": "Cambios de archivos; cada uno pide aprobación del operador.",
     "ejecutar": "Comandos acotados con aprobación; verificar = contratos IDE.",
     "git": "Git y CI de solo lectura del repo activo.",
-    "sistemas": "ISyCo vía ISyMCP hub: memoria, residente, descubrir/describir/delegar herramientas MCP, motores. Descubre con query corta; pide schema solo de la elegida.",
+    "isymem": "Memoria compartida de todos los agentes de la persona. Léela antes de una tarea y anota lo que quede.",
+    "isymcp": "Central de herramientas de la persona: cientos ya hechas (disco, GitHub, medios, navegador, iPhone, otros agentes). Busca aquí antes de resolverlo a mano con bash.",
+    "sistemas": "Mapa del proyecto (residente, escaneo) y motores guiados de varios pasos.",
 }
 
 RESULT_LIMIT = 12000
@@ -80,7 +93,7 @@ def root_schemas(allowed_real: set[str]) -> list[dict]:
         live = {a: real for a, real in actions.items() if real in allowed_real}
         if not live:
             continue
-        catalog = "; ".join(f"{a}({ARG_HINTS.get(real, '')})" for a, real in live.items())
+        catalog = "; ".join(f"{a}({ARG_HINTS.get(f'{root}.{a}', ARG_HINTS.get(real, ''))})" for a, real in live.items())
         schemas.append({
             "type": "function",
             "function": {
@@ -110,6 +123,7 @@ def translate(name: str, arguments: dict | None):
         return None
     arguments = arguments if isinstance(arguments, dict) else {}
     accion = str(arguments.get("accion", "")).strip()
+    name, accion = OLD_ACTIONS.get((name, accion), (name, accion))
     actions = ROOT_ACTIONS[name]
     if accion not in actions:
         raise ValueError(
@@ -125,7 +139,10 @@ def translate(name: str, arguments: dict | None):
         raise ValueError(f"args de {name}({accion}) debe ser un objeto.")
     # Others leave the arguments next to accion instead of inside args.
     loose = {key: value for key, value in arguments.items() if key not in {"accion", "args"}}
-    return actions[accion], {**loose, **args}
+    args = {**loose, **args}
+    if name == "isymem" and accion in {"cerrar", "guardar"}:
+        args["kind"] = {"cerrar": "close", "guardar": "save"}[accion]
+    return actions[accion], args
 
 
 MARK = "…[compactado:"

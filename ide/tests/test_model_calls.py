@@ -96,6 +96,13 @@ def test_a_cut_answer_continues_without_repeating(tmp_path, no_waiting):
     assert provider.seen_messages[1][-2] == {"role": "assistant", "content": "uno "}
 
 
+def test_a_model_that_never_answers_is_not_asked_twice(tmp_path, no_waiting):
+    with pytest.raises(httpx.ReadTimeout):
+        asyncio.run(_collect(_make_agent(tmp_path, _Script([httpx.ReadTimeout("")])).run("hola")))
+    provider = _Script([ProviderEvent("text", "a"), httpx.ReadTimeout("")], [ProviderEvent("text", "b"), _done("b")])
+    assert asyncio.run(_collect(_make_agent(tmp_path, provider).run("hola"))) == "ab"
+
+
 def test_no_credit_is_told_at_once(tmp_path, no_waiting):
     provider = _Script([http_failure(SPUR, 402, {}, b"")])
     with pytest.raises(ProviderHTTPError, match="saldo"):
@@ -168,6 +175,16 @@ def test_a_server_without_usage_still_answers():
                               text=f"data: {json.dumps(chunk)}\n\ndata: [DONE]\n\n")
     events = asyncio.run(_events(_provider(handler)))
     assert seen == [True, False] and events[-1].response.content == "hola"
+
+
+def test_null_tool_calls_and_fragments_without_index_are_read():
+    chunks = [{"choices": [{"delta": {"content": "voy", "tool_calls": None}}]},
+              {"choices": [{"delta": {"tool_calls": [{"id": "c1", "function": {"name": "read", "arguments": '{"path": '}}]}}]},
+              {"choices": [{"delta": {"tool_calls": [{"function": {"arguments": '"a.py"}'}}]}, "finish_reason": "tool_calls"}]}]
+    text = "".join(f"data: {json.dumps(chunk)}\n\n" for chunk in chunks) + "data: [DONE]\n\n"
+    events = asyncio.run(_events(_provider(lambda request: httpx.Response(200, text=text))))
+    call = events[-1].response.tool_calls[0]
+    assert (call.name, call.arguments) == ("read", {"path": "a.py"})
 
 
 # -- context ------------------------------------------------------------------------------

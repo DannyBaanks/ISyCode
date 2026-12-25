@@ -68,6 +68,7 @@ class _Card(QFrame):
         self.log.hide()
         box.addWidget(self.log)
         self._shown_log = None
+        self._look = None
 
     def _toggle(self):
         self.log.setVisible(not self.log.isVisible())
@@ -78,13 +79,16 @@ class _Card(QFrame):
         hung = record.state == "running" and record.silent_for(now) > HUNG_AFTER
         if hung:
             word, tone = f"sin salida hace {_clock(record.silent_for(now))}", "warn"
-        self.setStyleSheet(f"QFrame#ghCard {{ border-left: 3px solid {theme.WARN if hung else EDGE.get(record.state, theme.BORDER)}; }}")
-        self.mark.setPixmap(icon(TOOL_ICON.get(record.tool, "run"),
-                                 theme.SYN_KEYWORD if record.tool == "gh" else theme.OK if record.tool == "Git" else theme.TEXT_DIM,
-                                 20).pixmap(20, 20))
-        self.title.setText(record.label)
+        look = (record.state, hung, tone, record.tool, record.label, theme.BG)
+        if look != self._look:  # a new style sheet costs about 2 ms a card; most cards are finished and never change
+            self._look = look
+            self.setStyleSheet(f"QFrame#ghCard {{ border-left: 3px solid {theme.WARN if hung else EDGE.get(record.state, theme.BORDER)}; }}")
+            self.mark.setPixmap(icon(TOOL_ICON.get(record.tool, "run"),
+                                     theme.SYN_KEYWORD if record.tool == "gh" else theme.OK if record.tool == "Git" else theme.TEXT_DIM,
+                                     20).pixmap(20, 20))
+            self.title.setText(record.label)
+            theme.set_role(self.pill, "pill", tone)
         self.pill.setText(f"  {word}  ")
-        theme.set_role(self.pill, "pill", tone)
         where = record.repo
         home = str(Path.home())
         if where.startswith(home + "/"):
@@ -156,9 +160,16 @@ class ProcessesPanel(QWidget):
         layout.addWidget(scroll, 1)
         self._timer = QTimer(self)
         self._timer.setInterval(500)
-        self._timer.timeout.connect(self.refresh)
-        self._timer.start()
+        self._timer.timeout.connect(self.refresh)  # the cards are made when it is first shown
+
+    def showEvent(self, event) -> None:
+        super().showEvent(event)
         self.refresh()
+        self._timer.start()
+
+    def hideEvent(self, event) -> None:
+        super().hideEvent(event)
+        self._timer.stop()  # nobody is looking: 120 cards twice a second made the whole window heavy
 
     def _passes(self, record) -> bool:
         wanted = self.state_filter.currentData()

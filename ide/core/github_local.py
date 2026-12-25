@@ -334,7 +334,7 @@ async def local_state(folder: str, main: tuple[str, str] | None = None) -> Local
         elif row.startswith(b"1 "):
             changed += 1
             name = os.fsdecode(row.split(b" ", 8)[8]) if row.count(b" ") >= 8 else ""
-            gone = row[3:5].decode(errors="replace")
+            gone = row[2:4].decode(errors="replace")  # both columns: a deletion can be staged
             if name and "D" not in gone and changed + untracked <= 200 and _excluded(root, name):
                 excluded += 1
         elif row.startswith(b"2 "):

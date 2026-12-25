@@ -371,7 +371,25 @@ class ISyMCPHubClient:
                 if isinstance(item, dict) and item.get("name") == tool:
                     return {"ok": True, "text": json.dumps(item, ensure_ascii=False)}
             return {"ok": False, "error": f"Tool '{tool}' no encontrada en servidor local '{server}'."}
-        return await self.call_hub_tool("hub_describe", {"server": server, "tool": tool}, timeout=15.0)
+        found = await self.call_hub_tool("hub_describe", {"server": server, "tool": tool}, timeout=15.0)
+        if not found.get("ok") and "unknown_tool" in str(found.get("text") or ""):
+            home = await self._home_of(tool)
+            if home and home != server:
+                moved = await self.call_hub_tool("hub_describe", {"server": home, "tool": tool}, timeout=15.0)
+                if moved.get("ok"):
+                    moved["text"] = f'[{tool} vive en "{home}", no en "{server}"; usa ese server]\n' + str(moved.get("text", ""))
+                    return moved
+        return found
+
+    async def _home_of(self, tool: str) -> str | None:
+        """The one server that has a tool with exactly this name; None when there is doubt."""
+        answer = await self.call_hub_tool("hub_discover", {"query": tool, "limit": 20}, timeout=15.0)
+        try:
+            matches = json.loads(answer.get("text") or "{}").get("matches") or []
+            homes = {str(item.get("server")) for item in matches if item.get("tool") == tool}
+        except (ValueError, AttributeError):
+            return None
+        return homes.pop() if len(homes) == 1 else None
 
     async def execute(self, server: str, tool: str, arguments: dict[str, Any] | None = None, *, timeout: float = 60.0) -> dict[str, Any]:
         local_servers = load_local_mcp_servers()
