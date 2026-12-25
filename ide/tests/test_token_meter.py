@@ -103,3 +103,21 @@ def test_border_amplitude_follows_speed_and_caps():
     assert wave_envelope(700, 760, 150, 610) == 0
     assert wave_envelope(380, 760, 150, 610) == 1
     assert 0 < wave_envelope(185, 760, 150, 610) < 1
+
+
+def test_a_silent_wait_does_not_show_the_last_answers_rate(meter):
+    # Danny's capture (24 Dec): step 6, 21 s without events, and the meter
+    # read a plain "3 tok/s" with UTIM, SPUR and Adaption alike. That number
+    # was not live: the live estimate needs arrivals inside SPEED_WINDOW,
+    # so during the silence speed() fell back to the previous answer's
+    # reported rate (90 tokens over a 30 s writing span = 3 tok/s) and
+    # presented it, without "~", as the current speed.
+    meter.begin_turn()
+    meter.feed(800)  # a burst arrives
+    assert meter.speed()[0] is not None
+    meter.answered({"provider": "UTIM", "model": "utim/deepseek", "seconds": 30.0,
+                    "usage": {"prompt_tokens": 43_000, "completion_tokens": 90}})
+    meter.clock[0] += 21.0  # the next step waits; nothing arrives
+    assert meter.speed() == (None, True)  # honest dash while waiting, not stale 3
+    meter.end_turn()
+    assert meter.speed() == (3.0, False)  # at rest, the last reported rate stands
