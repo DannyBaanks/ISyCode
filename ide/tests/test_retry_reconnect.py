@@ -199,3 +199,31 @@ def test_rate_card_offers_real_exits_and_retry_resumes(qapp, tmp_path, monkeypat
     assert started and "Continúa exactamente" in started[0][0]  # resumes, never repeats the prompt
     assert started[0][1] == {"compact_first": False}
     win._worker = None
+
+
+def test_countdown_leads_the_wait_note_so_elision_cannot_hide_it(tmp_path):
+    """24 dic 2026 en vivo: «reintento 1 de 15» sin cuenta atrás visible.
+
+    The countdown existed but rode at the end of a ~130-char note, and the
+    meter strip elides on the right, so the wait looked frozen. The seconds
+    left must lead the note, where no elision can cut them.
+    """
+    agent = _make_agent(tmp_path, _Script())
+    events = []
+    agent.on_progress = events.append
+    note = ("Adaption llegó al límite de tokens por minuto de tu cuenta; "
+            "reintento 1 de 15 · ~134k tok/min enviados por este IDE (estimado)")
+
+    async def scenario():
+        task = asyncio.create_task(agent._pause(60, note, attempt=1))
+        await asyncio.sleep(0.05)
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+    asyncio.run(scenario())
+    waiting = [e for e in events if e.get("phase") == "retrying"]
+    assert waiting, "the pause must report progress while it waits"
+    first = waiting[0]
+    assert first["countdown"] == 60
+    assert first["note"].startswith("sigo en 60 s"), first["note"]
+    assert "reintento 1 de 15" in first["note"]
