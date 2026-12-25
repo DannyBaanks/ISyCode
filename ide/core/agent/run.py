@@ -636,7 +636,10 @@ class Agent:
 
         The progress event carries the countdown facts (attempt, elapsed and
         remaining of the reconnection window, whether retrying now is allowed)
-        so the UI never has to guess them from the note text.
+        so the UI never has to guess them from the note text. The seconds
+        left lead the note: the meter strip elides on the right, and a
+        countdown riding at the end of a long reason was cut off in live use
+        (24 dic 2026), making a healthy wait look frozen.
         """
         self._retry_now.clear()
         self._retry_not_before = self._clock() + max(0.0, not_before)
@@ -648,7 +651,7 @@ class Agent:
                     break
                 spent = elapsed + (seconds - left)
                 self._report_progress(
-                    "retrying", note=f"{note} · sigo en {wait_text(left)}",
+                    "retrying", note=f"sigo en {wait_text(left)} · {note}",
                     attempt=attempt, attempts_total=len(RETRY_OFFSETS),
                     elapsed=round(spent), remaining=round(max(0.0, RETRY_WINDOW - spent)),
                     countdown=round(left), can_retry_now=self._clock() >= self._retry_not_before)
