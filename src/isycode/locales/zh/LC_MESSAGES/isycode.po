@@ -8494,3 +8494,12 @@ msgstr "·  {label}"
 
 msgid "Custom endpoints"
 msgstr "自定义端点"
+
+msgid "Compacted · earlier messages summarized without AI (isycompact)"
+msgstr "已压缩 · 较早的消息已汇总，未使用 AI (isycompact)"
+
+msgid "; full text in {path}"
+msgstr "; 全文见 {path}"
+
+msgid "Compaction skipped · no isycompact binary and no provider configured; earlier messages are left out of this request"
+msgstr "已跳过压缩 · 没有 isycompact 二进制文件且未配置提供商；较早的消息不会包含在此请求中"

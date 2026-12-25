@@ -8494,3 +8494,12 @@ msgstr "·  {label}"
 
 msgid "Custom endpoints"
 msgstr "Custom endpoints"
+
+msgid "Compacted · earlier messages summarized without AI (isycompact)"
+msgstr "Compacted · earlier messages summarized without AI (isycompact)"
+
+msgid "; full text in {path}"
+msgstr "; full text in {path}"
+
+msgid "Compaction skipped · no isycompact binary and no provider configured; earlier messages are left out of this request"
+msgstr "Compaction skipped · no isycompact binary and no provider configured; earlier messages are left out of this request"
