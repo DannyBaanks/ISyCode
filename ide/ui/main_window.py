@@ -747,7 +747,7 @@ class MainWindow(QMainWindow):
         self.statusBar().addWidget(self.status_label, stretch=1)
         self.context_meter = TokenMeter()
         self._model_window: tuple = ("", "", None)
-        self.chat.meter_slot.addWidget(self.context_meter)
+        self.chat.set_meter(self.context_meter)
         self.context_meter.setVisible(False)
         self.git_notice = QLabel("Git")
         theme.set_role(self.git_notice, "muted")

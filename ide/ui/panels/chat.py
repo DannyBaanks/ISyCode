@@ -1485,17 +1485,24 @@ class ChatPanel(QWidget):
         self.status_label.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
         status_row.addWidget(self.status_label, 1)
         c_layout.addLayout(status_row)
-        # MainWindow places the token counter here, over the box where the next message is written.
-        self.meter_slot = QVBoxLayout()
-        self.meter_slot.setContentsMargins(0, 0, 0, 2)
-        c_layout.addLayout(self.meter_slot)
 
-        # One rounded box, like Claude or ChatGPT: text on top, tools and send below.
+        # One rounded box for meter and composer alike: the token counter is
+        # the strip at its top, the blue context line divides it from the
+        # writing area, and tools and send sit below. No second border, no gap.
         self.composer_box = QFrame(composer)
         self.composer_box.setObjectName("composerBox")
         box = QVBoxLayout(self.composer_box)
-        box.setContentsMargins(12, 8, 10, 8)
-        box.setSpacing(4)
+        box.setContentsMargins(0, 0, 0, 0)
+        box.setSpacing(0)
+        # MainWindow places the token counter here, inside the box.
+        self.meter_slot = QVBoxLayout()
+        self.meter_slot.setContentsMargins(0, 0, 0, 0)
+        self.meter_slot.setSpacing(0)
+        box.addLayout(self.meter_slot)
+        writing = QVBoxLayout()
+        writing.setContentsMargins(12, 6, 10, 8)
+        writing.setSpacing(4)
+        box.addLayout(writing)
         self.input = PromptComposer(self)
         self.input.submit_requested.connect(self._submit)
         self.input.textChanged.connect(self._update_stats)
@@ -1503,7 +1510,7 @@ class ChatPanel(QWidget):
         self.input.image_pasted.connect(self.attach_image_bytes)
         self.input.files_dropped.connect(self.attach_files)
         self.input.focus_changed.connect(self._on_input_focus)
-        box.addWidget(self.input)
+        writing.addWidget(self.input)
         tools_row = QHBoxLayout()
         tools_row.setSpacing(6)
         self.attach_button = QPushButton()
@@ -1549,7 +1556,7 @@ class ChatPanel(QWidget):
         self.send_button.setToolTip("Enviar · Enter")
         self.send_button.clicked.connect(self._submit)
         tools_row.addWidget(self.send_button)
-        box.addLayout(tools_row)
+        writing.addLayout(tools_row)
         c_layout.addWidget(self.composer_box)
         layout.addWidget(composer)
         layout.addWidget(self.empty_state.footer, stretch=1)
@@ -1568,6 +1575,13 @@ class ChatPanel(QWidget):
         cursor.movePosition(QTextCursor.MoveOperation.End)
         self.input.setTextCursor(cursor)
         self.input.setFocus()
+
+    def set_meter(self, meter) -> None:
+        """MainWindow's token counter, inside the composer box; the cat's
+        border wave reads its live speed and its flat figure zones."""
+        self.meter_slot.addWidget(meter)
+        self.life.meter = meter
+        self._sync_empty_layout()
 
     def _on_input_focus(self, focused: bool) -> None:
         self.composer_box.setProperty("focused", focused)

@@ -73,3 +73,31 @@ def test_tool_and_recovery_cards_align_with_composer(qapp, width, height):
         assert cards[-1].console.height() > 40
     finally:
         panel.close()
+
+
+def test_meter_and_composer_are_one_box(qapp):
+    from ui.token_meter import TokenMeter
+
+    panel = ChatPanel()
+    meter = TokenMeter()
+    panel.set_meter(meter)
+    panel.resize(1680, 1000)
+    panel.show()
+    QTest.qWait(50)
+    try:
+        panel.add_user_message("Hola")  # leaves the empty state: meter shows
+        QTest.qWait(50)
+        assert meter.isVisible()
+        # Inside the composer box, same edges, strip above the writing area:
+        # the blue line at its bottom is the only divider, no gap, no border.
+        assert meter.parentWidget() is panel.composer_box
+        box_edges = _edges(panel, panel.composer_box)
+        assert _edges(panel, meter) == (box_edges[0] + 1, box_edges[1] - 1)  # inside its border
+        meter_bottom = meter.mapTo(panel, QPoint(0, meter.height())).y()
+        input_top = panel.input.mapTo(panel, QPoint(0, 0)).y()
+        assert 0 <= input_top - meter_bottom <= 8
+        # The cat's home is the flat stretch over the tok/s counter.
+        assert panel.life.meter is meter
+        assert panel.life.home_x() > meter.flat_zones()[1]
+    finally:
+        panel.close()
