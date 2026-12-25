@@ -180,6 +180,7 @@ class MainWindow(QMainWindow):
         self.controller = controller or AppController()
         self._worker: AgentWorker | None = None
         self._workers: dict[tuple[str, str], AgentWorker] = {}
+        self._known_folders: list[str] = []  # folders seen this session; they stay in the sidebar
         self._flight = None     # an approved diff whose change has not been applied yet
         self._stream_active = False
         self._tool_cards: dict[str, object] = {}
@@ -1395,24 +1396,30 @@ class MainWindow(QMainWindow):
         """Folders as repos, conversations as their branch nodes."""
         from core.conversations import ConversationStore
         from core.github_cache import load_overview
-        folders: list[tuple[str, str]] = []  # folder, repo
         current = str(self.controller.working_dir.resolve())
-        folders.append((current, ""))
+        repos: dict[str, str] = {}
         try:
             for link in self.github_panel.service.links.list():
                 folder = str(link.get("folder", "")).strip()
                 if folder and Path(folder).expanduser().is_dir():
                     resolved = str(Path(folder).expanduser().resolve())
-                    if resolved not in {f for f, _ in folders}:
-                        folders.append((resolved, str(link.get("repo", ""))))
-                    elif link.get("repo"):
-                        folders = [(f, str(link["repo"]) if f == resolved else r) for f, r in folders]
+                    if resolved not in self._known_folders:
+                        self._known_folders.append(resolved)
+                    if link.get("repo"):
+                        repos[resolved] = str(link["repo"])
         except Exception:
             pass
+        if current not in self._known_folders:
+            self._known_folders.append(current)
+        # Every folder seen this session stays listed: switching away must not
+        # make the previous folder vanish from the sidebar.
+        folders = [(f, repos.get(f, "")) for f in self._known_folders if Path(f).is_dir()]
+        # A folder with a turn running stays visible even if it was never
+        # opened/linked this session, so its "N corriendo" is never hidden.
         for (folder, _session), worker in list(self._workers.items()):
             if (worker.isRunning() and folder not in {f for f, _ in folders}
                     and Path(folder).is_dir()):
-                folders.append((folder, ""))
+                folders.append((folder, repos.get(folder, "")))
         groups = []
         for folder, repo in folders:
             sessions = ConversationStore(folder).list()
@@ -1429,8 +1436,11 @@ class MainWindow(QMainWindow):
             groups.append({"folder": folder, "label": Path(folder).name or folder,
                            "repo": repo, "sessions": sessions,
                            "current": folder == current, "running": running})
+        # Stable order: by recent activity, label breaks ties. The current
+        # folder is NOT pinned first, so switching folders never reorders
+        # the sidebar under the user's cursor.
+        groups.sort(key=lambda g: str(g["label"]).lower())
         groups.sort(key=lambda g: max((str(x.get("updated", "")) for x in g["sessions"]), default=""), reverse=True)
-        groups.sort(key=lambda g: not g["current"])
         return groups
 
     # --- sidebar context menu / add folder ------------------------------
@@ -1611,6 +1621,10 @@ class MainWindow(QMainWindow):
                     seen.add(resolved)
         except Exception:
             pass
+        for known in self._known_folders:
+            if known not in seen and Path(known).is_dir():
+                self.project_combo.addItem(icon("folder"), Path(known).name or known, known)
+                seen.add(known)
         self.project_combo.addItem(icon("folder"), "Abrir otra carpeta…", "__OPEN__")
         self.project_combo.setCurrentIndex(0)
         self.project_combo.setToolTip(f"Proyecto activo: {current}\nCtrl+O para abrir otro")
@@ -1813,7 +1827,8 @@ class MainWindow(QMainWindow):
         self._update_context_meter(0)
         self.panel_bar.conversation_title.setText("Nueva conversación")
         self.chat.clear_log()
-        self.conversations_panel.refresh()
+        # set_current above already rebuilt the sidebar; a second refresh
+        # only froze the switch (and the wipe) for another full rebuild.
         self.workspace.set_root(str(chosen))
         self.chat.bay.set_project(chosen)
         if getattr(self, "worktrees_panel", None) is not None:

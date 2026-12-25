@@ -193,7 +193,9 @@ class BeamWipe(_Layer):
             corner.addRect(QRectF(0, self.lamp.y(), self.lamp.x(), h))
         p.save()
         p.setClipPath(old.united(corner) if t < 0.97 else old)
+        p.setOpacity(1 - t)  # the old window fades; no full-strength ghost composer
         p.drawPixmap(0, 0, self.before)
+        p.setOpacity(1)
         p.fillRect(self.rect(), QColor(6, 9, 18, round(150 * ease(min(1, t * 3)))))
         p.restore()
         p.setPen(Qt.PenStyle.NoPen)
