@@ -46,6 +46,11 @@ jobs:
           python -m pip install --upgrade pip
           pip install -e ".[ui]"
 
+      # Ship isycompact inside the IDE bundle; the spec refuses to build
+      # without it when ISYCODE_REQUIRE_ISYCOMPACT is set below.
+      - name: Build isycompact
+        run: python ../scripts/build_isycompact.py --no-test
+
       - name: Download and verify appimagetool
         run: |
           set -euo pipefail
@@ -58,6 +63,7 @@ jobs:
       - name: Build Linux AppImage
         env:
           APPIMAGE_EXTRACT_AND_RUN: "1"
+          ISYCODE_REQUIRE_ISYCOMPACT: "1"
         run: |
           out_dir=$(python packaging/build_ide.py --appimagetool "$RUNNER_TEMP/appimagetool-x86_64.AppImage" | tail -n 1)
           mkdir -p ../release-assets
@@ -92,6 +98,11 @@ jobs:
           python -m pip install --upgrade pip
           pip install -e ".[ui]" pillow
 
+      # Ship isycompact inside the IDE bundle; the spec refuses to build
+      # without it when ISYCODE_REQUIRE_ISYCOMPACT is set below.
+      - name: Build isycompact
+        run: python ../scripts/build_isycompact.py --no-test
+
       - name: Generate Windows ICO icon
         run: |
           python -c "from PIL import Image; img = Image.open('ui/assets/isycode_256x256.png'); img.save('build_icon.ico', sizes=[(256,256),(128,128),(64,64),(48,48),(32,32),(16,16)])"
@@ -99,6 +110,7 @@ jobs:
       - name: Build Windows single-file .exe
         env:
           ISYCODE_ONEFILE: "1"
+          ISYCODE_REQUIRE_ISYCOMPACT: "1"
           ISYCODE_BIN_NAME: "ISyCode-IDE-windows-x86_64"
           ISYCODE_ICON_PATH: "${{ github.workspace }}\\ide\\build_icon.ico"
         run: |
@@ -131,6 +143,11 @@ jobs:
           python -m pip install --upgrade pip
           pip install -e ".[ui]" pillow
 
+      # Ship isycompact inside the IDE bundle; the spec refuses to build
+      # without it when ISYCODE_REQUIRE_ISYCOMPACT is set below.
+      - name: Build isycompact
+        run: python ../scripts/build_isycompact.py --no-test
+
       - name: Generate macOS ICNS icon
         run: |
           python -c "from PIL import Image; Image.open('ui/assets/isycode_512x512.png').save('build_icon.icns')"
@@ -138,6 +155,7 @@ jobs:
       - name: Build macOS .app bundle and .dmg
         env:
           ISYCODE_BIN_NAME: "isycode-ide"
+          ISYCODE_REQUIRE_ISYCOMPACT: "1"
           ISYCODE_ICON_PATH: "${{ github.workspace }}/ide/build_icon.icns"
         run: |
           python -m PyInstaller --noconfirm --clean --distpath dist-macos packaging/isycode_ide.spec
