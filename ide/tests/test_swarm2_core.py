@@ -129,7 +129,7 @@ def test_conversation_store_enables_wal_and_busy_timeout(tmp_path):
     try:
         writer.execute("BEGIN IMMEDIATE")
         writer.execute(
-            "INSERT INTO sessions VALUES (?,?,?,?,?,?,?)",
+            "INSERT INTO sessions(id,title,created,updated,provider,model,protocol) VALUES (?,?,?,?,?,?,?)",
             ("s2", "concurrent", "2026-01-01T00:00:00Z", "2026-01-01T00:00:00Z", "openai", "gpt-4o", "openai"),
         )
         # Store read succeeds while writer holds an uncommitted write transaction

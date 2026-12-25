@@ -147,10 +147,19 @@ corre este IDE (no la terminal), los enseña y solo los instala si aceptas. Si e
 copia tiene commits propios se conservan con un commit de unión. Al terminar
 ofrece reabrir el IDE.
 
+## ISyMem e ISyMCP desde el agente
+
+El agente tiene dos órdenes propias. `isymem` recuerda, lee, anota y guarda en el mismo
+banco que usan tus otros agentes, con el programa `isymem` instalado; si no está, lee el
+banco directo. `isymcp` busca una herramienta en el Hub, enseña qué pide y la usa. Leer va
+libre o con el permiso de memoria de esa conversación; escribir, cerrar y cada herramienta
+del Hub piden tu aprobación. Si nombras uno de tus sistemas en el mensaje, el agente recibe
+una línea que le recuerda cuál es y con qué orden se usa.
+
 ## Contador de tokens
 
-Sobre la caja de texto, una onda muestra lo que el modelo escribe en los últimos
-12 segundos. A la izquierda, el contexto ocupado y la ventana del modelo; a la
+Dentro de la caja, entre las cifras, una onda azul muestra lo que el modelo escribe en
+los últimos 12 segundos; el borde de arriba se ondula con la misma velocidad. A la izquierda, el contexto ocupado y la ventana del modelo; a la
 derecha, la velocidad y el total de la conversación con su costo. Un clic abre el
 detalle por modelo. `~` es una estimación local, `≥` dice que alguna respuesta llegó
 sin conteo del proveedor, y el precio sale solo cuando se conoce. La barra de abajo
@@ -208,7 +217,7 @@ tarjetas y el diff siguen siendo la referencia.
 | Portada | La aldea en la pantalla de inicio. Navideña del 1 de diciembre al 6 de enero. Se detiene a los 45 segundos sin actividad. |
 | Bahía del proyecto | Una casa por carpeta. El faro alumbra la que toca el agente. Una ventana se enciende solo cuando un cambio quedó aplicado ahí, y se apaga con una conversación nueva. |
 | Líneas que vuelan | Un cambio aprobado va a su casa cuando de verdad se aplicó. Uno rechazado cae y desaparece. |
-| Gato | Camina mientras espera al modelo, olfatea al leer, teclea al escribir, corre con un comando, levanta la pata si espera tu permiso y duerme en reposo. |
+| Gato | Camina mientras espera al modelo, olfatea al leer, teclea al escribir, corre con un comando, levanta la pata si espera tu permiso y duerme en reposo. Se ondula y dice `RAM 91%` o `CPU 97%` cuando tu PC da un salto de memoria o procesador, o casi se queda sin ella. |
 | Marea | El borde de la caja de texto sube con el texto que llega del modelo. Quieto significa que no llega nada. |
 | Haz | El faro barre la ventana al cambiar de proyecto. |
 | Constelación | En **Pruebas**, una estrella por prueba y una constelación por archivo; roja si falló. Lee salidas de pytest y unittest. Con otras no aparece. Pasados 400 resultados muestra todos los fallos y una muestra del resto. |

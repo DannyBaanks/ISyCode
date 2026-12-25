@@ -13,11 +13,11 @@ from core.mincmd import (
 from core.runtime import ToolCall
 
 
-def test_model_sees_six_roots_not_every_schema():
+def test_model_sees_a_few_roots_not_every_schema():
     allowed = {t["function"]["name"] for t in AVAILABLE_TOOLS + DESKTOP}
     roots = root_schemas(allowed)
     assert [r["function"]["name"] for r in roots] == list(ROOT_ACTIONS)
-    # Antes: 29 schemas; después: 6 raíces con catálogo corto.
+    # Antes: 29 schemas; después: 8 raíces con catálogo corto.
     assert estimate_tokens(roots) < estimate_tokens(AVAILABLE_TOOLS + DESKTOP) // 2
 
 
@@ -28,6 +28,18 @@ def test_progressive_discovery_actions_exist():
     assert translate("sistemas", {"accion": "delegar", "args": {"server": "s", "tool": "t"}})[0] == "isycode_mcp_execute"
     assert translate("buscar", {"accion": "texto", "args": {"pattern": "x"}}) == ("grep", {"pattern": "x"})
     assert translate("read", {"path": "x"}) is None  # nombre real sigue válido internamente
+
+
+def test_the_persons_systems_have_their_own_name():
+    assert translate("isymcp", {"accion": "buscar", "args": {"query": "disk"}}) == ("isycode_mcp_discover", {"query": "disk"})
+    assert translate("isymcp", {"accion": "usar", "server": "s", "tool": "t"}) == ("isycode_mcp_execute", {"server": "s", "tool": "t"})
+    assert translate("isymem", {"accion": "cerrar", "args": {"id": "31cb", "note": "x"}}) == (
+        "isycode_isymem_note", {"id": "31cb", "note": "x", "kind": "close"})
+    # Conversations saved before the change keep working.
+    assert translate("sistemas", {"accion": "memoria", "args": {"query": "x"}}) == ("isycode_isymem_recall", {"query": "x"})
+    shown = {r["function"]["name"]: r for r in root_schemas({t["function"]["name"] for t in AVAILABLE_TOOLS})}
+    assert "hub" not in shown["sistemas"]["function"]["parameters"]["properties"]["accion"]["enum"]
+    assert "kind=fail|todo|rule|state|idea" in shown["isymem"]["function"]["description"]
 
 
 def test_invalid_action_names_valid_catalog():

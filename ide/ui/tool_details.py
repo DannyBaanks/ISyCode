@@ -167,9 +167,9 @@ def _lexer_for(filename: str):
     lower = filename.lower()
     for ext, name in _LEXER_BY_EXT.items():
         if lower.endswith(ext):
-            return get_lexer_by_name(name)
+            return get_lexer_by_name(name, stripnl=False)
     try:
-        lexer = get_lexer_for_filename(filename)
+        lexer = get_lexer_for_filename(filename, stripnl=False)
     except Exception:
         return None
     return None if isinstance(lexer, TextLexer) else lexer

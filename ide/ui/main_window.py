@@ -192,6 +192,9 @@ class MainWindow(QMainWindow):
         self._bash_allow_session: tuple[str, str] | None = None
         # Permiso Bash por (sesión, carpeta): en paralelo no se pisan.
         self._bash_allow_sessions: set[tuple[str, str]] = set()
+        # Change approvals nobody has answered yet, with the turn that waits on each:
+        # clearing the transcript drops the card, never the question.
+        self._waiting_approvals: dict[str, tuple] = {}
         self._provider_replacement_required = False
         self._pending_new_session = False
         self._close_retries = 0
@@ -415,6 +418,13 @@ class MainWindow(QMainWindow):
             action.setChecked(action.data() == mode)
         self.permissions.setStyleSheet(f"color: {theme.WARN}; font-weight: 600;" if mode == "auto" else "")
 
+    def _sync_permissions(self) -> None:
+        """The switch belongs to the conversation on screen: locked only while its own turn runs."""
+        running = self._running_worker(self.controller.working_dir, self._session_id)
+        if running is not None:
+            self._set_permissions(getattr(running, "approval_mode", self._permissions))
+        self.permissions.setEnabled(running is None)
+
     def _choose_permissions(self, mode):
         self._set_permissions(self._permissions)
         if mode == self._permissions:
@@ -450,7 +460,7 @@ class MainWindow(QMainWindow):
         menu.addAction("Paleta de comandos…", self.open_command_palette)
         menu.addAction("Abrir archivo rápido…", self.open_quick_open)
         self.mode_action = menu.addAction("Alternar PLAN / CODER", self._toggle_mode)
-        menu.addAction("Limpiar chat", lambda: self.chat.clear_log())
+        menu.addAction("Limpiar chat", self._clear_chat)
         menu.addSeparator()
 
         self.panels_menu = menu.addMenu("Paneles")
@@ -549,7 +559,7 @@ class MainWindow(QMainWindow):
             Command("providers", "Configurar conexiones y modelos…", self.open_providers, "Ctrl+Shift+P"),
             Command("toggle_workspace", "Mostrar/Ocultar Workspace (árbol)", self._toggle_workspace, "Ctrl+B"),
             Command("toggle_drawer", "Mostrar/Ocultar navegación", self._toggle_drawer, "Ctrl+`"),
-            Command("clear_chat", "Limpiar historial de chat", lambda: self.chat.clear_log()),
+            Command("clear_chat", "Limpiar historial de chat", self._clear_chat),
             Command("stop_agent", "Detener agente en ejecución", self._stop_agent, "Esc"),
         ]
         for panel in self.panel_bar.panels():
@@ -872,6 +882,8 @@ class MainWindow(QMainWindow):
         self.context_meter.reset()
         self._update_context_meter(0)
         self.chat.add_system_message("Nueva sesión iniciada.")
+        self._sync_permissions()
+        self._restore_approvals()
         self.controller.ui_state_bus.emit("session_changed", session=None)
         self._update_statusbar()
 
@@ -910,6 +922,7 @@ class MainWindow(QMainWindow):
         self.conversations_panel.set_current(self._session_id, str(self.controller.working_dir.resolve()))
         selected = next(item for item in self.controller.conversations.list() if item["id"] == session_id)
         self.panel_bar.conversation_title.setText(selected["title"])
+        self.chat.clear_steer_queue()
         self.chat.clear_log()
         self._provider_replacement_required = True
         self.provider_combo.blockSignals(True)
@@ -1018,6 +1031,9 @@ class MainWindow(QMainWindow):
         if self._worker is not None:
             self.chat.live = True
             self.chat.set_status_working()
+            self.context_meter.begin_turn()  # reset above left it at rest: the wave and tok/s go on
+            for text in getattr(self._worker, "waiting_steers", list)():
+                self.chat.add_steer_queued(text)
             self.chat.add_system_message("Este turno sigue corriendo en esta conversación; puedes escribir un steer o cambiar de branch sin detenerlo.")
         elif status in {"interrupted", "cancelled", "failed"}:
             actions = []
@@ -1029,6 +1045,8 @@ class MainWindow(QMainWindow):
                 "Puedes reintentar el último mensaje en el proyecto activo o abrir una carpeta de proyecto concreta antes de continuar.",
                 actions,
             )
+        self._sync_permissions()
+        self._restore_approvals()
         # Entering a chat from the sidebar must land on that chat, whatever
         # page/view was in front: resuming into a hidden chat looked like
         # the IDE wanted to open yet another conversation.
@@ -1495,6 +1513,9 @@ class MainWindow(QMainWindow):
         if Path(folder).resolve() == self.controller.working_dir.resolve():
             self.chat.add_system_message("Esa es la carpeta abierta ahora; abre otra antes de quitar esta del sidebar.")
             return
+        if self._running_in_folder(folder):
+            self.chat.add_system_message("Hay un turno corriendo en esa carpeta; espera a que termine o detenlo antes de quitarla del sidebar.")
+            return
         answer = QMessageBox.question(
             self, "Quitar carpeta del sidebar",
             f"¿Quitar {folder} del sidebar?\n\n"
@@ -1509,6 +1530,9 @@ class MainWindow(QMainWindow):
         except Exception as exc:
             self.chat.add_system_message(f"No pude quitar la carpeta del sidebar: {exc}")
             return
+        gone = str(Path(folder).resolve())
+        self._known_folders = [known for known in self._known_folders if known != gone]
+        self._refresh_project_selector()
         self.conversations_panel.refresh()
         self.chat.add_system_message(f"{folder} salió del sidebar. La carpeta y su contenido siguen en el disco.")
 
@@ -1762,6 +1786,10 @@ class MainWindow(QMainWindow):
         if self._running_worker(self.controller.working_dir, self._session_id):
             self.chat.add_system_message("No puedo reintentar todavía: el turno de esta conversación sigue en marcha o reconectando. Espera o pulsa Detener.")
             return
+        if resume and self._session_id and prompt != self._RESUME_PROMPT:
+            # A turn that died before starting saved nothing: "continue" would go out alone.
+            resume = any(item["role"] == "user" and item["content"] == prompt
+                         for item in self.controller.conversations.transcript(self._session_id))
         self._start_agent(self._RESUME_PROMPT if resume else prompt, compact_first=compact)
 
     def _retry_now(self) -> None:
@@ -1846,6 +1874,8 @@ class MainWindow(QMainWindow):
         self._update_context_meter(0)
         self.panel_bar.conversation_title.setText("Nueva conversación")
         self.chat.clear_log()
+        self._sync_permissions()
+        self._restore_approvals()
         # set_current above already rebuilt the sidebar; a second refresh
         # only froze the switch (and the wipe) for another full rebuild.
         self.workspace.set_root(str(chosen))
@@ -1917,7 +1947,7 @@ class MainWindow(QMainWindow):
             ("Configurar conexiones y modelos…", "Ctrl+Shift+P", self.open_providers),
             ("Mostrar/Ocultar Workspace (árbol)", "Ctrl+B", self._toggle_workspace),
             ("Mostrar/Ocultar navegación", "Ctrl+`", self._toggle_drawer),
-            ("Limpiar historial de chat", "", lambda: self.chat.clear_log()),
+            ("Limpiar historial de chat", "", self._clear_chat),
             ("Detener agente en ejecución", "Esc", self._stop_agent),
             ("Cerrar todas las ventanas flotantes", "", self.close_all_panel_windows),
         ]
@@ -2135,6 +2165,29 @@ class MainWindow(QMainWindow):
             self._stream_active = True
         self.chat.append_reasoning(chunk)
 
+    def _clear_chat(self) -> None:
+        self.chat.clear_log()
+        self._restore_approvals()
+
+    def _restore_approvals(self) -> None:
+        """After the transcript is redrawn: every question still waiting is on screen again."""
+        for approval_id, (owner, *_rest) in list(self._waiting_approvals.items()):
+            if owner is not None and owner.isRunning():
+                self._show_approval(approval_id)
+            else:
+                self._waiting_approvals.pop(approval_id, None)
+
+    def _expire_approvals(self, worker) -> None:
+        """A turn that ended waits on nothing; the cards of other turns stay alive."""
+        for approval_id, (owner, _tool, _args, _diff, card) in list(self._waiting_approvals.items()):
+            if owner is worker:
+                self._waiting_approvals.pop(approval_id, None)
+                try:
+                    if card is not None:
+                        card.expire()
+                except RuntimeError:
+                    pass  # its transcript was already cleared
+
     def _on_steer_leftover(self, text: str, worker) -> None:
         # Already persisted for the next turn by ConversationService; say so.
         if self._is_current_worker(worker):
@@ -2216,13 +2269,22 @@ class MainWindow(QMainWindow):
             return
         self.changes_panel.refresh()
         owner = worker or self._worker
+        self._waiting_approvals[approval_id] = (owner, tool_name, args, diff, None)
+        self._show_approval(approval_id)
+
+    def _show_approval(self, approval_id: str) -> None:
+        owner, tool_name, args, diff, _card = self._waiting_approvals[approval_id]
         card = self.chat.add_approval_card(
             approval_id, tool_name, args, diff,
             origin=self._worker_origin(owner) if owner is not None else "")
-        card.decision_made.connect(
-            lambda approved, aid=approval_id, w=owner: w.resolve_approval(aid, approved)
-            if w is not None else None
-        )
+        self._waiting_approvals[approval_id] = (owner, tool_name, args, diff, card)
+
+        def answered(approved, aid=approval_id, w=owner):
+            self._waiting_approvals.pop(aid, None)
+            if w is not None:
+                w.resolve_approval(aid, approved)
+
+        card.decision_made.connect(answered)
         # Drawn after the answer is on its way: the scenery can never hold a decision.
         card.decision_made.connect(lambda approved, c=card: self._approval_answered(c, approved))
         self.chat.bay.show_state("approval", self._event_path(args))
@@ -2329,17 +2391,21 @@ class MainWindow(QMainWindow):
         self.conversations_panel.refresh()
 
     def _worker_finished(self, worker=None) -> None:
+        self._expire_approvals(worker or self._worker)
         if worker is not None:
-            self._workers.pop(self._worker_key(worker.working_dir, worker.session_id), None)
+            key = self._worker_key(worker.working_dir, worker.session_id)
+            if self._workers.get(key) is worker:  # its successor may already be running
+                del self._workers[key]
             if not self._is_current_worker(worker):
+                self._sync_permissions()
+                if Path(worker.working_dir).resolve() == self.controller.working_dir.resolve():
+                    self.changes_panel.refresh()
+                    self.workspace.refresh_git_status()
                 self.conversations_panel.refresh()
                 return
         self.context_meter.end_turn()
         self.systems_panel.set_activity()
-        self.permissions.setEnabled(True)
-        active_approval = self.chat.active_approval_card()
-        if active_approval is not None:
-            active_approval.expire()
+        self._sync_permissions()
         self.changes_panel.refresh()
         self.conversations_panel.refresh()
         self.settings_panel.refresh_grants()

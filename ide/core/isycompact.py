@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -112,6 +113,22 @@ def write_full_text(directory: str | Path, stem: str, text: str) -> Path | None:
     except OSError:
         return None
     return None
+
+
+_HINT = re.compile(r'busca lo que falte con `zigrep -n "texto" "([^"`]+)"`')
+
+
+def point_to_tools(messages: list[dict]) -> list[dict]:
+    """The engine tells the model to run zigrep; in the IDE it reads that text with its own tools."""
+    out = []
+    for message in messages:
+        text = message.get("content")
+        if isinstance(text, str) and "<conversation-checkpoint>" in text:
+            message = {**message, "content": _HINT.sub(
+                lambda found: ('léela con leer(accion="archivo", args={"path": "%s", "offset": 123}) o busca con '
+                               'buscar(accion="texto", args={"pattern": "palabra", "path": "%s"})') % (found[1], found[1]), text)}
+        out.append(message)
+    return out
 
 
 def compact_history(messages: list[dict], *, texto_path: str | Path | None = None) -> list[dict] | None:

@@ -37,7 +37,8 @@ LOG_LIMIT = 8_000          # characters of output kept per process, the tail
 KEEP = 120                 # finished records kept for the monitor
 
 _SECRET = re.compile(r"(ghp_|github_pat_|sk-|xox[baprs]-|AKIA)[A-Za-z0-9_\-]{8,}")
-_NAMED = re.compile(r"(?i)(token|secret|password|passwd|api[_-]?key|authorization|credential)(\s*[:=]\s*)\S+")
+_NAMED = re.compile(r"(?i)(token|secret|password|passwd|api[_-]?key|authorization|credential)(s?[\"']?\s*[:=]\s*)"
+                    r"(?:(?:bearer|basic|token)\s+)?(?:\"[^\"]*\"|'[^']*'|\S+)")
 _URL_CRED = re.compile(r"(https?://)[^/@\s]+@")
 
 

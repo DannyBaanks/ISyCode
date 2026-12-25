@@ -23,7 +23,7 @@ def _init_repo(tmp_path):
     subprocess.run(["git", "-C", str(tmp_path), "commit", "-m", "init"], check=True, capture_output=True)
 
 
-def test_isycode_readonly_tools_work_in_plan_mode(tmp_path):
+def test_isycode_readonly_tools_work_in_plan_mode(tmp_path, monkeypatch):
     _init_repo(tmp_path)
     (tmp_path / "hello.txt").write_text("hola mundo\n", encoding="utf-8")
     mem = tmp_path / "docs" / "agent" / "memory"
@@ -44,6 +44,7 @@ def test_isycode_readonly_tools_work_in_plan_mode(tmp_path):
     wt = asyncio.run(svc.execute(ToolCall("isycode_worktrees", {}, "t4"), mode="plan"))
     assert wt.success and len(json.loads(wt.stdout)["worktrees"]) >= 1
 
+    monkeypatch.setenv("ISYCODE_ISYMEM_CLI", "0")  # this bank belongs to the project itself
     rec = asyncio.run(svc.execute(ToolCall("isycode_isymem_recall", {"query": "importante"}, "t5"), mode="plan"))
     assert rec.success and json.loads(rec.stdout)["found"] >= 1
 

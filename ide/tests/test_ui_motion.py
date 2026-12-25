@@ -204,13 +204,16 @@ def test_replaying_a_saved_conversation_does_not_animate(window, clock, qtbot):
 
 
 def test_tide_only_rises_with_text_from_the_model(window, clock, qtbot):
+    # The border follows the live tok/s of the counter, fed by what really arrives.
     life = window.chat.life
     start_turn(window)
+    window.context_meter.begin_turn()
     qtbot.wait(200)
-    assert life.level == 0
-    window._on_chunk("texto " * 40)
-    qtbot.waitUntil(lambda: life.level > 0.3, timeout=3000)
-    qtbot.waitUntil(lambda: life.level == 0, timeout=8000)
+    assert life._amp == 0
+    window.context_meter.feed(240)
+    qtbot.waitUntil(lambda: life._amp > 0.3, timeout=3000)
+    qtbot.waitUntil(lambda: life._amp == 0, timeout=8000)
+    window.context_meter.end_turn()
 
 
 def test_approved_lines_fly_only_after_the_change_is_applied(window, clock, qtbot):

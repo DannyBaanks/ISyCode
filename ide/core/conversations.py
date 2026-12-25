@@ -255,7 +255,8 @@ class ConversationStore:
 
         Fail-closed: a session with a turn still running (confirmed alive,
         same check as turn_status) is refused, never orphaned. Rows go in
-        one transaction; no file outside conversations.sqlite3 is touched.
+        one transaction. The only other files touched are the plain-text copies
+        that compaction made of this same conversation.
         """
         with self._connection() as db:
             if not db.execute("SELECT id FROM sessions WHERE id=?", (session,)).fetchone():
@@ -269,6 +270,10 @@ class ConversationStore:
             db.execute("DELETE FROM messages WHERE session=?", (session,))
             db.execute("DELETE FROM turns WHERE session=?", (session,))
             db.execute("DELETE FROM sessions WHERE id=?", (session,))
+        copies = self.path.parent / "isycompact"
+        if copies.is_dir() and not copies.is_symlink():
+            for number in ("", *(f"-{index}" for index in range(2, 100))):
+                (copies / f"{session}{number}.txt").unlink(missing_ok=True)
 
     def fork(self, session: str, count: int | None = None, title: str | None = None) -> str:
         """Copy the first ``count`` messages of ``session`` into a new conversation.
@@ -521,7 +526,7 @@ class ConversationService:
             texto_path = isycompact.write_full_text(
                 self.store.path.parent / "isycompact", session, text)
         compacted = isycompact.compact_history(history, texto_path=texto_path)
-        return compacted if compacted is not None else history
+        return isycompact.point_to_tools(compacted) if compacted is not None else history
 
     async def run_agent(self, agent, prompt: str, attachments: list[str] | None = None):
         config = agent.ctx.provider_config or agent.provider_registry.get_config(agent.ctx.provider_name, agent.ctx.model or None)
@@ -531,6 +536,7 @@ class ConversationService:
         except Exception as exc:
             try:
                 self.store.append_diagnostic(agent.session_id, agent_failure(exc, agent))
+                exc.isycode_recorded = True  # the window must not write it a second time
             except Exception:
                 pass
             raise
@@ -578,6 +584,7 @@ class ConversationService:
                 except Exception:
                     pass
         agent.on_steer_applied = receive_steer
+        agent.tool_execution.conversation = agent.session_id
         previous_callback = agent.tool_execution.on_event
         agent.tool_execution.on_event = lambda event: self.store.append_event(agent.session_id, turn, event)
         try:
@@ -598,6 +605,7 @@ class ConversationService:
         except Exception as exc:
             try:
                 self.store.append_event(agent.session_id, turn, agent_failure(exc, agent))
+                exc.isycode_recorded = True
             except Exception:
                 pass  # Preserve the original failure if diagnostic storage fails.
             raise

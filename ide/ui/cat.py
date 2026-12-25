@@ -6,11 +6,12 @@ from __future__ import annotations
 import math
 from pathlib import Path
 
-from PySide6.QtCore import QEvent, QPoint, QPointF, QRect, QRectF, Qt
+from PySide6.QtCore import QEvent, QPoint, QPointF, QRect, QRectF, Qt, QTimer
 from PySide6.QtGui import QColor, QFont, QImage, QLinearGradient, QPainter, QPainterPath, QPen
 from PySide6.QtWidgets import QWidget
 
 from core.malbolgato_states import state_for
+from core.system_pulse import SystemPulse
 
 from . import theme
 from .motion import FAST, motion
@@ -189,41 +190,105 @@ def draw_cat(p: QPainter, x: float, y: float, facing: int, pose: str, t: float, 
 # Companion's MIT-licensed Malbolgato atlas, packed as 8 × 11 frames.
 _MALBOLGATO_SHEET = QImage(str(Path(__file__).parent / "assets" / "malbolgato" / "spritesheet.webp"))
 _CELL_W, _CELL_H, _FLOOR = 192, 208, 203
+CAT_HEIGHT = 50
+#: pose: (row, frames, frames per second). Frames repeat to hold a gesture: a cat that blinks
+#: sits still most of the time, it does not switch drawings at a constant beat.
 _ANIMATIONS = {
-    "sleep": (5, tuple(range(8)), 2.5),
-    "sit": (0, (0, 2, 4, 6), 2.0),
-    "think": (9, tuple(range(8)), 3.2),
-    "sniff": (9, tuple(range(8)), 5.2),
-    "type": (8, tuple(range(6)), 6.0),
-    "ask": (3, (0, 1, 2, 3), 3.0),
-    "joy": (6, tuple(range(6)), 7.0),
-    "error": (10, tuple(range(8)), 4.2),
+    "sit": (0, (0,) * 9 + (1,) + (0,) * 5 + (2, 3, 3, 2) + (0,) * 4 + (1,), 5.0),
+    "think": (9, (0, 0, 0, 1, 2, 3, 3, 3, 2, 1), 3.2),
+    "sniff": (9, (4, 5, 6, 7, 7, 6, 5, 4), 6.0),
+    "type": (7, (0, 1, 0, 3, 2, 1, 4, 3), 9.0),
+    "ask": (3, (0, 1, 2, 1), 4.0),
+    "joy": (6, tuple(range(6)), 8.0),
+    "error": (5, (0, 1, 1, 2, 1, 0, 0, 0), 4.0),
 }
+_FALL_ASLEEP = ((5, 0), (5, 1), (5, 2), (5, 3), (5, 4))
+#: Pixels of ground that one drawing of the walk covers, so the paws do not slide.
+_STRIDE = 5.5
+_FRAMES: dict[tuple, QImage] = {}
 
 
-def draw_malbolgato(p: QPainter, x: float, y: float, facing: int, pose: str,
-                    t: float, height: float = 44, jump_progress: float | None = None) -> None:
-    """Paint Companion's atlas frame on the composer's ground line."""
+def malbolgato_frame(row: int, column: int, height: int, ratio: float = 1.0) -> QImage:
+    """One drawing at its final size, with a thin light edge.
+
+    The cat is black and the window is almost black: without the edge only its yellow marks
+    could be seen. Shrinking once and well, here, also keeps those marks from sparkling.
+    """
+    key = (row, column, height, round(ratio, 2))
+    found = _FRAMES.get(key)
+    if found is not None:
+        return found
+    size = max(1, round(height * ratio))
+    small = _MALBOLGATO_SHEET.copy(QRect(column * _CELL_W, row * _CELL_H, _CELL_W, _CELL_H)).scaled(
+        round(size * _CELL_W / _CELL_H), size, Qt.AspectRatioMode.IgnoreAspectRatio,
+        Qt.TransformationMode.SmoothTransformation).convertToFormat(QImage.Format.Format_ARGB32_Premultiplied)
+    shape = QImage(small.size(), QImage.Format.Format_ARGB32_Premultiplied)
+    shape.fill(QColor("#7f93c4"))
+    p = QPainter(shape)
+    p.setCompositionMode(QPainter.CompositionMode.CompositionMode_DestinationIn)
+    p.drawImage(0, 0, small)
+    p.end()
+    made = QImage(small.size(), QImage.Format.Format_ARGB32_Premultiplied)
+    made.fill(Qt.GlobalColor.transparent)
+    p = QPainter(made)
+    p.setOpacity(0.5)
+    edge = max(1.0, ratio)
+    for dx, dy in ((-edge, 0), (edge, 0), (0, -edge), (0, edge)):
+        p.drawImage(QPointF(dx, dy), shape)
+    p.setOpacity(1.0)
+    p.drawImage(0, 0, small)
+    p.end()
+    if len(_FRAMES) > 400:  # another screen, another scale: start again
+        _FRAMES.clear()
+    _FRAMES[key] = made
+    return made
+
+
+def malbolgato_pose(pose: str, facing: int, t: float, since: float, walked: float,
+                    jump_progress: float | None = None) -> tuple[int, int]:
+    """(row, column) of the drawing. ``since``: seconds in this pose; ``walked``: pixels of ground."""
+    if jump_progress is not None:
+        return 4, min(4, int(max(0.0, min(1.0, jump_progress)) * 5))
+    if pose in {"walk", "run", "home"}:
+        return (1 if facing >= 0 else 2), int(abs(walked) / (_STRIDE * (1.7 if pose == "run" else 1.0))) % 8
+    if pose == "sleep":  # it lies down once and stays asleep; waking up is another pose
+        return _FALL_ASLEEP[min(len(_FALL_ASLEEP) - 1, int(since * 5))]
+    row, frames, fps = _ANIMATIONS.get(pose, _ANIMATIONS["sit"])
+    return row, frames[int(since * fps) % len(frames)]
+
+
+def draw_malbolgato(p: QPainter, x: float, y: float, facing: int, pose: str, t: float,
+                    height: float = CAT_HEIGHT, jump_progress: float | None = None, *, since: float | None = None,
+                    walked: float = 0.0, wide: float = 1.0, tall: float = 1.0, wobble: float = 0.0) -> None:
+    """Paint one drawing with its paws on ``y``.
+
+    ``wide`` and ``tall`` squash it (a landing, a turn). ``wobble`` is how many pixels the body
+    waves from side to side: it moves in slices, more at the ears than at the paws.
+    """
     if _MALBOLGATO_SHEET.isNull():
         draw_cat(p, x, y, facing, "run" if jump_progress is not None else pose, t, height * 0.75)
         return
-    if jump_progress is not None:
-        row, frames = 4, tuple(range(5))
-        index = min(len(frames) - 1, int(max(0.0, min(1.0, jump_progress)) * len(frames)))
-    elif pose in {"walk", "run", "home"}:
-        row = 1 if facing >= 0 else 2
-        frames = tuple(range(8))
-        fps = 11.0 if pose == "run" else 7.0
-        index = int(t * fps) % len(frames)
-    else:
-        row, frames, fps = _ANIMATIONS.get(pose, _ANIMATIONS["sit"])
-        index = int(t * fps) % len(frames)
-    source = QRect(frames[index] * _CELL_W, row * _CELL_H, _CELL_W, _CELL_H)
-    width = height * _CELL_W / _CELL_H
-    target = QRectF(x - width / 2, y - height * _FLOOR / _CELL_H, width, height)
+    row, column = malbolgato_pose(pose, facing, t, t if since is None else since, walked, jump_progress)
+    device = p.device()
+    ratio = device.devicePixelRatioF() if device is not None else 1.0
+    image = malbolgato_frame(row, column, round(height), ratio)
+    if pose == "sleep":  # breathing
+        tall *= 1 + 0.025 * math.sin(t * 1.7)
+    w, h = height * _CELL_W / _CELL_H * wide, height * tall
+    top = y - h * _FLOOR / _CELL_H
     p.save()
     p.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform, True)
-    p.drawImage(target, _MALBOLGATO_SHEET, source)
+    if wobble < 0.05:
+        p.drawImage(QRectF(x - w / 2, top, w, h), image, QRectF(image.rect()))
+    else:
+        slices = max(12, round(h / 2))
+        for i in range(slices):
+            part = i / slices
+            grip = 1 - part ** 2.2           # the paws hold on, the head goes with the wave
+            shift = wobble * grip * math.sin(part * 7.5 - t * 9)
+            swell = 1 + wobble * 0.012 * grip * math.sin(part * 7.5 - t * 9 + 1.6)
+            p.drawImage(QRectF(x - w * swell / 2 + shift, top + part * h, w * swell, h / slices + 0.6), image,
+                        QRectF(0, part * image.height(), image.width(), image.height() / slices))
     p.restore()
 
 
@@ -234,11 +299,16 @@ class ComposerLife(QWidget):
     The ripple only rises while tokens really arrive, so a flat border
     means the model has sent nothing. It stays flat over the figure zones;
     the cat's home is the flat stretch over the tok/s counter, where it sleeps.
+
+    When the memory jumps or the processor is at its limit, the cat itself waves like jelly
+    and says which one it was.
     """
 
-    RISE = 80       # keeps the full jump arc inside the transparent overlay
+    RISE = 86       # keeps the full jump arc inside the transparent overlay
     DEPTH = 22      # how far below the top edge the overlay may paint
-    JUMP_HEIGHT = 36
+    JUMP_HEIGHT = 32
+    WOBBLE = 6.5    # pixels the cat waves when the computer is at its worst
+    SOFT = 0.22     # seconds of a turn or of a landing
     GESTURE = 0.6   # seconds each gesture lasts at least: real tools finish in milliseconds
 
     def __init__(self, box: QWidget, parent: QWidget, status: QWidget | None = None, shelves=()):
@@ -267,6 +337,17 @@ class ComposerLife(QWidget):
         self._jump_target = 0.0
         self._last_text_end: float | None = None
         self.busy = False
+        self.since = 0.0        # seconds in this pose
+        self.walked = 0.0       # ground covered: it sets the step, so the paws never slide
+        self._turning = 0.0     # seconds left of a turn or of a landing
+        self._landing = 0.0
+        self.wobble = 0.0       # 0 to 1, smoothed
+        self._strain, self.strain_label = 0.0, ""
+        self.pulse = SystemPulse()
+        self._pulse_timer = QTimer(self)
+        self._pulse_timer.setInterval(1000)
+        self._pulse_timer.timeout.connect(self._feel)
+        self._pulse_timer.start()
         watched = box
         while watched is not None and watched is not parent:  # any of them moving moves the edge
             watched.installEventFilter(self)
@@ -306,6 +387,16 @@ class ComposerLife(QWidget):
             return
         owner.update(rect.translated(self.pos()))
 
+    def _feel(self) -> None:
+        """Once a second, only while somebody can see it: how is the computer doing?"""
+        if not motion().moves() or not self.isVisible() or self.window().isMinimized():
+            self._strain = 0.0
+            return
+        self._strain, label = self.pulse.read()
+        self.strain_label = label or self.strain_label
+        if self._strain:
+            self.sync()
+
     # --- events -----------------------------------------------------------
     def set_phase(self, phase: str, tool: str = "") -> None:
         self.busy = True
@@ -340,6 +431,10 @@ class ComposerLife(QWidget):
         self.sync()
 
     def _turn_to(self, pose: str, seconds: float | None = None) -> None:
+        if pose != self.pose:
+            self.since = 0.0
+            if pose not in {"walk", "run", "home"}:
+                self._landing = self.SOFT * 0.6  # a small dip hides the change of drawing
         self.pose = pose
         self.hold = 0.0 if pose in {"walk", "sleep", "home"} else self.GESTURE if seconds is None else seconds
 
@@ -349,6 +444,8 @@ class ComposerLife(QWidget):
         alive = (
             self.busy or self.queue or self._jumping or self.pose in {"joy", "home"}
             or self.level > 0.02 or self.energy > 1 or self._amp > 0.05
+            or self._strain > 0 or self.wobble > 0.02 or self._landing > 0 or self._turning > 0
+            or (self.pose == "sleep" and self.since < 1.2)
         )
         if alive and motion().moves():
             motion().start(self, FAST)
@@ -359,6 +456,10 @@ class ComposerLife(QWidget):
     def advance(self, dt: float) -> None:
         self._notice_text_growth()
         self.clock += dt
+        self.since += dt
+        self._turning, self._landing = max(0.0, self._turning - dt), max(0.0, self._landing - dt)
+        # Up fast, down slowly: a peak of one second is seen for about three.
+        self.wobble += (self._strain - self.wobble) * (1 - math.exp(-dt * (5 if self._strain > self.wobble else 1.1)))
         self.hold = max(0.0, self.hold - dt)
         if self.hold == 0 and self.queue:
             self._turn_to(self.queue.pop(0))
@@ -372,7 +473,7 @@ class ComposerLife(QWidget):
         if self._amp < 0.02:
             self._amp = 0.0
         self.phase += dt * (1.6 + 0.55 * self._amp)
-        before = self._cat_rect()
+        before, facing, x = self._cat_rect(), self.facing, self.x
         if self._jumping:
             self._jump_elapsed += dt
             progress = min(1.0, self._jump_elapsed / self._jump_duration)
@@ -382,6 +483,7 @@ class ComposerLife(QWidget):
             if progress >= 1.0:
                 self._jumping = False
                 self.x = self._jump_target
+                self._landing = self.SOFT
         else:
             pace = {"walk": 34, "run": 92, "sniff": 16, "home": 70}.get(self.pose, 0)
             if pace:
@@ -395,6 +497,9 @@ class ComposerLife(QWidget):
                     self.x, self.facing = right, -1
                     if self.pose == "home":
                         self._turn_to("sleep")
+        self.walked += abs(self.x - x)
+        if self.facing != facing and self.pose in {"walk", "run", "sniff"}:
+            self._turning = self.SOFT
         if self._amp > 0.02:
             self._repaint(self.rect())
         else:  # only the cat moved
@@ -404,7 +509,7 @@ class ComposerLife(QWidget):
             self.sync()
 
     def _cat_rect(self):
-        return QRectF(self.x - 38, 0, 76, self.RISE + 10).toAlignedRect()
+        return QRectF(self.x - 46, 0, 92, self.RISE + 10).toAlignedRect()
 
     def _text_end(self) -> float:
         """Where the status text over the box ends."""
@@ -521,20 +626,35 @@ class ComposerLife(QWidget):
         jump_progress = self._jump_progress()
         if jump_progress is not None:
             y -= math.sin(jump_progress * math.pi) * self.JUMP_HEIGHT
+        # A turn narrows it for a moment; a landing makes it short and wide.
+        dip = math.sin(self._landing / self.SOFT * math.pi) if self._landing else 0.0
+        turn = math.sin(self._turning / self.SOFT * math.pi) if self._turning else 0.0
+        stretch = 0.08 * math.sin(jump_progress * math.pi) if jump_progress is not None else 0.0
         draw_malbolgato(p, self.x, y, self.facing, "walk" if self.pose == "home" else self.pose,
-                        self.clock, jump_progress=jump_progress)
+                        self.clock, jump_progress=jump_progress, since=self.since, walked=self.walked,
+                        wide=1 + 0.10 * dip - 0.45 * turn - stretch, tall=1 - 0.12 * dip + stretch,
+                        wobble=self.wobble * self.WOBBLE)
+        if self.wobble > 0.25 and self.strain_label and self.pose != "ask":
+            font = QFont(theme.UI_FONT)
+            font.setPixelSize(10)
+            p.setFont(font)
+            tone = QColor(theme.ERR if self.wobble > 0.75 else theme.WARN)
+            tone.setAlphaF(min(1.0, (self.wobble - 0.25) * 4))
+            p.setPen(tone)
+            p.drawText(QRectF(self.x - 45, y - CAT_HEIGHT - 13, 90, 13), Qt.AlignmentFlag.AlignCenter, self.strain_label)
         if self.pose in {"sleep", "ask"}:
             font = QFont(theme.UI_FONT)
             font.setPixelSize(10 if self.pose == "sleep" else 11)
             p.setFont(font)
             if self.pose == "sleep":
-                p.setPen(QColor(theme.TEXT_FAINT))
-                p.drawText(QPointF(self.x - 34, y - 22), "z z")
+                if self.since > 1.0:  # not while it is still lying down
+                    p.setPen(QColor(theme.TEXT_FAINT))
+                    p.drawText(QPointF(self.x - 34, y - 26), "z z")
             else:
                 side = self.x - 26 * self.facing
                 p.setPen(Qt.PenStyle.NoPen)
                 p.setBrush(QColor(theme.WARN))
-                p.drawEllipse(QPointF(side, y - 28), 6.5, 6.5)
+                p.drawEllipse(QPointF(side, y - 34), 6.5, 6.5)
                 p.setPen(QColor(theme.BG))
-                p.drawText(QRectF(side - 7, y - 36, 14, 16), Qt.AlignmentFlag.AlignCenter, "?")
+                p.drawText(QRectF(side - 7, y - 42, 14, 16), Qt.AlignmentFlag.AlignCenter, "?")
         p.end()

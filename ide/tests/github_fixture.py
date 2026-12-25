@@ -12,7 +12,8 @@ SHA = "a1b2c3d4e5f60718293a4b5c6d7e8f9001122334"
 
 
 def past(**delta):
-    return (NOW - timedelta(**delta)).isoformat().replace("+00:00", "Z")
+    # Measured when asked: with the import time, a slow run read one minute more.
+    return (datetime.now(timezone.utc).replace(microsecond=0) - timedelta(**delta)).isoformat().replace("+00:00", "Z")
 
 
 def pull(number, title, *, repo="Fixture/faro", ci="SUCCESS", state="OPEN", head="feat/luz", author="Fixture", hours=2, **extra):

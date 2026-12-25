@@ -139,6 +139,10 @@ class AgentWorker(QThread):
         self._early_steers.append(str(text).strip())
         return True
 
+    def waiting_steers(self) -> list[str]:
+        """Instructions queued and not applied yet, to show them again on return."""
+        return self._agent.waiting_steers() if self._agent is not None else list(self._early_steers)
+
     def retry_now(self) -> bool:
         """Skip the reconnection wait if the provider did not ask for it."""
         agent = self._agent
@@ -329,7 +333,7 @@ class AgentWorker(QThread):
             self._flush_reasoning()
             diagnostic = agent_failure(exc, agent)
             self.last_diagnostic = diagnostic
-            if self._session_id:
+            if self._session_id and not getattr(exc, "isycode_recorded", False):
                 try:
                     self._conversations.append_diagnostic(self._session_id, diagnostic)
                 except Exception:
