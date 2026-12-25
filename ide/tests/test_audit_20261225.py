@@ -273,3 +273,27 @@ def test_two_real_turns_at_once_do_not_mix(qapp, qtbot, monkeypatch, tmp_path): 
     finally:
         window.close()
         server.shutdown()
+
+
+def test_the_process_monitor_does_not_work_while_nobody_looks(qtbot):
+    from core.processes import REGISTRY
+    from ui.panels.processes import ProcessesPanel, _Card
+    REGISTRY.clear_finished()
+    record = REGISTRY.begin("Git", "git status", repo="/tmp/faro")
+    REGISTRY.finish(record, "done", 0)
+    panel = ProcessesPanel()
+    qtbot.addWidget(panel)
+    assert not panel._timer.isActive()
+    panel.show()
+    assert panel._timer.isActive()
+    styled, plain_set = [], _Card.setStyleSheet
+    card = panel._cards[record.id]
+    card.setStyleSheet = lambda sheet: (styled.append(sheet), plain_set(card, sheet))
+    panel.refresh()
+    assert not styled  # a finished process is not painted again
+    REGISTRY.update(record, state="failed")
+    panel.refresh()
+    assert len(styled) == 1
+    panel.hide()
+    assert not panel._timer.isActive()
+    REGISTRY.clear_finished()
