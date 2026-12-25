@@ -237,6 +237,38 @@ class ConversationStore:
         with self._connection() as db:
             return [dict(row) for row in db.execute("SELECT * FROM sessions ORDER BY updated DESC")]
 
+    def rename(self, session: str, title: str) -> str:
+        """Rename one conversation in this store; nothing outside it moves."""
+        clean = " ".join(str(title or "").split())[:160]
+        if not clean:
+            raise ValueError("El título no puede quedar vacío.")
+        with self._connection() as db:
+            cursor = db.execute("UPDATE sessions SET title=?,updated=? WHERE id=?",
+                                (clean, utc_now(), session))
+            if cursor.rowcount != 1:
+                raise ValueError("La conversación no existe.")
+        return clean
+
+    def delete(self, session: str) -> None:
+        """Delete one conversation from this store only.
+
+        Fail-closed: a session with a turn still running (confirmed alive,
+        same check as turn_status) is refused, never orphaned. Rows go in
+        one transaction; no file outside conversations.sqlite3 is touched.
+        """
+        with self._connection() as db:
+            if not db.execute("SELECT id FROM sessions WHERE id=?", (session,)).fetchone():
+                raise ValueError("La conversación no existe.")
+            running = db.execute(
+                "SELECT status,pid,process_start FROM turns WHERE session=? AND status='running'",
+                (session,)).fetchall()
+            if any(self._still_running(row) for row in running):
+                raise ValueError("La conversación tiene un turno corriendo; espera a que termine o cancélalo antes de eliminarla.")
+            db.execute("DELETE FROM events WHERE session=?", (session,))
+            db.execute("DELETE FROM messages WHERE session=?", (session,))
+            db.execute("DELETE FROM turns WHERE session=?", (session,))
+            db.execute("DELETE FROM sessions WHERE id=?", (session,))
+
     def fork(self, session: str, count: int | None = None, title: str | None = None) -> str:
         """Copy the first ``count`` messages of ``session`` into a new conversation.
 

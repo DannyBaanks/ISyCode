@@ -9,7 +9,7 @@ from pathlib import Path
 
 from PySide6.QtCore import QSize, Qt, Signal
 from PySide6.QtGui import QColor, QPainter, QPen
-from PySide6.QtWidgets import (QFrame, QHBoxLayout, QLabel, QPushButton,
+from PySide6.QtWidgets import (QFrame, QHBoxLayout, QLabel, QMenu, QPushButton,
                                QScrollArea, QVBoxLayout, QWidget)
 
 from .. import theme
@@ -47,6 +47,12 @@ class ConversationsPanel(QWidget):
     new_requested = Signal()
     new_in_folder = Signal(str)
     pr_requested = Signal(str, int)          # folder, PR number
+    add_folder_requested = Signal()
+    folder_open_requested = Signal(str)      # folder
+    folder_remove_requested = Signal(str)    # folder: sidebar registry only
+    rename_requested = Signal(str, str)      # folder, session
+    duplicate_requested = Signal(str, str)   # folder, session
+    delete_requested = Signal(str, str)      # folder, session
 
     def __init__(self, controller, parent=None):
         super().__init__(parent)
@@ -65,10 +71,21 @@ class ConversationsPanel(QWidget):
         self.new_button.setToolTip("Nueva conversación · Ctrl+N")
         self.new_button.clicked.connect(self.new_requested.emit)
         layout.addWidget(self.new_button)
+        title_row = QHBoxLayout()
+        title_row.setContentsMargins(10, 10, 6, 2)
+        title_row.setSpacing(4)
         title = QLabel("Repos · conversaciones")
         title.setObjectName("sectionTitle")
-        title.setContentsMargins(10, 10, 0, 2)
-        layout.addWidget(title)
+        title_row.addWidget(title, 1)
+        self.add_folder_button = QPushButton("+")
+        self.add_folder_button.setObjectName("ideAddFolder")
+        self.add_folder_button.setFixedSize(24, 24)
+        self.add_folder_button.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.add_folder_button.setToolTip("Agregar una carpeta al sidebar")
+        self.add_folder_button.setAccessibleName("Agregar carpeta")
+        self.add_folder_button.clicked.connect(self.add_folder_requested.emit)
+        title_row.addWidget(self.add_folder_button)
+        layout.addLayout(title_row)
         self.title = title
         self.hint = QLabel("Aún no hay conversaciones.")
         self.hint.setWordWrap(True)
@@ -137,6 +154,9 @@ class ConversationsPanel(QWidget):
         header.setToolTip(folder or "Conversaciones sin carpeta")
         header.setCursor(Qt.CursorShape.PointingHandCursor)
         header.clicked.connect(lambda _=False, f=folder: self._toggle(f))
+        header.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
+        header.customContextMenuRequested.connect(
+            lambda pos, g=group, h=header: self._folder_menu(g).exec(h.mapToGlobal(pos)))
         layout.addWidget(header)
         if collapsed:
             return box
@@ -173,6 +193,11 @@ class ConversationsPanel(QWidget):
         button.setToolTip("\n".join(x for x in (title, folder, when, state,
                             f"{session.get('provider','')} · {session.get('model','')}") if x.strip(" ·")))
         button.clicked.connect(lambda _=False, f=folder, s=session["id"]: self._select(f, s))
+        for widget in (row, button):
+            widget.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
+            widget.customContextMenuRequested.connect(
+                lambda pos, g=group, ses=session, r=running, w=widget:
+                self._conversation_menu(g, ses, running=r).exec(w.mapToGlobal(pos)))
         layout.addWidget(button, 1)
         branch = str(session.get("branch") or "").strip()
         pr = session.get("pr_number")
@@ -189,6 +214,35 @@ class ConversationsPanel(QWidget):
                 chip.setEnabled(False)
             layout.addWidget(chip)
         return row
+
+    def _conversation_menu(self, group: dict, session: dict, *, running: bool = False) -> QMenu:
+        folder = str(group.get("folder") or "")
+        session_id = str(session["id"])
+        menu = QMenu(self)
+        menu.addAction("Abrir", lambda: self._select(folder, session_id))
+        menu.addAction("Renombrar…", lambda: self.rename_requested.emit(folder, session_id))
+        menu.addAction("Duplicar", lambda: self.duplicate_requested.emit(folder, session_id))
+        menu.addSeparator()
+        delete = menu.addAction("Eliminar…", lambda: self.delete_requested.emit(folder, session_id))
+        if running:
+            delete.setEnabled(False)
+            delete.setToolTip("Tiene un turno corriendo; espera a que termine o cancélalo.")
+        return menu
+
+    def _folder_menu(self, group: dict) -> QMenu:
+        folder = str(group.get("folder") or "")
+        menu = QMenu(self)
+        menu.addAction("Nueva conversación aquí", lambda: self.new_in_folder.emit(folder))
+        menu.addAction("Abrir carpeta", lambda: self.folder_open_requested.emit(folder))
+        menu.addSeparator()
+        remove = menu.addAction("Quitar del sidebar…",
+                                lambda: self.folder_remove_requested.emit(folder))
+        if group.get("current"):
+            # The current workspace always heads the sidebar; removing its
+            # registry link would not hide it, so say so instead of faking it.
+            remove.setEnabled(False)
+            remove.setToolTip("Es la carpeta abierta ahora; abre otra para poder quitar esta del sidebar.")
+        return menu
 
     def _select(self, folder: str, session_id: str) -> None:
         self.session_selected_in.emit(folder, session_id)
