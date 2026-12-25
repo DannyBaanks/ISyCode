@@ -12,6 +12,7 @@ from pathlib import Path
 
 import psutil
 
+from core import isycompact
 from core.agent.diagnostics import agent_failure
 from core.agent.providers.base import sanitize_openai_messages
 from core.ide_state import project_state
@@ -273,6 +274,29 @@ class ConversationService:
     def __init__(self, store: ConversationStore):
         self.store = store
 
+    def _compacted_history(self, session: str, history: list[dict]) -> list[dict]:
+        """Fit a long history under the provider ceiling, without a model.
+
+        isycompact (Zig) replaces the older messages with a deterministic
+        checkpoint and keeps the full numbered text next to the
+        conversation store, so nothing is lost. Any failure returns the
+        history untouched; the saved wire then carries the checkpoint
+        forward and the next compaction consolidates it.
+        """
+        try:
+            limite = int(os.environ.get("ISYCODE_ISYCOMPACT_LIMITE_CHARS", ""))
+        except ValueError:
+            limite = 96_000
+        if limite <= 0 or len(json.dumps(history, ensure_ascii=False)) <= limite:
+            return history
+        texto_path = None
+        text = isycompact.full_text(history)
+        if text:
+            texto_path = isycompact.write_full_text(
+                self.store.path.parent / "isycompact", session, text)
+        compacted = isycompact.compact_history(history, texto_path=texto_path)
+        return compacted if compacted is not None else history
+
     async def run_agent(self, agent, prompt: str, attachments: list[str] | None = None):
         config = agent.ctx.provider_config or agent.provider_registry.get_config(agent.ctx.provider_name, agent.ctx.model or None)
         agent.ctx.provider_config = config
@@ -315,7 +339,9 @@ class ConversationService:
             if attachments:  # lets a resumed conversation show the same thumbnails
                 self.store.append_event(agent.session_id, turn, {"type": "user_attachments",
                                                                  "paths": [str(path) for path in attachments][:16]})
-            agent.ctx.history = self.store.wire_history(agent.session_id, config.provider_type, exclude_turn=turn)
+            agent.ctx.history = self._compacted_history(
+                agent.session_id,
+                self.store.wire_history(agent.session_id, config.provider_type, exclude_turn=turn))
             stream = agent.run(prompt)
             async for chunk in stream:
                 self.store.append_response(agent.session_id, turn, chunk)

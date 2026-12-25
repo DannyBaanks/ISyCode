@@ -229,6 +229,7 @@ def test_chat_does_not_automatically_compact_long_history(tmp_path, monkeypatch,
 
 
 def test_failed_explicit_compaction_saves_unknown_consumption(tmp_path, monkeypatch, capsys):
+    monkeypatch.setenv('ISYCODE_ISYCOMPACT', '0')  # AI fallback path
     configure(tmp_path, monkeypatch)
     UserDefaultsStore().update(new_workspace='recurring')
     async def fail(provider, messages, **kwargs):
@@ -320,6 +321,7 @@ def test_cancellation_retains_unverified_threaded_tool_attempt(tmp_path, monkeyp
 
 
 def test_cancelled_compaction_persists_unknown_usage(tmp_path, monkeypatch, capsys):
+    monkeypatch.setenv('ISYCODE_ISYCOMPACT', '0')  # AI fallback path
     configure(tmp_path, monkeypatch)
     UserDefaultsStore().update(new_workspace='recurring', chat_token_budget=10000)
     started = asyncio.Event()

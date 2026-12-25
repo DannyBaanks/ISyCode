@@ -184,12 +184,63 @@ class ChatMixin:
         provider = selected_provider_name()
         return provider, resolved_chat_model(provider)
 
+    def _apply_compaction(self, older: list[dict], summary: str,
+                          recent_context: str = "") -> None:
+        self._conversation_summary = sanitize_historical_text(summary)
+        self._conversation_recent_context = (
+            sanitize_historical_text(recent_context) if recent_context else "")
+        self._save_draft()
+        if older and len(older) <= len(self._history) and all(
+            self._history[idx].get("role") == older[idx].get("role")
+            and self._history[idx].get("content") == older[idx].get("content")
+            for idx in range(len(older))
+        ):
+            self._history[:len(older)] = []
+
+    async def _deterministic_summary(self, older: list[dict]) -> tuple[str, str] | None:
+        """Checkpoint from isycompact (Zig, no model), or None to fall back.
+
+        The full numbered text is kept next to the session context file and
+        cited by line in the checkpoint, so compacting loses nothing.
+        """
+        from isycode import isycompact
+        if isycompact.binary_path() is None:
+            return None
+        messages: list[dict] = []
+        if self._conversation_summary.strip():
+            messages.append({"role": "user", "content":
+                             f"[earlier summary]\n{self._conversation_summary.strip()}"})
+        messages.extend(dict(message) for message in older)
+
+        def work() -> tuple[str | None, str]:
+            texto_path = None
+            text = isycompact.full_text(messages)
+            if text:
+                try:
+                    ctx_file = self._session_context_file()
+                except Exception:  # noqa: BLE001 - no session file, no citation
+                    ctx_file = None
+                if ctx_file is not None:
+                    texto_path = isycompact.write_full_text(
+                        ctx_file.directory, f"{ctx_file.session_key}.compact", text)
+            summary = isycompact.summarize(messages, texto_path=texto_path)
+            return summary, str(texto_path or "")
+
+        summary, texto_path = await asyncio.to_thread(work)
+        return (summary, texto_path) if summary else None
+
     async def _summarize_older(self, provider, owner, older: list[dict],
                                recent: list[dict], instructions: str = "", *,
                                context_limit: int | None = None,
                                recent_context: str = "",
-                               enforce_template: bool = False) -> bool:
-        """Replace ``older`` history with an OpenCode v2 structured checkpoint via the provider owner.
+                               enforce_template: bool = False,
+                               announce: bool = True) -> bool:
+        """Replace ``older`` history with a structured checkpoint.
+
+        isycompact (deterministic, no model) goes first; the provider owner
+        is the fallback when the binary is missing or the person gave
+        compaction instructions only a model can honour. ``provider`` and
+        ``owner`` may be None when only the deterministic path is available.
 
         Flattens exchanges (including tool calls and truncated tool results), preserves
         the prior checkpoint at the front, drops only whole oldest exchanges across
@@ -197,8 +248,23 @@ class ChatMixin:
         limit, and issues at most one corrective nudge if the model returns empty text,
         attempts tool calls, or (when ``enforce_template=True``) omits the template headings.
         """
-        self._append("  " + tr("Compacting · summarizing {len} earlier messages to free up context", len=len(older)),
-                     MUTED)
+        if announce:
+            self._append("  " + tr("Compacting · summarizing {len} earlier messages to free up context", len=len(older)),
+                         MUTED)
+        if not (instructions or "").strip():
+            deterministic = await self._deterministic_summary(older)
+            if deterministic is not None:
+                summary, texto_path = deterministic
+                self._apply_compaction(older, summary, recent_context)
+                note = tr("Compacted · earlier messages summarized without AI (isycompact)")
+                if texto_path:
+                    note += tr("; full text in {path}", path=texto_path)
+                self._append("  " + note, MUTED)
+                return True
+        if provider is None or owner is None:
+            if announce:
+                self._append("  " + tr("Compaction skipped · no isycompact binary and no provider configured; earlier messages are left out of this request"), YELLOW)
+            return False
         eff_limit = context_limit
         if eff_limit is None:
             eff_limit, _ = model_context_limit(provider.name, provider.model)
@@ -289,17 +355,10 @@ class ChatMixin:
         summary = strip_checkpoint_wrappers((response.get("text") or "").strip()) if isinstance(response, dict) else ""
         if outcome is None or outcome.decision != "ALLOW" or not summary:
             # Keep working: the older messages are simply not sent this turn.
-            self._append("  " + tr("Compaction skipped · {value}; earlier messages are left out of this request", value=reason[:160] or tr("no summary returned")), YELLOW)
+            if announce:
+                self._append("  " + tr("Compaction skipped · {value}; earlier messages are left out of this request", value=reason[:160] or tr("no summary returned")), YELLOW)
             return False
-        self._conversation_summary = sanitize_historical_text(summary)
-        self._conversation_recent_context = sanitize_historical_text(recent_context) if recent_context else ""
-        self._save_draft()
-        if older and len(older) <= len(self._history) and all(
-            self._history[idx].get("role") == older[idx].get("role")
-            and self._history[idx].get("content") == older[idx].get("content")
-            for idx in range(len(older))
-        ):
-            self._history[:len(older)] = []
+        self._apply_compaction(older, summary, recent_context)
         self._append("  " + tr("Compacted · earlier messages summarized; the saved conversation keeps the full transcript"), MUTED)
         return True
 
@@ -317,6 +376,7 @@ class ChatMixin:
         if not older:
             self._append("  " + tr("Nothing to compact yet."), MUTED)
             return
+        provider = None
         try:
             provider = self._compaction_provider()
             if not provider.configured():
@@ -327,9 +387,13 @@ class ChatMixin:
                     api_key=load_provider_key(active_name) or None,
                 )
         except ProviderError as exc:
-            self._append(f"  {self._provider_failure(exc, 'Compaction')}", RED)
-            return
-        owner = ProviderNetworkOwner(self._workspace_root, WorkspaceAuthority(self._workspace_root))
+            from isycode import isycompact
+            if (instructions or "").strip() or isycompact.binary_path() is None:
+                self._append(f"  {self._provider_failure(exc, 'Compaction')}", RED)
+                return
+            provider = None
+        owner = (ProviderNetworkOwner(self._workspace_root, WorkspaceAuthority(self._workspace_root))
+                 if provider is not None else None)
         # When recent messages remain in self._history, they are already sent verbatim
         # right after the checkpoint; only attach <recent-context> when all exchanges
         # were folded into the checkpoint.
@@ -438,10 +502,16 @@ class ChatMixin:
                 compact_provider = self._compaction_provider()
             except ProviderError:
                 compact_provider = None
-            if (compact_provider is not None and compact_provider.name == provider.name
-                    and compact_provider.configured()):
-                summarized = await self._summarize_older(
-                    compact_provider, owner, full_earlier, [], context_limit=limit)
+            # The AI summary stays bound to the chat provider; isycompact
+            # needs no provider, so it runs either way and the capsule
+            # below remains the last resort.
+            ai_provider = (compact_provider
+                           if compact_provider is not None
+                           and compact_provider.name == provider.name
+                           and compact_provider.configured() else None)
+            summarized = await self._summarize_older(
+                ai_provider, owner, full_earlier, [], context_limit=limit,
+                announce=False)
 
         budget = max(12_000, int(ceiling * 2.5))
         if summarized and self._conversation_summary:
