@@ -17,6 +17,8 @@ datas = [(str(root / "ui/assets"), "ui/assets"),
 _isycompact = root.parent / "src" / "isycode" / "native" / "isycompact" / "zig-out" / "bin"
 if (_isycompact / "isycompact").is_file() or (_isycompact / "isycompact.exe").is_file():
     datas.append((str(_isycompact), "isycompact"))
+elif os.environ.get("ISYCODE_REQUIRE_ISYCOMPACT", "").strip() in {"1", "true", "yes"}:
+    raise SystemExit("isycompact binary missing; run scripts/build_isycompact.py first")
 a = Analysis([str(root / "packaging/ide_entry.py")], pathex=[str(root)],
              datas=datas, hiddenimports=hidden, excludes=["PyQt5", "PyQt6", "PySide2"], optimize=0)
 pyz = PYZ(a.pure)
