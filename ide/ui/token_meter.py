@@ -168,12 +168,21 @@ class TokenMeter(QWidget):
         return min(100, round(self._context_used * 100 / self._context_limit))
 
     def speed(self) -> tuple[float | None, bool]:
-        """(tokens per second, estimated). Live, it is what arrived in the last seconds."""
+        """(tokens per second, estimated). Live, it is what arrived in the last seconds.
+
+        While a turn runs but nothing has arrived inside the window -- the
+        provider is thinking silently, a tool is executing, the next step
+        has not started -- there is no live speed to show, so the figure is
+        a dash. Falling back to the previous answer's reported rate here
+        presented that stale number, without "~", as the current speed:
+        a short answer after a long silent span read as ~3 tok/s through
+        the whole next wait, with every provider. The reported rate is
+        shown again once the turn rests.
+        """
         if self._live:
             since = time.monotonic() - SPEED_WINDOW
             recent = sum(tokens for at, tokens in self._fed if at >= since)
-            if recent:
-                return recent / SPEED_WINDOW, True
+            return (recent / SPEED_WINDOW, True) if recent else (None, True)
         return self._rate, self._rate_estimated
 
     def cost(self) -> tuple[float | None, bool]:
