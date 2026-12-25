@@ -222,3 +222,45 @@ def test_names_follow_the_history():
     many = {f"t/{n}.py": " M" for n in range(9)}
     assert commit_names.suggest(many, "", ["Añade el faro"]) == "Actualiza 9 archivos"
     assert commit_names.read_answer("no") == [] and commit_names.suggest({}, "", []) == ""
+
+
+@pytest.fixture(scope="session")
+def qapp():
+    from PySide6.QtWidgets import QApplication
+    return QApplication.instance() or QApplication([])
+
+
+def test_commit_dialog_refusal_stays_visible_after_refresh(qapp, folder):
+    """A refused commit used to look like a dead button: fail() wrote the
+    reason and the refresh that follows erased it within moments."""
+    from ui.gh_commit import CommitDialog
+    (folder / "a.py").write_text("x = 2\n")
+    sync = ReviewedActions(str(folder))
+    review = asyncio.run(sync.review(REPO, ["a.py"]))
+    dialog = CommitDialog(REPO, str(folder), who="Fixture")
+    dialog.show_changes({"a.py": " M"}, {}, ["a.py"])
+    dialog.show_review(review, "cambio")
+    dialog.set_busy(True, "Creando el commit…")
+    dialog.fail("Git no pudo bloquear el índice (index.lock).")
+    dialog.ask_review()                       # refused() refreshes the files
+    assert "index.lock" in dialog.note.text()
+    dialog.show_review(review, "cambio")      # and the fresh review lands
+    assert "index.lock" in dialog.note.text()
+    assert dialog.keep.isEnabled()            # retrying is still possible
+    dialog._accept(False)                     # a retry clears the refusal
+    assert dialog._failure == ""
+
+
+def test_stale_index_lock_is_named_with_its_age(folder):
+    import os, time
+    (folder / "a.py").write_text("x = 2\n")
+    sync = ReviewedActions(str(folder))
+    review = asyncio.run(sync.review(REPO, ["a.py"]))
+    lock = folder / ".git" / "index.lock"
+    lock.write_text("")
+    old = time.time() - 8 * 3600
+    os.utime(lock, (old, old))
+    with pytest.raises(GitHubError, match="index.lock") as caught:
+        asyncio.run(sync.commit_review(review, "cambio", operator_approved=True))
+    assert "480 min" in str(caught.value) and "borrar .git/index.lock" in str(caught.value)
+    assert lock.exists()                      # never deleted behind the person

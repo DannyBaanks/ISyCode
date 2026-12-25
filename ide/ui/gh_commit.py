@@ -22,6 +22,7 @@ class CommitDialog(QDialog):
         self.resize(1040, 680)
         self.repo, self.who, self.main, self.waiting = repo, who, main, waiting
         self.review = None
+        self._failure = ""
         self.offered = ""
         self._parts: dict[str, str] = {}
         box = QVBoxLayout(self)
@@ -161,6 +162,7 @@ class CommitDialog(QDialog):
                 if item.checkState() == Qt.CheckState.Checked}
 
     def _checked(self, _item) -> None:
+        self._failure = ""
         self.review = None
         self._controls()
         self._later.start()
@@ -171,7 +173,7 @@ class CommitDialog(QDialog):
         total = self.files.count()
         self.count.setText(f"{len(names)} de {many(total, 'archivo', 'archivos')}" if total else "No hay cambios que quepan en un commit.")
         if names:
-            self.note.setText("Preparando el commit…")
+            self.note.setText(self._failure or "Preparando el commit…")
             self.review_needed.emit(names)
         else:
             self._parts = {}
@@ -201,7 +203,7 @@ class CommitDialog(QDialog):
             lines.append("Es la rama principal: queda ahí directo, sin PR.")
         if self.waiting and not self.push.isHidden():
             lines.append(f"También sube {many(self.waiting, 'commit anterior', 'commits anteriores')}.")
-        self.note.setText(" ".join(lines))
+        self.note.setText(" ".join(([self._failure] if self._failure else []) + lines))
 
     def _show_file(self, item) -> None:
         if item is None:
@@ -247,6 +249,10 @@ class CommitDialog(QDialog):
         self._controls()
 
     def fail(self, text: str) -> None:
+        # The refusal stays on screen until the person changes something or
+        # retries: ask_review/show_review refresh the note and used to erase
+        # it within moments, so the dialog looked like it ignored the click.
+        self._failure = text
         self.set_busy(False, text)
 
     def _controls(self) -> None:
@@ -266,6 +272,7 @@ class CommitDialog(QDialog):
         self.cancel.setEnabled(not self._busy)
 
     def _accept(self, push: bool) -> None:
+        self._failure = ""
         self.accepted_with.emit(self.review, self.message.currentText().strip(), push)
 
     def reject(self) -> None:
