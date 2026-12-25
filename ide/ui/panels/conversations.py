@@ -128,8 +128,13 @@ class ConversationsPanel(QWidget):
         scroll = bar.value()
         while self._body_layout.count():
             item = self._body_layout.takeAt(0)
-            if item.widget():
-                item.widget().deleteLater()
+            widget = item.widget()
+            if widget is not None:
+                # Unparent now: deleteLater alone leaves ghost rows visible
+                # (and findable) until Qt processes the deferred delete.
+                widget.hide()
+                widget.setParent(None)
+                widget.deleteLater()
         groups = self._groups()
         total = sum(len(g.get("sessions") or []) for g in groups)
         self.hint.setVisible(total == 0)
