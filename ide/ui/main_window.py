@@ -15,6 +15,7 @@ from . import theme
 from .app import AppController
 from .thread import AgentWorker
 from .panels.chat import ChatPanel
+from .token_meter import TokenMeter
 from .panels.config import ConfigPanel
 from .panels.conversations import ConversationsPanel
 from .panels.github import GitHubPanel
@@ -31,9 +32,11 @@ from .panels.isymcp import ISyMCPControlPanel
 from .panels.workspace import WorkspacePanel
 from .shell import DesktopShell
 from .effects import BeamWipe, LandingLines
-from .icons import icon, provider_icon
+from .icons import icon, model_icon, provider_icon
 from .motion import motion
 from .panels.settings import SettingsPanel
+from .panels.modelo import ModeloPanel
+from .panels.systems import SystemsPanel
 import os
 from core.desktop_tools import talks_to_github
 from core.provider_service import ModelPingStore, PingResult, ProviderService
@@ -277,6 +280,7 @@ class MainWindow(QMainWindow):
         self.model_combo.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToContents)
         self.model_combo.setMaxVisibleItems(20)
         self.model_combo.setEditable(False)
+        self.model_combo.setIconSize(QSize(16, 16))
         self.model_combo.setPlaceholderText("Modelo…")
         self.model_combo.setToolTip("Modelo del siguiente turno")
         self.model_combo.currentTextChanged.connect(self._on_model_changed)
@@ -562,6 +566,8 @@ class MainWindow(QMainWindow):
         self.chat = ChatPanel()
         self.chat.provider_setup_requested.connect(self.open_providers)
         self.chat.prompt_submitted.connect(self._start_agent)
+        self.chat.message_retry_requested.connect(self._retry_from_message)
+        self.chat.message_branch_requested.connect(self._branch_from_message)
         self.chat.stop_button.clicked.connect(self._stop_agent)
         self.chat.input.escape_pressed.connect(self._stop_agent)
         self.workspace = WorkspacePanel()
@@ -605,12 +611,16 @@ class MainWindow(QMainWindow):
         self.conversations_panel.session_selected.connect(self._resume_session)
         self.panel_bar.add_panel("Conversaciones", self.conversations_panel, status="")
 
-        self.github_panel = GitHubPanel(self.controller, busy_guard=lambda: self._agent_busy() or self._host_tool_busy())
+        self.github_panel = GitHubPanel(self.controller, busy_guard=self._agent_busy_for)
+        self.github_panel.model_selection = lambda: (self.provider_combo.currentData(), self.model_combo.currentText())
         self.github_panel.folder_open_requested.connect(self._switch_workspace)
         self.github_panel.project_status_changed.connect(self._project_git_status)
         self.github_panel.project_state_changed.connect(self._project_git_state)
         self.github_panel.prompt_requested.connect(self._take_github_prompt)
         self.panel_bar.add_panel("GitHub", self.github_panel, status="")
+
+        self.systems_panel = SystemsPanel(self.controller)
+        self.panel_bar.add_panel("Sistemas", self.systems_panel, status="")
 
         # Editor panel
         self.editor_panel = EditorPanel(self.controller)
@@ -673,6 +683,10 @@ class MainWindow(QMainWindow):
         self.config_collapsible = self.panel_bar.add_panel(
             "Config", self.config_panel, status="")
 
+        self.modelo_panel = ModeloPanel(self.controller)
+        self.panel_bar.add_panel("Modelo", self.modelo_panel, status="")
+        self.config_panel.providers_changed.connect(self.modelo_panel.refresh_providers)
+
         # Terminal panel
         self.terminal_panel = TerminalPanel(self.controller)
         self.terminal_collapsible = self.panel_bar.add_panel(
@@ -682,6 +696,7 @@ class MainWindow(QMainWindow):
         self.settings_panel.appearance_changed.connect(self._apply_appearance)
         self.settings_panel.migration_done.connect(self._migration_finished)
         self.settings_panel.workspace_change_requested.connect(self._open_workspace)
+        self.settings_panel.restart_requested.connect(self._restart)
         self.settings_panel.busy_guard = lambda: self._agent_busy() or self._github_busy() or self._host_tool_busy()
         self.panel_bar.add_panel("Ajustes", self.settings_panel, status="")
 
@@ -719,19 +734,47 @@ class MainWindow(QMainWindow):
     def _build_statusbar(self) -> None:
         self.status_label = QLabel()
         self.statusBar().addWidget(self.status_label, stretch=1)
-        self.context_meter = QLabel("~0 tokens")
-        self.context_meter.setToolTip("Contexto estimado de la conversación, calculado por la longitud del texto. No es el conteo exacto del modelo.")
-        theme.set_role(self.context_meter, "muted")
+        self.context_meter = TokenMeter()
+        self._model_window: tuple = ("", "", None)
+        self.chat.meter_slot.addWidget(self.context_meter)
+        self.context_meter.setVisible(False)
         self.git_notice = QLabel("Git")
         theme.set_role(self.git_notice, "muted")
         self.git_notice.setCursor(Qt.CursorShape.PointingHandCursor)
         self.git_notice.mousePressEvent = lambda _e: self.panel_bar.show_title("GitHub")
         self.statusBar().addPermanentWidget(self.git_notice)
-        self.statusBar().addPermanentWidget(self.context_meter)
         self._update_statusbar()
 
     def _update_context_meter(self, tokens: int) -> None:
-        self.context_meter.setText(f"~{tokens:,} tokens")
+        """Estimated context until a provider reports real input usage."""
+        from core.token_usage import context_limit
+        provider = self.provider_combo.currentData() or ""
+        model = self.model_combo.currentText()
+        book = self.context_meter.book
+        reported = book.conversation.last_input_tokens
+        # This runs for every fragment of a stream: the window is looked up once per model.
+        if self._model_window[:2] != (provider, model):
+            self._model_window = (provider, model, context_limit(provider, model))
+        limit = self._model_window[2]
+        if reported is not None:
+            self.context_meter.set_context(reported, limit, False)
+        else:
+            self.context_meter.set_context(tokens, limit, True)
+
+    def _refresh_model_window(self) -> None:
+        self._model_window = ("", "", None)
+        self._update_context_meter(self._total_tokens_estimated)
+
+    def _on_usage_reported(self, event: dict) -> None:
+        self.context_meter.answered(event)
+        self._update_context_meter(self._total_tokens_estimated)
+
+    def _on_meter_progress(self, event: dict) -> None:
+        if event.get("phase") in {"retrying", "compacting"} and event.get("note"):
+            self.context_meter.pause(event["note"])
+        elif event.get("phase") in {"provider_wait", "tool"}:
+            self.context_meter.pause("")
+        self.systems_panel.set_activity(event.get("phase", ""), event.get("tool", ""))
 
     def _project_git_status(self, status) -> None:
         if status is None:
@@ -798,6 +841,7 @@ class MainWindow(QMainWindow):
         self.panel_bar.conversation_title.setText("Nueva conversación")
         self.chat.clear_log()
         self._total_tokens_estimated = 0
+        self.context_meter.reset()
         self._update_context_meter(0)
         self.chat.add_system_message("Nueva sesión iniciada.")
         self.controller.ui_state_bus.emit("session_changed", session=None)
@@ -849,11 +893,23 @@ class MainWindow(QMainWindow):
                 raise ValueError("El provider guardado no está disponible.")
             self.provider_combo.setCurrentIndex(index)
             if self.model_combo.findText(selected["model"]) < 0:
-                self.model_combo.addItem(selected["model"])
+                self.model_combo.addItem(model_icon(selected["model"]), selected["model"])
             self.model_combo.setCurrentText(selected["model"])
         except ValueError:
             self.chat.add_system_message("La conexión o el modelo guardados ya no están disponibles. Elige otros junto a la caja de texto antes de enviar; la conversación seguirá con los que elijas.")
         transcript = self.controller.conversations.transcript(session_id)
+        self.context_meter.reset()
+        for event in self.controller.conversations.events(session_id):
+            payload = event.get("payload") or {}
+            if payload.get("type") == "usage":
+                self.context_meter.book.record(payload.get("provider", ""),
+                                               payload.get("model", ""),
+                                               payload.get("usage"))
+        counted = {event.get("turn") for event in self.controller.conversations.events(session_id)
+                   if (event.get("payload") or {}).get("type") == "usage"}
+        for turn in {item.get("turn") for item in transcript if item["role"] == "assistant"} - counted:
+            self.context_meter.book.missing()
+        self.context_meter.book.begin_turn()
         status = self.controller.conversations.turn_status(session_id)
         # Events (saved reasoning, decisions, failures) belong to a turn: replay them inside
         # that turn instead of piling them up after the whole transcript.
@@ -930,7 +986,7 @@ class MainWindow(QMainWindow):
         self._on_provider_changed(self.provider_combo.currentText())
         if current_provider and current_provider == self.provider_combo.currentData() and current_model:
             if self.model_combo.findText(current_model) < 0:
-                self.model_combo.addItem(current_model)
+                self.model_combo.addItem(model_icon(current_model), current_model)
             self.model_combo.setCurrentText(current_model)
         self._sync_empty_state()
 
@@ -952,7 +1008,8 @@ class MainWindow(QMainWindow):
             if m not in candidates:
                 candidates.append(m)
         self.model_combo.clear()
-        self.model_combo.addItems(candidates)
+        for candidate in candidates:
+            self.model_combo.addItem(model_icon(candidate), candidate)
         if candidates:
             self.model_combo.setCurrentIndex(0)
         self._refresh_ping_badge()
@@ -973,6 +1030,10 @@ class MainWindow(QMainWindow):
     def _on_model_changed(self, txt: str) -> None:
         self.model_combo.setToolTip(f"Modelo: {txt}" if txt else "Modelo del siguiente turno")
         self._refresh_ping_badge()
+        if hasattr(self, "context_meter"):
+            self._refresh_model_window()
+        if hasattr(self, "modelo_panel"):
+            self.modelo_panel.show_model(self.provider_combo.currentData() or "", txt.strip())
 
     def _set_ping_badge_visible(self, visible: bool) -> None:
         self._ping_badge_requested = bool(visible)
@@ -1139,7 +1200,14 @@ class MainWindow(QMainWindow):
             if hasattr(self, "config_panel") and hasattr(self.config_panel, "refresh_ping_badges"):
                 self.config_panel.refresh_ping_badges()
 
+        def _forget():
+            # The object is deleted next: a reference kept here would fail on the second "Probar".
+            if self._ping_worker is worker:
+                self._ping_worker = None
+            self.model_ping_button.setEnabled(True)
+
         worker.done.connect(_on_done)
+        worker.finished.connect(_forget)
         worker.finished.connect(worker.deleteLater)
         worker.start()
 
@@ -1152,9 +1220,10 @@ class MainWindow(QMainWindow):
             existing = {self.model_combo.itemText(i) for i in range(self.model_combo.count())}
             for m in models:
                 if m not in existing:
-                    self.model_combo.addItem(m)
+                    self.model_combo.addItem(model_icon(m), m)
             if current:
                 self.model_combo.setCurrentText(current)
+            self._refresh_model_window()  # the list also brought the size of its context
 
     def _set_mode(self, mode) -> None:
         if self._agent_busy():
@@ -1168,6 +1237,23 @@ class MainWindow(QMainWindow):
 
     def _agent_busy(self) -> bool:
         return self._worker is not None and self._worker.isRunning()
+
+    def _agent_busy_for(self, folder=None) -> bool:
+        """True only when a running turn or host tool works in that same folder.
+
+        The agent's tool calls run in its own isolated process inside the open
+        workspace; another repository's Git panel does not share those files.
+        """
+        if not (self._agent_busy() or self._host_tool_busy()):
+            return False
+        if folder is None:
+            return True
+        try:
+            target = Path(folder).resolve()
+            working = self.controller.working_dir.resolve()
+        except (OSError, TypeError):
+            return True
+        return target == working or working in target.parents or target in working.parents
 
     def _host_tool_busy(self) -> bool:
         panel = getattr(self, "tests_panel", None)
@@ -1260,6 +1346,71 @@ class MainWindow(QMainWindow):
         except Exception:
             pass
 
+    def _fork_conversation(self, count: int) -> str | None:
+        """Branch the current conversation keeping its first ``count`` messages."""
+        # Seed from the visible records: streaming segments do not map 1:1
+        # to stored messages, and the marker must not leak into the fork.
+        records = self.chat.message_records()
+        provider = self.provider_combo.currentData() or ""
+        model = self.model_combo.currentText()
+        protocol = ""
+        title = "Nueva conversación"
+        if self._session_id is not None:
+            selected = next((item for item in self.controller.conversations.list()
+                             if item["id"] == self._session_id), None)
+            if selected:
+                provider = selected["provider"] or provider
+                model = selected["model"] or model
+                protocol = selected["protocol"] or ""
+                title = selected["title"]
+        return self.controller.conversations.create_seeded(
+            records[:count], title=title, provider=provider, model=model,
+            protocol=protocol)
+
+    def _branch_from_message(self, index: int) -> None:
+        """Seguir desde aquí en un chat nuevo, sin tocar esta conversación."""
+        if self._worker is not None and self._worker.isRunning():
+            self.chat.add_system_message("Detén el turno actual antes de ramificar.")
+            return
+        records = self.chat.message_records()
+        if not 0 <= index < len(records):
+            return
+        try:
+            forked = self._fork_conversation(index + 1)
+        except ValueError as exc:
+            self.chat.add_system_message(str(exc))
+            return
+        self.conversations_panel.refresh()
+        self._resume_session(forked)
+        self.chat.add_system_message("Conversación ramificada desde ese mensaje; la original quedó intacta.")
+
+    def _retry_from_message(self, index: int) -> None:
+        """Reintentar regenerando en una rama nueva; el historial no se pierde."""
+        if self._worker is not None and self._worker.isRunning():
+            self.chat.add_system_message("Detén el turno actual antes de reintentar.")
+            return
+        records = self.chat.message_records()
+        if not 0 <= index < len(records):
+            return
+        # The prompt to regenerate: the message itself if it is the user's,
+        # otherwise the user prompt that produced this answer.
+        prompt_index = index
+        while prompt_index >= 0 and records[prompt_index]["role"] != "user":
+            prompt_index -= 1
+        if prompt_index < 0:
+            self.chat.add_system_message("No hay un mensaje tuyo desde el que reintentar.")
+            return
+        prompt = records[prompt_index]["content"]
+        try:
+            forked = self._fork_conversation(prompt_index)
+        except ValueError as exc:
+            self.chat.add_system_message(str(exc))
+            return
+        self.conversations_panel.refresh()
+        self._resume_session(forked)
+        self.chat.add_system_message("Reintentando en una rama nueva; la conversación original quedó intacta.")
+        self._start_agent(prompt)
+
     def _retry_last_prompt(self, prompt: str) -> None:
         if prompt:
             self._start_agent(prompt)
@@ -1267,7 +1418,7 @@ class MainWindow(QMainWindow):
     def _retry_with_model(self, new_model: str) -> None:
         if new_model:
             if self.model_combo.findText(new_model) < 0:
-                self.model_combo.addItem(new_model)
+                self.model_combo.addItem(model_icon(new_model), new_model)
             self.model_combo.setCurrentText(new_model)
         if self._last_prompt:
             self._start_agent(self._last_prompt)
@@ -1324,6 +1475,7 @@ class MainWindow(QMainWindow):
         self.conversations_panel.set_current(self._session_id)
         self._provider_replacement_required = False
         self._total_tokens_estimated = 0
+        self.context_meter.reset()
         self._update_context_meter(0)
         self.panel_bar.conversation_title.setText("Nueva conversación")
         self.chat.clear_log()
@@ -1503,6 +1655,7 @@ class MainWindow(QMainWindow):
             self.conversations_panel.set_current(self._session_id)
         self.chat.live = True
         self._flight = None
+        self.context_meter.begin_turn()
         self.chat.set_status_working()
         self._stream_active = False
         self._tool_cards.clear()
@@ -1543,6 +1696,9 @@ class MainWindow(QMainWindow):
         self._worker.allow_bash_session = self._bash_allow_session == session_key
         self.permissions.setEnabled(False)
         self._worker.text_chunk.connect(self._on_chunk)
+        self._worker.usage_reported.connect(self._on_usage_reported)
+        self._worker.traffic.connect(self.context_meter.feed)
+        self._worker.progress.connect(self._on_meter_progress)
         self._worker.reasoning_chunk.connect(self._on_reasoning)
         self._worker.progress.connect(self.chat.set_agent_progress)
         self._worker.tool_call.connect(self._on_tool_call)
@@ -1739,6 +1895,8 @@ class MainWindow(QMainWindow):
         self.conversations_panel.refresh()
 
     def _worker_finished(self) -> None:
+        self.context_meter.end_turn()
+        self.systems_panel.set_activity()
         self.permissions.setEnabled(True)
         active_approval = self.chat.active_approval_card()
         if active_approval is not None:
@@ -1801,7 +1959,7 @@ class MainWindow(QMainWindow):
                     existing = {combo.itemText(i) for i in range(combo.count())}
                     for m in models_list:
                         if m != cur and m not in existing:
-                            combo.addItem(m)
+                            combo.addItem(model_icon(m), m)
                 except RuntimeError:
                     pass
             self.config_panel.discover_models_silent(provider, _fill_card)
@@ -1877,6 +2035,11 @@ class MainWindow(QMainWindow):
                     pass
             self.close_all_panel_windows()
         return super().close()
+
+    def _restart(self) -> None:
+        """Close as always; ui.main starts the same command again once everything is saved."""
+        QApplication.instance().setProperty("restart", True)
+        self.close()
 
     def closeEvent(self, event) -> None:
         # P0-1: a running QThread destroyed with its parent aborts the process (SIGABRT).

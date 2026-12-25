@@ -481,7 +481,7 @@ async def see_image_with_flowsight(
         init = await _rpc("initialize", {
             "protocolVersion": "2024-11-05",
             "capabilities": {},
-            "clientInfo": {"name": "isycode-ide-flowsight", "version": "0.5.0"},
+            "clientInfo": {"name": "isycode-ide-flowsight", "version": "1.0.0"},
         })
         if "error" in init:
             raise RuntimeError(f"FlowSight init error: {init['error']}")

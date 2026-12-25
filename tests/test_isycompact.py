@@ -24,12 +24,25 @@ MESSAGES = [
 
 
 def _fake_binary(tmp_path, monkeypatch, body: str):
-    script = tmp_path / "isycompact-fake"
-    script.write_text(f"#!{sys.executable}\n{body}", encoding="utf-8")
-    script.chmod(script.stat().st_mode | stat.S_IEXEC)
-    monkeypatch.setenv("ISYCODE_ISYCOMPACT_BIN", str(script))
+    """A runnable fake isycompact, portable to Windows.
+
+    A shebang script only starts on POSIX; on Windows the same Python body runs
+    through a .cmd launcher so the contract is exercised there too instead of
+    the fake silently failing to start.
+    """
+    script = tmp_path / "isycompact-fake.py"
+    script.write_text(body, encoding="utf-8")
+    if os.name == "nt":
+        launcher = tmp_path / "isycompact-fake.cmd"
+        launcher.write_text(f'@echo off\r\n"{sys.executable}" "{script}" %*\r\n',
+                            encoding="utf-8")
+    else:
+        launcher = tmp_path / "isycompact-fake"
+        launcher.write_text(f"#!{sys.executable}\n{body}", encoding="utf-8")
+        launcher.chmod(launcher.stat().st_mode | stat.S_IEXEC)
+    monkeypatch.setenv("ISYCODE_ISYCOMPACT_BIN", str(launcher))
     monkeypatch.delenv("ISYCODE_ISYCOMPACT", raising=False)
-    return script
+    return launcher
 
 
 def test_disabled_or_missing_binary_falls_back(monkeypatch):

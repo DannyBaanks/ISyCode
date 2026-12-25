@@ -9,14 +9,14 @@ import atexit
 from PySide6.QtCore import Qt, QThread, Signal, QSize
 from PySide6.QtWidgets import (
     QComboBox, QFileDialog, QFormLayout, QFrame, QHBoxLayout, QLabel,
-    QLineEdit, QListWidget, QListWidgetItem, QMessageBox, QPushButton,
+    QDialog, QDialogButtonBox, QLineEdit, QListWidget, QListWidgetItem, QMessageBox, QPushButton,
     QScrollArea, QSplitter, QTabWidget, QVBoxLayout, QWidget,
 )
 
 from core.agent.providers.base import ProviderConfig
 from core.agent.providers.registry import validate_config
 from core.provider_service import ConnectionReport
-from ui.icons import provider_icon
+from ui.icons import model_icon, provider_icon
 
 
 class _InspectWorker(QThread):
@@ -239,6 +239,8 @@ class ConfigPanel(QWidget):
         picker_hdr.addWidget(self.model_filter)
         picker_box.addLayout(picker_hdr)
         self.model_browser = QListWidget()
+        self.model_browser.setObjectName("modelBrowser")
+        self.model_browser.setIconSize(QSize(18, 18))
         self.model_browser.setMaximumHeight(140)
         self.model_browser.itemClicked.connect(
             lambda it: self.model_input.setCurrentText(it.data(Qt.ItemDataRole.UserRole)) if it.data(Qt.ItemDataRole.UserRole) else None
@@ -273,8 +275,8 @@ class ConfigPanel(QWidget):
         note = QLabel("Para ChatGPT, Claude o Grok por suscripción, abre la pestaña Suscripciones. Las claves API se configuran aquí.")
         note.setWordWrap(True)
         form_box.addWidget(note)
-        self.import_button = QPushButton("Importar claves API desde auth.json…")
-        self.import_button.clicked.connect(self.import_opencode)
+        self.import_button = QPushButton("Traer claves de otros programas…")
+        self.import_button.clicked.connect(self.import_from_terminals)
         self.import_button.setProperty("variant", "ghost")
         self.help_button = QPushButton("Ayuda de conexión")
         self.help_button.clicked.connect(lambda: QMessageBox.information(
@@ -476,7 +478,7 @@ class ConfigPanel(QWidget):
                     label = f"{m}   ·   ✓ {entry.get('latency_ms', 0)} ms"
                 else:
                     label = f"{m}   ·   ✗ error"
-            item = QListWidgetItem(label)
+            item = QListWidgetItem(model_icon(m, size=18), label)
             item.setData(Qt.ItemDataRole.UserRole, m)
             if isinstance(entry, dict) and entry.get("error"):
                 item.setToolTip(f"Último error ({entry.get('checked_at', '')}): {entry.get('error')}")
@@ -605,7 +607,8 @@ class ConfigPanel(QWidget):
             self._set_health_pill("ok", f"● {len(models_list)} modelos")
             previous = self.model_input.currentText()
             self.model_input.clear()
-            self.model_input.addItems(models_list)
+            for model_id in models_list:
+                self.model_input.addItem(model_icon(model_id), model_id)
             if previous:
                 self.model_input.setCurrentText(previous)
             self._populate_model_browser(models_list)
@@ -636,6 +639,74 @@ class ConfigPanel(QWidget):
         self.refresh()
         self.providers_changed.emit()
         self.connection_status.setText("Conexión eliminada.")
+
+    def import_from_terminals(self):
+        """Two lists: the installed program, then the providers to bring from it."""
+        from core.key_import import import_selected, installed_sources
+        from ui.key_import_dialog import KeyImportDialog
+        sources = installed_sources()
+        configured = self.controller.provider_registry.list()
+        dialog = KeyImportDialog(sources, configured, self.controller.secret_broker.has_key, self)
+        if dialog.exec() != QDialog.DialogCode.Accepted:
+            return
+        source, plan = dialog.source(), dialog.plan()
+        try:
+            stored = import_selected(self.controller.secret_broker, source, plan,
+                                     {name: row["name"] for name, row in plan.items()})
+        except (OSError, ValueError):
+            self.connection_status.setText("No se pudieron copiar las claves. No se cambió ninguna conexión.")
+            return
+        self._import_notes = [f"Claves traídas de {source.label}: {', '.join(sorted(stored)) or 'ninguna'}."]
+        missing = sorted(set(plan) - set(stored))
+        if missing:
+            self._import_notes.append(f"Sin leer: {', '.join(missing)}.")
+        for name in sorted(stored):
+            row = plan[name]
+            if row["name"] in configured:
+                self._import_notes.append(f"{row['name']}: clave actualizada en su conexión.")
+            elif not row.get("endpoint"):
+                self._import_notes.append(f"{name}: clave guardada; crea la conexión con su dirección, que no conozco.")
+            else:
+                self._connect_imported(row)
+        if set(stored.values()) & {"session"}:
+            self._import_notes.append("El llavero del sistema no está disponible: duran hasta que cierres el IDE.")
+        self.connection_status.setText("\n".join(self._import_notes))
+        self._show_storage(self.name_input.text().strip())
+        self.refresh()
+        self.providers_changed.emit()
+
+    def _connect_imported(self, row):
+        """Ask the provider for its models, so the new connection starts on one that exists."""
+        from core.key_import import default_model
+        name = row["name"]
+        config = ProviderConfig(name=name, provider_type=row["provider"], model="auto", endpoint=row["endpoint"])
+        worker = _InspectWorker(self.service, config, None)
+        _INSPECTIONS.add(worker)
+
+        def connected(report):
+            model = default_model(row["models"], report.models)
+            if report.state == "auth_error":
+                note = f"{name}: el proveedor rechazó esa clave; no creé la conexión."
+            elif not model:
+                note = f"{name}: clave guardada; {report.message}"
+            else:
+                try:
+                    self.controller.provider_registry.add(name, row["provider"], model, endpoint=row["endpoint"], auth="api_key")
+                except ValueError as exc:
+                    note = f"{name}: {exc}"
+                else:
+                    note = f"{name}: conexión creada con {model}."
+                    self.refresh()
+                    self.providers_changed.emit()
+                    if report.models:
+                        self._discovered_cache[name] = list(report.models)
+                        self.models_discovered.emit(name, list(report.models))
+            self._import_notes.append(note)
+            self.connection_status.setText("\n".join(self._import_notes))
+        worker.report_ready.connect(connected)
+        worker.finished.connect(lambda w=worker: _INSPECTIONS.discard(w))
+        worker.finished.connect(worker.deleteLater)
+        worker.start()
 
     def import_opencode(self):
         path, _ = QFileDialog.getOpenFileName(self, "Importar claves API de auth.json", "", "JSON (*.json)")

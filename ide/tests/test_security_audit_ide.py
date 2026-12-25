@@ -200,9 +200,10 @@ def test_m06_chat_bootstrap_does_not_bypass_mcp_discovery(tmp_path, monkeypatch)
     assert asyncio.run(run_once()) == "ok"
     assert spawned == []
     assert dummy.seen_messages is not None
-    context_json = dummy.seen_messages[0]["content"].split("ISYCODE CONTEXT:\n", 1)[1]
-    parsed_context = json.loads(context_json)
-    assert "isymcp_hub" not in parsed_context["tool_guide"]
+    # The hub is discovered on demand: nothing about its servers travels in the first message.
+    prompt = dummy.seen_messages[0]["content"]
+    assert "leaked" not in prompt
+    assert "isymcp_hub" not in json.loads(prompt.split("ISYCODE CONTEXT:\n", 1)[1])
 
 
 def test_m08_mcp_process_environment_excludes_unrelated_credentials(monkeypatch):

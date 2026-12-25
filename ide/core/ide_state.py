@@ -67,18 +67,29 @@ def state_lock(path: Path, *, blocking=True):
 
 
 @asynccontextmanager
-async def async_state_lock(path: Path):
-    """Cross-process lock without blocking an asyncio loop awaiting its owner."""
+async def async_state_lock(path: Path, *, timeout: float = 20.0):
+    """Cross-process lock without blocking an asyncio loop awaiting its owner.
+
+    It never waits forever: a held lock raises TimeoutError saying so, instead
+    of leaving the window spinning with no explanation (the commit button bug).
+    """
     import asyncio
     import fcntl
+    import time
     path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
     fd = os.open(path, os.O_CREAT | os.O_RDWR, 0o600)
     with os.fdopen(fd, "a") as stream:
+        deadline = time.monotonic() + timeout
         while True:
             try:
                 fcntl.flock(stream, fcntl.LOCK_EX | fcntl.LOCK_NB)
                 break
             except BlockingIOError:
+                if time.monotonic() >= deadline:
+                    raise TimeoutError(
+                        "Otra operación de ISyCode tiene bloqueada esta carpeta "
+                        f"({path.name}). Espera a que termine y vuelve a intentarlo; "
+                        "si nadie está trabajando, cierra y reabre el IDE.") from None
                 await asyncio.sleep(0.05)
         try:
             yield

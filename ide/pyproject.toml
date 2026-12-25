@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "isycode-ide"
-version = "0.4.0"
+version = "1.0.0"
 description = "ISyCode IDE — native coding environment with PLAN/CODER and configurable providers"
 readme = "README.md"
 requires-python = ">=3.11"
@@ -50,6 +50,7 @@ ui = [
     "assets/providers/*.svg",
     "assets/providers/LICENSE",
     "assets/providers/provenance.json",
+    "assets/providers/brands.json",
     "assets/tabler/*.svg",
     "assets/tabler/LICENSE",
     "assets/tabler/manifest.json",

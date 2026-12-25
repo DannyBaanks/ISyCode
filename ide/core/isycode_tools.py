@@ -51,7 +51,7 @@ MUTATING_ISYCODE_TOOLS = {
 
 ALL_ISYCODE_TOOLS = READONLY_ISYCODE_TOOLS | MUTATING_ISYCODE_TOOLS
 
-MAX_OUTPUT_CHARS = 24_000
+MAX_OUTPUT_CHARS = 48_000
 MAX_MCP_ARGS_BYTES = 65_536
 
 
@@ -269,8 +269,24 @@ def _stat_and_hash_regular_file(root: Path, target: Path) -> dict[str, Any]:
 
 
 async def _run_git(workspace: Path, args: list[str], timeout: float = 10.0) -> tuple[int, str, str]:
+    # Lecturas (status/diff/log) por ZiGit si está; escrituras nunca.
+    # Si ZiGit falla, se reintenta con git: fallback honesto, misma salida.
+    if args and args[0] in ("status", "diff", "log"):
+        try:
+            from core.zigcore import find_zigit
+            zigit = find_zigit()
+        except Exception:
+            zigit = None
+        if zigit:
+            rc, out, err = await _run_git_binary(zigit, workspace, args, timeout)
+            if rc == 0:
+                return rc, out, err
+    return await _run_git_binary("git", workspace, args, timeout)
+
+
+async def _run_git_binary(binary: str, workspace: Path, args: list[str], timeout: float) -> tuple[int, str, str]:
     proc = await asyncio.create_subprocess_exec(
-        "git", "-C", str(workspace), *args,
+        binary, "-C", str(workspace), *args,
         stdout=asyncio.subprocess.PIPE,
         stderr=asyncio.subprocess.PIPE,
     )

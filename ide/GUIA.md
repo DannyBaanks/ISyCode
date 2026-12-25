@@ -107,6 +107,46 @@ keyring, memoria de sesión o ausencia de clave. Si indica memoria, tendrás
 que introducirla de nuevo al reiniciar. Importar `auth.json` copia solo
 registros API; no configura automáticamente los endpoints ni importa OAuth.
 
+### Traer claves de otros programas
+
+En **Conexiones**, **Traer claves de otros programas…** muestra dos listas: los
+programas de esta computadora (OpenISy, ISyCode terminal, opencode, Kilo Code,
+Crush, Qwen Code, Pi, ISyMotron, Codex y Claude Code) y los proveedores que cada
+uno tiene. Solo se ven nombres. Al pulsar **Traer claves**, las de los
+proveedores marcados se copian al llavero del sistema: si ya tienes esa conexión
+se actualiza su clave; si no, se crea con un modelo que el proveedor ofrece. Las
+sesiones con cuenta (OAuth) no son claves y no se copian.
+
+### Cuando el proveedor falla
+
+El error dice la causa: límite de uso, saldo, clave, permiso, modelo que ya no
+existe o conversación que no cabe. Un límite de uso, una caída o un corte se
+reintentan solos: el contador muestra cuánto falta y **Detener** funciona durante
+la espera. Lo que el modelo ya había escrito y los pasos que ya hizo se conservan.
+Algunos proveedores limitan los tokens por minuto de toda la cuenta; cuando el IDE
+recibe ese aviso aprende el tope, espacia los pasos y acorta los resultados viejos
+de herramientas. Nunca acorta lo que escribiste tú.
+
+### Actualizar el IDE
+
+**Ajustes → Actualizar ISyCode IDE** busca cambios para la copia desde la que
+corre este IDE (no la terminal), los enseña y solo los instala si aceptas. Si esa
+copia tiene commits propios se conservan con un commit de unión. Al terminar
+ofrece reabrir el IDE.
+
+## Contador de tokens
+
+Sobre la caja de texto, una onda muestra lo que el modelo escribe en los últimos
+12 segundos. A la izquierda, el contexto ocupado y la ventana del modelo; a la
+derecha, la velocidad y el total de la conversación con su costo. Un clic abre el
+detalle por modelo. `~` es una estimación local, `≥` dice que alguna respuesta llegó
+sin conteo del proveedor, y el precio sale solo cuando se conoce. La barra de abajo
+se pone amarilla al 60 % y roja al 85 %. Sin un turno en marcha no se mueve nada.
+
+La ventana y los precios salen de la lista del proveedor, que se lee al descubrir
+sus modelos. En **Modelo** puedes fijar los tuyos: lo que dejes sin definir usa lo
+que dice el proveedor.
+
 ## Conversaciones
 
 La navegación izquierda abre pantallas completas. **Conversación** conserva
@@ -120,8 +160,7 @@ En ventanas pequeñas la navegación usa iconos con tooltip.
 políticas y memoria local. **Ajustes** configura la vista inicial, si se recuerda
 la última vista y la fuente del editor; también ofrece migración explícita.
 Los paneles siguen pudiendo abrirse en una ventana desde el menú: se mueve el
-mismo widget y se devuelve al cerrarla. El contexto mostrado es una estimación
-por longitud de texto, sin inventar un límite de tokens para el modelo.
+mismo widget y se devuelve al cerrarla.
 
 La distribución y sus pantallas se capturaron a 1024×768, 1366×768 y
 1920×1080, también con escala 2. Las capturas usan datos de ejemplo.
@@ -327,6 +366,12 @@ usar la red. Una ↓ sin número significa que GitHub tiene en la rama principal
 aún no conoce. **Traer novedades** actualiza solo esa referencia remota: tus archivos y tus ramas quedan
 igual.
 
+Al abrir la vista ves lo último que viste: la bandeja, los repositorios, su CI y el estado de tus carpetas.
+Mientras tanto se pregunta a GitHub quién eres y qué cambió. De los repositorios solo se piden los que
+cambiaron, y de las carpetas solo se leen las que se movieron o llevan más de 5 minutos sin leerse. Hasta que
+gh confirma la cuenta no se puede abrir nada; si la cuenta es otra, lo anterior se quita de la pantalla. Ese
+resumen queda en `~/.isycode-ide/`, solo para tu usuario, sin tokens ni registros de CI.
+
 ### Qué se puede hacer
 
 - **Inicio**: tu año de contribuciones, lo que espera tu revisión, tus PRs, issues, CI en rojo, avisos sin
@@ -336,9 +381,43 @@ igual.
 - **PR**: conversación, archivos con diferencias y pruebas. Puedes comentar, revisar, unir, unir cuando
   pase el CI, marcar como listo, cerrar o reabrir, y abrirlo en una copia aparte (`carpeta-pr-N`, un worktree)
   sin tocar tu carpeta.
-- **CI**: trabajos, pasos y el registro del fallo. Puedes repetir lo que falló o detener una ejecución.
+- **CI**: elige un trabajo y ve sus pasos, como en la página de Actions. Cada paso se abre con lo que
+  imprimió, y el que falló se abre solo. Mientras corre, los pasos se actualizan cada 6 segundos, con su reloj y
+  un avance estimado por la última vez que pasó. GitHub entrega la salida cuando termina el trabajo. Desde las
+  pruebas de un PR, un clic abre ese trabajo. Se muestran las últimas 400 líneas de cada paso. Puedes repetir lo que falló o
+  detener una ejecución.
 - **Crear**: issues y PRs. Para un PR primero se sube tu rama.
 - **Carpeta**: clonar, subir la rama, comprobar el remoto, ver diferencias y bajar cambios.
+- **Crear commit…**: aparece en cualquier carpeta con cambios, sin tener que abrirla en el IDE. La ventana ya trae
+  los archivos marcados, su diff y un nombre. Tú revisas, cambias el nombre si quieres y eliges **Guardar solo en
+  esta PC** o **Commit y subir**. La ventana dice a qué repositorio y rama va, y si suben commits anteriores.
+- **Editar archivos…**: en la carpeta abierta en el IDE, un editor pequeño para cambios a mano. Guarda con Ctrl+S.
+- **Espacio nuevo…**: otra carpeta con su propia rama (un worktree), desde main al día con GitHub o desde donde
+  estás. La carpeta de ahora y sus cambios no se tocan.
+
+El nombre del commit se propone en la PC, con el idioma y los prefijos de los commits anteriores. **Sugerir con IA**
+le manda el diff de los archivos marcados y los nombres anteriores al modelo de tu conversación, y trae tres
+opciones. Solo lo hace cuando lo pulsas.
+
+La ventana dice qué archivos no entran y por qué: sensibles, enlaces, binarios, de más de 1 MB o preparados solo en
+parte. Los archivos nuevos dentro de carpetas ocultas aparecen sin marcar. Lo que ya tenías preparado y no marcaste sigue igual. El IDE no ejecuta los hooks de Git del repositorio
+al crear el commit.
+
+#### Mapa
+
+La pestaña **Mapa** dibuja el Git de la carpeta. Eliges algo y sus acciones aparecen abajo.
+
+- **Grafo**: los últimos 400 commits de todas las ramas, con sus líneas. Los cambios sin commit salen arriba. Desde
+  cualquier commit puedes abrir un espacio o una rama, ver sus cambios, copiarlo a tu rama o deshacerlo con otro commit.
+- **Ramas**: lo que a cada una le falta de main y lo que tiene de más. Git prueba en memoria si entraría limpia o en
+  qué archivos choca, sin tocar tus carpetas.
+- **Espacios**: todas las carpetas del repositorio y sus cambios sin guardar.
+- **Cajón**: cambios que guardaste aparte (stash), con los archivos nuevos incluidos.
+- **Commits perdidos**: los que ya no están en ninguna rama y Git todavía conserva. Se rescatan en una rama nueva.
+
+Nada de esto fuerza ni borra commits. Un espacio solo se quita sin cambios pendientes; si tiene archivos que Git
+ignora, como `.venv`, la confirmación los nombra porque se van con la carpeta. Una rama solo se borra si todos sus
+commits están en otra. Copiar o deshacer un commit pide una carpeta limpia y, si choca, la deja como estaba.
 
 Todo lo que escribe en GitHub o cambia una carpeta pide confirmación y nombra el repositorio, la acción y la
 cuenta. Unir un PR queda atado al commit que viste: si cambió, GitHub lo rechaza. Subir usa siempre el mismo
@@ -651,11 +730,12 @@ con Nemotron y revisión visual. Sin nuevas pruebas automatizadas ni llamadas de
 
 La barra muestra el logo del proveedor identificado junto al nombre de la conexión.
 El catálogo, **Mis conexiones**, el encabezado de conexión y el selector de
-suscripciones usan los mismos SVG. Incluye NVIDIA, OpenAI/ChatGPT, Anthropic,
-Claude, Gemini, Grok, Groq, Ollama, LM Studio, Mistral, DeepSeek y OpenRouter.
+suscripciones usan los mismos SVG. Los modelos llevan el logo de quien los hizo,
+aunque lleguen por otro servicio (`spur-glm-5-3` lleva el de Z.AI). Las marcas son
+datos: un SVG en `ui/assets/providers` y sus familias en `brands.json`.
 
 Los logos de color mantienen su identidad y los monocromos usan un tono claro.
-Un endpoint compatible desconocido conserva el icono genérico. El logo identifica
+Lo que no tiene logo lleva una ficha con su inicial. El logo identifica
 la marca; el estado de conexión se consulta por separado. Los SVG y su licencia
 MIT de Lobe Icons están incluidos en el paquete, sin descargas al abrir el IDE.
 

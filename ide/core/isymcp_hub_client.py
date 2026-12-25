@@ -282,7 +282,7 @@ class ISyMCPHubClient:
                 "params": {
                     "protocolVersion": "2024-11-05",
                     "capabilities": {},
-                    "clientInfo": {"name": "isycode-ide", "version": "0.4.0"},
+                    "clientInfo": {"name": "isycode-ide", "version": "1.0.0"},
                 },
             })
             init_resp = await _read_response(1)
