@@ -121,3 +121,15 @@ def test_a_silent_wait_does_not_show_the_last_answers_rate(meter):
     assert meter.speed() == (None, True)  # honest dash while waiting, not stale 3
     meter.end_turn()
     assert meter.speed() == (3.0, False)  # at rest, the last reported rate stands
+
+
+def test_a_stopped_answer_leaves_the_total_as_a_floor(meter):
+    meter.begin_turn()
+    meter.feed(400)
+    meter.end_turn()
+    assert meter.book.conversation.unknown_requests == 1
+    meter.begin_turn()
+    meter.feed(400)
+    meter.answered({"provider": "SPUR", "model": "a", "usage": {"prompt_tokens": 90, "completion_tokens": 10}})
+    meter.end_turn()
+    assert meter.book.conversation.unknown_requests == 1 and "Σ ≥100" in meter.text()

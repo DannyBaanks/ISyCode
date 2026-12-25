@@ -1089,6 +1089,7 @@ class MainWindow(QMainWindow):
             self.model_combo.addItem(model_icon(candidate), candidate)
         if candidates:
             self.model_combo.setCurrentIndex(0)
+            self._leave_missing_model(provider)
         self._refresh_ping_badge()
         self._trigger_active_provider_discovery()
 
@@ -1300,7 +1301,25 @@ class MainWindow(QMainWindow):
                     self.model_combo.addItem(model_icon(m), m)
             if current:
                 self.model_combo.setCurrentText(current)
+            self._leave_missing_model(provider)
             self._refresh_model_window()  # the list also brought the size of its context
+
+    def _leave_missing_model(self, provider: str) -> None:
+        """A connection saved with another provider's model answers 404 to every turn.
+
+        Only the saved default is replaced, never what the person picked, and never one
+        that has answered here: some lists leave out models that do work.
+        """
+        models = self._discovered_models.get(provider) or []
+        configured = self.controller.providers().get(provider) or {}
+        saved, current = configured.get("model"), self.model_combo.currentText().strip()
+        if not models or current != saved or current in models or self._agent_busy():
+            return
+        if (self._ping_store.get(provider, current) or {}).get("ok"):
+            return
+        from core.key_import import default_model
+        self.model_combo.setCurrentText(default_model([], models))
+        self.statusBar().showMessage(f"{provider} no tiene {saved}. Elegí {self.model_combo.currentText()}; puedes cambiarlo.", 15000)
 
     def _set_mode(self, mode) -> None:
         # El modo vive en un archivo por carpeta y cada turno captura el

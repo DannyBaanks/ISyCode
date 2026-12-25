@@ -69,6 +69,7 @@ class TokenMeter(QWidget):
         self._phase = 0.0
         self._energy = 0.0      # 1 while a turn runs, falls to 0 when it ends
         self._note = ""
+        self._uncounted = False  # characters arrived that no provider has counted yet
         self._flat = (150.0, 0.0)  # figure zones the border wave must not ripple
         self.setObjectName("tokenMeter")
         self.setFixedHeight(self.HEIGHT)
@@ -106,7 +107,7 @@ class TokenMeter(QWidget):
         """Characters just received: text, reasoning or the arguments of a tool."""
         if not self._live or chars <= 0:
             return
-        self._note = ""
+        self._note, self._uncounted = "", True
         self._fed.append((time.monotonic(), chars / 4))
 
     def pause(self, note: str) -> None:
@@ -116,6 +117,7 @@ class TokenMeter(QWidget):
 
     def answered(self, event: dict) -> None:
         """A provider reported one answer."""
+        self._uncounted = False
         usage = self.book.record(event.get("provider", ""), event.get("model", ""), event.get("usage"))
         seconds = event.get("seconds") or 0
         if usage is not None and usage.output_tokens and seconds >= 0.05:
@@ -125,6 +127,9 @@ class TokenMeter(QWidget):
     def end_turn(self) -> None:
         if not self._live:
             return
+        if self._uncounted:  # stopped or cut: the provider charged something it never reported
+            self.book.missing()
+            self._uncounted = False
         self._live, self._note = False, ""
         self._slow.stop()
         if not motion().moves():
@@ -136,6 +141,7 @@ class TokenMeter(QWidget):
         self.book.reset()
         self._fed.clear()
         self._live, self._energy, self._rate, self._note = False, 0.0, None, ""
+        self._uncounted = False
         self._slow.stop()
         motion().stop(self)
         self.refresh()

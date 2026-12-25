@@ -269,7 +269,13 @@ def default_model(preferred, available) -> str:
         if model in available or not available:
             return model
     other = re.compile(r"embed|whisper|tts|speech|audio|image|video|rerank|moderation|guard|transcri|ocr", re.I)
-    return next((model for model in available if not other.search(model)), available[0] if available else "")
+    chat = [model for model in available if not other.search(model)]
+    # Alphabetical order would start a connection on whatever begins with "a": known chat families go first.
+    for family in ("glm", "qwen", "deepseek", "kimi", "gpt", "claude", "gemini", "mistral", "llama", "gemma"):
+        found = next((model for model in chat if family in model.casefold()), None)
+        if found:
+            return found
+    return (chat or available or [""])[0]
 
 
 def existing_connection(configured: dict, provider: str, endpoint: str = "") -> str:
