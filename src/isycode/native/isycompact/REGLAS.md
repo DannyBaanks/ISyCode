@@ -37,17 +37,52 @@ por pista (resultados y decisiones suben, narración baja). Las pistas se
 buscan con el motor regex de ZiGrep, una pasada por pista. Los pesos viven
 declarados en `pesos.zig`.
 
-## Evidencia (reportada, sesión de Claude del 24 dic 2026)
+## Evidencia (25 dic 2026)
 
-Corpus: 199 resúmenes de CompactNVIDIA, 107 conversaciones originales de
-Claude y 26 de AGY para comparar. En 135 pares, las compactaciones con IA
-conservan 57 % de los pedidos, la mitad de los archivos tocados y la mitad
-de lo que el agente necesitó después (Claude; en AGY bastante menos).
+Medido en la PC de Danny con sus conversaciones reales: 109 de Claude y 26 de
+AGY, cada una con el resumen que CompactNVIDIA hizo de ella. Los scripts están
+en `medicion/`; las conversaciones son privadas y no se publican. Los pesos se
+ajustaron con 93 conversaciones de Claude; las otras 16 y las de AGY no se
+tocaron.
 
-Al mismo tamaño, isycompact guarda 9 de cada 10 pedidos y casi todos los
-archivos, en unos 17 ms; compacta 3 MB en 40 ms. Estas cifras son las
-reportadas por esa sesión; el corpus y el arnés de medición no están en
-este repo, así que quedan como REPORTED hasta re-medir con recibo.
+Contra CompactNVIDIA, al mismo tamaño (`comparar.py`), cuánto sigue ahí:
+
+| Grupo | Quién | Pedidos | Último pedido | Archivos | Errores abiertos | Lo que el agente usó después |
+|---|---|---|---|---|---|---|
+| Claude, ajuste (93) | CompactNVIDIA | 59 % | 64 % | 51 % | 8 % | 50 % |
+| | isycompact | 94 % | 91 % | 99 % | 34 % | 63 % |
+| Claude, prueba (16) | CompactNVIDIA | 40 % | 56 % | 53 % | 5 % | 54 % |
+| | isycompact | 86 % | 94 % | 99 % | 12 % | 64 % |
+| AGY (26) | CompactNVIDIA | 20 % | 33 % | 21 % | 0 % | 0 % |
+| | isycompact | 82 % | 86 % | 92 % | 37 % | 29 % |
+
+Tarda unos 12 ms por conversación.
+
+Contra acortar resultados viejos, que es lo que el IDE hacía dentro de un turno
+(`comparar_ide.py`, 134 conversaciones que no caben enteras):
+
+| Presupuesto | Camino | Caben | Tokens (mediana / máx.) | Pedidos | Archivos | Errores | Lo que usó después |
+|---|---|---|---|---|---|---|---|
+| 25 000 | solo acortar | 54 % | 24 278 / 74 758 | 100 % | 97 % | 100 % | 81 % |
+| | acortar y, si no cabe, isycompact | 100 % | 19 111 / 24 806 | 98 % | 98 % | 95 % | 80 % |
+| 16 000 | solo acortar | 16 % | 24 278 / 74 758 | 100 % | 97 % | 100 % | 80 % |
+| | acortar y, si no cabe, isycompact | 100 % | 12 066 / 15 945 | 96 % | 99 % | 81 % | 75 % |
+
+25 000 es lo que el IDE se permite por paso cuando el proveedor da unos
+100 000 tokens por minuto.
+
+## Dónde pierde contra un modelo
+
+- No entiende: escoge líneas que ya se escribieron, no saca conclusiones. Un
+  modelo enlaza causas, dice qué quedó sin comprobar y qué decisión anuló a
+  otra. Eso se vio leyendo pares a ojo; los números de arriba no lo miden.
+- Si el agente trabajó sin explicar nada, el resumen es una lista de archivos y
+  comandos.
+- La medida cuenta palabras e identificadores, así que favorece a quien copia
+  tal cual. «Lo que el agente usó después» favorece al modelo, porque el agente
+  siguió trabajando a partir de su resumen.
+- Los errores abiertos son lo más flojo en espacios chicos: a unos 3 000 tokens
+  entra uno de cada tres, o menos.
 
 ## Integración
 
@@ -60,6 +95,11 @@ este repo, así que quedan como REPORTED hasta re-medir con recibo.
   turno cuando pasa el límite (96 000 caracteres por defecto, ajustable
   con `ISYCODE_ISYCOMPACT_LIMITE_CHARS`), y guarda el texto completo en
   `.isycode-ide/isycompact/<sesión>.txt`.
+- IDE, dentro de un turno: antes de cada llamada se acortan los resultados
+  viejos y, si aún no cabe en el presupuesto, lo viejo pasa a un checkpoint
+  (`Agent._fit_context`). Lo último que pidió la persona queda entero. Solo
+  pasa si antes se pudo guardar el texto completo, y el agente puede releer
+  ese archivo, y solo el de su conversación, con su herramienta de leer.
 - Todo es fail-closed: sin binario, con `ISYCODE_ISYCOMPACT=0`, con timeout
   o con salida que no valida, se usa el camino anterior sin cambios.
 

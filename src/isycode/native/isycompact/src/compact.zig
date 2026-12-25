@@ -765,6 +765,7 @@ const Candidate = struct {
     section: Section,
     base: u32,
     text: []const u8,
+    ref: u32,
     ids: []const u32,
     words: []const u64,
     len: usize,
@@ -786,7 +787,12 @@ const Entry = struct {
     }
 };
 
-const Line = struct { order: u64, text: []const u8 };
+const Line = struct {
+    order: u64,
+    text: []const u8,
+    /// Cited after the text, once per run of lines from the same event.
+    ref: u32 = 0,
+};
 
 const Builder = struct {
     a: Allocator,
@@ -807,14 +813,27 @@ const Builder = struct {
     }
 
     fn emit(self: *Builder, list: *List(Line), order: u64, text: []const u8) Allocator.Error!bool {
-        const n = chars(text) + 1;
+        return self.emitRef(list, order, text, 0);
+    }
+
+    fn emitRef(self: *Builder, list: *List(Line), order: u64, text: []const u8, ref: u32) Allocator.Error!bool {
+        const n = chars(text) + 1 + refChars(ref);
         if (n > self.left) return false;
         self.left -= n;
-        try list.append(self.a, .{ .order = order, .text = text });
+        try list.append(self.a, .{ .order = order, .text = text, .ref = ref });
         try self.cover(text);
         return true;
     }
 };
+
+/// Characters of ` (L123)`.
+fn refChars(ref: u32) usize {
+    if (ref == 0) return 0;
+    var n: usize = 4;
+    var x = ref;
+    while (x > 0) : (x /= 10) n += 1;
+    return n;
+}
 
 const Words = struct {
     s: []const u8,
@@ -848,6 +867,25 @@ fn ackOnly(s: []const u8) bool {
     var n: usize = 0;
     while (w.next()) |_| n += 1;
     return n < 3;
+}
+
+/// What the person typed counts more than what they pasted: a pasted block
+/// keeps only its start.
+fn withoutPaste(a: Allocator, s: []const u8) Allocator.Error![]const u8 {
+    const open = "<pasted_content";
+    const close = "</pasted_content";
+    if (std.mem.indexOf(u8, s, open) == null) return s;
+    var out: List(u8) = .empty;
+    var at: usize = 0;
+    while (std.mem.indexOfPos(u8, s, at, open)) |k| {
+        try out.appendSlice(a, s[at..k]);
+        const body = (std.mem.indexOfScalarPos(u8, s, k, '>') orelse s.len -| 1) + 1;
+        const end = std.mem.indexOfPos(u8, s, body, close) orelse s.len;
+        try out.print(a, "[pegó: {s}]", .{try clip(a, try oneLine(a, s[@min(body, end)..end]), 160)});
+        at = if (std.mem.indexOfScalarPos(u8, s, end, '>')) |x| x + 1 else s.len;
+    }
+    try out.appendSlice(a, s[at..]);
+    return out.items;
 }
 
 /// Text of a request without the wrapper that claude-dash adds.
@@ -895,7 +933,7 @@ pub fn summarize(a: Allocator, evs: []const Event, total_lines: u32, opt: Option
             try queue.push(a, .{ .gain = g, .cost = top.cost, .order = top.order, .id = top.id });
             continue;
         }
-        _ = try b.emit(lists.getPtr(c.section), c.order, c.text);
+        _ = try b.emitRef(lists.getPtr(c.section), c.order, c.text, c.ref);
     }
 
     var out: List(u8) = .empty;
@@ -910,7 +948,7 @@ pub fn summarize(a: Allocator, evs: []const Event, total_lines: u32, opt: Option
     try section(a, &out, "## Next Move", lists.getPtr(.siguiente));
     try section(a, &out, "## Relevant Files", &archivos);
     if (opt.texto.len > 0) {
-        try lists.getPtr(.contexto).append(a, .{ .order = std.math.maxInt(u64), .text = try std.fmt.allocPrint(a, "- Nada se borró: la conversación completa ({d} líneas) está en `{s}`. L123 es su línea 123; busca lo que falte con `zigrep -n \"texto\" \"{s}\"`.", .{ total_lines, opt.texto, opt.texto }) });
+        try lists.getPtr(.contexto).append(a, .{ .order = std.math.maxInt(u64), .text = try std.fmt.allocPrint(a, "- Nada se borró: la conversación completa ({d} líneas) está en `{s}`. L123 es su línea 123: lee desde ahí, o busca lo que falte con `zigrep -n \"texto\" \"{s}\"`.", .{ total_lines, opt.texto, opt.texto }) });
     }
     try section(a, &out, "## Important Context", lists.getPtr(.contexto));
     return out.items;
@@ -921,7 +959,12 @@ fn section(a: Allocator, out: *List(u8), title: []const u8, list: *List(Line)) A
     if (list.items.len == 0) return;
     try out.print(a, "{s}\n", .{title});
     std.mem.sort(Line, list.items, {}, byOrder);
-    for (list.items) |l| try out.print(a, "{s}\n", .{l.text});
+    for (list.items, 1..) |l, i| {
+        try out.appendSlice(a, l.text);
+        const again = i < list.items.len and list.items[i].ref == l.ref;
+        if (l.ref > 0 and !again) try out.print(a, " (L{d})", .{l.ref});
+        try out.append(a, '\n');
+    }
     try out.append(a, '\n');
 }
 
@@ -940,7 +983,7 @@ fn requests(b: *Builder, goal: *List(Line), out: *List(Line), share: usize) Allo
     while (k > 0) {
         k -= 1;
         const e = b.evs[reqs.items[k]];
-        const one = try oneLine(a, requestText(e.text));
+        const one = try oneLine(a, try withoutPaste(a, requestText(e.text)));
         const age = reqs.items.len - 1 - k;
         const g = try seen.getOrPut(a, std.hash.Wyhash.hash(0, one));
         if (age > 0 and (g.found_existing or (age > 3 and ackOnly(one)))) continue;
@@ -1005,6 +1048,8 @@ fn openErrors(b: *Builder, out: *List(Line), share: usize) Allocator.Error!void 
         const e = b.evs[i];
         const c = if (e.call) |k| b.evs[k] else e;
         const why = try errorLine(a, b.cues, e.text);
+        // An exit code with no error text is usually a search with no hits.
+        if (percent(i, b.evs.len) < 85 and !Cues.hit(&b.cues.fallo, why)) continue;
         const line = try std.fmt.allocPrint(a, "- (L{d}) {s} `{s}` → {s}", .{ e.line, c.name, try clip(a, try commandCore(a, c.target), 90), try clip(a, why, 180) });
         const n = chars(line) + 1;
         if (n > left) break;
@@ -1085,24 +1130,47 @@ const FileRef = struct {
     }
 };
 
+/// `/home/ana` or `/Users/ana` when the conversation names it.
+fn homeOf(evs: []const Event) []const u8 {
+    for (evs) |e| {
+        for ([_][]const u8{ "/home/", "/Users/" }) |root| {
+            const k = std.mem.indexOf(u8, e.text, root) orelse continue;
+            var i = k + root.len;
+            while (i < e.text.len and (std.ascii.isAlphanumeric(e.text[i]) or e.text[i] == '_' or e.text[i] == '-' or e.text[i] == '.')) i += 1;
+            if (i > k + root.len and i < e.text.len and e.text[i] == '/') return e.text[k..i];
+        }
+    }
+    return "";
+}
+
 /// Files by weight, grouped by folder so that a folder is paid for once.
 fn files(b: *Builder, out: *List(Line), share: usize) Allocator.Error!void {
     const a = b.a;
     var refs: List(FileRef) = .empty;
     for (b.ids.values(), 0..) |x, i| {
         if (x.kind != .ruta or !(x.in_args or x.in_user)) continue;
-        if (!hasExt(x.show) and x.edits + x.reads == 0) continue;
-        try refs.append(a, .{ .id = @intCast(i), .weight = x.weight + (if (x.edits > 0) @as(u32, pesos.archivo_editado) else 0) });
+        if ((!hasExt(x.show) and x.edits + x.reads == 0) or x.show[x.show.len - basename(x.show).len] == '$') continue;
+        // Edited files go first; the others, by worth per character.
+        const worth: u32 = if (x.edits > 0) 1_000_000 + x.weight else @intCast(x.weight * 1000 / (chars(x.show) + 30));
+        try refs.append(a, .{ .id = @intCast(i), .weight = worth });
     }
     std.mem.sort(FileRef, refs.items, {}, FileRef.less);
-    const legend = "- (* = escrito o editado en esta conversación)";
+    const home = homeOf(b.evs);
+    const legend = if (home.len > 0)
+        try std.fmt.allocPrint(a, "- (* = escrito o editado en esta conversación; ~ = {s})", .{home})
+    else
+        "- (* = escrito o editado en esta conversación)";
     var left = @min(share, b.left) -| chars(legend) -| 1;
     const had = left;
     var groups: std.StringArrayHashMapUnmanaged(List(u8)) = .empty;
     for (refs.items) |r| {
         const x = &b.ids.values()[r.id];
         const name = basename(x.show);
-        const full = x.show[0 .. x.show.len - name.len];
+        var full = x.show[0 .. x.show.len - name.len];
+        if (home.len > 0 and std.mem.startsWith(u8, full, home) and full.len > home.len and full[home.len] == '/')
+            full = try std.mem.concat(a, u8, &.{ "~", full[home.len..] });
+        if (std.mem.startsWith(u8, full, "./") and full.len > 2) full = full[2..];
+        if (std.mem.eql(u8, full, "/")) full = "";
         // `../` only means something next to a `cd` that is not shown.
         const dir = if (std.mem.startsWith(u8, full, ".") and std.mem.trimStart(u8, full, "./").len == 0) "" else full;
         const mark = if (x.edits > 0) "*" else "";
@@ -1132,10 +1200,8 @@ fn files(b: *Builder, out: *List(Line), share: usize) Allocator.Error!void {
 
 fn addCandidate(b: *Builder, list: *List(Candidate), ev: u32, sub: u32, sec: Section, base: u32, body: []const u8) Allocator.Error!void {
     const a = b.a;
-    const text = if (sec == .previo)
-        try std.fmt.allocPrint(a, "- {s}", .{body})
-    else
-        try std.fmt.allocPrint(a, "- {s} (L{d})", .{ body, b.evs[ev].line });
+    const text = try std.fmt.allocPrint(a, "- {s}", .{body});
+    const ref: u32 = if (sec == .previo) 0 else b.evs[ev].line;
     var idl: List(u32) = .empty;
     var it = Tokens{ .s = body };
     while (it.next()) |t| if (b.ids.getIndex(t.key)) |k| {
@@ -1144,7 +1210,7 @@ fn addCandidate(b: *Builder, list: *List(Candidate), ev: u32, sub: u32, sec: Sec
     var wl: List(u64) = .empty;
     var w = Words{ .s = body };
     while (w.next()) |h| if (std.mem.indexOfScalar(u64, wl.items, h) == null) try wl.append(a, h);
-    try list.append(a, .{ .order = (ev << 8) | @min(sub, 255), .section = sec, .base = base, .text = text, .ids = idl.items, .words = wl.items, .len = chars(text) });
+    try list.append(a, .{ .order = (ev << 8) | @min(sub, 255), .section = sec, .base = base, .text = text, .ref = ref, .ids = idl.items, .words = wl.items, .len = chars(text) + refChars(ref) });
 }
 
 fn gain(b: *const Builder, c: Candidate) u64 {
@@ -1184,12 +1250,9 @@ fn candidates(b: *Builder) Allocator.Error![]Candidate {
         const ev: u32 = @intCast(i);
         switch (e.kind) {
             .agente, .previo => {
-                var sub: u32 = 0;
-                var it = Sentences{ .s = e.text };
-                while (it.next()) |raw| {
-                    sub += 1;
-                    const one = try oneLine(a, stripBullet(raw));
-                    if (one.len >= 16) try said.append(a, .{ .ev = ev, .sub = sub, .text = one });
+                var p = Pieces{ .a = a, .s = e.text, .max = pesos.frase_max };
+                for (try p.run(), 1..) |one, sub| {
+                    if (one.len >= 16) try said.append(a, .{ .ev = ev, .sub = @intCast(sub), .text = one });
                 }
             },
             .llamada => {
@@ -1255,29 +1318,118 @@ fn percent(i: usize, total: usize) u32 {
 }
 
 fn stripBullet(s: []const u8) []const u8 {
-    return std.mem.trimStart(u8, trim(s), "#>-* \t");
+    const t = std.mem.trimStart(u8, trim(s), "#>-* \t");
+    return if (t.len > 0 and t[0] == '|') std.mem.trim(u8, t, "| \t") else t;
 }
 
-const Sentences = struct {
-    s: []const u8,
-    i: usize = 0,
-
-    fn next(self: *Sentences) ?[]const u8 {
-        while (self.i < self.s.len) {
-            const from = self.i;
-            while (self.i < self.s.len and self.s[self.i] != '\n') : (self.i += 1) {
-                const c = self.s[self.i];
-                const ends = c == '.' or c == '!' or c == '?';
-                if (ends and self.i - from > 40 and self.i + 1 < self.s.len and self.s[self.i + 1] == ' ') {
-                    self.i += 1;
-                    break;
-                }
-            }
-            const piece = trim(self.s[from..self.i]);
-            self.i += 1;
-            if (piece.len > 0) return piece;
+/// Bold marks cost characters and break when a piece is cut; `**/` globs and code stay.
+fn withoutBold(a: Allocator, s: []const u8) Allocator.Error![]const u8 {
+    if (std.mem.indexOf(u8, s, "**") == null) return s;
+    var out: List(u8) = .empty;
+    var code = false;
+    var i: usize = 0;
+    while (i < s.len) : (i += 1) {
+        if (s[i] == '`') code = !code;
+        if (!code and std.mem.startsWith(u8, s[i..], "**") and
+            !(i > 0 and s[i - 1] == '/') and !(i + 2 < s.len and s[i + 2] == '/'))
+        {
+            i += 1;
+            continue;
         }
-        return null;
+        try out.append(a, s[i]);
+    }
+    return out.items;
+}
+
+/// Cuts an answer into pieces that read on their own: a short paragraph or list
+/// stays whole, a long one goes by line or sentence, and an item under
+/// `Lo que falta:` keeps that lead. Code blocks and table rules are skipped.
+const Pieces = struct {
+    a: Allocator,
+    s: []const u8,
+    max: usize,
+    out: List([]const u8) = .empty,
+
+    const lead_max = 70;
+
+    fn run(self: *Pieces) Allocator.Error![]const []const u8 {
+        var it = std.mem.splitScalar(u8, self.s, '\n');
+        var block: List([]const u8) = .empty;
+        var fenced = false;
+        while (it.next()) |raw| {
+            const l = try withoutBold(self.a, trim(raw));
+            if (std.mem.startsWith(u8, l, "```")) {
+                fenced = !fenced;
+                continue;
+            }
+            if (fenced) continue;
+            if (startsWithAny(l, &.{ "|--", "| --", "|:-", "| :-" })) {
+                // The rule under a header: neither says anything by itself.
+                if (block.items.len > 0 and block.items[block.items.len - 1][0] == '|') _ = block.pop();
+                continue;
+            }
+            // A lead stays with its list across the blank line between them.
+            const leads = block.items.len == 1 and std.mem.endsWith(u8, block.items[0], ":");
+            if (l.len == 0) {
+                if (!leads) try self.flush(&block);
+                continue;
+            }
+            if (l[0] == '#') try self.flush(&block);
+            try block.append(self.a, l);
+        }
+        try self.flush(&block);
+        return self.out.items;
+    }
+
+    fn flush(self: *Pieces, block: *List([]const u8)) Allocator.Error!void {
+        defer block.clearRetainingCapacity();
+        const lines = block.items;
+        if (lines.len == 0) return;
+        var whole: List(u8) = .empty;
+        for (lines, 0..) |l, i| {
+            if (i > 0) try whole.appendSlice(self.a, if (std.mem.endsWith(u8, lines[i - 1], ":")) " " else if (isItem(l)) " · " else " ");
+            try whole.appendSlice(self.a, if (i > 0) stripBullet(l) else l);
+        }
+        if (chars(whole.items) <= self.max) {
+            const one = try oneLine(self.a, stripBullet(whole.items));
+            // `Lo que falta:` with nothing after it is a loose heading.
+            if (std.mem.endsWith(u8, one, ":") and chars(one) <= lead_max) return;
+            return self.out.append(self.a, one);
+        }
+        var lead: []const u8 = "";
+        for (lines) |l| {
+            const t = try oneLine(self.a, stripBullet(l));
+            if (std.mem.endsWith(u8, t, ":")) {
+                lead = if (chars(t) <= lead_max) t else "";
+                if (lead.len == 0) try self.out.append(self.a, t);
+                continue;
+            }
+            if (lead.len > 0 and isItem(l)) {
+                try self.out.append(self.a, try std.mem.concat(self.a, u8, &.{ lead, " ", t }));
+            } else if (chars(t) <= self.max) {
+                try self.out.append(self.a, t);
+            } else {
+                try self.sentences(t);
+            }
+        }
+    }
+
+    fn sentences(self: *Pieces, s: []const u8) Allocator.Error!void {
+        var from: usize = 0;
+        for (s, 0..) |c, i| {
+            const ends = c == '.' or c == '!' or c == '?';
+            if (!ends or i - from < 40 or i + 1 >= s.len or s[i + 1] != ' ') continue;
+            try self.out.append(self.a, s[from .. i + 1]);
+            from = i + 2;
+        }
+        if (from < s.len) try self.out.append(self.a, s[from..]);
+    }
+
+    fn isItem(l: []const u8) bool {
+        if (startsWithAny(l, &.{ "- ", "* ", "• ", "|" })) return true;
+        var i: usize = 0;
+        while (i < l.len and std.ascii.isDigit(l[i])) i += 1;
+        return i > 0 and i < l.len and (l[i] == '.' or l[i] == ')');
     }
 };
 
@@ -1408,8 +1560,8 @@ test "resumen: pedidos, archivos, errores abiertos, decisiones y pendientes" {
         "(L3) Arregla src/auth/login.py, falla con ñ. No toques config.toml",
         "`src/auth/` login.py*",
         "Bash `pytest tests/test_login.py -q` → UnicodeEncodeError: latin-1",
-        "Decidí normalizar a NFC porque la causa es el driver.",
-        "## Next Move\n- Falta probar con el driver viejo",
+        "falló: `pytest tests/test_login.py -q` (L22)",
+        "## Next Move\n- Decidí normalizar a NFC porque la causa es el driver. Falta probar con el driver viejo de producción. (L25)",
         "`/tmp/x.txt`",
     }) |want| {
         if (std.mem.indexOf(u8, out, want) == null) {
@@ -1463,6 +1615,19 @@ test "archivo de sesión de la TUI: eventos, líneas reales y resultados recorta
     }
     _ = try readSession(a, "");
     _ = try readSession(a, "### Tool `x` (2026)");
+}
+
+test "respuestas: listas con su encabezado, sin código ni reglas de tabla, y lo pegado resumido" {
+    var arena = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var p = Pieces{ .a = a, .max = 60, .s = "Lo que falta:\n\n- probar en Windows con la carpeta de red\n- subir la versión nueva del paquete\n\n```\nrm -rf x\n```\n| a | b |\n|---|---|\nCorto y ya." };
+    const got = try p.run();
+    try testing.expectEqual(@as(usize, 3), got.len);
+    try testing.expectEqualStrings("Lo que falta: probar en Windows con la carpeta de red", got[0]);
+    try testing.expectEqualStrings("Corto y ya.", got[2]);
+    const paste = try withoutPaste(a, "mira <pasted_content id=\"x\">uno dos</pasted_content id=\"x\"> y dime");
+    try testing.expectEqualStrings("mira [pegó: uno dos] y dime", paste);
 }
 
 test "misma entrada, mismos bytes; y nunca pasa del presupuesto" {
@@ -1533,4 +1698,22 @@ test "entradas raras: vacía, sin contenido, bloques de Anthropic, JSON roto" {
     const out = try testSummary(a, "[{\"role\":\"assistant\",\"content\":[{\"type\":\"tool_use\",\"id\":\"t\",\"name\":\"Write\",\"input\":{\"file_path\":\"/a/b.zig\",\"content\":\"x\"}}]},{\"role\":\"user\",\"content\":[{\"type\":\"tool_result\",\"tool_use_id\":\"t\",\"content\":\"ok\"}]}]", .{});
     try testing.expect(std.mem.indexOf(u8, out, "`/a/` b.zig*") != null);
     try testing.expectError(error.BadJson, parseMessages(a, "{no"));
+}
+
+test "pieces drop bold marks, loose headings and table headers" {
+    var arena = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena.deinit();
+    var p = Pieces{ .a = arena.allocator(), .max = 300, .s =
+        \\**Qué se perdió:**
+        \\
+        \\| Caso | Estado |
+        \\|------|--------|
+        \\| **uno** | falla en `a**b` |
+        \\
+        \\Revisé src/**/*.zig y **pasan** todas.
+    };
+    const got = try p.run();
+    try testing.expectEqual(@as(usize, 2), got.len);
+    try testing.expectEqualStrings("Qué se perdió: uno | falla en `a**b`", got[0]);
+    try testing.expectEqualStrings("Revisé src/**/*.zig y pasan todas.", got[1]);
 }

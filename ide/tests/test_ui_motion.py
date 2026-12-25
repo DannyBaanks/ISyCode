@@ -46,6 +46,7 @@ def window(qtbot, tmp_path, clock):
     (project / "api" / "app.py").write_text("x = 1\n")
     win = MainWindow(AppController(project))
     qtbot.addWidget(win)
+    win.chat.life._pulse_timer.stop()  # a real peak of the machine that runs the tests would move the cat
     win.resize(1366, 768)
     win.show()
     qtbot.waitExposed(win)

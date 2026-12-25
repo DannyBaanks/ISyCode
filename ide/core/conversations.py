@@ -505,6 +505,11 @@ class ConversationService:
     def __init__(self, store: ConversationStore):
         self.store = store
 
+    @property
+    def compact_dir(self) -> Path:
+        """Where the full text of the compacted conversations is kept."""
+        return self.store.path.parent / "isycompact"
+
     def _compacted_history(self, session: str, history: list[dict]) -> list[dict]:
         """Fit a long history under the provider ceiling, without a model.
 
@@ -523,10 +528,9 @@ class ConversationService:
         texto_path = None
         text = isycompact.full_text(history)
         if text:
-            texto_path = isycompact.write_full_text(
-                self.store.path.parent / "isycompact", session, text)
+            texto_path = isycompact.write_full_text(self.compact_dir, session, text)
         compacted = isycompact.compact_history(history, texto_path=texto_path)
-        return isycompact.point_to_tools(compacted) if compacted is not None else history
+        return compacted if compacted is not None else history
 
     async def run_agent(self, agent, prompt: str, attachments: list[str] | None = None):
         config = agent.ctx.provider_config or agent.provider_registry.get_config(agent.ctx.provider_name, agent.ctx.model or None)
@@ -594,6 +598,7 @@ class ConversationService:
             agent.ctx.history = self._compacted_history(
                 agent.session_id,
                 self.store.wire_history(agent.session_id, config.provider_type, exclude_turn=turn))
+            agent.ctx.compact_dir = str(self.compact_dir)
             stream = agent.run(prompt)
             async for chunk in stream:
                 self.store.append_response(agent.session_id, turn, chunk)

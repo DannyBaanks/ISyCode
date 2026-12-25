@@ -297,3 +297,11 @@ def test_the_process_monitor_does_not_work_while_nobody_looks(qtbot):
     panel.hide()
     assert not panel._timer.isActive()
     REGISTRY.clear_finished()
+
+
+def test_the_checkpoint_names_tools_of_the_ide_in_both_wordings():
+    from core.isycompact import point_to_tools
+    for before in ("busca lo que falte con", "L123 es su línea 123: lee desde ahí, o busca lo que falte con"):
+        text = f'<conversation-checkpoint>\n- {before} `zigrep -n "texto" "/x/s.txt"`.\n</conversation-checkpoint>'
+        out = point_to_tools([{"role": "user", "content": text}])[0]["content"]
+        assert "zigrep" not in out and "desde ahí" not in out and '"path": "/x/s.txt"' in out

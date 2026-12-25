@@ -46,7 +46,14 @@ def folder(tmp_path):
 
 
 def settle(qtbot, panel):
-    qtbot.waitUntil(lambda: not panel._readers and panel._worker is None, timeout=8000)
+    """Nothing running, and nothing about to run: the view reads again 20 ms after a write ends."""
+    def idle():
+        return not panel._readers and panel._worker is None
+    while True:
+        qtbot.waitUntil(idle, timeout=8000)
+        qtbot.wait(40)
+        if idle():
+            return
 
 
 def connect(qtbot, window, folders=()):

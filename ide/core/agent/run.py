@@ -21,6 +21,7 @@ from .providers.base import ProviderError
 from ..resident import ResidentRecorder
 from ..resident import ResidentReader
 from ..tool_execution import ToolExecutionService
+from .. import isycompact
 from ..mincmd import (compact_history, compact_payload, context_budget, estimate_tokens, page_lines, root_schemas,
                       translate as translate_root)
 from ..token_usage import compact_tokens, normalize_usage
@@ -50,6 +51,9 @@ class AgentContext:
     #: Shrink old tool output hard before the first call (the error card's
     #: "compactar contexto" exit after an account rate limit).
     compact_first: bool = False
+    #: Where the full numbered text of a compacted conversation is kept;
+    #: empty means that only old tool output may be shortened.
+    compact_dir: str = ""
 
 
 # Available tools for the agent
@@ -686,16 +690,38 @@ class Agent:
             self._retry_now.clear()
 
     def _fit_context(self, config, tools) -> int:
-        """Shorten old tool output when the context is over its budget; returns the size to send."""
+        """Shorten old tool output when the context is over its budget; returns the size to send.
+
+        A long turn stays over it even with every old result shortened. Then
+        isycompact turns the older messages into a checkpoint, without a model.
+        """
         extra = estimate_tokens(tools or [])
-        budget = context_budget(config)
         limits = [value for value in (self._tight_budget, PACE.budget(config) if config else None) if value]
-        self.messages, report = compact_history(self.messages, max(4000, min([budget, *limits]) - extra))
+        budget = max(4000, min([context_budget(config), *limits]) - extra)
+        whole = self.messages
+        self.messages, report = compact_history(whole, budget)
+        size = estimate_tokens(self.messages)
+        if size > budget and (folded := self._checkpoint(whole, budget)) is not None and (
+                small := estimate_tokens(folded)) < size:
+            self.messages = folded
+            self._report_progress("compacting", note=(
+                f"Resumí lo viejo sin IA: de ~{compact_tokens(estimate_tokens(whole))} a ~{compact_tokens(small)} "
+                "tokens; el texto completo queda guardado"))
+            return small + extra
         if report:
             self._report_progress("compacting", note=(
                 f"Acorté {report['messages_compacted']} resultados viejos: de ~{compact_tokens(report['before_tokens_est'])} "
                 f"a ~{compact_tokens(report['after_tokens_est'])} tokens"))
-        return estimate_tokens(self.messages) + extra
+        return size + extra
+
+    def _checkpoint(self, messages: list[dict], budget: int) -> list[dict] | None:
+        """The turn with its older part as a checkpoint, once its full text is on disk."""
+        if not self.ctx.compact_dir:
+            return None
+        text = isycompact.full_text(messages)
+        path = isycompact.write_full_text(self.ctx.compact_dir, self.session_id, text) if text else None
+        # Nothing leaves the conversation unless it can be read again.
+        return isycompact.fit_history(messages, budget, texto_path=path) if path else None
 
     async def _ask_model(self, final_only: bool):
         """The events of one answer. A temporary failure reconnects on Danny's
@@ -801,7 +827,7 @@ class Agent:
         # discovery enablement and operator approval (M06).
         self._hub_summary = None
         self.messages = self._build_initial_messages(user_input)
-        self._tight_budget = None
+        self._tight_budget = 20_000 if self.ctx.compact_first else None
         if self.resident_recorder and not self._session_started:
             self.resident_recorder.session_start(self.session_id, user_input[:200])
             self._session_started = True
@@ -901,6 +927,9 @@ class Agent:
                         else:
                             seen_mcp_discovers.add(disc_key)
                             result = await self._execute_tool(tool_call)
+                    elif tool_call.name == "read" and (kept := isycompact.read_full_text(
+                            self.ctx.compact_dir, self.session_id, (tool_call.arguments or {}).get("path"))) is not None:
+                        result = ExecutionResult(True, stdout=kept)
                     else:
                         result = await self._execute_tool(tool_call)
                     if result.success and tool_call.name == "isycode_see_image":

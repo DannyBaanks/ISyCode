@@ -6,10 +6,10 @@ import asyncio
 import copy
 import json
 import os
-import re
 from pathlib import Path
 
 from core import desktop_tools as desktop
+from core import isycompact
 from core.policy import RuntimeLayer
 from core.proposals import ProposalError, ProposalService
 from core.resident import ResidentReader, SelfScanner
@@ -60,12 +60,10 @@ class ToolExecutionService:
         if name not in {"read", "grep"} or not self.conversation or not isinstance(raw, str):
             return None
         folder = self.workspace / ".isycode-ide" / "isycompact"
-        path = Path(os.path.abspath(self.workspace / raw))
-        if path.parent != folder or not re.fullmatch(re.escape(self.conversation) + r"(-\d{1,2})?\.txt", path.name):
+        text = None if folder.is_symlink() else isycompact.read_full_text(
+            str(folder), self.conversation, os.path.abspath(self.workspace / raw))
+        if text is None:
             return None
-        if folder.is_symlink() or path.is_symlink() or not path.is_file():
-            return None
-        text = path.read_text(encoding="utf-8", errors="replace")
         if name == "read":
             return ExecutionResult(True, stdout=text)
         wanted = str(arguments.get("pattern") or "").casefold()
