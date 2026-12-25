@@ -92,6 +92,7 @@ class ProviderEvent:
     text: str = ""
     response: CompletionResponse | None = None
     size: int = 0  # characters received without a text of their own (tool arguments)
+    note: str = ""  # human note for the progress line (e.g. which chain link answered)
 
 
 @dataclass

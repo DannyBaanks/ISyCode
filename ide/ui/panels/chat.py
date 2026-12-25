@@ -2168,7 +2168,10 @@ class ChatPanel(QWidget):
         self._progress_phase, self._progress_tool = phase, tool
         self._progress_step = event.get("step", self._progress_step)
         self._progress_max_steps = event.get("max_steps", self._progress_max_steps)
-        self._progress_note = event.get("note", "")
+        # A chain note ("Respondió X vía la cadena") stays for the step;
+        # retry/compact notes always replace it with their own clock text.
+        if event.get("note") or phase in {"retrying", "compacting", "provider_wait"}:
+            self._progress_note = event.get("note", "")
         self._retry_event = event if phase == "retrying" else {}
         if hasattr(self, "retry_now_button"):
             self.retry_now_button.setVisible(phase == "retrying" and bool(event.get("can_retry_now")))
@@ -2182,9 +2185,9 @@ class ChatPanel(QWidget):
     def _render_progress(self) -> None:
         labels = {"provider_wait": "Esperando respuesta del modelo",
                   "project": "Preparando la vista del proyecto",
-                  "provider_activity": "Recibiendo actividad del modelo",
+                  "provider_activity": self._progress_note or "Recibiendo actividad del modelo",
                   "tool_arguments": "Recibiendo una llamada de herramienta",
-                  "text": "Recibiendo texto",
+                  "text": "Recibiendo texto" + (f" · {self._progress_note}" if self._progress_note.startswith("Respondió ") else ""),
                   "reasoning": "Recibiendo razonamiento del modelo",
                   "finalizing": "Solicitando respuesta final · descubrimiento repetido",
                   "tool": f"Ejecutando {self._progress_tool}",
