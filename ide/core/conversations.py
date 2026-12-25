@@ -382,6 +382,29 @@ class ConversationStore:
             db.execute("INSERT INTO events(session,turn,kind,payload,created) VALUES(?,?,?,?,?)",
                        (session, turn, event["type"], payload, utc_now()))
 
+    def append_diagnostic(self, session, diagnostic):
+        """Persist a failure that died before its turn existed.
+
+        Without this the card said 'consulta el diagnóstico' about a
+        diagnostic that was never saved anywhere.
+        """
+        if not isinstance(diagnostic, dict) or diagnostic.get("type") != "agent_failed":
+            raise ValueError("Diagnóstico no válido.")
+        payload = json.dumps(diagnostic, ensure_ascii=False)
+        if len(payload.encode()) > 65536:
+            raise ValueError("El evento supera el límite.")
+        with self._connection() as db:
+            if not db.execute("SELECT id FROM sessions WHERE id=?", (session,)).fetchone():
+                raise ValueError("La conversación no existe.")
+            # events.turn references turns: a pre-turn failure still gets a
+            # minimal failed turn row so its diagnostic is never lost.
+            turn_id, now = uuid.uuid4().hex, utc_now()
+            db.execute("INSERT INTO turns VALUES (?,?,?,?,?,?,?,?,?,?,?)",
+                       (turn_id, session, "failed", os.getpid(), self._process_start(os.getpid()),
+                        "", "", now, now, "", "[]"))
+            db.execute("INSERT INTO events(session,turn,kind,payload,created) VALUES(?,?,?,?,?)",
+                       (session, turn_id, "agent_failed", payload, now))
+
     def events(self, session):
         with self._connection() as db:
             return [{**dict(row), "payload": json.loads(row["payload"])} for row in
@@ -408,7 +431,14 @@ class ConversationService:
     async def run_agent(self, agent, prompt: str, attachments: list[str] | None = None):
         config = agent.ctx.provider_config or agent.provider_registry.get_config(agent.ctx.provider_name, agent.ctx.model or None)
         agent.ctx.provider_config = config
-        turn = self.store.begin(agent.session_id, prompt, config.name, config.model, config.provider_type)
+        try:
+            turn = self.store.begin(agent.session_id, prompt, config.name, config.model, config.provider_type)
+        except Exception as exc:
+            try:
+                self.store.append_diagnostic(agent.session_id, agent_failure(exc, agent))
+            except Exception:
+                pass
+            raise
         status = "failed"
         stream = None
         reasoning, reasoning_size, reasoning_truncated = [], 0, False

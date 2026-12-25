@@ -58,17 +58,20 @@ def agent_failure(exc: Exception, agent=None) -> dict:
     elif isinstance(exc, (OSError, sqlite3.Error)):
         code, message = "LOCAL_STATE_ERROR", "No se pudo leer o guardar el estado local de la conversación. Revisa el disco y reintenta."
     else:
-        code, message = "AGENT_INTERNAL_ERROR", "El turno falló por un error interno. Consulta el diagnóstico de la conversación."
+        code = "AGENT_INTERNAL_ERROR"
+        message = f"El turno falló por un error interno ({type(exc).__name__}). El diagnóstico quedó guardado en la conversación."
     # Frame names/locations only. Never str(exc), request/response bodies or locals.
     frames, tb = [], exc.__traceback__
     while tb is not None:
         filename = tb.tb_frame.f_code.co_filename
-        relative = filename.split("/core/", 1)[-1] if "/core/" in filename else ""
+        relative = filename.split("/core/", 1)[-1] if "/core/" in filename else filename.rsplit("/", 1)[-1]
         if relative and all(c.isalnum() or c in "_/.-" for c in relative):
-            frames.append({"file": "core/" + relative, "line": tb.tb_lineno})
+            frames.append({"file": ("core/" + relative) if "/core/" in filename else relative, "line": tb.tb_lineno})
         tb = tb.tb_next
     state = getattr(agent, "retry_state", None)
-    return {"type": "agent_failed", "code": code, "message": message,
+    if code == "AGENT_INTERNAL_ERROR" and frames:
+        message += f" Último punto: {frames[-1]['file']}:{frames[-1]['line']}."
+    return {"type": "agent_failed", "code": code, "message": message, "exc_type": type(exc).__name__,
             "kind": failure_kind(exc),
             "retry": dict(state) if isinstance(state, dict) else {},
             "phase": getattr(agent, "phase", "initializing"),

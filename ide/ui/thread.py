@@ -299,6 +299,11 @@ class AgentWorker(QThread):
             self._flush_reasoning()
             diagnostic = agent_failure(exc, agent)
             self.last_diagnostic = diagnostic
+            if self._session_id:
+                try:
+                    self._conversations.append_diagnostic(self._session_id, diagnostic)
+                except Exception:
+                    pass  # The card still names the cause; storage is best-effort here.
             self.agent_error.emit(f"{diagnostic['code']} · {diagnostic['message']} · paso {diagnostic['step']} · {diagnostic['phase']}")
 
 
