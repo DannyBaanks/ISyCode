@@ -101,6 +101,24 @@ def unified_diff(old: str, new: str, path: str) -> str:
         fromfile=f"a/{path}", tofile=f"b/{path}", lineterm="", n=3))
 
 
+def _shrinkable(label: QLabel) -> QLabel:
+    """A wrapping label that never forces its card wider than the column.
+
+    A QLabel's minimum width is its longest unbreakable line (a URL, a JSON
+    row, a path). Inside the chat scroll area that minimum grows the whole
+    transcript container past the viewport, and with the horizontal bar off
+    the card is clipped at the right instead of wrapping. Ignored horizontal
+    policy lets the layout hand it the column width; wordWrap does the rest.
+    """
+    label.setWordWrap(True)
+    policy = QSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
+    # Without this the layout prices the label at one line and squashes the
+    # card vertically when the transcript overflows the viewport.
+    policy.setHeightForWidth(True)
+    label.setSizePolicy(policy)
+    return label
+
+
 class AutoTextBrowser(QTextBrowser):
     """Read-only rich text that grows to fit its content (no inner scroll)."""
 
@@ -342,6 +360,7 @@ class ApprovalCard(QFrame):
         title.setObjectName("approvalTitle")
         title.setTextFormat(Qt.TextFormat.PlainText)
         title.setToolTip(cwd if command else file_target)
+        _shrinkable(title)
         self._title_label = title
         header.addWidget(title)
         added, removed = _diff_counts(self.diff) if not command else (0, 0)
@@ -424,7 +443,7 @@ class ApprovalCard(QFrame):
         technical_layout.setContentsMargins(14, 0, 14, 8)
         path_label = QLabel(("Carpeta: " + cwd) if command else ("Archivo: " + file_target))
         path_label.setTextFormat(Qt.TextFormat.PlainText)
-        path_label.setWordWrap(True)
+        _shrinkable(path_label)
         theme.set_role(path_label, "muted")
         self._path_label = path_label
         technical_layout.addWidget(path_label)
@@ -434,7 +453,7 @@ class ApprovalCard(QFrame):
         technical_layout.addWidget(base_label)
         if command:
             argv_label = QLabel("Argumentos: " + (json.dumps(argv, ensure_ascii=False) if isinstance(argv, (list, dict)) else str(argv)))
-            argv_label.setWordWrap(True)
+            _shrinkable(argv_label)
             theme.set_role(argv_label, "muted")
             technical_layout.addWidget(argv_label)
             profile_label = QLabel("Perfil del aislamiento: " + str(profile))
@@ -614,6 +633,8 @@ class ToolCard(QFrame):
         self._arguments = arguments
         self._result: str | None = None
         self._success = True
+        # The card takes the reading column's width, never the longest line's.
+        self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred)
         self._build()
 
     def _build(self) -> None:
@@ -637,11 +658,12 @@ class ToolCard(QFrame):
         self.header_label = QLabel()
         self.header_label.setTextFormat(Qt.TextFormat.PlainText)
         self.header_label.setObjectName("actionTitle")
-        self.header_label.setWordWrap(True)
+        _shrinkable(self.header_label)
         self.header_label.setToolTip(self._tool_name)
         top.addWidget(self.header_label, 1)
         self.status_label = QLabel()
         self.status_label.setTextFormat(Qt.TextFormat.PlainText)
+        _shrinkable(self.status_label)
         top.addWidget(self.status_label)
         self.expand_button = QPushButton("Detalles ▸")
         self.expand_button.setProperty("variant", "ghost")
@@ -653,7 +675,7 @@ class ToolCard(QFrame):
         self.args_label.setTextFormat(Qt.TextFormat.PlainText)
         self.args_label.setObjectName("actionContext")
         self.args_label.setContentsMargins(28, 0, 0, 2)
-        self.args_label.setWordWrap(True)
+        _shrinkable(self.args_label)
         self.args_label.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
         layout.addWidget(self.args_label)
         self._present(present_tool(self._tool_name, self._arguments), "idle")
@@ -664,7 +686,7 @@ class ToolCard(QFrame):
         self.console.setObjectName("consolePreview")
         self.console.setStyleSheet(f"QLabel#consolePreview {{ background: {theme.BG}; border-radius: 6px; padding: 8px 10px;"
                                    f" font-family: {theme.MONO}; font-size: 12px; }}")
-        self.console.setWordWrap(True)
+        _shrinkable(self.console)
         self.console.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
         self.console.hide()
         layout.addWidget(self.console)
@@ -676,6 +698,7 @@ class ToolCard(QFrame):
         self.detail_area = QTextBrowser()
         self.detail_area.setOpenLinks(False)
         self.detail_area.setObjectName("toolDetails")
+        self.detail_area.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
         self.detail_area.setMinimumHeight(220)
         self.detail_area.setMaximumHeight(420)
         box.addWidget(self.detail_area)
@@ -959,6 +982,7 @@ class MessageBubble(QFrame):
 
     def __init__(self, text: str, is_user: bool, parent=None, attachments: list[str] | None = None):
         super().__init__(parent)
+        self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred)
         self._is_user = is_user
         self._text = text
         self._attachments = list(attachments or [])
@@ -1040,8 +1064,8 @@ class MessageBubble(QFrame):
             self.actions.setSizePolicy(policy)
             self.actions.setVisible(False)
             column.addWidget(self.actions)
-            outer.addLayout(column, 5)
-            outer.addStretch(1)
+            # Assistant text spans the same centred column as the composer.
+            outer.addLayout(column, 1)
 
 
 class StreamingAssistantBubble(QFrame):
@@ -1052,6 +1076,7 @@ class StreamingAssistantBubble(QFrame):
 
     def __init__(self, parent=None):
         super().__init__(parent)
+        self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred)
         self._buffer = ""
         self._visible_text = ""
         self.recommendations: list[str] = []
@@ -1105,6 +1130,7 @@ class StreamingAssistantBubble(QFrame):
         self.reasoning_toggle.setProperty("variant", "ghost")
         self.reasoning_toggle.setToolTip("Lo que el modelo devolvió como razonamiento, aparte de la respuesta. No autoriza acciones ni prueba resultados.")
         self.reasoning_toggle.setVisible(False)
+        self.reasoning_toggle.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
         inner.addWidget(self.reasoning_toggle)
         self.reasoning_body = QPlainTextEdit()
         self.reasoning_body.setReadOnly(True)
@@ -1138,7 +1164,8 @@ class StreamingAssistantBubble(QFrame):
 
         self.tools_box = QWidget(self)
         self.tools_container = QVBoxLayout(self.tools_box)
-        self.tools_container.setContentsMargins(12, 0, 0, 0)
+        # Tool cards align with the composer edges, not indented past them.
+        self.tools_container.setContentsMargins(0, 0, 0, 0)
         self.tools_container.setSpacing(4)
         self.tools_toggle.toggled.connect(self._on_tools_toggled)
         self.main_layout.addWidget(self.tools_box)
@@ -1408,6 +1435,8 @@ class ChatPanel(QWidget):
         self.messages_layout.setSpacing(12)
         self.messages_layout.addStretch(1)
         self.scroll.setWidget(self.messages_container)
+        # Scrollbar showing/hiding resizes the viewport without resizing us.
+        self.scroll.viewport().installEventFilter(self)
         self.stack.addWidget(self.scroll)
         layout.addWidget(self.stack, stretch=1)
 
@@ -1590,14 +1619,32 @@ class ChatPanel(QWidget):
         """Keep transcript and composer in one centered reading column."""
         base = 12 if self._compact else 24
         width = self.width()
-        inset = max(base, (width - self.READING_WIDTH) // 2)
-        self.messages_layout.setContentsMargins(inset, 16, inset, 16)
+        column = min(self.READING_WIDTH, max(0, width - 2 * base))
+        inset = max(base, (width - column) // 2)
+        # The transcript viewport is narrower than the panel by the scrollbar
+        # when it shows; derive the right margin from the real viewport so
+        # card and composer right edges land on the same line either way.
+        viewport = self.scroll.viewport().width() if hasattr(self, "scroll") else width
+        right = viewport - inset - column
+        if right < 0:  # viewport not laid out yet; next resize/range fixes it
+            right = inset
+        margins = self.messages_layout.contentsMargins()
+        if (margins.left(), margins.right()) != (inset, right):
+            self.messages_layout.setContentsMargins(inset, 16, right, 16)
         if hasattr(self, "composer"):
             self.composer.layout().setContentsMargins(inset, 10, inset, 12)
+
+    def eventFilter(self, watched, event) -> bool:
+        if watched is self.scroll.viewport() and event.type() == event.Type.Resize:
+            self._apply_reading_width()
+        return super().eventFilter(watched, event)
 
     def resizeEvent(self, event) -> None:
         super().resizeEvent(event)
         self._apply_reading_width()
+        # The viewport (and its scrollbar) settles after this event; re-derive
+        # the right margin once layout has run so the column stays centred.
+        QTimer.singleShot(0, self._apply_reading_width)
         self._sync_empty_layout()
 
     def _show_conversation(self) -> None:
@@ -1631,6 +1678,8 @@ class ChatPanel(QWidget):
         self.scroll_bottom_btn.setVisible(away)
 
     def _on_range_changed(self, _min: int, maximum: int) -> None:
+        # Scrollbar appearing/disappearing changes the viewport width.
+        self._apply_reading_width()
         # Content grew: keep following unless the user scrolled away.
         if not self._user_scrolled_up:
             self._set_scroll_value(maximum)
@@ -1921,7 +1970,7 @@ class ChatPanel(QWidget):
     def add_system_message(self, text: str) -> None:
         label = QLabel(html.escape(text))
         label.setObjectName("systemMessage")
-        label.setWordWrap(True)
+        _shrinkable(label)
         label.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self._insert(label)
         self._scroll_to_bottom()
@@ -1938,24 +1987,25 @@ class ChatPanel(QWidget):
         from PySide6.QtWidgets import QComboBox
         card = QFrame(self)
         card.setObjectName("approvalCard")
+        card.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred)
         box = QVBoxLayout(card)
         box.setContentsMargins(14, 10, 14, 10)
         box.setSpacing(8)
         hdr = QLabel(title)
         hdr.setObjectName("approvalTitle")
         hdr.setTextFormat(Qt.TextFormat.PlainText)
-        hdr.setWordWrap(True)
+        _shrinkable(hdr)
         box.addWidget(hdr)
         body = QLabel(detail)
         body.setTextFormat(Qt.TextFormat.PlainText)
-        body.setWordWrap(True)
+        _shrinkable(body)
         body.setStyleSheet(f"color: {theme.TEXT_DIM}; font-size: 12px;")
         box.addWidget(body)
         if model_switcher is not None:
             models, current_model, on_retry_model = model_switcher
             sw_lbl = QLabel("Cambiar modelo del mismo provider y reintentar:")
             sw_lbl.setStyleSheet(f"color: {theme.TEXT_DIM}; font-size: 11px;")
-            sw_lbl.setWordWrap(True)
+            _shrinkable(sw_lbl)
             box.addWidget(sw_lbl)
             combo = QComboBox(card)
             combo.setEditable(True)
@@ -1981,7 +2031,7 @@ class ChatPanel(QWidget):
             providers, current_provider, on_retry_provider = provider_switcher
             sw_lbl = QLabel("Cambiar de proveedor y reintentar (otro modelo del mismo proveedor no evita un límite de cuenta):")
             sw_lbl.setStyleSheet(f"color: {theme.TEXT_DIM}; font-size: 11px;")
-            sw_lbl.setWordWrap(True)
+            _shrinkable(sw_lbl)
             box.addWidget(sw_lbl)
             combo = QComboBox(card)
             combo.setMinimumWidth(140)
