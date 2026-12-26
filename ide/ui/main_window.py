@@ -867,7 +867,14 @@ class MainWindow(QMainWindow):
         self.tools_panel.refresh_settings()
         self._update_statusbar()
 
+    def _switch_draft(self, session, previous_folder=None) -> None:
+        folder = self.controller.working_dir
+        self.chat.switch_draft(self._worker_key(previous_folder or folder, self._session_id),
+                               self._worker_key(folder, session))
+        self._last_prompt = ""
+
     def _new_session(self) -> None:
+        self._switch_draft(None)
         # A running turn keeps going in its own branch; this only opens a new one.
         self._worker = None
         self.chat.set_status_ready()
@@ -918,6 +925,7 @@ class MainWindow(QMainWindow):
         self._bash_allow_session = None
         self._bash_allow_sessions.discard(
             (session_id, str(self.controller.working_dir.resolve())))
+        self._switch_draft(session_id)
         self._session_id = session_id
         self._worker = self._running_worker(self.controller.working_dir, session_id)
         self.conversations_panel.set_current(self._session_id, str(self.controller.working_dir.resolve()))
@@ -1600,6 +1608,7 @@ class MainWindow(QMainWindow):
             return
         if was_active:
             self._new_session()
+        self.chat.forget_draft(self._worker_key(folder, session_id))
         self.conversations_panel.refresh()
         self.chat.add_system_message(f"Conversación «{row['title']}» eliminada del historial.")
 
@@ -1845,6 +1854,7 @@ class MainWindow(QMainWindow):
     def _on_workspace_changed(self, *, workspace=None, **_payload) -> None:
         """Refresh every workspace-bound panel from one observable state event."""
         chosen = Path(workspace or self.controller.working_dir).resolve()
+        self._switch_draft(None, _payload.get("previous"))
         if hasattr(self.editor_panel, "reset_workspace"):
             self.editor_panel.reset_workspace()
         else:
@@ -2030,6 +2040,10 @@ class MainWindow(QMainWindow):
             return
         running = self._running_worker(self.controller.working_dir, self._session_id)
         if running is not None:
+            if self.chat._pending_attachments:
+                self.chat.input.setPlainText(prompt)
+                self.chat.add_system_message("Espera a que termine el turno para enviar adjuntos. Los conservé en el borrador.")
+                return
             # Steer like the TUI: queue it for the next step, never cancel.
             if running.queue_steer(prompt):
                 self.chat.add_steer_queued(prompt)

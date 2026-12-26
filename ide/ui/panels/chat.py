@@ -1480,6 +1480,7 @@ class ChatPanel(QWidget):
         c_layout.addWidget(self.composer_notices_container)
 
         self._pending_attachments: list[dict] = []
+        self._drafts: dict[tuple[str, str], tuple[str, list[dict], list[str]]] = {}
         self.attachments_strip = QFrame(composer)
         self.attachments_strip.setObjectName("attachmentsStrip")
         self._attachments_layout = QHBoxLayout(self.attachments_strip)
@@ -1751,6 +1752,23 @@ class ChatPanel(QWidget):
             return
         self._pending_attachments.append({"kind": "bytes", "raw": raw_bytes, "name": filename})
         self._render_attachments_strip()
+
+    def switch_draft(self, previous, current) -> None:
+        """Keep unsent text, clipboard images and keyboard history with their chat."""
+        if previous == current:
+            return
+        text = self.input.toPlainText()
+        if text or self._pending_attachments or self.input._history:
+            self._drafts[previous] = (text, self._pending_attachments, self.input._history)
+        text, self._pending_attachments, self.input._history = self._drafts.pop(current, ("", [], []))
+        self.input._history_index = -1
+        self.input._current_draft = ""
+        self.input.setPlainText(text)
+        self.input.moveCursor(QTextCursor.MoveOperation.End)
+        self._render_attachments_strip()
+
+    def forget_draft(self, key) -> None:
+        self._drafts.pop(key, None)
 
     def take_pending_attachments(self) -> list[dict]:
         items = list(self._pending_attachments)
