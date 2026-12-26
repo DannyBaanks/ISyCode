@@ -5,15 +5,46 @@ from it. Visual only: no git branch is created per conversation. A PR chip
 appears only when the branch/PR association is actually known.
 """
 
+from html import escape
 from pathlib import Path
 
 from PySide6.QtCore import QSize, Qt, QTimer, Signal
-from PySide6.QtGui import QColor, QPainter, QPen
-from PySide6.QtWidgets import (QFrame, QHBoxLayout, QLabel, QMenu, QPushButton,
-                               QScrollArea, QVBoxLayout, QWidget)
+from PySide6.QtGui import QColor, QKeySequence, QPainter, QPen
+from PySide6.QtWidgets import (QFrame, QHBoxLayout, QLabel, QLineEdit, QMenu,
+                               QPushButton, QScrollArea, QSizePolicy, QStyle,
+                               QStyleOptionButton, QStylePainter, QVBoxLayout, QWidget)
 
 from .. import theme
 from ..icons import icon
+
+
+def _one_line(text):
+    return " ".join(str(text or "").split())
+
+
+class _ListButton(QPushButton):
+    """Elide only the display text. Keep the full name for accessibility."""
+
+    def __init__(self, title, suffix=""):
+        super().__init__(title + suffix)
+        self.setAccessibleName(self.text())
+        self.setShortcut(QKeySequence())  # An ampersand in a prompt is not an accelerator.
+        self.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
+        self.setFixedHeight(30)
+        self.setCursor(Qt.CursorShape.PointingHandCursor)
+        self._label = title
+        self._suffix = suffix
+
+    def paintEvent(self, event):
+        option = QStyleOptionButton()
+        self.initStyleOption(option)
+        metrics = self.fontMetrics()
+        rect = self.style().subElementRect(QStyle.SubElement.SE_PushButtonContents, option, self)
+        available = max(0, rect.width() - metrics.horizontalAdvance(self._suffix) - 4)
+        label = metrics.elidedText(self._label, Qt.TextElideMode.ElideRight, available)
+        option.text = (label + self._suffix).replace("&", "&&")
+        painter = QStylePainter(self)
+        painter.drawControl(QStyle.ControlElement.CE_PushButton, option)
 
 
 class _BranchGlyph(QWidget):
@@ -22,23 +53,23 @@ class _BranchGlyph(QWidget):
     def __init__(self, *, active=False, running=False, last=False, parent=None):
         super().__init__(parent)
         self.active, self.running, self.last = active, running, last
-        self.setFixedSize(22, 30)
+        self.setFixedSize(24, 32)
 
     def paintEvent(self, _event):  # noqa: N802 (Qt API)
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
         trunk = QColor(theme.ACCENT if self.active else theme.BORDER)
         painter.setPen(QPen(trunk, 2))
-        painter.drawLine(7, 0, 7, 15 if self.last else 30)
-        painter.drawArc(7, 3, 12, 24, 0, 90 * 16)
-        node = QColor(theme.ACCENT if (self.active or self.running) else theme.TEXT_FAINT)
+        painter.drawLine(7, 0, 7, 16 if self.last else 32)
+        painter.drawArc(-5, 4, 24, 24, 0, 90 * 16)
+        node = QColor(theme.OK if self.running else theme.ACCENT if self.active else theme.TEXT_FAINT)
         painter.setBrush(node)
         painter.setPen(QPen(node, 1))
         radius = 4 if self.active else 3
-        painter.drawEllipse(19 - radius, 15 - radius, radius * 2, radius * 2)
+        painter.drawEllipse(19 - radius, 16 - radius, radius * 2, radius * 2)
         if self.running:
             painter.setBrush(QColor(theme.BG))
-            painter.drawEllipse(17, 13, 4, 4)
+            painter.drawEllipse(17, 14, 4, 4)
 
 
 class ConversationsPanel(QWidget):
@@ -61,6 +92,27 @@ class ConversationsPanel(QWidget):
         self._current: str | None = None
         self._current_folder: str | None = None
         self._collapsed: set[str] = set()
+        self._filtered_collapsed: set[str] = set()
+        self._draft = False
+        self._snapshot = []
+        self._boxes = {}
+        self._restore = QTimer(self)
+        self._restore.setSingleShot(True)
+        self._restore.timeout.connect(self._restore_position)
+        self._position = 0
+        self._reveal = False
+        self.setStyleSheet(f"""
+            QPushButton#ideAddFolder, QPushButton#newInFolder {{
+                padding: 0; border: none; background: transparent; border-radius: 6px;
+            }}
+            QPushButton#ideAddFolder:hover, QPushButton#newInFolder:hover,
+            QPushButton#newInFolder:focus {{ background: {theme.SURFACE_3}; }}
+            QPushButton#repoBranchHeader[active="true"] {{ color: {theme.ACCENT}; }}
+            QFrame#conversationBranchActive {{ background: {theme.ACCENT_DIM}; }}
+            QPushButton#conversationBranchTitle {{ font-size: {theme.FONT_SM}px; }}
+            QPushButton#conversationBranchTitle:focus {{ color: {theme.ACCENT}; }}
+            QLineEdit#conversationFilter {{ font-size: {theme.FONT_SM}px; padding: 4px; }}
+        """)
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 6, 0, 0)
         layout.setSpacing(4)
@@ -72,21 +124,26 @@ class ConversationsPanel(QWidget):
         self.new_button.clicked.connect(self.new_requested.emit)
         layout.addWidget(self.new_button)
         title_row = QHBoxLayout()
-        title_row.setContentsMargins(10, 10, 6, 2)
+        title_row.setContentsMargins(0, 6, 0, 4)
         title_row.setSpacing(4)
-        title = QLabel("Repos · conversaciones")
-        title.setObjectName("sectionTitle")
-        title_row.addWidget(title, 1)
-        self.add_folder_button = QPushButton("+")
+        self.search = QLineEdit()
+        self.search.setObjectName("conversationFilter")
+        self.search.setPlaceholderText("Filtrar conversaciones")
+        self.search.setAccessibleName("Filtrar por proyecto, conversación, rama o PR")
+        self.search.addAction(icon("search"), QLineEdit.ActionPosition.LeadingPosition)
+        self.search.setClearButtonEnabled(True)
+        self.search.textChanged.connect(self._filter_changed)
+        title_row.addWidget(self.search, 1)
+        self.add_folder_button = QPushButton()
+        self.add_folder_button.setIcon(icon("folder"))
         self.add_folder_button.setObjectName("ideAddFolder")
-        self.add_folder_button.setFixedSize(24, 24)
+        self.add_folder_button.setFixedSize(30, 30)
         self.add_folder_button.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.add_folder_button.setToolTip("Agregar una carpeta al sidebar")
+        self.add_folder_button.setToolTip("Abrir carpeta · Ctrl+O")
         self.add_folder_button.setAccessibleName("Agregar carpeta")
         self.add_folder_button.clicked.connect(self.add_folder_requested.emit)
         title_row.addWidget(self.add_folder_button)
         layout.addLayout(title_row)
-        self.title = title
         self.hint = QLabel("Aún no hay conversaciones.")
         self.hint.setWordWrap(True)
         self.hint.setContentsMargins(10, 0, 10, 0)
@@ -100,17 +157,25 @@ class ConversationsPanel(QWidget):
         self._body_layout = QVBoxLayout(self._body)
         self._body_layout.setContentsMargins(4, 2, 4, 8)
         self._body_layout.setSpacing(2)
+        self._body_layout.addStretch(1)
         self.scroll.setWidget(self._body)
         layout.addWidget(self.scroll, 1)
         # Compatibility for tests/callers that poked the old list widget.
         self.list_widget = self.scroll
         self.refresh()
 
-    def set_current(self, session_id: str | None, folder: str | None = None) -> None:
+    def set_current(self, session_id: str | None, folder: str | None = None,
+                    *, draft=False, reveal=False) -> None:
+        self._draft = draft
         self._current = session_id
         if folder is not None:
             self._current_folder = folder
-        self.refresh()
+        if reveal:
+            self._collapsed.discard(self._current_folder)
+            self.search.blockSignals(True)
+            self.search.clear()
+            self.search.blockSignals(False)
+        self.refresh(reveal=reveal)
 
     def _groups(self) -> list[dict]:
         if self.groups_provider is not None:
@@ -120,32 +185,73 @@ class ConversationsPanel(QWidget):
                 pass
         folder = str(self.controller.working_dir)
         return [{"folder": folder, "label": Path(folder).name or folder,
-                 "sessions": self.controller.conversations.list(),
+                 "sessions": self.controller.conversations.list(creation_order=True),
                  "current": True, "running": set()}]
 
-    def refresh(self):
-        bar = self.scroll.verticalScrollBar()
-        scroll = bar.value()
-        while self._body_layout.count():
-            item = self._body_layout.takeAt(0)
-            widget = item.widget()
-            if widget is not None:
-                # Unparent now: deleteLater alone leaves ghost rows visible
-                # (and findable) until Qt processes the deferred delete.
-                widget.hide()
-                widget.setParent(None)
-                widget.deleteLater()
-        groups = self._groups()
-        total = sum(len(g.get("sessions") or []) for g in groups)
-        self.hint.setVisible(total == 0)
-        for group in groups:
-            self._body_layout.addWidget(self._group_widget(group))
-        self._body_layout.addStretch(1)
-        if scroll:
-            # Rebuilding the rows must not throw the list back to the top.
-            QTimer.singleShot(0, lambda: bar.setValue(min(scroll, bar.maximum())))
+    def refresh(self, *, reveal=False):
+        self._snapshot = self._groups()
+        self._render(reveal=reveal)
 
-    def _group_widget(self, group: dict) -> QWidget:
+    def _filter_changed(self):
+        # Search the visible metadata locally, without opening any databases.
+        self._filtered_collapsed.clear()
+        self._render(reset=True)
+
+    @staticmethod
+    def _pr_label(session):
+        return f"PR #{session['pr_number']}" if session.get("pr_number") else ""
+
+    def _render(self, *, reveal=False, reset=False):
+        if reset or not self._restore.isActive():
+            self._position = 0 if reset else self.scroll.verticalScrollBar().value()
+        self._reveal = reveal or (self._reveal and not reset)
+        query = self.search.text().strip().casefold()
+        previous, self._boxes = self._boxes, {}
+        insertions = []
+        for group in self._snapshot:
+            folder = group["folder"]
+            current = folder == self._current_folder
+            sessions = list(group.get("sessions") or [])
+            if current and self._draft:
+                sessions.append({"id": None, "title": "Nueva conversación"})
+            if query and query not in str(group.get("label", "")).casefold():
+                sessions = [s for s in sessions if query in
+                            f"{_one_line(s.get('title'))} {s.get('branch', '')} {self._pr_label(s)}".casefold()]
+                if not sessions:
+                    continue
+            collapsed = folder in (self._filtered_collapsed if query else self._collapsed)
+            visible = dict(group, sessions=sessions)
+            key = (visible, collapsed, self._current if current else None)
+            old = previous.get(folder)
+            if old and old[0] == key:
+                _, box = previous.pop(folder)
+            else:
+                box = self._group_widget(visible, collapsed)
+                insertions.append((len(self._boxes), box))
+            self._boxes[folder] = (key, box)
+        for _, box in previous.values():
+            box.hide()
+            box.setParent(None)
+            box.deleteLater()
+        # Discard stale widgets before indexing into the surviving layout.
+        for index, box in insertions:
+            self._body_layout.insertWidget(index, box)
+        if insertions:
+            for _, box in self._boxes.values():
+                box.raise_()
+        self.hint.setText("Sin coincidencias" if query else "Aún no hay proyectos.")
+        self.hint.setVisible(not self._boxes)
+        self._restore.start(0)
+
+    def _restore_position(self):
+        self.scroll.verticalScrollBar().setValue(self._position)
+        if self._reveal:
+            self._reveal = False
+            active = self._body.findChild(QFrame, "conversationBranchActive")
+            if active is not None:
+                self.scroll.ensureWidgetVisible(active, 0, 6)
+
+    def _group_widget(self, group: dict, collapsed: bool) -> QWidget:
         folder = str(group.get("folder") or "")
         sessions = list(group.get("sessions") or [])
         running = set(group.get("running") or set())
@@ -153,27 +259,34 @@ class ConversationsPanel(QWidget):
         box.setObjectName("repoBranchGroup")
         layout = QVBoxLayout(box)
         layout.setContentsMargins(2, 2, 2, 4)
-        layout.setSpacing(1)
-        collapsed = folder in self._collapsed
-        header = QPushButton()
-        header.setObjectName("repoBranchHeader")
-        label = group.get("label") or Path(folder).name or "Sin carpeta"
+        layout.setSpacing(0)
+        heading = QHBoxLayout()
+        heading.setSpacing(2)
+        label = _one_line(group.get("label") or Path(folder).name or "Sin carpeta")
         marker = "▸" if collapsed else "▾"
         live = f" · {len(running)} corriendo" if running else ""
-        header.setText(f"{marker}  {label}  ·  {len(sessions)}{live}")
+        total = sum(s["id"] is not None for s in sessions)
+        header = _ListButton(f"{marker}  {label}", f"  ·  {total}{live}")
+        header.setObjectName("repoBranchHeader")
+        header.setProperty("active", bool(group.get("current")))
         header.setToolTip(folder or "Conversaciones sin carpeta")
-        header.setCursor(Qt.CursorShape.PointingHandCursor)
         header.clicked.connect(lambda _=False, f=folder: self._toggle(f))
         header.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
         header.customContextMenuRequested.connect(
-            lambda pos, g=group, h=header: self._folder_menu(g).exec(h.mapToGlobal(pos)))
-        layout.addWidget(header)
+            lambda pos: self._popup(self._folder_menu(group), header.mapToGlobal(pos)))
+        heading.addWidget(header, 1)
+        new = QPushButton()
+        new.setObjectName("newInFolder")
+        new.setIcon(icon("plus"))
+        new.setFixedSize(28, 28)
+        new.setCursor(Qt.CursorShape.PointingHandCursor)
+        new.setAccessibleName(f"Nueva conversación en {label}")
+        new.setToolTip(new.accessibleName())
+        new.clicked.connect(lambda: self.new_in_folder.emit(folder))
+        heading.addWidget(new)
+        layout.addLayout(heading)
         if collapsed:
             return box
-        if not sessions:
-            empty = QLabel("    sin conversaciones")
-            empty.setObjectName("repoMetadata")
-            layout.addWidget(empty)
         for index, session in enumerate(sessions):
             layout.addWidget(self._branch_row(group, session,
                                               running=session["id"] in running,
@@ -181,8 +294,14 @@ class ConversationsPanel(QWidget):
         return box
 
     def _toggle(self, folder: str) -> None:
-        self._collapsed.symmetric_difference_update({folder})
-        self.refresh()
+        collapsed = self._filtered_collapsed if self.search.text().strip() else self._collapsed
+        collapsed.symmetric_difference_update({folder})
+        self._render()
+
+    @staticmethod
+    def _popup(menu, position):
+        menu.aboutToHide.connect(menu.deleteLater)
+        menu.popup(position)
 
     def _branch_row(self, group: dict, session: dict, *, running: bool, last: bool) -> QWidget:
         folder = str(group.get("folder") or "")
@@ -191,37 +310,36 @@ class ConversationsPanel(QWidget):
         row = QFrame()
         row.setObjectName("conversationBranchActive" if active else "conversationBranch")
         layout = QHBoxLayout(row)
-        layout.setContentsMargins(6, 1, 4, 1)
+        layout.setContentsMargins(6, 0, 4, 0)
         layout.setSpacing(4)
         layout.addWidget(_BranchGlyph(active=active, running=running, last=last))
-        title = (session.get("title") or "Sin título").strip()
-        button = QPushButton(title)
+        title = _one_line(session.get("title")) or "Sin título"
+        button = _ListButton(title)
         button.setObjectName("conversationBranchTitle")
-        button.setCursor(Qt.CursorShape.PointingHandCursor)
+        layout.addWidget(button, 1)
+        if session["id"] is None:
+            button.setToolTip("Borrador · se guarda al enviar")
+            button.clicked.connect(lambda: self.new_in_folder.emit(folder))
+            return row
+        branch = _one_line(session.get("branch"))
+        pr = session.get("pr_number")
         when = str(session.get("updated") or "")[:16].replace("T", " ")
-        state = "corriendo" if running else ""
-        button.setToolTip("\n".join(x for x in (title, folder, when, state,
-                            f"{session.get('provider','')} · {session.get('model','')}") if x.strip(" ·")))
-        button.clicked.connect(lambda _=False, f=folder, s=session["id"]: self._select(f, s))
+        model = " · ".join(filter(None, (session.get("provider"), session.get("model"))))
+        details = " · ".join(filter(None, (when, "En curso" if running else "", model)))
+        lines = (title, branch, details)
+        button.setToolTip("<qt>" + "<br>".join(escape(line) for line in lines if line) + "</qt>")
+        button.clicked.connect(lambda: self._select(folder, session["id"]))
         for widget in (row, button):
             widget.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
             widget.customContextMenuRequested.connect(
-                lambda pos, g=group, ses=session, r=running, w=widget:
-                self._conversation_menu(g, ses, running=r).exec(w.mapToGlobal(pos)))
-        layout.addWidget(button, 1)
-        branch = str(session.get("branch") or "").strip()
-        pr = session.get("pr_number")
-        if branch or pr:
-            chip_text = f"{branch} · PR #{pr}" if branch and pr else (f"PR #{pr}" if pr else branch)
-            chip = QPushButton(chip_text)
+                lambda pos, w=widget: self._popup(self._conversation_menu(group, session, running=running),
+                                                 w.mapToGlobal(pos)))
+        if pr:
+            chip = QPushButton(self._pr_label(session))
             chip.setObjectName("conversationPrChip")
             chip.setCursor(Qt.CursorShape.PointingHandCursor)
-            state_text = str(session.get("pr_state") or "")
-            chip.setToolTip(f"Rama {branch}" + (f" · PR #{pr} {state_text}" if pr else ""))
-            if pr:
-                chip.clicked.connect(lambda _=False, f=folder, n=int(pr): self.pr_requested.emit(f, n))
-            else:
-                chip.setEnabled(False)
+            chip.setToolTip(f"{branch} · PR #{pr} {session.get('pr_state', '')}")
+            chip.clicked.connect(lambda: self.pr_requested.emit(folder, int(pr)))
             layout.addWidget(chip)
         return row
 
@@ -248,7 +366,7 @@ class ConversationsPanel(QWidget):
         remove = menu.addAction("Quitar del sidebar…",
                                 lambda: self.folder_remove_requested.emit(folder))
         if group.get("current"):
-            # The current workspace always heads the sidebar; removing its
+            # The current workspace always stays in the sidebar; removing its
             # registry link would not hide it, so say so instead of faking it.
             remove.setEnabled(False)
             remove.setToolTip("Es la carpeta abierta ahora; abre otra para poder quitar esta del sidebar.")

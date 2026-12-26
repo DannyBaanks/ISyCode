@@ -195,6 +195,14 @@ las anteriores. Al reabrir se restauran el proveedor y modelo guardados. Si la
 conexión falta o cambió su protocolo, se bloquea el envío hasta elegir un
 reemplazo explícito. Elegirlo enviará el historial a esa conexión.
 
+Los proyectos conservan el orden en que aparecen durante la sesión. Cada chat
+nuevo queda al final de su proyecto, incluso si otro recibe una respuesta.
+Usa **+** junto al proyecto o **Ctrl+N** en el actual. Verás un borrador al
+final de la lista. Se guarda en el historial al enviar el primer mensaje.
+El filtro busca por proyecto, título, rama o número de PR. Al limpiarlo se
+recuperan los grupos plegados. Pasa el puntero sobre el título para leerlo
+completo y consultar la rama. El clic derecho permite renombrar o duplicar.
+
 Puedes cambiar de conversación mientras el agente trabaja. En la interfaz gráfica,
 cada proyecto y conversación conserva en memoria su borrador de chat con sus
 adjuntos. Vuelve a esa conversación para enviarlos. Si vas a cerrar la
@@ -222,7 +230,7 @@ tarjetas y el diff siguen siendo la referencia.
 | Líneas que vuelan | Un cambio aprobado va a su casa cuando de verdad se aplicó. Uno rechazado cae y desaparece. |
 | Gato | Camina mientras espera al modelo, olfatea al leer, teclea al escribir, corre con un comando, levanta la pata si espera tu permiso y duerme en reposo. Se ondula y dice `RAM 91%` o `CPU 97%` cuando tu PC da un salto de memoria o procesador, o casi se queda sin ella. |
 | Marea | El borde de la caja de texto sube con el texto que llega del modelo. Quieto significa que no llega nada. |
-| Haz | El faro barre la ventana al cambiar de proyecto. |
+| Haz | Al abrir otra carpeta con **Ctrl+O** puede aparecer un barrido visual. El selector de proyectos y los chats cambian directamente. La bahía muestra las carpetas existentes, incluida `native` cuando forma parte del proyecto. |
 | Constelación | En **Pruebas**, una estrella por prueba y una constelación por archivo; roja si falló. Lee salidas de pytest y unittest. Con otras no aparece. Pasados 400 resultados muestra todos los fallos y una muestra del resto. |
 
 En **Ajustes → Animaciones** eliges **Según tu sistema**, **Completas**, **Sin

@@ -251,11 +251,14 @@ class ConversationStore:
                        (identifier, title[:160], now, now, provider, model, protocol, branch, pr_number, pr_state))
         return identifier
 
-    def list(self) -> list[dict]:
+    def list(self, *, creation_order: bool = False) -> list[dict]:
         if not self.path.exists():
             return []
         with self._connection() as db:
-            return [dict(row) for row in db.execute("SELECT * FROM sessions ORDER BY updated DESC")]
+            # Several chats can share a timestamp. Insertion breaks ties in the
+            # sidebar, while startup and other callers still resume by activity.
+            order = "created, rowid" if creation_order else "updated DESC"
+            return [dict(row) for row in db.execute("SELECT * FROM sessions ORDER BY " + order)]
 
     def rename(self, session: str, title: str) -> str:
         """Rename one conversation in this store; nothing outside it moves."""

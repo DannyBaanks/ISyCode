@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from PySide6.QtCore import Qt, Signal, QSize
+from PySide6.QtGui import QPainter
 from PySide6.QtWidgets import (QButtonGroup, QFrame, QHBoxLayout, QLabel,
                                QPushButton, QSizePolicy, QSplitter,
                                QStackedWidget, QTabWidget, QVBoxLayout, QWidget)
@@ -30,8 +31,22 @@ NAV_SECTIONS = (
 PRIMARY_TITLES = ("Conversaciones", "Editor", "GitHub", "Procesos", "Espacios")
 ADVANCED_TITLES = ("ISyMCP", "Tool calls", "Tests", "Evidence", "Status", "Policy", "Terminal")
 FOOTER_TITLES = ("Config", "Ajustes")
-NAV_WIDTH = 232
+NAV_WIDTH = 264
 NAV_COMPACT_WIDTH = 58
+
+
+class _ConversationTitle(QLabel):
+    """Keep the original text accessible even when the window is narrow."""
+
+    def setText(self, text):
+        super().setText(" ".join(text.split()))
+
+    def paintEvent(self, event):
+        rect = self.contentsRect()
+        line = self.fontMetrics().elidedText(self.text(), Qt.TextElideMode.ElideRight, rect.width())
+        painter = QPainter(self)
+        painter.setPen(self.palette().windowText().color())
+        painter.drawText(rect, Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter, line)
 
 
 class DesktopShell(QWidget):
@@ -150,10 +165,9 @@ class DesktopShell(QWidget):
         whole.setSpacing(0)
         top = QHBoxLayout()
         top.setContentsMargins(18, 10, 18, 10)
-        self.conversation_title = QLabel(title)
+        self.conversation_title = _ConversationTitle(title)
         self.conversation_title.setObjectName("conversationTitle")
         self.conversation_title.setTextFormat(Qt.TextFormat.PlainText)
-        self.conversation_title.setWordWrap(True)
         self.conversation_title.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
         top.addWidget(self.conversation_title, 1)
         group = QButtonGroup(self)
