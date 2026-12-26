@@ -560,7 +560,7 @@ class LocalActions(GitSyncService):
             raise GitHubError("GitHub rechazó la rama nueva (¿ya existe con otros commits?). Tu carpeta sigue igual.")
         return name
 
-    async def force_with_lease(self, repo: str, expected_target: str, *, operator_approved=False) -> dict:
+    async def force_with_lease(self, repo: str, expected_target: str, *, reviewed=None, operator_approved=False) -> dict:
         """Overwrite GitHub's branch with yours, only if it is still exactly where you saw it.
         A rescue branch pins your head first; the remote commits it replaces are named by the UI."""
         if operator_approved is not True:
@@ -568,9 +568,11 @@ class LocalActions(GitSyncService):
         info = await self.divergence(repo)
         if info["target"] != expected_target:
             raise GitHubError("GitHub cambió desde que lo viste; no se forzó nada. Vuelve a revisar la divergencia.")
+        if not reviewed or any(reviewed.get(key) != info[key] for key in ("head", "branch", "remote", "target")):
+            raise GitHubError("Cambió la rama, el commit o el remoto. Vuelve a revisar la divergencia.")
         rescue = await self._rescue_branch(info["branch"], info["head"])
         lease = f"--force-with-lease=refs/heads/{info['branch']}:{expected_target}"
-        result = await self._git(["push", lease, info["remote"], f"HEAD:refs/heads/{info['branch']}"],
+        result = await self._git(["push", lease, info["remote"], f"{info['head']}:refs/heads/{info['branch']}"],
                                  network=True, allow_failure=True)
         if result.returncode:
             raise GitHubError("GitHub rechazó el force-with-lease (protección de rama o cambió en el intento). No se forzó nada.")

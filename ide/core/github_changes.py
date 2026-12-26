@@ -234,8 +234,10 @@ class ReviewedActions(LocalActions):
     async def tracked(self, paths) -> list[str]:
         found = []
         for name in paths:
-            result = await self._git(["ls-files", "--error-unmatch", "--", name], allow_failure=True)
-            if result.returncode == 0:
+            result = await self._git(["ls-files", "-z", "--", ":(literal)" + name])
+            if result.stdout:
+                if result.stdout != os.fsencode(name) + b"\0":
+                    raise GitHubError("La selección contiene varias rutas. Elige archivos individuales.")
                 found.append(name)
         return found
 
@@ -291,5 +293,5 @@ class ReviewedActions(LocalActions):
             raise GitHubError("Falta tu confirmación para dejar de rastrear eso.")
         found = await self.tracked(paths)
         if found:
-            await self._git(["rm", "--cached", "-r", "--", *found])
+            await self._git(["rm", "--cached", "--", *(":(literal)" + p for p in found)])
         return found

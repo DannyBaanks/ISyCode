@@ -1233,6 +1233,9 @@ class GitHubPanel(QWidget):
                 if sure.exec() != QDialog.DialogCode.Accepted:
                     self._set_notice("No se forzó nada.")
                     return
+            if (repo, folder) != (self._selected_repo, self._selected_folder):
+                self._set_notice("Cambió la carpeta seleccionada. Vuelve a comprobar la rama.")
+                return
             self._diverged_do(info, choice)
 
         self._job(lambda: sync.divergence(repo), ask, notice="Comprobando la divergencia con GitHub…")
@@ -1257,7 +1260,7 @@ class GitHubPanel(QWidget):
                       done(f"Integrado con {choice}; ya puedes subir {info['branch']} (rescate guardado)."),
                       mutating=True, notice="Integrando los commits de GitHub…")
         elif choice == "force":
-            self._job(lambda: sync.force_with_lease(repo, info["target"], operator_approved=True),
+            self._job(lambda: sync.force_with_lease(repo, info["target"], reviewed=info, operator_approved=True),
                       done(f"{info['branch']} en GitHub ya es tu versión (force-with-lease, rescate guardado)."),
                       mutating=True, notice="Forzando con lease…")
         else:
