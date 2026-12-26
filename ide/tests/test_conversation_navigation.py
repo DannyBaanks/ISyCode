@@ -2,6 +2,7 @@
 import sqlite3
 
 import pytest
+from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QFrame, QPushButton
 
 from core.conversations import ConversationStore
@@ -63,6 +64,37 @@ def test_chronology_is_independent_of_activity_and_titles_fit(menu, qtbot):
     assert titles(panel)[-1] == "Renombrada"
     assert headers(panel)[0].mapTo(panel, headers(panel)[0].rect().center()).y() < headers(panel)[1].mapTo(
         panel, headers(panel)[1].rect().center()).y()
+
+
+def test_new_chat_shortcut_has_one_owner_and_returns_from_connections(menu, qtbot):
+    win, panel, *_ = menu
+    win.activateWindow()
+    win.chat.input.setFocus()
+    qtbot.waitUntil(win.isActiveWindow)
+    ctrl = Qt.KeyboardModifier.ControlModifier
+    qtbot.keyClick(win.chat.input, Qt.Key.Key_P, ctrl | Qt.KeyboardModifier.ShiftModifier)
+    qtbot.waitUntil(win.config_panel.isVisible)
+    assert win._session_id is not None
+    qtbot.keyClick(win, Qt.Key.Key_N, ctrl)
+    qtbot.waitUntil(win.chat.input.hasFocus)
+    assert win._session_id is None
+    assert panel.isVisible() and titles(panel).count("Nueva conversación") == 1
+
+
+def test_history_fits_small_laptop_with_wide_tools_hidden(menu, qtbot):
+    win, panel, *_ = menu
+    win.resize(1024, 768)
+    qtbot.wait(30)
+    assert win.width() == 1024
+    assert panel.isVisible()
+    assert panel.scroll.horizontalScrollBar().maximum() == 0
+    assert win.chat.width() >= 760
+    win.resize(920, 768)
+    qtbot.wait(30)
+    assert not panel.isVisible()
+    win.resize(1360, 850)
+    qtbot.wait(30)
+    assert panel.isVisible()
 
 
 def test_local_filter_preserves_collapse_and_pr_link(menu, monkeypatch):

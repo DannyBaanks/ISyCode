@@ -49,6 +49,17 @@ class _ConversationTitle(QLabel):
         painter.drawText(rect, Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter, line)
 
 
+class _PageStack(QStackedWidget):
+    """A hidden tools page must not set the width of the conversation."""
+
+    def minimumSizeHint(self):
+        size = super().minimumSizeHint()
+        page = self.currentWidget()
+        if page is not None:
+            size.setWidth(max(page.minimumWidth(), page.minimumSizeHint().width()))
+        return size
+
+
 class DesktopShell(QWidget):
     view_changed = Signal(str)
 
@@ -130,7 +141,8 @@ class DesktopShell(QWidget):
         for title in FOOTER_TITLES:
             nav.addWidget(nav_button(title))
         layout.addWidget(self.navigation)
-        self.pages = QStackedWidget()
+        self.pages = _PageStack()
+        self.pages.currentChanged.connect(self.pages.updateGeometry)
         self.pages.setObjectName("idePages")
         layout.addWidget(self.pages, 1)
 
@@ -170,6 +182,7 @@ class DesktopShell(QWidget):
         self.conversation_title.setTextFormat(Qt.TextFormat.PlainText)
         self.conversation_title.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
         top.addWidget(self.conversation_title, 1)
+        top.addSpacing(10)
         group = QButtonGroup(self)
         group.setExclusive(True)
         self.conversation_button = QPushButton("Conversación")
@@ -419,9 +432,10 @@ class DesktopShell(QWidget):
 
     def resizeEvent(self, event):
         super().resizeEvent(event)
-        compact = self.width() < 1100
+        compact = self.width() < 1000
         self._nav_compact = compact
-        width = NAV_COMPACT_WIDTH if compact else NAV_WIDTH
+        # Reserve room for the composer before growing the history rail.
+        width = NAV_COMPACT_WIDTH if compact else min(NAV_WIDTH, max(232, self.width() - 780))
         if self.navigation.width() != width:
             self.navigation.setFixedWidth(width)
             for heading in self.navigation.findChildren(QLabel, "navigationSection"):

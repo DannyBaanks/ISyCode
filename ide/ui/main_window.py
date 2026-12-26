@@ -455,6 +455,10 @@ class MainWindow(QMainWindow):
         new_sess_act.setShortcut(QKeySequence("Ctrl+N"))
         providers_action = menu.addAction("Conexiones y modelos…", self.open_providers)
         providers_action.setShortcut(QKeySequence("Ctrl+Shift+P"))
+        # The window already owns both QShortcuts. Scope the menu copies to
+        # the menu itself or Qt rejects the keystroke as ambiguous.
+        for action in (new_sess_act, providers_action):
+            action.setShortcutContext(Qt.ShortcutContext.WidgetShortcut)
         providers_action.setToolTip("Abrir conexiones y modelos")
         menu.addAction("Administrador de espacios", lambda: self.panel_bar.show_title("Espacios"))
         menu.addAction("GitHub y carpetas", lambda: self.panel_bar.show_title("GitHub"))
