@@ -198,6 +198,7 @@ class MainWindow(QMainWindow):
         self._provider_replacement_required = False
         self._pending_new_session = False
         self._close_retries = 0
+        self._restart_requested = False
         self._quick_open_dialog = None
         self.ui_preferences = UiPreferences()
         self.controller.ui_state_bus.connect("workspace_changed", self._on_workspace_changed)
@@ -1623,7 +1624,7 @@ class MainWindow(QMainWindow):
         if hasattr(self.evidence_panel, "refresh_receipts"):
             self.evidence_panel.refresh_receipts()
         if self.editor_panel.current_path and not self.editor_panel.dirty():
-            self.editor_panel.open_file(str(self.editor_panel.current_path))
+            self.editor_panel.reload_current_file()
 
     def _github_busy(self) -> bool:
         """Only what writes holds the agent; the queries of the GitHub view run next to it."""
@@ -1825,7 +1826,7 @@ class MainWindow(QMainWindow):
         if self._github_busy() or self._host_tool_busy():
             self.chat.add_system_message("Espera a que termine la operación Git de esta carpeta antes de cambiar de proyecto. Los turnos del agente siguen en su branch.")
             return
-        if self.editor_panel.dirty():
+        if self.editor_panel.unsaved():
             self.chat.add_system_message("Conserva o guarda el borrador del editor antes de cambiar de proyecto.")
             return
         if Path(chosen).resolve() == self.controller.working_dir.resolve():
@@ -2372,7 +2373,7 @@ class MainWindow(QMainWindow):
             for path in paths[:8]:
                 self._land_change(str(path))
             if self.editor_panel.current_path and any((self.controller.working_dir / path).resolve() == self.editor_panel.current_path.resolve() for path in paths) and not self.editor_panel.dirty():
-                self.editor_panel.open_file(str(self.editor_panel.current_path))
+                self.editor_panel.reload_current_file()
                 self._refresh_diff()
 
     def _on_session_done(self, session_id: str, worker=None) -> None:
@@ -2568,7 +2569,7 @@ class MainWindow(QMainWindow):
         return still_running
 
     def close(self) -> bool:
-        if not self.isVisible():
+        if not self.isVisible() and not self.editor_panel.unsaved():
             still_running = self._shutdown_workers_and_terminal()
             for worker in still_running:
                 try:
@@ -2581,12 +2582,16 @@ class MainWindow(QMainWindow):
 
     def _restart(self) -> None:
         """Close as always; ui.main starts the same command again once everything is saved."""
-        QApplication.instance().setProperty("restart", True)
+        self._restart_requested = True
         self.close()
 
     def closeEvent(self, event) -> None:
         # P0-1: a running QThread destroyed with its parent aborts the process (SIGABRT).
         retries = int(getattr(self, "_close_retries", 0))
+        if not retries and not self.editor_panel.confirm_close():
+            self._restart_requested = False
+            event.ignore()
+            return
         still_running = self._shutdown_workers_and_terminal()
         if still_running:
             if retries < self.CLOSE_MAX_RETRIES:
@@ -2594,7 +2599,7 @@ class MainWindow(QMainWindow):
                 # user never sees a hang, but we never destroy a running QThread either.
                 self._close_retries = retries + 1
                 event.ignore()
-                QTimer.singleShot(100, self.close)
+                QTimer.singleShot(100, self, self.close)
                 return
             # Exhausted retries: keep the workers alive (orphan them from the window so
             # Qt does not delete a running thread) and let the window close.
@@ -2607,6 +2612,8 @@ class MainWindow(QMainWindow):
         self._close_retries = 0
         self.close_all_panel_windows()
         super().closeEvent(event)
+        if event.isAccepted() and self._restart_requested:
+            QApplication.instance().setProperty("restart", True)
 
     def keyPressEvent(self, event) -> None:
         key = event.key()
