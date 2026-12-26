@@ -57,15 +57,31 @@ def _result_text(raw) -> str:
 def replay_segments(wire, events) -> list[dict]:
     """One turn as the user saw it live: text and tool cards in their real order.
 
-    The wire of a turn carries the whole history, so only what follows its last
-    user message belongs to the turn. Tool events add success, error code and
+    The wire includes prior turns. A steer or a tool result within this turn
+    is not a new prompt. Tool events add success, error code and
     duration, and cover calls whose wire was lost to a provider change: those
     cards say their arguments were not kept instead of pretending there were
     no tools. This is a view; nothing here feeds back into the model history.
     """
     messages = [m for m in (wire or []) if isinstance(m, dict)]
-    last_user = max((i for i, m in enumerate(messages) if m.get("role") == "user"), default=-1)
-    tail = messages[last_user + 1:]
+    steers = [payload.get("text") for event in (events or [])
+              if (payload := event.get("payload") or event).get("type") == "user_steer"]
+    start = 0
+    steer_indices = set()
+    for i in reversed(range(len(messages))):
+        message = messages[i]
+        if message.get("role") != "user":
+            continue
+        content = message.get("content")
+        if isinstance(content, list) and content and all(
+                isinstance(part, dict) and part.get("type") == "tool_result" for part in content):
+            continue
+        if steers and content == steers[-1]:
+            steers.pop()
+            steer_indices.add(i)
+            continue
+        start = i + 1
+        break
     finished, started = {}, {}
     for event in events or []:
         payload = event.get("payload") or event
@@ -84,7 +100,10 @@ def replay_segments(wire, events) -> list[dict]:
             cards[made["call_id"]] = made
         return made
 
-    for message in tail:
+    for i, message in enumerate(messages[start:], start):
+        if i in steer_indices:
+            segments.append({"kind": "steer", "text": message["content"]})
+            continue
         role = message.get("role")
         content = message.get("content")
         if role == "assistant":
@@ -409,6 +428,19 @@ class ConversationStore:
             db.execute("UPDATE turns SET status=?,wire=?,updated=? WHERE id=? AND status='running'",
                        (status, json.dumps(wire, ensure_ascii=False), utc_now(), turn))
 
+    def can_resume(self, session: str, turn: str, prompt: str) -> bool:
+        """Only resume the actual failed attempt, never a matching old prompt."""
+        with self._connection() as db:
+            row = db.execute(
+                "SELECT id,status FROM turns WHERE session=? ORDER BY created DESC,rowid DESC LIMIT 1",
+                (session,)).fetchone()
+            if not row or row["id"] != turn or row["status"] not in {"failed", "interrupted", "cancelled"}:
+                return False
+            first = db.execute(
+                "SELECT content FROM messages WHERE session=? AND turn=? AND role='user' ORDER BY seq LIMIT 1",
+                (session, turn)).fetchone()
+            return bool(first and first["content"] == prompt)
+
     def turn_status(self, session: str) -> str:
         with self._connection() as db:
             row = db.execute("SELECT status,pid,process_start FROM turns WHERE session=? ORDER BY created DESC LIMIT 1", (session,)).fetchone()
@@ -504,6 +536,7 @@ class ConversationService:
 
     def __init__(self, store: ConversationStore):
         self.store = store
+        self.turn_id = ""
 
     @property
     def compact_dir(self) -> Path:
@@ -536,7 +569,9 @@ class ConversationService:
         config = agent.ctx.provider_config or agent.provider_registry.get_config(agent.ctx.provider_name, agent.ctx.model or None)
         agent.ctx.provider_config = config
         try:
+            self.turn_id = ""
             turn = self.store.begin(agent.session_id, prompt, config.name, config.model, config.provider_type)
+            self.turn_id = turn
         except Exception as exc:
             try:
                 self.store.append_diagnostic(agent.session_id, agent_failure(exc, agent))

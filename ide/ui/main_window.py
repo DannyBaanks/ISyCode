@@ -974,35 +974,11 @@ class MainWindow(QMainWindow):
         answered = {item.get("turn") for item in transcript if item["role"] == "assistant"}
         tokens = 0
         last_user_prompt = ""
-        for item in transcript:
-            content = item.get("content") or ""
-            turn = item.get("turn") or ""
-            tokens += max(1, len(content) // 4) if content else 0
-            if item["role"] == "user":
-                last_user_prompt = content
-                attached = [path for event in events_by_turn.get(turn, [])
-                            if event["payload"]["type"] == "user_attachments"
-                            for path in event["payload"].get("paths", [])]
-                self.chat.add_user_message(content, attachments=attached or None)
-                if turn and turn not in answered:
-                    leftover = events_by_turn.pop(turn, [])
-                    from core.conversations import replay_segments
-                    segments = replay_segments(wires.get(turn, []), leftover)
-                    if segments:
-                        self.chat.start_assistant_stream()
-                        for segment in segments:
-                            if segment["kind"] == "tool":
-                                self.chat.add_replayed_tool(segment)
-                            elif segment["text"].strip():
-                                self.chat.append_chunk(segment["text"])
-                        self.chat.end_assistant_stream()
-                    self._replay_turn_events([e["payload"] for e in leftover
-                                              if e["payload"]["type"] not in {"tool_started", "tool_finished", "usage"}])
-            elif item["role"] == "assistant":
-                turn_events = events_by_turn.pop(turn, []) if turn else []
-                reasoning = [e["payload"] for e in turn_events if e["payload"]["type"] == "provider_reasoning"]
-                from core.conversations import replay_segments
-                segments = replay_segments(wires.get(turn, []), turn_events)
+        from core.conversations import replay_segments
+
+        def replay(segments, entries, fallback=""):
+            reasoning = [e["payload"] for e in entries if e["payload"]["type"] == "provider_reasoning"]
+            if segments or reasoning or fallback:
                 self.chat.start_assistant_stream()
                 for event in reasoning:
                     self.chat.append_reasoning(event.get("text", ""))
@@ -1010,29 +986,50 @@ class MainWindow(QMainWindow):
                 for segment in segments:
                     if segment["kind"] == "tool":
                         self.chat.add_replayed_tool(segment)
+                    elif segment["kind"] == "steer":
+                        self.chat.end_assistant_stream()
+                        self.chat.add_user_message(segment["text"])
+                        self.chat.start_assistant_stream()
                     elif segment["text"].strip():
                         self.chat.append_chunk(segment["text"])
                         shown_text = True
-                if not shown_text and content:
-                    self.chat.append_chunk(content)
+                if not shown_text and fallback:
+                    self.chat.append_chunk(fallback)
                 self.chat.end_assistant_stream(self._reasoning_status(reasoning[-1]) if reasoning else
                                                "turno cerrado · puede ser parcial")
-                self._replay_turn_events([e["payload"] for e in turn_events
-                                          if e["payload"]["type"] not in {"provider_reasoning", "tool_started",
-                                                                           "tool_finished", "usage"}])
-        for turn, leftover in events_by_turn.items():
-            from core.conversations import replay_segments
-            segments = replay_segments(wires.get(turn, []), leftover)
-            if segments:
-                self.chat.start_assistant_stream()
-                for segment in segments:
-                    if segment["kind"] == "tool":
-                        self.chat.add_replayed_tool(segment)
-                    elif segment["text"].strip():
-                        self.chat.append_chunk(segment["text"])
-                self.chat.end_assistant_stream()
-            self._replay_turn_events([e["payload"] for e in leftover
-                                      if e["payload"]["type"] not in {"tool_started", "tool_finished", "usage"}])
+            self._replay_turn_events([e["payload"] for e in entries
+                                      if e["payload"]["type"] not in {"provider_reasoning", "tool_started",
+                                                                       "tool_finished", "usage"}])
+
+        # A turn has one merged assistant row. When the wire has the exact
+        # interleaving, render it once after the prompt instead of duplicating
+        # steers before or after that merged row.
+        replayed = set()
+        for item in transcript:
+            content = item.get("content") or ""
+            turn = item.get("turn") or ""
+            tokens += max(1, len(content) // 4) if content else 0
+            if turn in replayed:
+                continue
+            if item["role"] == "user":
+                last_user_prompt = content
+                entries = events_by_turn.get(turn, [])
+                attached = [path for event in entries if event["payload"]["type"] == "user_attachments"
+                            for path in event["payload"].get("paths", [])]
+                self.chat.add_user_message(content, attachments=attached or None)
+                if turn and (turn not in answered or any(e["payload"]["type"] == "user_steer" for e in entries)):
+                    segments = replay_segments(wires.get(turn, []), entries)
+                    if any(s["kind"] == "steer" for s in segments) and (
+                            turn not in answered or any(s["kind"] == "text" for s in segments)):
+                        replayed.add(turn)
+                        replay(segments, events_by_turn.pop(turn, []))
+                    elif turn not in answered:
+                        replay(segments, events_by_turn.pop(turn, []))
+            elif item["role"] == "assistant":
+                entries = events_by_turn.pop(turn, []) if turn else []
+                replay(replay_segments(wires.get(turn, []), entries), entries, content)
+        for turn, entries in events_by_turn.items():
+            replay(replay_segments(wires.get(turn, []), entries), entries)
         self._last_prompt = last_user_prompt
         self.controller.ui_state_bus.emit("session_changed", session=session_id)
         self._total_tokens_estimated = tokens
@@ -1798,8 +1795,8 @@ class MainWindow(QMainWindow):
             return
         if resume and self._session_id and prompt != self._RESUME_PROMPT:
             # A turn that died before starting saved nothing: "continue" would go out alone.
-            resume = any(item["role"] == "user" and item["content"] == prompt
-                         for item in self.controller.conversations.transcript(self._session_id))
+            turn = getattr(self._worker, "saved_turn_id", "")
+            resume = bool(turn and self.controller.conversations.can_resume(self._session_id, turn, prompt))
         self._start_agent(self._RESUME_PROMPT if resume else prompt, compact_first=compact)
 
     def _retry_now(self) -> None:
