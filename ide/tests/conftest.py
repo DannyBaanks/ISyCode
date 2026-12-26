@@ -28,16 +28,19 @@ def private_ide_state(tmp_path, monkeypatch):
 
 @pytest.fixture(autouse=True, scope="module")
 def no_windows_left_for_the_next_file():
-    """Whole windows left open are restyled by every later test: 200 of them turned 7 minutes into 2 hours."""
+    """A visible standalone panel can keep the shared animation clock awake in other modules."""
+    widgets = sys.modules.get("PySide6.QtWidgets")
+    before = set(widgets.QApplication.topLevelWidgets()) if widgets and widgets.QApplication.instance() else set()
     yield
-    if "PySide6.QtWidgets" not in sys.modules or "ui.main_window" not in sys.modules:
+    if "PySide6.QtWidgets" not in sys.modules:
         return
     from PySide6.QtCore import QCoreApplication, QEvent
     from PySide6.QtWidgets import QApplication
-    from ui.main_window import MainWindow
     app = QApplication.instance()
-    for window in [widget for widget in (app.topLevelWidgets() if app else []) if isinstance(widget, MainWindow)]:
+    for window in (app.topLevelWidgets() if app else []):
         try:
+            if window in before or not type(window).__module__.startswith("ui."):
+                continue
             window.close()
             window.deleteLater()
         except RuntimeError:  # already destroyed on the C++ side

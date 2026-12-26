@@ -195,7 +195,10 @@ las anteriores. Al reabrir se restauran el proveedor y modelo guardados. Si la
 conexión falta o cambió su protocolo, se bloquea el envío hasta elegir un
 reemplazo explícito. Elegirlo enviará el historial a esa conexión.
 
-No cambies de proyecto o conversación con un turno en ejecución. **Detener**
+Puedes cambiar de conversación mientras el agente trabaja. En la interfaz gráfica,
+cada proyecto y conversación conserva en memoria su borrador de chat con sus
+adjuntos. Vuelve a esa conversación para enviarlos. Si vas a cerrar la
+aplicación, copia antes el texto que quieras conservar. **Detener**
 cancela la tarea del agente y su petición HTTP. Los turnos fallidos/cancelados
 conservan la respuesta parcial. El historial de chat se almacena en SQLite,
 separado de las sesiones técnicas del residente.
@@ -416,6 +419,18 @@ resumen queda en `~/.isycode-ide/`, solo para tu usuario, sin tokens ni registro
 - **Editar archivos…**: en la carpeta abierta en el IDE, un editor pequeño para cambios a mano. Guarda con Ctrl+S.
 - **Espacio nuevo…**: otra carpeta con su propia rama (un worktree), desde main al día con GitHub o desde donde
   estás. La carpeta de ahora y sus cambios no se tocan.
+
+Si vuelves a abrir un archivo, verás tu borrador. Para volver a la versión
+del disco usa **Recargar** y confirma si quieres descartar tus cambios.
+Antes de cambiar de proyecto, guarda con Ctrl+S cada pestaña modificada o
+ciérrala descartando los cambios. Al salir o reiniciar puedes guardar todos
+los archivos, descartarlos o cancelar el cierre. El editor conserva los finales
+de línea CRLF de Windows.
+
+**Dejar de rastrear** solo quita del índice los archivos seleccionados y conserva
+las copias en disco. Al forzar una subida con protección, el IDE envía el commit
+que revisaste. Si la revisión pierde vigencia, comprueba de nuevo el remoto y
+los cambios antes de volver a intentarlo.
 
 El nombre del commit se propone en la PC, con el idioma y los prefijos de los commits anteriores. **Sugerir con IA**
 le manda el diff de los archivos marcados y los nombres anteriores al modelo de tu conversación, y trae tres
