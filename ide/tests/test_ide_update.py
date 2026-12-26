@@ -77,3 +77,9 @@ def test_own_commits_survive_with_a_union(copies):
 def test_a_copy_without_git_says_so(tmp_path):
     status, words = update_ide(check_only=True, root=tmp_path)
     assert status == "blocked" and "Git" in words
+
+
+def test_sparse_install_reports_missing_engine(tmp_path):
+    (tmp_path / ".git").mkdir()
+    status, message = update_ide(check_only=True, root=tmp_path)
+    assert status == "blocked" and "src/isycode/updater.py" in message
