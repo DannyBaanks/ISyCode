@@ -49,7 +49,7 @@ MAX_TURNS = 20
 
 
 _STATUS_ES = {"completed": "completo", "complete": "completo", "applied": "aplicado", "approved": "aprobado",
-              "rejected": "rechazado", "denied": "denegado", "pending": "pendiente", "cancelled": "cancelado",
+              "blocked": "bloqueado", "stale": "desactualizado", "rejected": "rechazado", "denied": "denegado", "pending": "pendiente", "cancelled": "cancelado",
               "interrupted": "interrumpido", "failed": "fallido", "partial": "parcial", "allowed": "permitido"}
 
 
@@ -581,6 +581,7 @@ class MainWindow(QMainWindow):
         self._setup_panels()
         self.chat = ChatPanel()
         self.chat.provider_setup_requested.connect(self.open_providers)
+        self.chat.change_requested.connect(self._inspect_change)
         self.chat.prompt_submitted.connect(self._start_agent)
         self.chat.message_retry_requested.connect(self._retry_from_message)
         self.chat.message_branch_requested.connect(self._branch_from_message)
@@ -899,12 +900,20 @@ class MainWindow(QMainWindow):
     def _reasoning_status(event: dict) -> str:
         return "guardado · " + _status_es(event.get("status", "parcial")) + (" · vista limitada" if event.get("truncated") else "")
 
+    def _inspect_change(self, identifier: str) -> None:
+        self.open_panel_window("Cambios")
+        self.changes_panel.select_change(identifier)
+
     def _replay_turn_events(self, events: list[dict]) -> None:
+        paths = {e.get("proposal_id"): e.get("paths") for e in events if e["type"] == "proposal_prepared"}
+        decisions = []
         for item in events:
             if item["type"] == "user_attachments":
                 continue  # shown on the user's bubble
             if item["type"] == "proposal_decided":
-                self.chat.add_system_message("Cambio " + item.get("proposal_id", "")[:12] + " · " + _status_es(item.get("status", "desconocido")) + " · consultar Cambios")
+                identifier = item.get("proposal_id", "")
+                decisions.append((identifier, _status_es(item.get("status", "desconocido")),
+                                  paths.get(identifier) or item.get("paths") or []))
             elif item["type"] == "provider_reasoning":
                 self.chat.start_assistant_stream()
                 self.chat.append_reasoning(item.get("text", ""))
@@ -913,6 +922,8 @@ class MainWindow(QMainWindow):
                 self.chat.add_system_message(item.get("code", "AGENT_INTERNAL_ERROR") + " · " + item.get("message", "") + " · paso " + str(item.get("step", "?")))
             elif item["type"] == "command_decided":
                 self.chat.add_system_message("Comando · " + _status_es(item.get("status", "desconocido")) + " · permiso " + item.get("scope", "sin permiso"))
+        if decisions:
+            self.chat.add_change_summary(decisions)
 
     def _resume_session(self, session_id: str, folder: str | None = None) -> None:
         if folder and Path(folder).resolve() != self.controller.working_dir.resolve():

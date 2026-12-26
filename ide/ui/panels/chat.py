@@ -1383,12 +1383,76 @@ class _ChatScrollBar(QScrollBar):
         super().setValue(value)
 
 
+class ChangeSummary(QFrame):
+    """One summary per saved turn, including rejected and cancelled changes."""
+
+    def __init__(self, decisions, inspect):
+        super().__init__()
+        self.setObjectName("ghCard")
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(12, 6, 12, 6)
+        header = QHBoxLayout()
+        layout.addLayout(header)
+        total = len(decisions)
+        applied = sum(state == "aplicado" for _, state, _ in decisions)
+        text = "1 cambio" if total == 1 else f"{total} cambios"
+        if total == applied:
+            text += " aplicado" if total == 1 else " aplicados"
+        elif total == 1:
+            text += " " + decisions[0][1]
+        else:
+            text += f" · {applied} aplicados"
+        self.toggle = QPushButton(text)
+        self.toggle.setIcon(icon("ok", theme.OK) if total == applied else icon("changes"))
+        self.toggle.setCheckable(True)
+        header.addWidget(self.toggle)
+        names = list(dict.fromkeys(p for _, _, paths in decisions for p in paths if isinstance(p, str)))
+        preview = QLabel()
+        preview.setTextFormat(Qt.TextFormat.PlainText)
+        preview.setObjectName("ghFact")
+        preview.setText(" · ".join(Path(p).name for p in names[:2]) +
+                        (f"  +{len(names) - 2}" if len(names) > 2 else ""))
+        preview.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
+        header.addWidget(preview, 1)
+        more = QPushButton("Detalles ▸")
+        more.setFlat(True)
+        more.clicked.connect(self.toggle.click)
+        header.addWidget(more)
+        self.rows = QWidget()
+        self.rows.hide()
+        layout.addWidget(self.rows)
+        items = QVBoxLayout(self.rows)
+        items.setContentsMargins(0, 2, 0, 4)
+
+        def expand(opened):
+            more.setText("Ocultar ▾" if opened else "Detalles ▸")
+            if opened and not items.count():
+                for identifier, state, paths in decisions:
+                    row = QHBoxLayout()
+                    label = QLabel()
+                    label.setTextFormat(Qt.TextFormat.PlainText)
+                    label.setText(state.capitalize() + "  ·  " + ("\n".join(map(str, paths)) or "Sin ruta registrada"))
+                    label.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+                    _shrinkable(label)
+                    label.setWordWrap(True)
+                    label.setToolTip(identifier)
+                    row.addWidget(label, 1)
+                    button = QPushButton("Ver cambio")
+                    button.setToolTip(identifier)
+                    button.clicked.connect(lambda _, key=identifier: inspect(key))
+                    row.addWidget(button)
+                    items.addLayout(row)
+            self.rows.setVisible(opened)
+        self.toggle.toggled.connect(expand)
+
+
 class ChatPanel(QWidget):
     """Chat with empty state, smart auto-scroll, approvals and composer."""
 
     prompt_submitted = Signal(str)
     provider_setup_requested = Signal()
     open_project_requested = Signal()
+    change_requested = Signal(str)
     # Index into message_records(): retry regenerates from that message in a
     # new branch; branch forks the conversation up to and including it.
     message_retry_requested = Signal(int)
@@ -2010,6 +2074,10 @@ class ChatPanel(QWidget):
                 self._insert(row)
         self._streaming_bubble = None
         self.set_status_ready()
+        self._scroll_to_bottom()
+
+    def add_change_summary(self, decisions) -> None:
+        self._insert(ChangeSummary(decisions, self.change_requested.emit))
         self._scroll_to_bottom()
 
     def add_system_message(self, text: str) -> None:

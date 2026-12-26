@@ -65,13 +65,24 @@ class ChangesPanel(QWidget):
         if not records:
             self.details.setPlainText("Todavía no hay propuestas. Los cambios write/edit del agente aparecerán aquí antes de aplicarse.")
 
+    def select_change(self, identifier):
+        self.refresh()
+        for index in range(self.tree.topLevelItemCount()):
+            item = self.tree.topLevelItem(index)
+            if item.data(0, Qt.ItemDataRole.UserRole) == identifier:
+                self.tree.setCurrentItem(item)
+                self.tree.scrollToItem(item)
+                return
+        self.tree.setCurrentItem(None)
+        self.details.setPlainText(f"Esta propuesta ya no está disponible en el proyecto.\n{identifier}")
+
     def _inspect(self, current, previous=None):
         if current is None:
             return
         try:
             record = self.controller.proposals.inspect(current.data(0, Qt.ItemDataRole.UserRole))
             text = (f"Estado: {record['status']}\nArchivo: {record['path']}\n"
-                    f"Base SHA-256: {record['before_sha256'] or 'archivo nuevo'}\n\n{record['diff']}")
+                    f"Base SHA-256: {record.get('before_sha256') or ('varios archivos' if 'batch' in record else 'archivo nuevo')}\n\n{record['diff']}")
         except (OSError, ValueError, KeyError, TypeError):
             text = "No se pudo leer esta propuesta. El registro se conserva para revisión."
         self.details.setPlainText(text)
