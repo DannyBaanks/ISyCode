@@ -26,8 +26,7 @@ def window(qtbot, tmp_path, monkeypatch):
     main.github_panel.service._run = main.gh = FakeGh()
     main.resize(1400, 900)
     main.show()
-    yield main
-    main.close()
+    return main  # qtbot owns teardown after addWidget().
 
 
 @pytest.fixture
@@ -225,9 +224,13 @@ def test_new_issue_opens_when_it_exists(qtbot, window, monkeypatch):
 
 
 def test_red_ci_goes_to_the_composer_and_waits_there(qtbot, window, folder):
+    original = window.controller.working_dir
+    window._switch_workspace(str(folder))
+    window.chat.input.setPlainText("mi borrador")
+    window._switch_workspace(str(original))
+    window.chat.input.setPlainText("otra carpeta")
     panel = connect(qtbot, window, [folder.parent])
     page = open_pull(qtbot, panel)
-    window.chat.input.setPlainText("mi borrador")
     page.action.emit("fix")
     settle(qtbot, panel)
     text = window.chat.input.toPlainText()
@@ -235,6 +238,19 @@ def test_red_ci_goes_to_the_composer_and_waits_there(qtbot, window, folder):
     assert window._worker is None  # nothing was sent to the model
     assert window.controller.working_dir == folder
     assert window.panel_bar.pages.currentWidget() is not panel
+    assert "otra carpeta" not in text
+    window._switch_workspace(str(original))
+    assert window.chat.input.toPlainText() == "otra carpeta"
+
+
+def test_blocked_workspace_switch_keeps_github_report_out_of_other_project(window, folder, monkeypatch):
+    original = window.controller.working_dir
+    window.chat.input.setPlainText("otra carpeta")
+    with monkeypatch.context() as blocked:
+        blocked.setattr(window.editor_panel, "unsaved", lambda: ["a.py"])
+        window._take_github_prompt("informe de CI", str(folder))
+    assert window.controller.working_dir == original
+    assert window.chat.input.toPlainText() == "otra carpeta"
 
 
 def test_queries_do_not_hold_the_agent(qtbot, window):

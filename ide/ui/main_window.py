@@ -1640,6 +1640,9 @@ class MainWindow(QMainWindow):
         """Leave a request in the composer. It was made with text from GitHub, so the user reads it and sends it."""
         if folder and Path(folder).resolve() != self.controller.working_dir.resolve():
             self._switch_workspace(folder)
+            if Path(folder).resolve() != self.controller.working_dir.resolve():
+                self.chat.add_system_message("Abre la carpeta del repositorio y vuelve a pedir el informe de GitHub.")
+                return
         draft = self.chat.input.toPlainText().strip()
         self.chat.input.setPlainText(draft + "\n\n" + text if draft else text)
         self.panel_bar.show_title("Conversaciones")
