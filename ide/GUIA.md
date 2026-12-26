@@ -370,6 +370,52 @@ Los controles de aprobación, rechazo, base obsoleta, permiso permanente,
 recuperación parcial y persistencia se probaron con proyectos de prueba.
 Los recibos indican ejecución y aplicación; no prueban que el código sea correcto.
 
+## Administrador de espacios
+
+Abre **Espacios** debajo de **Procesos** en la barra izquierda. La medición
+empieza al entrar. Puedes detenerla o volver a medir. Se ejecuta en tu equipo
+con Git y GNU du, sin consultar el remoto. La comparación usa la última
+referencia local disponible de la rama principal, que aparece junto al commit.
+
+- **Proyecto y copias** muestra la carpeta principal, los espacios registrados
+  por Git, las rutas ausentes y las copias vecinas que apuntan al mismo
+  registro sin tener entrada propia. **Otra carpeta…** permite medir otro
+  repositorio sin cambiar de conversación. Si no hay Git, mide solo la carpeta.
+- **Instalación y datos** muestra los archivos de la aplicación y el estado
+  global. En una instalación local como la de Linux, abre la carpeta de la
+  aplicación para desglosar entornos, repositorios, copias previas y respaldos.
+  El estado de cada proyecto está dentro de su carpeta oculta `.isycode-ide`.
+- Busca por nombre, ruta, rama o estado. Selecciona una fila para ver la ruta
+  completa. En **Contenido** haz doble clic para bajar un nivel y usa **Subir**
+  para volver. El trazo bajo cada tamaño indica la proporción de la carpeta.
+  **Copiar ruta** copia la selección y **Abrir carpeta** la revela en el explorador.
+- **Git y procesos** detalla los cambios locales, los archivos ignorados y
+  los procesos visibles en Linux durante la medición. También se comprueba
+  la actividad de los agentes del IDE. Una captura sin actividad no garantiza
+  que nadie use esa carpeta.
+
+El tamaño indica bloques ocupados en disco. Incluye ocultos y cachés. No
+sigue enlaces simbólicos ni cruza a otros sistemas de archivos. Las mediciones
+incompletas se señalan como parciales. Los bytes compartidos entre copias
+pueden contarse más de una vez. **Libre en disco** corresponde al volumen
+de la carpeta medida. El total de espacios aptos es una estimación.
+
+**Integrado** significa que la referencia indicada contiene el commit.
+Busca **Apto** para localizar las copias auxiliares que además están limpias
+y sin bloqueos. Las carpetas activas, huérfanas, con cambios, ignorados o
+incertidumbre quedan protegidas en este administrador. Selecciona una copia,
+comprueba su contenido y elige **Revisar y retirar espacio…**. Para confirmar,
+escribe el nombre exacto. Se vuelve a comprobar el estado antes de pedir a
+Git que quite esa carpeta completa. La operación no pasa por la papelera.
+La rama se conserva. Nunca se fuerza la retirada desde este administrador.
+
+### Cambios al recuperar una conversación
+
+Cada turno con propuestas muestra un resumen. **Detalles** permite ver
+qué se aplicó, rechazó o canceló y los archivos correspondientes. Usa
+**Ver cambio** para abrir la propuesta exacta con sus diferencias guardadas.
+Si el registro falta, se indica en la ventana.
+
 ## GitHub y carpetas locales
 
 La vista **Git** trabaja con la sesión de GitHub CLI (`gh`) de esta PC. No consulta nada

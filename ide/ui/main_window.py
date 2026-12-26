@@ -454,6 +454,7 @@ class MainWindow(QMainWindow):
         providers_action = menu.addAction("Conexiones y modelos…", self.open_providers)
         providers_action.setShortcut(QKeySequence("Ctrl+Shift+P"))
         providers_action.setToolTip("Abrir conexiones y modelos")
+        menu.addAction("Administrador de espacios", lambda: self.panel_bar.show_title("Espacios"))
         menu.addAction("GitHub y carpetas", lambda: self.panel_bar.show_title("GitHub"))
         menu.addAction("Vista Conversación", lambda: self.panel_bar.set_view("conversation"))
         menu.addAction("Vista Código + chat", lambda: self.panel_bar.set_view("code"))
@@ -652,6 +653,11 @@ class MainWindow(QMainWindow):
 
         self.processes_panel = ProcessesPanel(self.controller)
         self.panel_bar.add_panel("Procesos", self.processes_panel, status="")
+        from .panels.spaces import SpacesPanel
+        self.spaces_panel = SpacesPanel(self.controller, lambda path:
+            self._agent_busy_for(path) or self.github_panel._writing(str(path)))
+        self.spaces_panel.changed.connect(self._refresh_spaces)
+        self.panel_bar.add_panel("Espacios", self.spaces_panel, status="")
         self.github_panel.processes_requested.connect(lambda: self.panel_bar.show_title("Procesos"))
         self._process_badge = QTimer(self)
         self._process_badge.setInterval(1000)
@@ -1862,9 +1868,14 @@ class MainWindow(QMainWindow):
             except (OSError, ValueError):
                 pass
 
+    def _refresh_spaces(self):
+        if self.worktrees_panel:
+            self.worktrees_panel.refresh()
+
     def _on_workspace_changed(self, *, workspace=None, **_payload) -> None:
         """Refresh every workspace-bound panel from one observable state event."""
         chosen = Path(workspace or self.controller.working_dir).resolve()
+        self.spaces_panel.bind(chosen)
         self._switch_draft(None, _payload.get("previous"))
         if hasattr(self.editor_panel, "reset_workspace"):
             self.editor_panel.reset_workspace()
@@ -2551,6 +2562,7 @@ class MainWindow(QMainWindow):
         for owner, attr in ((self, "_worker"), (self, "_ping_worker"), (self.config_panel, "_worker"),
                             (self.config_panel.subscriptions, "_worker"),
                             (self.github_panel, "_worker"), (self.tests_panel, "_worker"),
+                            (self.spaces_panel, "_worker"),
                             (getattr(self, "worktrees_panel", None), "_worker")):
             if owner is None:
                 continue

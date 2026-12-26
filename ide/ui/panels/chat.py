@@ -1401,7 +1401,7 @@ class ChangeSummary(QFrame):
         elif total == 1:
             text += " " + decisions[0][1]
         else:
-            text += f" · {applied} aplicados"
+            text += f" · {applied} " + ("aplicado" if applied == 1 else "aplicados")
         self.toggle = QPushButton(text)
         self.toggle.setIcon(icon("ok", theme.OK) if total == applied else icon("changes"))
         self.toggle.setCheckable(True)

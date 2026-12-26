@@ -14,6 +14,7 @@ from .panels.collapsible import CollapsiblePanel
 NAVIGATION = [
     ("Conversaciones", "Conversación", "chat"), ("Editor", "Código", "code"),
     ("GitHub", "Git", "github"), ("Procesos", "Procesos", "eye"),
+    ("Espacios", "Espacios", "system"),
     ("ISyMCP", "ISyMCP", "mcp"), ("Tool calls", "Herramientas", "tools"),
     ("Tests", "Pruebas", "tests"), ("Evidence", "Evidencia", "evidence"),
     ("Status", "Sistema", "system"), ("Policy", "Políticas", "policy"),
@@ -22,11 +23,11 @@ NAVIGATION = [
 ]
 
 NAV_SECTIONS = (
-    ("Trabajo", {"Conversaciones", "Editor", "GitHub", "Procesos"}),
+    ("Trabajo", {"Conversaciones", "Editor", "GitHub", "Procesos", "Espacios"}),
     ("Avanzado", {"ISyMCP", "Tool calls", "Tests", "Evidence", "Status", "Policy", "Terminal"}),
     ("Cuenta", {"Config", "Ajustes"}),
 )
-PRIMARY_TITLES = ("Conversaciones", "Editor", "GitHub", "Procesos")
+PRIMARY_TITLES = ("Conversaciones", "Editor", "GitHub", "Procesos", "Espacios")
 ADVANCED_TITLES = ("ISyMCP", "Tool calls", "Tests", "Evidence", "Status", "Policy", "Terminal")
 FOOTER_TITLES = ("Config", "Ajustes")
 NAV_WIDTH = 232
