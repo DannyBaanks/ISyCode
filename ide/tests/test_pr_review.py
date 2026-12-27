@@ -194,3 +194,16 @@ def test_unverifiable_report_is_not_a_clean_bill_of_health(hub):
     findings = [finding(id=f"E{index}", impacto=f"GUIA.md:{index}") for index in range(100)]
     result = review.report(json.dumps({"hallazgos": findings}))
     assert "inconclusa" in result and "· 100." in result and "GUIA.md" not in result
+
+
+def test_large_generated_outputs_do_not_displace_source_or_tests(comparison):
+    files = comparison["files"]
+    files.insert(0, dict(filename="experiments/evidence/sample.json", status="added", additions=1,
+                         deletions=0, patch="@@ -0,0 +1 @@\n+" + "1" * 115))
+    files[2]["filename"] = "tests/test_lightbox.py"
+    draft = prepare(dict(PULL, changed=3), comparison, limit=185)
+    review = resolve(draft)
+    assert {loc.path for loc in review.lines.values()} >= {"lightbox.py", "tests/test_lightbox.py"}
+    assert review.incomplete == ("experiments/evidence/sample.json",)
+    assert "rutas sin parche completo" in draft and review.incomplete[0] in draft
+    assert "Revisión parcial" in draft

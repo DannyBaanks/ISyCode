@@ -1209,13 +1209,19 @@ def prompt_fix_ci(repo: str, where: str, names: list[str], log: str) -> str:
 def prompt_review(pull: dict, diff: str) -> str:
     from .pr_review import MARKER
     limit = 100_000 if pull.get("coverage") else 40_000
+    omitted = ""
+    if paths := pull.get("incomplete"):
+        names = "\n".join(json.dumps(path, ensure_ascii=False) for path in paths)
+        omitted = "\n\n" + quoted(names, "el listado de rutas sin parche completo", 12_000)
+        if len(names) > 12_000:
+            omitted += "\nEl listado de rutas también está recortado."
     coverage = pull.get("coverage", "Revisión parcial. Falta comprobar el diff.")
     return (f"Revisa el PR #{pull['number']} de {pull['repo']} ({pull['head']} hacia {pull['base']}).\n"
             f"{MARKER}\nCommit {pull.get('sha', '')} · base {pull.get('base_sha', '')}\n"
             f"{coverage} Sin herramientas, historial ni archivos locales.\n"
             "Busca errores introducidos por los cambios y cita solo líneas E del diff.\n\n"
             + quoted(f"{pull['title']}\n\n{pull['body'][:4000]}", "el título y la descripción", 4500)
-            + "\n\n" + quoted(diff, "el diff numerado", limit))
+            + "\n\n" + quoted(diff, "el diff numerado", limit) + omitted)
 
 
 def prompt_issue(issue: dict) -> str:

@@ -561,7 +561,9 @@ Las conversaciones normales posteriores vuelven a tener su contexto habitual.
 
 El informe indica cuántos archivos tienen parche completo. La revisión es
 **parcial** si faltan parches o se alcanza el límite de 100 000 caracteres
-del diff numerado. Si el modelo carece de contexto suficiente, el IDE avisa.
+del diff numerado. El IDE muestra las rutas con parches incompletos en el
+borrador y prioriza código y pruebas sobre ejemplos y registros generados.
+Si el modelo carece de contexto suficiente, el IDE avisa.
 El IDE coteja el identificador y el texto de cada cita. Los enlaces de líneas
 añadidas llevan al commit revisado y los de líneas retiradas al ancestro común.
 Muestra hasta diez hallazgos, descarta duplicados y avisa si ninguno de los

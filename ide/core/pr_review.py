@@ -42,6 +42,7 @@ class Review:
     ancestor: str
     coverage: str
     lines: dict[str, Location]
+    incomplete: tuple[str, ...]
 
     def report(self, content: str) -> str:
         title = (f"**PR #{self.number} · {self.repo}** · `{self.head}`\n\n"
@@ -153,14 +154,26 @@ def _patch(file):
         raise ValueError
 
 
+def _priority(file):
+    """Keep source and tests ahead of examples and generated data within the same budget."""
+    path = str(file.get("filename", "")).lower()
+    parts = set(path.split("/")[:-1])
+    if (parts & {"generated", "evidence", "logs", "snapshots", "__snapshots__", "dist", "vendor"}
+            or path.endswith((".log", ".lock", ".min.js", ".map", "sha256sums"))):
+        return 2, len(file.get("patch") or "")
+    if parts & {"examples", "experiments", "demos"}:
+        return 1, len(file.get("patch") or "")
+    return 0, 0
+
+
 def prepare(pull, comparison, *, limit=100_000):
     """Build a bounded preview. Do not cut through a line or cite omitted data."""
     from .github_hub import prompt_review, prose
     files = comparison["files"]
     lines, sections = {}, []
-    complete = 0
+    complete = set()
     remaining = limit
-    for file in files:
+    for file in sorted(files, key=_priority):
         path = file.get("filename")
         if (not isinstance(path, str) or not path or not isinstance(file.get("patch"), str)
                 or len(file["patch"]) > limit or remaining < 1):
@@ -188,16 +201,18 @@ def prepare(pull, comparison, *, limit=100_000):
             remaining -= len(shown) + 1
         else:
             if added == file.get("additions") and removed == file.get("deletions"):
-                complete += 1
+                complete.add(path)
     if not lines:
         raise GitHubError("GitHub no entregó líneas de cambio verificables para este PR.")
     total = pull["changed"]
     statuses = [file.get("status") for file in files]
-    coverage = (f"Archivos con parche completo · {complete} de {total}. "
+    coverage = (f"Archivos con parche completo · {len(complete)} de {total}. "
                 f"GitHub informa {statuses.count('added')} añadidos y {statuses.count('removed')} eliminados "
                 f"entre los {len(files)} archivos recibidos.")
-    if complete != total or total != len(files):
+    if len(complete) != total or total != len(files):
         coverage = "Revisión parcial. " + coverage + " Hay contenido omitido o sin parche."
-    review = Review(pull["repo"], pull["number"], pull["sha"], comparison["merge_base_commit"]["sha"], coverage, lines)
-    draft = prompt_review(dict(pull, coverage=coverage), prose("\n".join(sections), limit))
+    incomplete = tuple(str(f["filename"]) for f in files if f.get("filename") and f["filename"] not in complete)
+    review = Review(pull["repo"], pull["number"], pull["sha"], comparison["merge_base_commit"]["sha"],
+                    coverage, lines, incomplete)
+    draft = prompt_review(dict(pull, coverage=coverage, incomplete=incomplete), prose("\n".join(sections), limit))
     return remember(draft, review)
