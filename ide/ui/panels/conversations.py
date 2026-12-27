@@ -8,7 +8,7 @@ appears only when the branch/PR association is actually known.
 from html import escape
 from pathlib import Path
 
-from PySide6.QtCore import QSize, Qt, QTimer, Signal
+from PySide6.QtCore import QCoreApplication, QEvent, QSize, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QKeySequence, QPainter, QPen
 from PySide6.QtWidgets import (QFrame, QHBoxLayout, QLabel, QLineEdit, QMenu,
                                QPushButton, QScrollArea, QSizePolicy, QStyle,
@@ -244,6 +244,10 @@ class ConversationsPanel(QWidget):
         self._restore.start(0)
 
     def _restore_position(self):
+        # Rows shown a moment ago still owe the scroll area their height: moving the bar
+        # before it is measured clamps the position and leaves a new last row out of view.
+        self._body_layout.activate()
+        QCoreApplication.sendEvent(self.scroll, QEvent(QEvent.Type.LayoutRequest))
         self.scroll.verticalScrollBar().setValue(self._position)
         if self._reveal:
             self._reveal = False
