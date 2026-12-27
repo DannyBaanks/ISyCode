@@ -12,6 +12,28 @@ from core.processes import ProcessFailure, capture_process
 from core.worktrees import Worktree, WorktreeError, WorktreeManager, parse_worktree_list
 
 
+def has_git_marker(folder: Path) -> bool:
+    """An empty .git in an ancestor (e.g. /tmp) does not own this folder.
+
+    Let Git check direct markers, worktree files and ambiguous repositories.
+    """
+    if (folder / ".git").exists():
+        return True
+    for parent in folder.parents:
+        marker = parent / ".git"
+        if not marker.exists():
+            continue
+        if marker.is_symlink() or not marker.is_dir():
+            return True
+        try:
+            with os.scandir(marker) as entries:
+                if next(entries, None) is not None:
+                    return True
+        except OSError:
+            return True
+    return False
+
+
 def amount(n):
     if n is None:
         return "Sin medir"
@@ -255,7 +277,7 @@ class SpaceInventory(WorktreeManager):
             return result
         if self.repo in (Path.home(), Path("/")):
             raise WorktreeError("Elige una carpeta de proyecto para medirla.")
-        if not any((p / ".git").exists() for p in (self.repo, *self.repo.parents)):
+        if not has_git_marker(self.repo):
             return [Space(await measure(self.repo), "Carpeta")]
         self.common = Path((await self._git(["rev-parse", "--path-format=absolute", "--git-common-dir"])).strip())
         records = await self.list_worktrees()

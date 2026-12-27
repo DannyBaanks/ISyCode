@@ -217,6 +217,27 @@ La TUI se comprobó con el driver local de Textual y un proyecto de prueba:
 isycode-ide tui chat --dir /ruta/al/proyecto
 ```
 
+## Acciones con el botón derecho
+
+Haz clic derecho sobre el objeto que quieras usar. Con el teclado, enfoca
+un control o selecciona una fila y pulsa **Mayús+F10**. **Esc** cierra el menú.
+
+| Dónde | Qué puedes hacer |
+| --- | --- |
+| Mensaje o respuesta | Copiar el mensaje completo, exportarlo como Markdown o continuar en un chat nuevo. Si seleccionas texto, **Copiar** toma solo esa parte. |
+| Sugerencia | **Insertar en el borrador** la lleva al cuadro de texto sin enviarla. |
+| Pestaña del editor | Copiar nombre, ruta completa o relativa. Cerrar la pestaña conserva la confirmación si hay cambios pendientes. |
+| Árbol o resultados | Abrir en el editor. En el árbol puedes copiar rutas o plegar una carpeta. |
+| Propuestas, recibos y herramientas | Copiar el ID, consultar el JSON de un recibo o ver el detalle de una llamada. |
+| Git, procesos y espacios | Abrir un detalle de Git, consultar el registro de un proceso o explorar una carpeta sin cambiar el proyecto. |
+| Fondo de un panel | Consultar sus acciones, cambiar de pestaña o abrirlo en ventana aparte. Usa **Devolver al IDE** para reintegrarlo. |
+| Barra del proyecto | Copiar la ruta del proyecto, ir a Espacios o abrir la paleta de comandos. |
+
+En las filas con varias acciones, **Opciones del panel** reúne los comandos
+generales. Una opción gris depende del mismo control que su botón. Los
+campos de contraseña y los selectores del sistema conservan su menú nativo.
+Consulta el [inventario de pantallas y acciones](docs/design/clic-derecho.md).
+
 ## Animaciones
 
 El IDE usa el faro, la aldea y el gato de ISyCode para enseñar qué está pasando.
@@ -831,8 +852,6 @@ la marca; el estado de conexión se consulta por separado. Los SVG y su licencia
 MIT de Lobe Icons están incluidos en el paquete, sin descargas al abrir el IDE.
 
 Cierra y vuelve a abrir **ISyCode IDE** para cargar una versión instalada nueva.
-Los menús de conversaciones y el despliegue de las listas proveedor/modelo siguen
-en el plan de interfaz; esta actualización se centra en los iconos.
 
 ### Pruebas locales del IDE en Linux
 

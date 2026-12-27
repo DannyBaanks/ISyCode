@@ -13,6 +13,7 @@ from PySide6.QtWidgets import (QApplication, QCheckBox, QComboBox, QDialog, QFil
 
 from . import theme
 from .app import AppController
+from .context_menus import ContextMenus
 from .thread import AgentWorker
 from .panels.chat import ChatPanel
 from .token_meter import TokenMeter
@@ -210,6 +211,7 @@ class MainWindow(QMainWindow):
         self._build_central()
         self._build_toolbar()
         self._build_statusbar()
+        self.context_menus = ContextMenus(self)
         self._populate_panels_menu()
         self._setup_shortcuts()
         self._refresh_project_selector()
@@ -227,6 +229,14 @@ class MainWindow(QMainWindow):
                 f"El workspace actual es {self.controller.working_dir}. Selecciona un proyecto vinculado o abre una carpeta de proyecto para habilitar el agente y evitar errores de alcance.",
                 [("Abrir proyecto…", self._open_workspace), ("Ir a GitHub", lambda: self.panel_bar.show_title("GitHub"))],
             )
+
+    def showEvent(self, event):
+        super().showEvent(event)
+        QApplication.instance().installEventFilter(self.context_menus)
+
+    def hideEvent(self, event):
+        QApplication.instance().removeEventFilter(self.context_menus)
+        super().hideEvent(event)
 
     # --- construction -------------------------------------------------
 
@@ -256,7 +266,7 @@ class MainWindow(QMainWindow):
         self.workspace_label = QLabel()
         self.workspace_label.setCursor(Qt.CursorShape.PointingHandCursor)
         self.workspace_label.setToolTip("Proyecto · Ctrl+O abrir · Ctrl+B archivos")
-        self.workspace_label.mousePressEvent = lambda _e: self._toggle_workspace()
+        self.workspace_label.mousePressEvent = lambda e: e.button() == Qt.MouseButton.LeftButton and self._toggle_workspace()
         self.workspace_label.hide()
         self.project_combo = QComboBox()
         self.project_combo.setObjectName("projectSelector")
@@ -792,7 +802,7 @@ class MainWindow(QMainWindow):
         self.git_notice = QLabel("Git")
         theme.set_role(self.git_notice, "muted")
         self.git_notice.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.git_notice.mousePressEvent = lambda _e: self.panel_bar.show_title("GitHub")
+        self.git_notice.mousePressEvent = lambda e: e.button() == Qt.MouseButton.LeftButton and self.panel_bar.show_title("GitHub")
         self.statusBar().addPermanentWidget(self.git_notice)
         self._update_statusbar()
 
