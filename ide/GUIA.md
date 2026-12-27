@@ -546,6 +546,28 @@ Los botones que piden ayuda al agente (arreglar el CI, revisar un PR, resolver u
 issue o fallo. No se envía solo. El texto escrito por otros va delimitado y marcado como datos; aun así,
 léelo antes de enviarlo. El texto de GitHub se muestra sin HTML activo ni imágenes remotas.
 
+### Revisar un PR sin mezclar la carpeta local
+
+En **Git → PR → Que ISyCode lo revise**, comprueba el repositorio y el commit
+en el borrador. Puedes añadir instrucciones antes o después del bloque. Envíalo
+en un turno propio, sin adjuntos. Si modificas el bloque, reinicias el IDE o el
+borrador caduca, vuelve a pedir la revisión desde el PR.
+
+El IDE comprueba la punta del PR y compara los dos commits por SHA en GitHub.
+La revisión queda fijada a esa versión aunque la rama avance después.
+Durante ese turno el modelo solo recibe la solicitud y los datos del PR,
+sin historial, árbol local ni herramientas. No se crea otra copia del proyecto.
+Las conversaciones normales posteriores vuelven a tener su contexto habitual.
+
+El informe indica cuántos archivos tienen parche completo. La revisión es
+**parcial** si faltan parches o se alcanza el límite de 100 000 caracteres
+del diff numerado. Si el modelo carece de contexto suficiente, el IDE avisa.
+El IDE coteja el identificador y el texto de cada cita. Los enlaces de líneas
+añadidas llevan al commit revisado y los de líneas retiradas al ancestro común.
+Muestra hasta diez hallazgos, descarta duplicados y avisa si ninguno de los
+propuestos pudo validarse. Una cita válida acredita la ubicación. Comprueba
+el diagnóstico antes de cambiar código. Esta acción no ejecuta pruebas.
+
 Mientras un CI que estás mirando corre, la página se actualiza cada pocos segundos; se detiene al
 terminar o al salir de la vista.
 

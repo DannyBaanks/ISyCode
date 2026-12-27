@@ -19,7 +19,7 @@ from PySide6.QtWidgets import (QDialog, QDialogButtonBox, QFileDialog, QHBoxLayo
                                QMessageBox, QPlainTextEdit, QPushButton, QSplitter, QStackedWidget, QVBoxLayout, QWidget)
 
 from core import commit_names, github_cache, github_local
-from core.github_hub import GitHubHub, prompt_fix_ci, prompt_issue, prompt_review, tone_of
+from core.github_hub import GitHubHub, prompt_fix_ci, prompt_issue, tone_of
 from core.git_map import GitMap
 from core.github_changes import pattern_warning, preselected, suggest_ignore
 from core.github_local import LocalCopy, LocalMap, copies_of, suggested_roots
@@ -1876,8 +1876,8 @@ class GitHubPanel(QWidget):
             self._pull_copy(repo, number)
         elif key == "ai-review":
             folder = self._selected_folder
-            self._read("prompt", lambda: self.service.pull_diff(repo, number),
-                       lambda diff: self.prompt_requested.emit(prompt_review(pull, diff), folder), self._write_failed)
+            self._read("prompt", lambda: self.service.review_prompt(pull),
+                       lambda draft: self.prompt_requested.emit(draft, folder), self._write_failed)
         elif key == "fix":
             failed = [check for check in pull["checks"] if tone_of(check["state"]) == "err"]
             run = next((check["run"] for check in failed if check["run"]), 0)

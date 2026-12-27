@@ -952,6 +952,34 @@ class GitHubHub(GitHubService):
                     auto_allowed=bool(node.get("autoMergeAllowed")), auto=bool(raw.get("autoMergeRequest")))
         return pull
 
+    async def review_prompt(self, pull: dict) -> str:
+        """Resolve the displayed PR, then compare two immutable commits even if a branch moves."""
+        from .pr_review import prepare
+        repo = github_identity("https://github.com/" + pull["repo"])
+        number = int(pull["number"])
+        current, error = await self._rest(f"repos/{repo}/pulls/{number}")
+        if error or not isinstance(current, dict):
+            raise GitHubError("No se pudo comprobar el commit del PR en GitHub.")
+        head = (current.get("head") or {}).get("sha")
+        base = (current.get("base") or {}).get("sha")
+        if (not isinstance(head, str) or not SHA.fullmatch(head) or head != pull.get("sha")
+                or not isinstance(base, str) or not SHA.fullmatch(base)
+                or current.get("number") != number or current.get("base", {}).get("ref") != pull["base"]):
+            raise GitHubError("El PR cambió o falta su commit. Actualiza el PR antes de revisarlo.")
+        result = await self._run(["api", "--hostname", "github.com",
+                                  f"repos/{repo}/compare/{base}...{head}"], limit=20_000_000, timeout=60)
+        try:
+            data = json.loads(result.stdout)
+            valid = (not result.returncode and data["base_commit"]["sha"] == base
+                     and data["commits"][-1]["sha"] == head
+                     and SHA.fullmatch(data["merge_base_commit"]["sha"])
+                     and isinstance(data["files"], list) and all(isinstance(f, dict) for f in data["files"]))
+        except (KeyError, IndexError, ValueError, TypeError):
+            valid = False
+        if not valid:
+            raise GitHubError("GitHub no entregó un diff verificable para esos commits. Actualiza el PR.")
+        return prepare(dict(pull, base_sha=base, changed=count(current.get("changed_files"))), data)
+
     async def pull_diff(self, repo: str, number: int) -> str:
         repo = github_identity("https://github.com/" + repo)
         output = await self._run(["pr", "diff", str(int(number)), "--repo", "github.com/" + repo, "--color", "never"],
@@ -1179,10 +1207,15 @@ def prompt_fix_ci(repo: str, where: str, names: list[str], log: str) -> str:
 
 
 def prompt_review(pull: dict, diff: str) -> str:
-    cut = "\n\nEl diff está recortado: abre los archivos para ver el resto." if len(diff) > 40_000 else ""
-    return (f"Revisa el PR #{pull['number']} de {pull['repo']} ({pull['head']} hacia {pull['base']}).\n\n"
-            "Busca errores, casos que faltan y riesgos. Dime archivo y línea de cada hallazgo, del más grave al menos grave."
-            f"{cut}\n\n" + quoted(f"{pull['title']}\n\n{pull['body'][:4000]}\n\n{diff}", "el título, la descripción y el diff"))
+    from .pr_review import MARKER
+    limit = 100_000 if pull.get("coverage") else 40_000
+    coverage = pull.get("coverage", "Revisión parcial. Falta comprobar el diff.")
+    return (f"Revisa el PR #{pull['number']} de {pull['repo']} ({pull['head']} hacia {pull['base']}).\n"
+            f"{MARKER}\nCommit {pull.get('sha', '')} · base {pull.get('base_sha', '')}\n"
+            f"{coverage} Sin herramientas, historial ni archivos locales.\n"
+            "Busca errores introducidos por los cambios y cita solo líneas E del diff.\n\n"
+            + quoted(f"{pull['title']}\n\n{pull['body'][:4000]}", "el título y la descripción", 4500)
+            + "\n\n" + quoted(diff, "el diff numerado", limit))
 
 
 def prompt_issue(issue: dict) -> str:

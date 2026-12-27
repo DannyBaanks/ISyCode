@@ -41,6 +41,7 @@ from .panels.systems import SystemsPanel
 from .panels.processes import ProcessesPanel
 import os
 from core.desktop_tools import talks_to_github
+from core import pr_review
 from core.provider_service import ModelPingStore, PingResult, ProviderService
 from core.ui_preferences import UiPreferences
 from .diff import render_diff
@@ -1693,7 +1694,10 @@ class MainWindow(QMainWindow):
         self.chat.input.setPlainText(draft + "\n\n" + text if draft else text)
         self.panel_bar.show_title("Conversaciones")
         self.chat.input.setFocus()
-        if folder and Path(folder).resolve() == self.controller.working_dir.resolve():
+        if pr_review.MARKER in text:
+            self.chat.add_system_message("Revisión aislada del PR. Puedes añadir instrucciones antes o después del bloque. "
+                                         "Solo este turno usa el diff de GitHub sin herramientas locales.")
+        elif folder and Path(folder).resolve() == self.controller.working_dir.resolve():
             self.chat.add_system_message("Te dejé el texto listo abajo. Revísalo y envíalo cuando quieras.")
         else:
             self.chat.add_system_message("Te dejé el texto listo abajo, pero este proyecto no es la carpeta de ese repositorio. Ábrela antes de enviarlo.")
@@ -2090,6 +2094,16 @@ class MainWindow(QMainWindow):
                 "Espera a que terminen las pruebas en curso antes de enviar otro turno.")
             return
         running = self._running_worker(self.controller.working_dir, self._session_id)
+        try:
+            review = pr_review.resolve(prompt)
+        except pr_review.GitHubError as exc:
+            self.chat.input.setPlainText(prompt)
+            self.chat.add_system_message(str(exc))
+            return
+        if review and (running is not None or self.chat._pending_attachments):
+            self.chat.input.setPlainText(prompt)
+            self.chat.add_system_message("Envía la revisión en un turno propio, sin adjuntos. Conservé el borrador.")
+            return
         if running is not None:
             if self.chat._pending_attachments:
                 self.chat.input.setPlainText(prompt)
