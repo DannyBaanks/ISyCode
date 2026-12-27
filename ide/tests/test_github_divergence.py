@@ -104,7 +104,7 @@ def test_force_with_lease_refuses_stale_target(diverged):
 def test_force_with_lease_and_rescue(diverged):
     work, sync = diverged
     info = asyncio.run(sync.divergence(REPO))
-    result = asyncio.run(sync.force_with_lease(REPO, info["target"], operator_approved=True))
+    result = asyncio.run(sync.force_with_lease(REPO, info["target"], reviewed=info, operator_approved=True))
     assert git(work, "ls-remote", "origin", "refs/heads/master").split()[0] == info["head"]
     assert git(work, "rev-parse", result["rescue"]) == info["head"]
 
@@ -123,3 +123,19 @@ def test_held_lock_times_out_with_a_reason(tmp_path):
 async def _grab(path: Path):
     async with async_state_lock(path, timeout=0.3):
         pass
+
+
+def test_lease_sends_reviewed_sha_even_if_head_moves_after_validation(diverged, monkeypatch):
+    work, sync = diverged
+    reviewed = asyncio.run(sync.divergence(REPO))
+    original = sync._rescue_branch
+
+    async def move_after_rescue(branch, head):
+        backup = await original(branch, head)
+        git(work, "commit", "--allow-empty", "-m", "otro cambio local")
+        return backup
+
+    monkeypatch.setattr(sync, "_rescue_branch", move_after_rescue)
+    asyncio.run(sync.force_with_lease(REPO, reviewed["target"], reviewed=reviewed, operator_approved=True))
+    assert git(work, "rev-parse", "HEAD") != reviewed["head"]
+    assert git(work, "ls-remote", "origin", "refs/heads/master").split()[0] == reviewed["head"]

@@ -100,6 +100,7 @@ def test_workspace_switch_keeps_unsaved_editor_draft(window, tmp_path):
     window._switch_workspace(str(new))
     assert window.controller.working_dir == original
     assert "unsaved" in window.editor_panel.editor.toPlainText()
+    window.editor_panel.reset_workspace(force=True)
 
 
 def test_failed_github_refresh_invalidates_project_footer(window):

@@ -169,4 +169,5 @@ def test_main_window_open_file_and_diff(qtbot, controller, tmp_path):
     assert window.editor_panel.editor.toPlainText() == "def f():\n    return 1\n"
     window.editor_panel.editor.setPlainText("def f():\n    return 2\n")
     assert window.diff_browser.toHtml()
+    window.editor_panel.reset_workspace(force=True)
     window.close()

@@ -68,6 +68,7 @@ class AgentWorker(QThread):
         self._resident = controller.resident_recorder
         self._provider_config = controller.provider_registry.get_config(provider, model)
         self._conversations = controller.conversations
+        self._service = ConversationService(self._conversations)
         self._session_id = session_id
         self._approval_lock = threading.Lock()
         self._pending_approvals: dict[str, asyncio.Future] = {}
@@ -127,6 +128,10 @@ class AgentWorker(QThread):
     @property
     def working_dir(self):
         return self._working_dir
+
+    @property
+    def saved_turn_id(self) -> str:
+        return self._service.turn_id
 
     def queue_steer(self, text: str) -> bool:
         """Steer from the GUI thread; buffered until the agent exists."""
@@ -312,7 +317,7 @@ class AgentWorker(QThread):
             for text in self._early_steers:
                 agent.queue_steer(text)
             self._early_steers = []
-            stream = (ConversationService(self._conversations).run_agent(agent, self.prompt, attachments=self.attachments)
+            stream = (self._service.run_agent(agent, self.prompt, attachments=self.attachments)
                       if self._session_id else agent.run(self.prompt))
             try:
                 async for chunk in stream:

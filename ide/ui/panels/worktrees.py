@@ -19,6 +19,7 @@ from PySide6.QtWidgets import (QAbstractItemView, QCheckBox, QDialog, QDialogBut
 
 from core.worktrees import PreflightReport, Worktree, WorktreeError, WorktreeManager
 from ui.icons import icon
+from ui.space_usage import has_git_marker
 
 
 class WorktreeJob(QThread):
@@ -160,8 +161,8 @@ class WorktreesPanel(QWidget):
         until the worker finishes, leaving the previous list in place).
         """
         new_repo = Path(repo).resolve() if repo else None
-        self._repo_ok = new_repo is not None
-        if new_repo == self.repo and new_repo is not None:
+        self._repo_ok = new_repo is not None and has_git_marker(new_repo)
+        if new_repo == self.repo and self._repo_ok:
             self.refresh()
             return
         self.repo = new_repo
@@ -175,8 +176,7 @@ class WorktreesPanel(QWidget):
             self.notice.setText("Abre una carpeta con Git para gestionar sus worktrees.")
             self._controls()
             return
-        if not any((p / ".git").exists() for p in (self.repo, *self.repo.parents)):
-            self._repo_ok = False
+        if not self._repo_ok:
             self.notice.setText("La carpeta no es un repositorio Git.")
             self._controls()
             return

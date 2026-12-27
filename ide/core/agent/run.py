@@ -723,7 +723,7 @@ class Agent:
         # Nothing leaves the conversation unless it can be read again.
         return isycompact.fit_history(messages, budget, texto_path=path) if path else None
 
-    async def _ask_model(self, final_only: bool):
+    async def _ask_model(self, final_only: bool, *, exact=False):
         """The events of one answer. A temporary failure reconnects on Danny's
         schedule (every 5 s to 0:30, every 10 s to 1:30, every 30 s to 3:00,
         from the first failure) instead of ending the turn. Only this model
@@ -735,7 +735,10 @@ class Agent:
         while True:
             provider = self._get_provider()
             config = getattr(provider, "config", None)
-            size = self._fit_context(config, tools)
+            # A checkpoint could omit evidence while the report still says it was reviewed.
+            size = estimate_tokens(self.messages) if exact else self._fit_context(config, tools)
+            if exact and size > context_budget(config):
+                raise ProviderError("PR_REVIEW_CONTEXT", "El diff excede el contexto del modelo. Elige uno con más contexto.")
             delay = PACE.delay(config, size) if config else 0.0
             if delay:
                 await self._pause(delay, f"{config.name} deja unos {compact_tokens(PACE.ceiling(config))} tokens por minuto", not_before=delay)
@@ -757,7 +760,7 @@ class Agent:
                 return
             except Exception as exc:
                 kind = failure_kind(exc)
-                if kind == "context" and not shortened:
+                if kind == "context" and not shortened and not exact:
                     shortened, self._tight_budget = True, max(4000, size // 2)
                     continue
                 if kind == "rate" and config:
@@ -782,7 +785,7 @@ class Agent:
                     raise
                 attempts += 1
                 self.retry_state["attempts"] = attempts
-                if "".join(said).strip():
+                if not exact and "".join(said).strip():
                     self.messages.append({"role": "assistant", "content": "".join(said)[-12000:]})
                     self.messages.append({"role": "user", "content": "[host] La conexión se cortó a media respuesta. Continúa exactamente desde ahí, sin repetir lo ya dicho."})
                 reason = {"rate": "llegó al límite de tokens por minuto de tu cuenta",
@@ -811,10 +814,45 @@ class Agent:
                 await self.provider.close()
                 self.provider = None
 
+    async def _review_turn(self, user_input, review):
+        """One provider request, no project bootstrap, prior messages or tool dispatch.
+
+        Buffer raw output until the host has checked the structured citations.
+        Persist only the rendered report and restore history for ordinary turns.
+        """
+        from ..pr_review import SYSTEM
+        original = [*(self.ctx.history or []), {"role": "user", "content": user_input}]
+        self.messages = [{"role": "system", "content": SYSTEM}, original[-1]]
+        response = None
+        try:
+            async for event in self._ask_model(final_only=True, exact=True):
+                if event.kind == "completed":
+                    response = event.response
+                    if self.on_usage is not None:
+                        self.on_usage({"provider": self.ctx.provider_name, "model": self.ctx.model or "",
+                                       "usage": getattr(response, "usage", None),
+                                       "seconds": round(self._writing_seconds, 3)})
+        finally:
+            self.messages = original
+        if response is None or response.tool_calls or response.finish_reason in OUTPUT_LIMIT_REASONS:
+            raise ProviderError("PR_REVIEW_INCOMPLETE", "Revisión inconclusa. Se necesita una respuesta completa sin herramientas.")
+        answer = review.report(response.content or "")
+        self.messages.append({"role": "assistant", "content": answer})
+        yield answer
+
     async def _run_turn(self, user_input: str) -> AsyncIterator[str]:
         """Main agent loop."""
         if Path(self.ctx.working_dir).resolve() in {Path.home().resolve(), Path("/")}:
             raise ValueError("PROJECT_REQUIRED: choose a concrete project directory, not home or the system root")
+        from ..pr_review import resolve, GitHubError
+        try:
+            review = resolve(user_input)
+        except GitHubError as exc:
+            raise ProviderError("PR_REVIEW_SOURCE", str(exc)) from exc
+        if review is not None:
+            async for chunk in self._review_turn(user_input, review):
+                yield chunk
+            return
         self._report_progress("project")
         self._project_snapshot = None
         self._hub_summary = None

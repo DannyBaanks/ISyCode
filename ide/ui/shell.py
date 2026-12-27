@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from PySide6.QtCore import Qt, Signal, QSize
+from PySide6.QtGui import QPainter
 from PySide6.QtWidgets import (QButtonGroup, QFrame, QHBoxLayout, QLabel,
                                QPushButton, QSizePolicy, QSplitter,
                                QStackedWidget, QTabWidget, QVBoxLayout, QWidget)
@@ -14,6 +15,7 @@ from .panels.collapsible import CollapsiblePanel
 NAVIGATION = [
     ("Conversaciones", "Conversación", "chat"), ("Editor", "Código", "code"),
     ("GitHub", "Git", "github"), ("Procesos", "Procesos", "eye"),
+    ("Espacios", "Espacios", "system"),
     ("ISyMCP", "ISyMCP", "mcp"), ("Tool calls", "Herramientas", "tools"),
     ("Tests", "Pruebas", "tests"), ("Evidence", "Evidencia", "evidence"),
     ("Status", "Sistema", "system"), ("Policy", "Políticas", "policy"),
@@ -22,15 +24,40 @@ NAVIGATION = [
 ]
 
 NAV_SECTIONS = (
-    ("Trabajo", {"Conversaciones", "Editor", "GitHub", "Procesos"}),
+    ("Trabajo", {"Conversaciones", "Editor", "GitHub", "Procesos", "Espacios"}),
     ("Avanzado", {"ISyMCP", "Tool calls", "Tests", "Evidence", "Status", "Policy", "Terminal"}),
     ("Cuenta", {"Config", "Ajustes"}),
 )
-PRIMARY_TITLES = ("Conversaciones", "Editor", "GitHub", "Procesos")
+PRIMARY_TITLES = ("Conversaciones", "Editor", "GitHub", "Procesos", "Espacios")
 ADVANCED_TITLES = ("ISyMCP", "Tool calls", "Tests", "Evidence", "Status", "Policy", "Terminal")
 FOOTER_TITLES = ("Config", "Ajustes")
-NAV_WIDTH = 232
+NAV_WIDTH = 264
 NAV_COMPACT_WIDTH = 58
+
+
+class _ConversationTitle(QLabel):
+    """Keep the original text accessible even when the window is narrow."""
+
+    def setText(self, text):
+        super().setText(" ".join(text.split()))
+
+    def paintEvent(self, event):
+        rect = self.contentsRect()
+        line = self.fontMetrics().elidedText(self.text(), Qt.TextElideMode.ElideRight, rect.width())
+        painter = QPainter(self)
+        painter.setPen(self.palette().windowText().color())
+        painter.drawText(rect, Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter, line)
+
+
+class _PageStack(QStackedWidget):
+    """A hidden tools page must not set the width of the conversation."""
+
+    def minimumSizeHint(self):
+        size = super().minimumSizeHint()
+        page = self.currentWidget()
+        if page is not None:
+            size.setWidth(max(page.minimumWidth(), page.minimumSizeHint().width()))
+        return size
 
 
 class DesktopShell(QWidget):
@@ -114,7 +141,8 @@ class DesktopShell(QWidget):
         for title in FOOTER_TITLES:
             nav.addWidget(nav_button(title))
         layout.addWidget(self.navigation)
-        self.pages = QStackedWidget()
+        self.pages = _PageStack()
+        self.pages.currentChanged.connect(self.pages.updateGeometry)
         self.pages.setObjectName("idePages")
         layout.addWidget(self.pages, 1)
 
@@ -149,12 +177,12 @@ class DesktopShell(QWidget):
         whole.setSpacing(0)
         top = QHBoxLayout()
         top.setContentsMargins(18, 10, 18, 10)
-        self.conversation_title = QLabel(title)
+        self.conversation_title = _ConversationTitle(title)
         self.conversation_title.setObjectName("conversationTitle")
         self.conversation_title.setTextFormat(Qt.TextFormat.PlainText)
-        self.conversation_title.setWordWrap(True)
         self.conversation_title.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
         top.addWidget(self.conversation_title, 1)
+        top.addSpacing(10)
         group = QButtonGroup(self)
         group.setExclusive(True)
         self.conversation_button = QPushButton("Conversación")
@@ -404,9 +432,10 @@ class DesktopShell(QWidget):
 
     def resizeEvent(self, event):
         super().resizeEvent(event)
-        compact = self.width() < 1100
+        compact = self.width() < 1000
         self._nav_compact = compact
-        width = NAV_COMPACT_WIDTH if compact else NAV_WIDTH
+        # Reserve room for the composer before growing the history rail.
+        width = NAV_COMPACT_WIDTH if compact else min(NAV_WIDTH, max(232, self.width() - 780))
         if self.navigation.width() != width:
             self.navigation.setFixedWidth(width)
             for heading in self.navigation.findChildren(QLabel, "navigationSection"):

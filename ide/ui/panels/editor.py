@@ -515,10 +515,10 @@ class EditorPanel(QWidget):
         if not resolved.is_file():
             return
         try:
-            disk_text = resolved.read_text(encoding="utf-8", errors="replace")
+            disk_text = resolved.read_bytes().decode("utf-8", errors="replace")
         except OSError:
             return
-        if disk_text == self.snapshot:
+        if disk_text == self._buffers.get(str(resolved), {}).get("disk"):
             self.reload_banner.hide()
             return
         disk_hash = hashlib.sha256(disk_text.encode("utf-8")).hexdigest()
@@ -548,10 +548,10 @@ class EditorPanel(QWidget):
     def reload_current_file(self) -> bool:
         if self.current_path is None:
             return False
-        key = str(self.current_path.resolve())
-        self._ignored_disk_hashes.pop(key, None)
-        self.reload_banner.hide()
-        return self.open_file(self.current_path)
+        if self.dirty() and not self._confirm_discard(
+                "Recargar archivo", "¿Descartar el borrador y volver a leer el archivo del disco?"):
+            return False
+        return self.open_file(self.current_path, reload=True)
 
     def _ignore_external_change(self) -> None:
         if self.current_path is not None:
@@ -754,20 +754,53 @@ class EditorPanel(QWidget):
             self._switching_tab = False
         return True
 
-    def open_file(self, path: str | Path) -> bool:
+    def unsaved(self) -> list[str]:
+        self._sync_current_buffer()
+        return [key for key, buf in self._buffers.items() if buf["text"] != buf["snapshot"]]
+
+    def confirm_close(self) -> bool:
+        pending = self.unsaved()
+        if not pending:
+            return True
+        buttons = QMessageBox.StandardButton
+        names = "\n".join(self._buffers[k]["rel"] for k in pending)
+        choice = QMessageBox.question(
+            self, "Cambios sin guardar", f"¿Guardar estos archivos antes de cerrar?\n{names}",
+            buttons.SaveAll | buttons.Discard | buttons.Cancel, buttons.Cancel)
+        if choice == buttons.Discard:
+            return True
+        if choice != buttons.SaveAll:
+            return False
+        for i in range(self.file_tabs.count()):
+            if self.file_tabs.tabData(i) in pending:
+                self.file_tabs.setCurrentIndex(i)
+                if not self.save():
+                    return False
+        return not self.unsaved()
+
+    def open_file(self, path: str | Path, *, reload: bool = False) -> bool:
         path = Path(path)
         try:
             rel = self._rel(path)
         except ValueError:
             self.message_label.setText("File is outside the workspace boundary")
             return False
+        key = str(path.resolve())
+        if not reload and key in self._buffers:
+            for i in range(self.file_tabs.count()):
+                if self.file_tabs.tabData(i) == key:
+                    self.file_tabs.setCurrentIndex(i)
+                    self._check_external_change()
+                    return True
         result = self.controller.execute_tool("read", {"path": rel})
         if not result.success:
             self.message_label.setText(result.stderr)
             return False
         self._sync_current_buffer()
-        key = str(path.resolve())
-        self._buffers[key] = {"path": path, "rel": rel, "snapshot": result.stdout, "text": result.stdout}
+        # Qt displays LF. Keep the exact preimage for conflict detection.
+        disk = result.stdout
+        text = disk.replace("\r\n", "\n").replace("\r", "\n")
+        self._buffers[key] = {"path": path, "rel": rel, "snapshot": text, "text": text, "disk": disk}
         self._ignored_disk_hashes.pop(key, None)
         self._switching_tab = True
         try:
@@ -781,9 +814,9 @@ class EditorPanel(QWidget):
             self.file_tabs.setCurrentIndex(existing_idx)
             self.file_tabs.show()
             self.current_path = path
-            self.snapshot = result.stdout
+            self.snapshot = text
             self.highlighter.set_file(path.name)
-            self.editor.setPlainText(result.stdout)
+            self.editor.setPlainText(text)
             from ui.icons import file_icon
             self.file_badge.setPixmap(file_icon(path).pixmap(22, 22))
             self.title_label.setText(path.name)
@@ -803,11 +836,19 @@ class EditorPanel(QWidget):
             rel = self._rel(self.current_path)
         except ValueError:
             return False
+        buf = self._buffers.get(str(self.current_path.resolve()))
+        if buf is None:
+            return False
+        before = buf["disk"]
+        text = self.editor.toPlainText()
+        newline = re.search(r"\r\n|\r|\n", before)
+        content = text.replace("\n", newline.group() if newline else "\n")
         result = self.controller.execute_tool(
-            "write", {"path": rel, "content": self.editor.toPlainText(),
-                      "_expected_sha256": hashlib.sha256(self.snapshot.encode("utf-8")).hexdigest()})
+            "write", {"path": rel, "content": content,
+                      "_expected_sha256": hashlib.sha256(before.encode("utf-8")).hexdigest()})
         if result.success:
-            self.snapshot = self.editor.toPlainText()
+            buf["disk"] = content
+            self.snapshot = text
             key = str(self.current_path.resolve())
             if key in self._buffers:
                 self._buffers[key]["snapshot"] = self.snapshot

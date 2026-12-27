@@ -3,7 +3,7 @@ import os, sqlite3
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 import pytest
-from PySide6.QtWidgets import QPushButton
+from PySide6.QtWidgets import QFrame, QPushButton
 
 from core.conversations import ConversationStore
 from ui.app import AppController
@@ -66,20 +66,29 @@ def test_opening_conversation_in_other_folder_keeps_order(window, qtbot):
     assert _group_order(window) == ["alpha", "beta", "gamma"]
 
 
+def _many_groups():
+    """Bastantes grupos para que el sidebar tenga scroll real."""
+    return [{"folder": f"/repos/r{i}", "label": f"r{i}", "current": i == 0,
+             "running": set(),
+             "sessions": [{"id": f"s{i}-{j}", "title": f"Chat {i}-{j}",
+                           "updated": "2026-12-24T18:00", "provider": "", "model": "",
+                           "branch": "", "pr_number": None, "pr_state": ""}
+                          for j in range(4)]}
+            for i in range(8)]
+
+
+def _settle(panel, qtbot):
+    """Espera a que el panel coloque la lista: una pausa fija falla en equipos lentos."""
+    qtbot.waitUntil(lambda: not panel._restore.isActive())
+
+
 def test_refresh_keeps_sidebar_scroll_and_collapsed(window, qtbot):
     panel = window.conversations_panel
-    # Muchos grupos para que el sidebar tenga scroll real.
-    groups = [{"folder": f"/repos/r{i}", "label": f"r{i}", "current": i == 0,
-               "running": set(),
-               "sessions": [{"id": f"s{i}-{j}", "title": f"Chat {i}-{j}",
-                             "updated": "2026-12-24T18:00", "provider": "", "model": "",
-                             "branch": "", "pr_number": None, "pr_state": ""}
-                            for j in range(4)]}
-              for i in range(8)]
+    groups = _many_groups()
     panel.groups_provider = lambda: groups
     panel.resize(300, 360)
     panel.refresh()
-    qtbot.wait(30)
+    _settle(panel, qtbot)
     bar = panel.scroll.verticalScrollBar()
     assert bar.maximum() > 0
     bar.setValue(bar.maximum() // 2)
@@ -88,8 +97,23 @@ def test_refresh_keeps_sidebar_scroll_and_collapsed(window, qtbot):
     assert before > 0
     panel._collapsed.add("/repos/r1")
     panel.set_current("s0-0", "/repos/r0")
-    qtbot.wait(30)
+    _settle(panel, qtbot)
     assert panel.scroll.verticalScrollBar().value() == before
     headers = [b.text() for b in panel.findChildren(QPushButton)
                if b.objectName() == "repoBranchHeader"]
     assert any(t.startswith("▸") and "r1" in t for t in headers)
+
+
+def test_new_draft_at_the_end_scrolls_into_view(window, qtbot):
+    panel = window.conversations_panel
+    groups = _many_groups()
+    panel.groups_provider = lambda: groups
+    panel.set_current("s0-0", "/repos/r0")
+    _settle(panel, qtbot)
+    qtbot.waitUntil(lambda: panel.scroll.verticalScrollBar().maximum() > 0)
+    panel.set_current(None, "/repos/r7", draft=True, reveal=True)
+    _settle(panel, qtbot)
+    qtbot.wait(30)
+    draft = panel.findChild(QFrame, "conversationBranchActive")
+    viewport = panel.scroll.viewport()
+    assert viewport.rect().contains(draft.mapTo(viewport, draft.rect().center()))

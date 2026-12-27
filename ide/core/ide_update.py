@@ -65,6 +65,9 @@ def update_ide(*, check_only: bool, root: Path = CHECKOUT, **options) -> tuple[s
     """(status, words for the person). Blocking: call it off the window's thread."""
     updater = _updater(root, accept=not check_only, **options)
     if updater is None:
+        if (root / ".git").exists() and not (root / "src/isycode/updater.py").is_file():
+            return "blocked", ("Falta src/isycode/updater.py en la instalación del IDE. "
+                               "Incluye ese archivo en la copia de Git para poder actualizar.")
         return "blocked", "Esta copia del IDE no viene de una carpeta con Git; se actualiza instalando la versión nueva."
     before = updater._git("rev-parse", "HEAD", check=False).stdout.strip()
     try:

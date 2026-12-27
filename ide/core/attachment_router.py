@@ -228,7 +228,7 @@ def stage_attachment(
     """Persist a pasted/attached file in project_state(workspace)/attachments (keeps repo git-clean)."""
     att_dir = project_state(workspace) / "attachments"
     att_dir.mkdir(parents=True, exist_ok=True)
-    ts = int(time.time() * 1000)
+    prefix = f"{int(time.time() * 1000)}_{uuid.uuid4().hex}"
 
     if source_path is not None:
         src = Path(source_path).resolve()
@@ -239,13 +239,15 @@ def stage_attachment(
             return src  # Already inside workspace: reference directly
         except ValueError:
             pass
-        dst = att_dir / f"{ts}_{_safe_filename(filename or src.name)}"
-        shutil.copy2(src, dst)
+        dst = att_dir / f"{prefix}_{_safe_filename(filename or src.name)}"
+        with src.open("rb") as source, dst.open("xb") as target:
+            shutil.copyfileobj(source, target)
         return dst
 
     if raw_bytes is not None:
-        dst = att_dir / f"{ts}_{_safe_filename(filename or 'pasted_image.png')}"
-        dst.write_bytes(raw_bytes)
+        dst = att_dir / f"{prefix}_{_safe_filename(filename or 'pasted_image.png')}"
+        with dst.open("xb") as target:
+            target.write(raw_bytes)
         return dst
 
     raise ValueError("Se requiere source_path o raw_bytes para adjuntar un archivo.")

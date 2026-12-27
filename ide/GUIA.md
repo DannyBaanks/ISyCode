@@ -195,7 +195,18 @@ las anteriores. Al reabrir se restauran el proveedor y modelo guardados. Si la
 conexión falta o cambió su protocolo, se bloquea el envío hasta elegir un
 reemplazo explícito. Elegirlo enviará el historial a esa conexión.
 
-No cambies de proyecto o conversación con un turno en ejecución. **Detener**
+Los proyectos conservan el orden en que aparecen durante la sesión. Cada chat
+nuevo queda al final de su proyecto, incluso si otro recibe una respuesta.
+Usa **+** junto al proyecto o **Ctrl+N** en el actual. Verás un borrador al
+final de la lista. Se guarda en el historial al enviar el primer mensaje.
+El filtro busca por proyecto, título, rama o número de PR. Al limpiarlo se
+recuperan los grupos plegados. Pasa el puntero sobre el título para leerlo
+completo y consultar la rama. El clic derecho permite renombrar o duplicar.
+
+Puedes cambiar de conversación mientras el agente trabaja. En la interfaz gráfica,
+cada proyecto y conversación conserva en memoria su borrador de chat con sus
+adjuntos. Vuelve a esa conversación para enviarlos. Si vas a cerrar la
+aplicación, copia antes el texto que quieras conservar. **Detener**
 cancela la tarea del agente y su petición HTTP. Los turnos fallidos/cancelados
 conservan la respuesta parcial. El historial de chat se almacena en SQLite,
 separado de las sesiones técnicas del residente.
@@ -205,6 +216,34 @@ La TUI se comprobó con el driver local de Textual y un proyecto de prueba:
 ```bash
 isycode-ide tui chat --dir /ruta/al/proyecto
 ```
+
+## Seleccionar texto en una respuesta larga
+
+En el chat de escritorio, arrastra con el botón izquierdo y, sin soltarlo,
+gira la rueda o acerca el puntero al borde superior o inferior del historial.
+El texto se desplaza hasta el límite del mensaje en el que empezaste.
+Suelta el botón para detener el desplazamiento y pulsa **Ctrl+C** para copiar.
+
+## Acciones con el botón derecho
+
+Haz clic derecho sobre el objeto que quieras usar. Con el teclado, enfoca
+un control o selecciona una fila y pulsa **Mayús+F10**. **Esc** cierra el menú.
+
+| Dónde | Qué puedes hacer |
+| --- | --- |
+| Mensaje o respuesta | Copiar el mensaje completo, exportarlo como Markdown o continuar en un chat nuevo. Si seleccionas texto, **Copiar** toma solo esa parte. |
+| Sugerencia | **Insertar en el borrador** la lleva al cuadro de texto sin enviarla. |
+| Pestaña del editor | Copiar nombre, ruta completa o relativa. Cerrar la pestaña conserva la confirmación si hay cambios pendientes. |
+| Árbol o resultados | Abrir en el editor. En el árbol puedes copiar rutas o plegar una carpeta. |
+| Propuestas, recibos y herramientas | Copiar el ID, consultar el JSON de un recibo o ver el detalle de una llamada. |
+| Git, procesos y espacios | Abrir un detalle de Git, consultar el registro de un proceso o explorar una carpeta sin cambiar el proyecto. |
+| Fondo de un panel | Consultar sus acciones, cambiar de pestaña o abrirlo en ventana aparte. Usa **Devolver al IDE** para reintegrarlo. |
+| Barra del proyecto | Copiar la ruta del proyecto, ir a Espacios o abrir la paleta de comandos. |
+
+En las filas con varias acciones, **Opciones del panel** reúne los comandos
+generales. Una opción gris depende del mismo control que su botón. Los
+campos de contraseña y los selectores del sistema conservan su menú nativo.
+Consulta el [inventario de pantallas y acciones](docs/design/clic-derecho.md).
 
 ## Animaciones
 
@@ -219,7 +258,7 @@ tarjetas y el diff siguen siendo la referencia.
 | Líneas que vuelan | Un cambio aprobado va a su casa cuando de verdad se aplicó. Uno rechazado cae y desaparece. |
 | Gato | Camina mientras espera al modelo, olfatea al leer, teclea al escribir, corre con un comando, levanta la pata si espera tu permiso y duerme en reposo. Se ondula y dice `RAM 91%` o `CPU 97%` cuando tu PC da un salto de memoria o procesador, o casi se queda sin ella. |
 | Marea | El borde de la caja de texto sube con el texto que llega del modelo. Quieto significa que no llega nada. |
-| Haz | El faro barre la ventana al cambiar de proyecto. |
+| Haz | Al abrir otra carpeta con **Ctrl+O** puede aparecer un barrido visual. El selector de proyectos y los chats cambian directamente. La bahía muestra las carpetas existentes, incluida `native` cuando forma parte del proyecto. |
 | Constelación | En **Pruebas**, una estrella por prueba y una constelación por archivo; roja si falló. Lee salidas de pytest y unittest. Con otras no aparece. Pasados 400 resultados muestra todos los fallos y una muestra del resto. |
 
 En **Ajustes → Animaciones** eliges **Según tu sistema**, **Completas**, **Sin
@@ -367,6 +406,52 @@ Los controles de aprobación, rechazo, base obsoleta, permiso permanente,
 recuperación parcial y persistencia se probaron con proyectos de prueba.
 Los recibos indican ejecución y aplicación; no prueban que el código sea correcto.
 
+## Administrador de espacios
+
+Abre **Espacios** debajo de **Procesos** en la barra izquierda. La medición
+empieza al entrar. Puedes detenerla o volver a medir. Se ejecuta en tu equipo
+con Git y GNU du, sin consultar el remoto. La comparación usa la última
+referencia local disponible de la rama principal, que aparece junto al commit.
+
+- **Proyecto y copias** muestra la carpeta principal, los espacios registrados
+  por Git, las rutas ausentes y las copias vecinas que apuntan al mismo
+  registro sin tener entrada propia. **Otra carpeta…** permite medir otro
+  repositorio sin cambiar de conversación. Si no hay Git, mide solo la carpeta.
+- **Instalación y datos** muestra los archivos de la aplicación y el estado
+  global. En una instalación local como la de Linux, abre la carpeta de la
+  aplicación para desglosar entornos, repositorios, copias previas y respaldos.
+  El estado de cada proyecto está dentro de su carpeta oculta `.isycode-ide`.
+- Busca por nombre, ruta, rama o estado. Selecciona una fila para ver la ruta
+  completa. En **Contenido** haz doble clic para bajar un nivel y usa **Subir**
+  para volver. El trazo bajo cada tamaño indica la proporción de la carpeta.
+  **Copiar ruta** copia la selección y **Abrir carpeta** la revela en el explorador.
+- **Git y procesos** detalla los cambios locales, los archivos ignorados y
+  los procesos visibles en Linux durante la medición. También se comprueba
+  la actividad de los agentes del IDE. Una captura sin actividad no garantiza
+  que nadie use esa carpeta.
+
+El tamaño indica bloques ocupados en disco. Incluye ocultos y cachés. No
+sigue enlaces simbólicos ni cruza a otros sistemas de archivos. Las mediciones
+incompletas se señalan como parciales. Los bytes compartidos entre copias
+pueden contarse más de una vez. **Libre en disco** corresponde al volumen
+de la carpeta medida. El total de espacios aptos es una estimación.
+
+**Integrado** significa que la referencia indicada contiene el commit.
+Busca **Apto** para localizar las copias auxiliares que además están limpias
+y sin bloqueos. Las carpetas activas, huérfanas, con cambios, ignorados o
+incertidumbre quedan protegidas en este administrador. Selecciona una copia,
+comprueba su contenido y elige **Revisar y retirar espacio…**. Para confirmar,
+escribe el nombre exacto. Se vuelve a comprobar el estado antes de pedir a
+Git que quite esa carpeta completa. La operación no pasa por la papelera.
+La rama se conserva. Nunca se fuerza la retirada desde este administrador.
+
+### Cambios al recuperar una conversación
+
+Cada turno con propuestas muestra un resumen. **Detalles** permite ver
+qué se aplicó, rechazó o canceló y los archivos correspondientes. Usa
+**Ver cambio** para abrir la propuesta exacta con sus diferencias guardadas.
+Si el registro falta, se indica en la ventana.
+
 ## GitHub y carpetas locales
 
 La vista **Git** trabaja con la sesión de GitHub CLI (`gh`) de esta PC. No consulta nada
@@ -417,6 +502,18 @@ resumen queda en `~/.isycode-ide/`, solo para tu usuario, sin tokens ni registro
 - **Espacio nuevo…**: otra carpeta con su propia rama (un worktree), desde main al día con GitHub o desde donde
   estás. La carpeta de ahora y sus cambios no se tocan.
 
+Si vuelves a abrir un archivo, verás tu borrador. Para volver a la versión
+del disco usa **Recargar** y confirma si quieres descartar tus cambios.
+Antes de cambiar de proyecto, guarda con Ctrl+S cada pestaña modificada o
+ciérrala descartando los cambios. Al salir o reiniciar puedes guardar todos
+los archivos, descartarlos o cancelar el cierre. El editor conserva los finales
+de línea CRLF de Windows.
+
+**Dejar de rastrear** solo quita del índice los archivos seleccionados y conserva
+las copias en disco. Al forzar una subida con protección, el IDE envía el commit
+que revisaste. Si la revisión pierde vigencia, comprueba de nuevo el remoto y
+los cambios antes de volver a intentarlo.
+
 El nombre del commit se propone en la PC, con el idioma y los prefijos de los commits anteriores. **Sugerir con IA**
 le manda el diff de los archivos marcados y los nombres anteriores al modelo de tu conversación, y trae tres
 opciones. Solo lo hace cuando lo pulsas.
@@ -448,6 +545,30 @@ nombre de rama y nunca fuerza. Un clon incompleto se descarta.
 Los botones que piden ayuda al agente (arreglar el CI, revisar un PR, resolver un issue) preparan un mensaje en el compositor con el contexto del PR,
 issue o fallo. No se envía solo. El texto escrito por otros va delimitado y marcado como datos; aun así,
 léelo antes de enviarlo. El texto de GitHub se muestra sin HTML activo ni imágenes remotas.
+
+### Revisar un PR sin mezclar la carpeta local
+
+En **Git → PR → Que ISyCode lo revise**, comprueba el repositorio y el commit
+en el borrador. Puedes añadir instrucciones antes o después del bloque. Envíalo
+en un turno propio, sin adjuntos. Si modificas el bloque, reinicias el IDE o el
+borrador caduca, vuelve a pedir la revisión desde el PR.
+
+El IDE comprueba la punta del PR y compara los dos commits por SHA en GitHub.
+La revisión queda fijada a esa versión aunque la rama avance después.
+Durante ese turno el modelo solo recibe la solicitud y los datos del PR,
+sin historial, árbol local ni herramientas. No se crea otra copia del proyecto.
+Las conversaciones normales posteriores vuelven a tener su contexto habitual.
+
+El informe indica cuántos archivos tienen parche completo. La revisión es
+**parcial** si faltan parches o se alcanza el límite de 100 000 caracteres
+del diff numerado. El IDE muestra las rutas con parches incompletos en el
+borrador y prioriza código y pruebas sobre ejemplos y registros generados.
+Si el modelo carece de contexto suficiente, el IDE avisa.
+El IDE coteja el identificador y el texto de cada cita. Los enlaces de líneas
+añadidas llevan al commit revisado y los de líneas retiradas al ancestro común.
+Muestra hasta diez hallazgos, descarta duplicados y avisa si ninguno de los
+propuestos pudo validarse. Una cita válida acredita la ubicación. Comprueba
+el diagnóstico antes de cambiar código. Esta acción no ejecuta pruebas.
 
 Mientras un CI que estás mirando corre, la página se actualiza cada pocos segundos; se detiene al
 terminar o al salir de la vista.
@@ -762,8 +883,6 @@ la marca; el estado de conexión se consulta por separado. Los SVG y su licencia
 MIT de Lobe Icons están incluidos en el paquete, sin descargas al abrir el IDE.
 
 Cierra y vuelve a abrir **ISyCode IDE** para cargar una versión instalada nueva.
-Los menús de conversaciones y el despliegue de las listas proveedor/modelo siguen
-en el plan de interfaz; esta actualización se centra en los iconos.
 
 ### Pruebas locales del IDE en Linux
 

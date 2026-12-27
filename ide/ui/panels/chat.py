@@ -133,6 +133,32 @@ class AutoTextBrowser(QTextBrowser):
         self.document().setDocumentMargin(2)
         self.document().contentsChanged.connect(self._fit)
         self.anchorClicked.connect(self._on_anchor)
+        self._drag_chat = None
+
+    def mousePressEvent(self, event) -> None:
+        super().mousePressEvent(event)
+        if event.button() == Qt.MouseButton.LeftButton and not self.textCursor().hasSelection():
+            # The document is full height. Only the enclosing chat can scroll.
+            parent = self.parentWidget()
+            while parent is not None and not isinstance(parent, ChatPanel):
+                parent = parent.parentWidget()
+            if parent is not None:
+                parent._begin_selection(self, event.globalPosition().toPoint())
+
+    def mouseMoveEvent(self, event) -> None:
+        super().mouseMoveEvent(event)
+        if self._drag_chat is not None:
+            self._drag_chat._selection_point = event.globalPosition().toPoint()
+
+    def mouseReleaseEvent(self, event) -> None:
+        if self._drag_chat is not None and event.button() == Qt.MouseButton.LeftButton:
+            self._drag_chat._end_selection()
+        super().mouseReleaseEvent(event)
+
+    def hideEvent(self, event) -> None:
+        if self._drag_chat is not None:
+            self._drag_chat._end_selection()
+        super().hideEvent(event)
 
     def _on_anchor(self, url) -> None:
         code = decode_code_copy_href(url.toString())
@@ -142,8 +168,18 @@ class AutoTextBrowser(QTextBrowser):
             QDesktopServices.openUrl(url)
 
     def setMarkdownHtml(self, body: str) -> None:
+        # setHtml resets the cursor on each streaming refresh, even the final
+        # one. Save offsets (including direction) before replacing the document.
+        cursor = self.textCursor()
+        anchor, position = cursor.anchor(), cursor.position()
         self.setHtml(body)
         self._fit()
+        if anchor != position or self._drag_chat is not None:
+            end = self.document().characterCount() - 1
+            cursor = self.textCursor()
+            cursor.setPosition(min(anchor, end))
+            cursor.setPosition(min(position, end), QTextCursor.MoveMode.KeepAnchor)
+            self.setTextCursor(cursor)
 
     def _fit(self) -> None:
         self.document().setTextWidth(max(50, self.viewport().width()))
@@ -1383,12 +1419,76 @@ class _ChatScrollBar(QScrollBar):
         super().setValue(value)
 
 
+class ChangeSummary(QFrame):
+    """One summary per saved turn, including rejected and cancelled changes."""
+
+    def __init__(self, decisions, inspect):
+        super().__init__()
+        self.setObjectName("ghCard")
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(12, 6, 12, 6)
+        header = QHBoxLayout()
+        layout.addLayout(header)
+        total = len(decisions)
+        applied = sum(state == "aplicado" for _, state, _ in decisions)
+        text = "1 cambio" if total == 1 else f"{total} cambios"
+        if total == applied:
+            text += " aplicado" if total == 1 else " aplicados"
+        elif total == 1:
+            text += " " + decisions[0][1]
+        else:
+            text += f" · {applied} " + ("aplicado" if applied == 1 else "aplicados")
+        self.toggle = QPushButton(text)
+        self.toggle.setIcon(icon("ok", theme.OK) if total == applied else icon("changes"))
+        self.toggle.setCheckable(True)
+        header.addWidget(self.toggle)
+        names = list(dict.fromkeys(p for _, _, paths in decisions for p in paths if isinstance(p, str)))
+        preview = QLabel()
+        preview.setTextFormat(Qt.TextFormat.PlainText)
+        preview.setObjectName("ghFact")
+        preview.setText(" · ".join(Path(p).name for p in names[:2]) +
+                        (f"  +{len(names) - 2}" if len(names) > 2 else ""))
+        preview.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
+        header.addWidget(preview, 1)
+        more = QPushButton("Detalles ▸")
+        more.setFlat(True)
+        more.clicked.connect(self.toggle.click)
+        header.addWidget(more)
+        self.rows = QWidget()
+        self.rows.hide()
+        layout.addWidget(self.rows)
+        items = QVBoxLayout(self.rows)
+        items.setContentsMargins(0, 2, 0, 4)
+
+        def expand(opened):
+            more.setText("Ocultar ▾" if opened else "Detalles ▸")
+            if opened and not items.count():
+                for identifier, state, paths in decisions:
+                    row = QHBoxLayout()
+                    label = QLabel()
+                    label.setTextFormat(Qt.TextFormat.PlainText)
+                    label.setText(state.capitalize() + "  ·  " + ("\n".join(map(str, paths)) or "Sin ruta registrada"))
+                    label.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+                    _shrinkable(label)
+                    label.setWordWrap(True)
+                    label.setToolTip(identifier)
+                    row.addWidget(label, 1)
+                    button = QPushButton("Ver cambio")
+                    button.setToolTip(identifier)
+                    button.clicked.connect(lambda _, key=identifier: inspect(key))
+                    row.addWidget(button)
+                    items.addLayout(row)
+            self.rows.setVisible(opened)
+        self.toggle.toggled.connect(expand)
+
+
 class ChatPanel(QWidget):
     """Chat with empty state, smart auto-scroll, approvals and composer."""
 
     prompt_submitted = Signal(str)
     provider_setup_requested = Signal()
     open_project_requested = Signal()
+    change_requested = Signal(str)
     # Index into message_records(): retry regenerates from that message in a
     # new branch; branch forks the conversation up to and including it.
     message_retry_requested = Signal(int)
@@ -1404,6 +1504,10 @@ class ChatPanel(QWidget):
         self._user_scrolled_up = False
         self._message_records: list[dict] = []
         self._auto_scrolling = False
+        self._selection_browser = None
+        self._selection_timer = QTimer(self)
+        self._selection_timer.setInterval(20)
+        self._selection_timer.timeout.connect(self._scroll_selection)
         self._compact = False
         self._build()
         self._progress_phase = ""
@@ -1480,6 +1584,7 @@ class ChatPanel(QWidget):
         c_layout.addWidget(self.composer_notices_container)
 
         self._pending_attachments: list[dict] = []
+        self._drafts: dict[tuple[str, str], tuple[str, list[dict], list[str]]] = {}
         self.attachments_strip = QFrame(composer)
         self.attachments_strip.setObjectName("attachmentsStrip")
         self._attachments_layout = QHBoxLayout(self.attachments_strip)
@@ -1684,6 +1789,41 @@ class ChatPanel(QWidget):
 
     # --- scrolling ----------------------------------------------------------
 
+    def _begin_selection(self, browser, point):
+        self._end_selection()
+        browser._drag_chat = self
+        self._selection_browser = browser
+        self._selection_point = point
+        self._selection_timer.start()
+
+    def _end_selection(self):
+        self._selection_timer.stop()
+        if self._selection_browser is not None:
+            self._selection_browser._drag_chat = None
+            self._selection_browser = None
+
+    def _scroll_selection(self):
+        browser = self._selection_browser
+        if browser is None or not QGuiApplication.mouseButtons() & Qt.MouseButton.LeftButton:
+            self._end_selection()
+            return
+        view = self.scroll.viewport()
+        bar = self.scroll.verticalScrollBar()
+        point = view.mapFromGlobal(self._selection_point)
+        cursor = browser.textCursor()
+        if cursor.hasSelection():
+            # Ramp up as the pointer moves past the visible reading area.
+            edge = 24
+            y = point.y()
+            distance = y - max(edge, min(y, view.height() - edge))
+            if distance:
+                direction = 1 if distance > 0 else -1
+                top = browser.viewport().mapTo(view, QPoint()).y()
+                bottom = top + browser.viewport().height()
+                remaining = bottom - view.height() if direction > 0 else -top
+                step = min(32, 2 + abs(distance) // 2, max(0, remaining))
+                bar.setValue(bar.value() + direction * step)
+
     def _set_scroll_value(self, value: int) -> None:
         self._auto_scrolling = True
         try:
@@ -1702,19 +1842,29 @@ class ChatPanel(QWidget):
         away = self.scroll.verticalScrollBar().maximum() - value > 40
         self._user_scrolled_up = away
         self.scroll_bottom_btn.setVisible(away)
+        # A wheel event moves the viewport even with a stationary pointer.
+        browser = self._selection_browser
+        if browser is not None:
+            view = self.scroll.viewport()
+            point = view.mapFromGlobal(self._selection_point)
+            point.setY(max(0, min(point.y(), view.height() - 1)))
+            local = browser.viewport().mapFrom(view, point)
+            cursor = browser.textCursor()
+            cursor.setPosition(browser.cursorForPosition(local).position(), QTextCursor.MoveMode.KeepAnchor)
+            browser.setTextCursor(cursor)
 
     def _on_range_changed(self, _min: int, maximum: int) -> None:
         # Scrollbar appearing/disappearing changes the viewport width.
         self._apply_reading_width()
         # Content grew: keep following unless the user scrolled away.
-        if not self._user_scrolled_up:
+        if not self._user_scrolled_up and self._selection_browser is None:
             self._set_scroll_value(maximum)
         else:
             away = maximum - self.scroll.verticalScrollBar().value() > 40
             self.scroll_bottom_btn.setVisible(away)
 
     def _scroll_to_bottom(self) -> None:
-        if not self._user_scrolled_up:
+        if not self._user_scrolled_up and self._selection_browser is None:
             vbar = self.scroll.verticalScrollBar()
             self._set_scroll_value(vbar.maximum())
 
@@ -1751,6 +1901,23 @@ class ChatPanel(QWidget):
             return
         self._pending_attachments.append({"kind": "bytes", "raw": raw_bytes, "name": filename})
         self._render_attachments_strip()
+
+    def switch_draft(self, previous, current) -> None:
+        """Keep unsent text, clipboard images and keyboard history with their chat."""
+        if previous == current:
+            return
+        text = self.input.toPlainText()
+        if text or self._pending_attachments or self.input._history:
+            self._drafts[previous] = (text, self._pending_attachments, self.input._history)
+        text, self._pending_attachments, self.input._history = self._drafts.pop(current, ("", [], []))
+        self.input._history_index = -1
+        self.input._current_draft = ""
+        self.input.setPlainText(text)
+        self.input.moveCursor(QTextCursor.MoveOperation.End)
+        self._render_attachments_strip()
+
+    def forget_draft(self, key) -> None:
+        self._drafts.pop(key, None)
 
     def take_pending_attachments(self) -> list[dict]:
         items = list(self._pending_attachments)
@@ -1994,6 +2161,10 @@ class ChatPanel(QWidget):
         self.set_status_ready()
         self._scroll_to_bottom()
 
+    def add_change_summary(self, decisions) -> None:
+        self._insert(ChangeSummary(decisions, self.change_requested.emit))
+        self._scroll_to_bottom()
+
     def add_system_message(self, text: str) -> None:
         label = QLabel(html.escape(text))
         label.setObjectName("systemMessage")
@@ -2235,6 +2406,7 @@ class ChatPanel(QWidget):
         self.stop_button.setText("Deteniendo…")
 
     def clear_log(self) -> None:
+        self._end_selection()
         while self.messages_layout.count() > 1:
             item = self.messages_layout.takeAt(0)
             if item.widget():
