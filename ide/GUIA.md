@@ -217,6 +217,13 @@ La TUI se comprobó con el driver local de Textual y un proyecto de prueba:
 isycode-ide tui chat --dir /ruta/al/proyecto
 ```
 
+## Seleccionar texto en una respuesta larga
+
+En el chat de escritorio, arrastra con el botón izquierdo y, sin soltarlo,
+gira la rueda o acerca el puntero al borde superior o inferior del historial.
+El texto se desplaza hasta el límite del mensaje en el que empezaste.
+Suelta el botón para detener el desplazamiento y pulsa **Ctrl+C** para copiar.
+
 ## Acciones con el botón derecho
 
 Haz clic derecho sobre el objeto que quieras usar. Con el teclado, enfoca
