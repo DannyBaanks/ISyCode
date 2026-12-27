@@ -140,3 +140,20 @@ def test_evidence_actor_attached_by_core(tmp_path):
     assert evidence["actor"] == "AGENT"
     assert evidence["policy"]["mode"] == "coder"
     assert evidence["policy"]["runtime"] == "layer_a"
+
+def test_write_result_carries_previous_text_for_the_card_only(tmp_path):
+    (tmp_path / "x.py").write_text("viejo = 1\n", encoding="utf-8")
+    responses = [
+        CompletionResponse(content="", tool_calls=[ProviderToolCall(
+            id="t1", name="write", arguments={"path": "x.py", "content": "nuevo = 2\n"})]),
+        CompletionResponse(content="done", finish_reason="stop"),
+    ]
+    agent = make_agent(tmp_path, responses, mode="coder")
+    agent.on_approval = lambda call: asyncio.sleep(0, result=True)
+    events = collect_events(agent, "overwrite")
+    results = [e for e in events if e["type"] == "tool_result"]
+    assert results[0]["success"] is True
+    # la tarjeta puede pintar Anterior...
+    assert results[0]["evidence"]["proposal"]["before"] == "viejo = 1\n"
+    # ...pero el historial que vuelve al modelo no carga el texto viejo
+    assert "viejo" not in str(agent.messages)

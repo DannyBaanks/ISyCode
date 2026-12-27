@@ -129,7 +129,7 @@ def test_conversation_store_enables_wal_and_busy_timeout(tmp_path):
     try:
         writer.execute("BEGIN IMMEDIATE")
         writer.execute(
-            "INSERT INTO sessions VALUES (?,?,?,?,?,?,?)",
+            "INSERT INTO sessions (id, title, created, updated, provider, model, protocol) VALUES (?,?,?,?,?,?,?)",
             ("s2", "concurrent", "2026-01-01T00:00:00Z", "2026-01-01T00:00:00Z", "openai", "gpt-4o", "openai"),
         )
         # Store read succeeds while writer holds an uncommitted write transaction
@@ -288,15 +288,11 @@ def test_tool_result_messages_include_tool_name_in_history(tmp_path):
     assert provider.seen_tool_results[0][0]["name"] == "read"
     assert provider.seen_tool_results[0][0]["tool_call_id"] == "call-read-1"
 
-    # Stored in agent.messages and sent to provider on next turn with `name`
-    tool_msgs = [m for m in agent.messages if m.get("role") == "tool"]
-    assert len(tool_msgs) == 1
-    assert tool_msgs[0]["name"] == "read"
-    assert tool_msgs[0]["tool_call_id"] == "call-read-1"
-
+    # Every adapter is handed the name and writes its own wire: the OpenAI format pairs a
+    # result by its call id alone, and strict servers refuse a tool message with more fields.
     sent_tool_msgs = [m for m in provider.seen_messages[1] if m.get("role") == "tool"]
     assert len(sent_tool_msgs) == 1
-    assert sent_tool_msgs[0]["name"] == "read"
+    assert sent_tool_msgs[0]["tool_call_id"] == "call-read-1"
 
     # Also verify GoogleProvider pairing succeeds end-to-end with tool_results containing `name`
     google = GoogleProvider(

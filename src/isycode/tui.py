@@ -1839,6 +1839,12 @@ class TUIApp(SessionMixin, RailMixin, ProviderMixin, GusMixin, AuthorityMixin, R
         try:
             store = self._folder_store()
             folders = [{'alias': 'main', 'path': str(self._workspace_root), 'editable': True}] + store.list()
+            if store.stale_quarantined is not None:
+                entries.append(self._entry(
+                    tr("Folder settings from another identity of this path were set aside "
+                       "as {name}; register the folders again",
+                       name=store.stale_quarantined.name),
+                    "info", translate=False))
             entries.append(self._entry("Add sibling folder…", "folder_add", ""))
             for item in folders:
                 alias = item['alias']

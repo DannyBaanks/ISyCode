@@ -85,7 +85,11 @@ def validate_config(name: str, config: dict) -> dict:
     if parsed.scheme not in {"http", "https"} or not parsed.hostname or parsed.username or parsed.password or parsed.query or parsed.fragment:
         raise ValueError("El endpoint debe ser HTTP(S), sin credenciales, query ni fragmento.")
     timeout = config.get("timeout", 30.0)
-    maximum = config.get("max_tokens", 4096)
+    maximum = config.get("max_tokens", 16384)
+    if maximum == 4096:
+        # 4096 was the old written default; reasoning models burn it all
+        # thinking and die with PROVIDER_TOKEN_LIMIT before answering.
+        maximum = 16384
     temperature = config.get("temperature", 0.7)
     if isinstance(timeout, bool) or not isinstance(timeout, (int, float)) or not math.isfinite(timeout) or not 1 <= timeout <= 600:
         raise ValueError("Timeout: entre 1 y 600 segundos.")
@@ -97,14 +101,15 @@ def validate_config(name: str, config: dict) -> dict:
     if auth not in {"none", "api_key", "subscription"}:
         raise ValueError("Autenticación no soportada por este transporte.")
     if parsed.scheme == "http":
-        if auth != "none":
-            raise ValueError("Los endpoints autenticados requieren HTTPS.")
+        # Plaintext never leaves this machine: only a literal loopback IP
+        # (a local router holding its own local key, e.g. FreeLLMAPI).
+        # "localhost" and remote HTTP stay rejected: keys require HTTPS.
         try:
             loopback = ipaddress.ip_address(parsed.hostname).is_loopback
         except ValueError:
             loopback = False
         if not loopback:
-            raise ValueError("HTTP solo se admite sin autenticación en una dirección IP de loopback.")
+            raise ValueError("Los endpoints autenticados requieren HTTPS; HTTP solo se admite en una dirección IP de loopback literal.")
     if kind in SUBSCRIPTION_ENDPOINTS:
         if auth != "subscription" or endpoint.rstrip("/") != SUBSCRIPTION_ENDPOINTS[kind]:
             raise ValueError("La suscripción usa su conector y endpoint fijo; no admite claves API ni routing alternativo.")
@@ -177,10 +182,21 @@ class ProviderRegistry:
         if model is not None:
             config["model"] = model
         config = validate_config(name, config)
+        # La ficha del modelo (pestaña Modelo) manda sobre defaults escondidos.
+        try:
+            from core.model_profiles import ModelProfileStore
+            limits = ModelProfileStore().effective_limits(name, config["model"])
+            if isinstance(limits.get("max_tokens"), int):
+                config["max_tokens"] = limits["max_tokens"]
+            if isinstance(limits.get("temperature"), (int, float)):
+                config["temperature"] = float(limits["temperature"])
+        except (OSError, ValueError):
+            limits = {}  # An unreadable sheet leaves the connection's own values.
         return ProviderConfig(name=name, provider_type=config["provider"], model=config["model"],
                               endpoint=config["endpoint"], timeout=config["timeout"],
                               max_tokens=config["max_tokens"], temperature=config["temperature"],
-                              auth=config["auth"])
+                              auth=config["auth"], reasoning_effort=limits.get("reasoning_effort") or "",
+                              supports_tools=limits.get("supports_tools") is not False)
 
     def get(self, name: str, model: str | None = None) -> BaseProvider:
         # AsyncClient must not survive an asyncio loop or a changed configuration.

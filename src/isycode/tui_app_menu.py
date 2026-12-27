@@ -808,6 +808,7 @@ class MenuAction(str, Enum):
     SECTION = "section"
     PROVIDER_UNWIRED = "provider_unwired"
     PROVIDER = "provider"
+    CUSTOM_OPENAI = "custom_openai"
     XAI_API_KEY = "xai_api_key"
     XAI_SESSION = "xai_session"
     XAI_DEVICE = "xai_device"
@@ -958,6 +959,7 @@ MENU_DISPATCH: dict[MenuAction, str] = {
     MenuAction.SECTION: "_menu_section",
     MenuAction.PROVIDER_UNWIRED: "_menu_provider_unwired",
     MenuAction.PROVIDER: "_menu_provider",
+    MenuAction.CUSTOM_OPENAI: "_menu_custom_openai",
     MenuAction.XAI_API_KEY: "_menu_xai_api_key",
     MenuAction.XAI_SESSION: "_menu_xai_session",
     MenuAction.XAI_DEVICE: "_menu_xai_device",

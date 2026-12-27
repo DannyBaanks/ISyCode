@@ -47,11 +47,12 @@ MUTATING_ISYCODE_TOOLS = {
     "isycode_move_file",
     "isycode_delete_file",
     "isycode_mcp_execute",
+    "isycode_isymem_note",
 }
 
 ALL_ISYCODE_TOOLS = READONLY_ISYCODE_TOOLS | MUTATING_ISYCODE_TOOLS
 
-MAX_OUTPUT_CHARS = 24_000
+MAX_OUTPUT_CHARS = 48_000
 MAX_MCP_ARGS_BYTES = 65_536
 
 
@@ -68,7 +69,7 @@ class ISyMemAccess:
     """Host-created capability for one provider to read one external memory bank."""
 
     workspace: Path
-    memory_root: Path
+    memory_root: Path | None  # None: the shared bank, found by the isymem program
     provider_recipient: str
     query: str
     project: str
@@ -84,6 +85,11 @@ class ISyMemAccess:
             and self.project == project
             and self.limit == limit
         )
+
+
+    def permits_shared(self, workspace: Path) -> bool:
+        """The bank that ISyMem itself manages: granted per conversation, not per question."""
+        return bool(self.provider_recipient) and self.memory_root is None and self.workspace == workspace.resolve()
 
 
 def normalize_isymem_request(arguments: dict) -> tuple[str, str, int]:
@@ -204,7 +210,7 @@ def _safe_workspace_path(workspace: Path, raw: str, *, allow_root: bool = False)
 
 
 def _require_pinned_file_operations(name: str) -> None:
-    if name not in MUTATING_ISYCODE_TOOLS or name == "isycode_mcp_execute":
+    if name not in MUTATING_ISYCODE_TOOLS or name in {"isycode_mcp_execute", "isycode_isymem_note"}:
         return
     required = {os.mkdir, os.open, os.stat, os.rename, os.rmdir, os.unlink}
     if (not required <= os.supports_dir_fd or not hasattr(os, "O_NOFOLLOW")
@@ -269,8 +275,24 @@ def _stat_and_hash_regular_file(root: Path, target: Path) -> dict[str, Any]:
 
 
 async def _run_git(workspace: Path, args: list[str], timeout: float = 10.0) -> tuple[int, str, str]:
+    # Lecturas (status/diff/log) por ZiGit si está; escrituras nunca.
+    # Si ZiGit falla, se reintenta con git: fallback honesto, misma salida.
+    if args and args[0] in ("status", "diff", "log"):
+        try:
+            from core.zigcore import find_zigit
+            zigit = find_zigit()
+        except Exception:
+            zigit = None
+        if zigit:
+            rc, out, err = await _run_git_binary(zigit, workspace, args, timeout)
+            if rc == 0:
+                return rc, out, err
+    return await _run_git_binary("git", workspace, args, timeout)
+
+
+async def _run_git_binary(binary: str, workspace: Path, args: list[str], timeout: float) -> tuple[int, str, str]:
     proc = await asyncio.create_subprocess_exec(
-        "git", "-C", str(workspace), *args,
+        binary, "-C", str(workspace), *args,
         stdout=asyncio.subprocess.PIPE,
         stderr=asyncio.subprocess.PIPE,
     )
@@ -338,6 +360,17 @@ async def execute_isycode_readonly_tool(workspace: Path, name: str, arguments: d
             return ExecutionResult(True, stdout=json.dumps({"worktrees": payload}, indent=2, ensure_ascii=False))
 
         if name == "isycode_isymem_recall":
+            from core import isymem_cli
+            if isymem_cli.command():
+                access = arguments.get("_isymem_access")
+                if not isinstance(access, ISyMemAccess) or not access.permits_shared(root):
+                    return ExecutionResult(
+                        False,
+                        stderr="MEMORY_ACCESS_DENIED: la memoria compartida no fue aprobada para esta conversación y provider.",
+                        returncode=1,
+                        error_code="MEMORY_ACCESS_DENIED",
+                    )
+                return await isymem_cli.read({key: value for key, value in arguments.items() if not key.startswith("_")})
             query, project, limit = normalize_isymem_request(arguments)
             candidates = isymem_root_candidates(root)
             mem_dir = next((d for d in candidates if d.is_dir() and any(d.glob("*.md"))), None)
@@ -515,6 +548,13 @@ def prepare_isycode_mutating_tool(workspace: Path, name: str, arguments: dict) -
             before_sha256=args_sha,
             snapshot={"server": server, "tool": tool, "arguments": frozen_args, "args_sha256": args_sha},
         )
+    if name == "isycode_isymem_note":
+        from core import isymem_cli
+        try:
+            shown = isymem_cli.describe(arguments)
+        except ValueError as exc:
+            raise ProposalError(f"INVALID_ARGUMENTS: {exc}") from exc
+        return PreparedMutatingTool(name=name, diff=shown, snapshot={"arguments": json.loads(json.dumps(arguments))})
     if name == "isycode_mkdir":
         target = _safe_workspace_path(root, arguments.get("path", ""))
         return PreparedMutatingTool(name=name, diff=f"Crear carpeta:\n  + {target.relative_to(root)}/")

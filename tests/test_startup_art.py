@@ -71,14 +71,18 @@ def test_narrow_chat_crops_to_the_lighthouse_and_moon_instead_of_shrinking():
     assert (wide[2][0], wide[2][2]) == (0, source_width)
 
 
-def test_shallow_wide_chat_centres_a_strip_that_still_shows_the_moon_and_lantern():
-    columns, rows, (_left, _top, _right, bottom) = plan_landscape(200, 8)
-    assert rows == 8 and columns < 200
-    assert bottom >= 170
+def test_shallow_wide_chat_covers_the_width_instead_of_letterboxing():
+    """A wide, shallow header crops like a PNG cover: no black margins at the sides."""
+    source_width, source_height = source_size()
+    columns, rows, (left, top, right, bottom) = plan_landscape(200, 8)
+    assert (columns, rows) == (200, 8)
+    assert left == 0 and right == source_width
+    assert top == 0 and 0 < bottom < source_height
     lines = render_landscape(200, 8).plain.splitlines()
-    assert all(cell_len(line) == 200 and _art_cells(line) == columns for line in lines)
-    margin = len(lines[0]) - len(lines[0].lstrip(' '))
-    assert abs(margin - (200 - columns) / 2) <= 1
+    assert len(lines) == 8
+    assert all(cell_len(line) == 200 and _art_cells(line) == 200 for line in lines)
+    # The top-anchored crop keeps the band that holds the moon and the lantern.
+    assert bottom >= 80
 
 
 def test_lights_are_averaged_as_light_so_they_survive_reduction():

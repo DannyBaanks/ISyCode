@@ -12,9 +12,140 @@ from pathlib import Path
 
 import psutil
 
+from core import isycompact
 from core.agent.diagnostics import agent_failure
+from core.agent.providers.base import sanitize_openai_messages
 from core.ide_state import project_state
 from core.resident.store import utc_now
+
+
+OPENAI_WIRE = "openai"
+
+
+def wire_family(protocol: str) -> str:
+    """Connections with the same message format can continue each other's tool history."""
+    return OPENAI_WIRE if protocol in {"openai", "openai-compatible", "nvidia"} else protocol
+
+
+def _tool_args(raw) -> dict:
+    if isinstance(raw, dict):
+        return raw
+    if isinstance(raw, str):
+        try:
+            found = json.loads(raw)
+            return found if isinstance(found, dict) else {"valor": found}
+        except ValueError:
+            return {"texto": raw[:2000]}
+    return {}
+
+
+def _result_text(raw) -> str:
+    if isinstance(raw, str):
+        text = raw
+    elif isinstance(raw, list):
+        text = "\n".join(str(part.get("text") or part.get("content") or "") if isinstance(part, dict) else str(part)
+                         for part in raw)
+    elif raw is None:
+        text = ""
+    else:
+        text = json.dumps(raw, ensure_ascii=False, default=str)
+    if len(text) > 12000:
+        text = text[:12000] + "\n\n… Resultado recortado en la vista guardada; el wire conserva el original."
+    return text
+
+
+def replay_segments(wire, events) -> list[dict]:
+    """One turn as the user saw it live: text and tool cards in their real order.
+
+    The wire of a turn carries the whole history, so only what follows its last
+    user message belongs to the turn. Tool events add success, error code and
+    duration, and cover calls whose wire was lost to a provider change: those
+    cards say their arguments were not kept instead of pretending there were
+    no tools. This is a view; nothing here feeds back into the model history.
+    """
+    messages = [m for m in (wire or []) if isinstance(m, dict)]
+    last_user = max((i for i, m in enumerate(messages) if m.get("role") == "user"), default=-1)
+    tail = messages[last_user + 1:]
+    finished, started = {}, {}
+    for event in events or []:
+        payload = event.get("payload") or event
+        if payload.get("type") == "tool_started":
+            started[payload.get("call_id", "")] = event.get("created", "")
+        elif payload.get("type") == "tool_finished":
+            finished[payload.get("call_id", "")] = (payload, event.get("created", ""))
+    segments, cards = [], {}
+
+    def card(call_id, name, args):
+        made = {"kind": "tool", "call_id": str(call_id or ""), "name": str(name or "herramienta"),
+                "arguments": _tool_args(args), "result": "", "success": None,
+                "error_code": "", "duration": None, "kept": True}
+        segments.append(made)
+        if made["call_id"]:
+            cards[made["call_id"]] = made
+        return made
+
+    for message in tail:
+        role = message.get("role")
+        content = message.get("content")
+        if role == "assistant":
+            if isinstance(content, str) and content.strip():
+                segments.append({"kind": "text", "text": content})
+            for call in message.get("tool_calls") or []:
+                if isinstance(call, dict):
+                    fn = call.get("function") or {}
+                    card(call.get("id"), fn.get("name") or call.get("name"), fn.get("arguments") or call.get("arguments"))
+            if isinstance(content, list):
+                for part in content:
+                    if not isinstance(part, dict):
+                        continue
+                    if part.get("type") == "text" and str(part.get("text") or "").strip():
+                        segments.append({"kind": "text", "text": part["text"]})
+                    elif part.get("type") == "tool_use":
+                        card(part.get("id"), part.get("name"), part.get("input"))
+        elif role == "tool":
+            made = cards.get(str(message.get("tool_call_id") or ""))
+            if made is not None:
+                made["result"] = _result_text(content)
+        elif role == "user" and isinstance(content, list):
+            for part in content:
+                if isinstance(part, dict) and part.get("type") == "tool_result":
+                    made = cards.get(str(part.get("tool_use_id") or ""))
+                    if made is not None:
+                        made["result"] = _result_text(part.get("content"))
+                        if part.get("is_error"):
+                            made["success"] = False
+        parts = message.get("parts")
+        if isinstance(parts, list):
+            for part in parts:
+                if not isinstance(part, dict):
+                    continue
+                call = part.get("functionCall") or part.get("function_call")
+                if isinstance(call, dict):
+                    card(call.get("id") or call.get("name"), call.get("name"), call.get("args") or call.get("arguments"))
+                answer = part.get("functionResponse") or part.get("function_response")
+                if isinstance(answer, dict):
+                    made = cards.get(str(answer.get("id") or answer.get("name") or ""))
+                    if made is not None:
+                        made["result"] = _result_text(answer.get("response"))
+    for call_id, (payload, ended) in finished.items():
+        made = cards.get(str(call_id))
+        if made is None:
+            made = card(call_id, payload.get("tool"), {})
+            made["kept"] = False
+            made["result"] = "Los argumentos y el resultado de esta llamada no quedaron guardados; " \
+                             "solo su nombre y su estado."
+        made["success"] = bool(payload.get("success"))
+        made["error_code"] = str(payload.get("error_code") or "")
+        began = started.get(call_id, "")
+        if began and ended:
+            try:
+                from datetime import datetime
+                delta = (datetime.fromisoformat(ended.replace("Z", "+00:00"))
+                         - datetime.fromisoformat(began.replace("Z", "+00:00"))).total_seconds()
+                made["duration"] = max(0.0, delta)
+            except ValueError:
+                pass
+    return segments
 
 
 class ConversationStore:
@@ -36,7 +167,8 @@ class ConversationStore:
                 CREATE TABLE IF NOT EXISTS sessions (
                     id TEXT PRIMARY KEY, title TEXT NOT NULL, created TEXT NOT NULL,
                     updated TEXT NOT NULL, provider TEXT NOT NULL, model TEXT NOT NULL,
-                    protocol TEXT NOT NULL DEFAULT ''
+                    protocol TEXT NOT NULL DEFAULT '', branch TEXT NOT NULL DEFAULT '',
+                    pr_number INTEGER, pr_state TEXT NOT NULL DEFAULT ''
                 );
                 CREATE TABLE IF NOT EXISTS messages (
                     seq INTEGER PRIMARY KEY AUTOINCREMENT, session TEXT NOT NULL
@@ -58,6 +190,12 @@ class ConversationStore:
                     kind TEXT NOT NULL, payload TEXT NOT NULL, created TEXT NOT NULL
                 );
             """)
+            cols = {row[1] for row in db.execute("PRAGMA table_info(sessions)")}
+            for name, decl in (("branch", "TEXT NOT NULL DEFAULT ''"),
+                               ("pr_number", "INTEGER"),
+                               ("pr_state", "TEXT NOT NULL DEFAULT ''")):
+                if name not in cols:
+                    db.execute(f"ALTER TABLE sessions ADD COLUMN {name} {decl}")
             os.chmod(self.path, 0o600)
             yield db
 
@@ -87,11 +225,11 @@ class ConversationStore:
             return True
         return saved == current
 
-    def create(self, title="Nueva conversación", provider="", model="", protocol="") -> str:
+    def create(self, title="Nueva conversación", provider="", model="", protocol="", branch="", pr_number=None, pr_state="") -> str:
         identifier, now = uuid.uuid4().hex, utc_now()
         with self._connection() as db:
-            db.execute("INSERT INTO sessions VALUES (?,?,?,?,?,?,?)",
-                       (identifier, title[:160], now, now, provider, model, protocol))
+            db.execute("INSERT INTO sessions(id,title,created,updated,provider,model,protocol,branch,pr_number,pr_state) VALUES (?,?,?,?,?,?,?,?,?,?)",
+                       (identifier, title[:160], now, now, provider, model, protocol, branch, pr_number, pr_state))
         return identifier
 
     def list(self) -> list[dict]:
@@ -100,22 +238,137 @@ class ConversationStore:
         with self._connection() as db:
             return [dict(row) for row in db.execute("SELECT * FROM sessions ORDER BY updated DESC")]
 
+    def rename(self, session: str, title: str) -> str:
+        """Rename one conversation in this store; nothing outside it moves."""
+        clean = " ".join(str(title or "").split())[:160]
+        if not clean:
+            raise ValueError("El título no puede quedar vacío.")
+        with self._connection() as db:
+            cursor = db.execute("UPDATE sessions SET title=?,updated=? WHERE id=?",
+                                (clean, utc_now(), session))
+            if cursor.rowcount != 1:
+                raise ValueError("La conversación no existe.")
+        return clean
+
+    def delete(self, session: str) -> None:
+        """Delete one conversation from this store only.
+
+        Fail-closed: a session with a turn still running (confirmed alive,
+        same check as turn_status) is refused, never orphaned. Rows go in
+        one transaction. The only other files touched are the plain-text copies
+        that compaction made of this same conversation.
+        """
+        with self._connection() as db:
+            if not db.execute("SELECT id FROM sessions WHERE id=?", (session,)).fetchone():
+                raise ValueError("La conversación no existe.")
+            running = db.execute(
+                "SELECT status,pid,process_start FROM turns WHERE session=? AND status='running'",
+                (session,)).fetchall()
+            if any(self._still_running(row) for row in running):
+                raise ValueError("La conversación tiene un turno corriendo; espera a que termine o cancélalo antes de eliminarla.")
+            db.execute("DELETE FROM events WHERE session=?", (session,))
+            db.execute("DELETE FROM messages WHERE session=?", (session,))
+            db.execute("DELETE FROM turns WHERE session=?", (session,))
+            db.execute("DELETE FROM sessions WHERE id=?", (session,))
+        copies = self.path.parent / "isycompact"
+        if copies.is_dir() and not copies.is_symlink():
+            for number in ("", *(f"-{index}" for index in range(2, 100))):
+                (copies / f"{session}{number}.txt").unlink(missing_ok=True)
+
+    def fork(self, session: str, count: int | None = None, title: str | None = None) -> str:
+        """Copy the first ``count`` messages of ``session`` into a new conversation.
+
+        The source is never modified: retrying or branching from a message
+        leaves the original history intact. Events and wire blocks are not
+        copied; the fork rebuilds its history from the copied messages.
+        """
+        with self._connection() as db:
+            row = db.execute("SELECT * FROM sessions WHERE id=?", (session,)).fetchone()
+            if not row:
+                raise ValueError("La conversación no existe.")
+            messages = db.execute(
+                "SELECT role,content FROM messages WHERE session=? ORDER BY seq", (session,)
+            ).fetchall()
+            if count is not None:
+                if count < 0:
+                    raise ValueError("Cantidad de mensajes inválida.")
+                messages = messages[:count]
+            identifier, now = uuid.uuid4().hex, utc_now()
+            db.execute("INSERT INTO sessions(id,title,created,updated,provider,model,protocol,branch,pr_number,pr_state) VALUES (?,?,?,?,?,?,?,?,?,?)",
+                       (identifier, (title or row["title"])[:160], now, now,
+                        row["provider"], row["model"], row["protocol"],
+                        row["branch"] if "branch" in row.keys() else "",
+                        row["pr_number"] if "pr_number" in row.keys() else None,
+                        row["pr_state"] if "pr_state" in row.keys() else ""))
+            for item in messages:
+                db.execute("INSERT INTO messages(session,role,content,turn,created) VALUES(?,?,?,?,?)",
+                           (identifier, item["role"], item["content"], "", now))
+        return identifier
+
+    def create_seeded(self, messages: list[dict], title="Nueva conversación",
+                      provider="", model="", protocol="") -> str:
+        """New conversation seeded with in-memory messages (unsaved chats)."""
+        identifier, now = uuid.uuid4().hex, utc_now()
+        with self._connection() as db:
+            db.execute("INSERT INTO sessions(id,title,created,updated,provider,model,protocol) VALUES (?,?,?,?,?,?,?)",
+                       (identifier, title[:160], now, now, provider, model, protocol))
+            for item in messages:
+                if item.get("role") in ("user", "assistant") and item.get("content"):
+                    db.execute("INSERT INTO messages(session,role,content,turn,created) VALUES(?,?,?,?,?)",
+                               (identifier, item["role"], item["content"], "", now))
+        return identifier
+
     def transcript(self, session: str) -> list[dict]:
         with self._connection() as db:
             return [dict(row) for row in db.execute("SELECT * FROM messages WHERE session=? ORDER BY seq", (session,))]
 
+
+    @staticmethod
+    def _clean_wire(history, family=OPENAI_WIRE):
+        """History ready to send. Only the OpenAI wire refuses unknown fields: Gemini and
+        Ollama need the tool name and the original parts that this would remove."""
+        if family == OPENAI_WIRE:
+            history = sanitize_openai_messages(history)
+        deduped = []
+        for message in history:
+            if (deduped and message.get("role") == "user"
+                    and deduped[-1].get("role") == "user"
+                    and deduped[-1].get("content") == message.get("content")):
+                continue
+            deduped.append(message)
+        return deduped
+
     def wire_history(self, session: str, protocol: str, exclude_turn: str = "") -> list[dict]:
+        """What the model already saw, tool results included.
+
+        A turn that failed or was stopped keeps its finished steps: "continúa" goes on from
+        them instead of reading and editing everything again. Connections that share a wire
+        format share this history, so changing model or provider midway loses nothing."""
+        family = wire_family(protocol)
         with self._connection() as db:
-            row = db.execute("SELECT id,wire,protocol FROM turns WHERE session=? AND status='completed' ORDER BY created DESC LIMIT 1", (session,)).fetchone()
-            if row and row["protocol"] == protocol:
+            rows = db.execute("SELECT id,wire,protocol,status FROM turns WHERE session=? AND id!=? AND status!='running' ORDER BY created DESC,rowid DESC",
+                              (session, exclude_turn)).fetchall()
+            for row in rows:
+                if wire_family(row["protocol"]) != family:
+                    if row["status"] == "completed":
+                        break  # newer finished work exists that this wire cannot carry
+                    continue
                 history = json.loads(row["wire"])
+                if not history:
+                    continue
                 last = db.execute("SELECT MAX(seq) FROM messages WHERE turn=?", (row["id"],)).fetchone()[0] or 0
+                if row["status"] != "completed" and history[-1].get("role") == "user" and isinstance(history[-1].get("content"), str) \
+                        and not history[-1]["content"].startswith("[host]"):
+                    # It ended before any tool: its partial text is only in the messages.
+                    partial = db.execute("SELECT content FROM messages WHERE turn=? AND role='assistant'", (row["id"],)).fetchone()
+                    if partial and partial["content"].strip():
+                        history.append({"role": "assistant", "content": partial["content"]})
                 history.extend({"role": item["role"], "content": item["content"]}
-                               for item in db.execute("SELECT role,content FROM messages WHERE session=? AND seq>? AND turn!=? AND role IN ('user','assistant') ORDER BY seq", (session, last, exclude_turn)))
-                return history
-            # A different wire protocol cannot reuse the old provider's tool blocks.
-            return [{"role": item["role"], "content": item["content"]}
-                    for item in db.execute("SELECT role,content FROM messages WHERE session=? AND turn!=? AND role IN ('user','assistant') ORDER BY seq", (session, exclude_turn))]
+                               for item in db.execute("SELECT role,content FROM messages WHERE session=? AND seq>? AND (?='' OR turn!=?) AND role IN ('user','assistant') ORDER BY seq", (session, last, exclude_turn, exclude_turn)))
+                return self._clean_wire(history, family)
+            # A different wire format cannot reuse the old provider's tool blocks.
+            return self._clean_wire([{"role": item["role"], "content": item["content"]}
+                    for item in db.execute("SELECT role,content FROM messages WHERE session=? AND (?='' OR turn!=?) AND role IN ('user','assistant') ORDER BY seq", (session, exclude_turn, exclude_turn))], family)
 
     def begin(self, session: str, prompt: str, provider: str, model: str, protocol: str) -> str:
         identifier, now = uuid.uuid4().hex, utc_now()
@@ -166,7 +419,7 @@ class ConversationStore:
             return row["status"]
 
     def append_event(self, session, turn, event):
-        if not isinstance(event, dict) or event.get("type") not in {"tool_started", "tool_finished", "proposal_prepared", "proposal_decided", "command_decided", "provider_reasoning", "agent_failed", "user_attachments"}:
+        if not isinstance(event, dict) or event.get("type") not in {"tool_started", "tool_finished", "proposal_prepared", "proposal_decided", "command_decided", "provider_reasoning", "agent_failed", "user_attachments", "usage", "user_steer"}:
             raise ValueError("Evento de conversación no válido.")
         payload = json.dumps(event, ensure_ascii=False)
         if len(payload.encode()) > 65536:
@@ -177,10 +430,73 @@ class ConversationStore:
             db.execute("INSERT INTO events(session,turn,kind,payload,created) VALUES(?,?,?,?,?)",
                        (session, turn, event["type"], payload, utc_now()))
 
+    def append_steer(self, session, turn, text):
+        """A steer applied mid-turn: user message + event, in real order."""
+        text = str(text).strip()
+        if not text:
+            return
+        with self._connection() as db:
+            if not db.execute("SELECT id FROM turns WHERE id=? AND session=? AND status='running'", (turn, session)).fetchone():
+                raise ValueError("El turno ya terminó.")
+            now = utc_now()
+            db.execute("INSERT INTO messages(session,role,content,turn,created) VALUES(?,?,?,?,?)",
+                       (session, "user", text, turn, now))
+            db.execute("INSERT INTO events(session,turn,kind,payload,created) VALUES(?,?,?,?,?)",
+                       (session, turn, "user_steer",
+                        json.dumps({"type": "user_steer", "text": text}, ensure_ascii=False), now))
+            db.execute("UPDATE sessions SET updated=? WHERE id=?", (now, session))
+
+    def queue_message(self, session, text):
+        """Steer that arrived after the turn ended: kept for the next turn."""
+        text = str(text).strip()
+        if not text:
+            return
+        with self._connection() as db:
+            if not db.execute("SELECT id FROM sessions WHERE id=?", (session,)).fetchone():
+                raise ValueError("La conversación no existe.")
+            now = utc_now()
+            db.execute("INSERT INTO messages(session,role,content,turn,created) VALUES(?,?,?,?,?)",
+                       (session, "user", text, "", now))
+            db.execute("UPDATE sessions SET updated=? WHERE id=?", (now, session))
+
+    def append_diagnostic(self, session, diagnostic):
+        """Persist a failure that died before its turn existed.
+
+        Without this the card said 'consulta el diagnóstico' about a
+        diagnostic that was never saved anywhere.
+        """
+        if not isinstance(diagnostic, dict) or diagnostic.get("type") != "agent_failed":
+            raise ValueError("Diagnóstico no válido.")
+        payload = json.dumps(diagnostic, ensure_ascii=False)
+        if len(payload.encode()) > 65536:
+            raise ValueError("El evento supera el límite.")
+        with self._connection() as db:
+            if not db.execute("SELECT id FROM sessions WHERE id=?", (session,)).fetchone():
+                raise ValueError("La conversación no existe.")
+            # events.turn references turns: a pre-turn failure still gets a
+            # minimal failed turn row so its diagnostic is never lost.
+            turn_id, now = uuid.uuid4().hex, utc_now()
+            db.execute("INSERT INTO turns VALUES (?,?,?,?,?,?,?,?,?,?,?)",
+                       (turn_id, session, "failed", os.getpid(), self._process_start(os.getpid()),
+                        "", "", now, now, "", "[]"))
+            db.execute("INSERT INTO events(session,turn,kind,payload,created) VALUES(?,?,?,?,?)",
+                       (session, turn_id, "agent_failed", payload, now))
+
     def events(self, session):
         with self._connection() as db:
             return [{**dict(row), "payload": json.loads(row["payload"])} for row in
                     db.execute("SELECT * FROM events WHERE session=? ORDER BY seq", (session,))]
+
+    def turn_wires(self, session) -> dict:
+        """Saved wire per turn, for replaying tool cards. Read-only view data."""
+        with self._connection() as db:
+            wires = {}
+            for row in db.execute("SELECT id,wire FROM turns WHERE session=?", (session,)):
+                try:
+                    wires[row["id"]] = json.loads(row["wire"] or "[]")
+                except ValueError:
+                    wires[row["id"]] = []
+            return wires
 
 
 class ConversationService:
@@ -189,10 +505,45 @@ class ConversationService:
     def __init__(self, store: ConversationStore):
         self.store = store
 
+    @property
+    def compact_dir(self) -> Path:
+        """Where the full text of the compacted conversations is kept."""
+        return self.store.path.parent / "isycompact"
+
+    def _compacted_history(self, session: str, history: list[dict]) -> list[dict]:
+        """Fit a long history under the provider ceiling, without a model.
+
+        isycompact (Zig) replaces the older messages with a deterministic
+        checkpoint and keeps the full numbered text next to the
+        conversation store, so nothing is lost. Any failure returns the
+        history untouched; the saved wire then carries the checkpoint
+        forward and the next compaction consolidates it.
+        """
+        try:
+            limite = int(os.environ.get("ISYCODE_ISYCOMPACT_LIMITE_CHARS", ""))
+        except ValueError:
+            limite = 96_000
+        if limite <= 0 or len(json.dumps(history, ensure_ascii=False)) <= limite:
+            return history
+        texto_path = None
+        text = isycompact.full_text(history)
+        if text:
+            texto_path = isycompact.write_full_text(self.compact_dir, session, text)
+        compacted = isycompact.compact_history(history, texto_path=texto_path)
+        return compacted if compacted is not None else history
+
     async def run_agent(self, agent, prompt: str, attachments: list[str] | None = None):
         config = agent.ctx.provider_config or agent.provider_registry.get_config(agent.ctx.provider_name, agent.ctx.model or None)
         agent.ctx.provider_config = config
-        turn = self.store.begin(agent.session_id, prompt, config.name, config.model, config.provider_type)
+        try:
+            turn = self.store.begin(agent.session_id, prompt, config.name, config.model, config.provider_type)
+        except Exception as exc:
+            try:
+                self.store.append_diagnostic(agent.session_id, agent_failure(exc, agent))
+                exc.isycode_recorded = True  # the window must not write it a second time
+            except Exception:
+                pass
+            raise
         status = "failed"
         stream = None
         reasoning, reasoning_size, reasoning_truncated = [], 0, False
@@ -211,13 +562,43 @@ class ConversationService:
             reasoning_truncated = reasoning_truncated or len(encoded) > remaining
 
         agent.on_reasoning = receive_reasoning
+        previous_usage = getattr(agent, "on_usage", None)
+        def receive_usage(event):
+            if previous_usage is not None:
+                previous_usage(event)
+            try:
+                usage = event.get("usage") if isinstance(event, dict) else None
+                self.store.append_event(agent.session_id, turn, {
+                    "type": "usage", "provider": event.get("provider", ""),
+                    "model": event.get("model", ""),
+                    "usage": usage if isinstance(usage, dict) else None,
+                    "seconds": event.get("seconds", 0)})
+            except Exception:
+                pass  # Accounting must never mask the turn outcome.
+        agent.on_usage = receive_usage
+        def receive_steer(text):
+            try:
+                self.store.append_steer(agent.session_id, turn, text)
+            except Exception:
+                pass  # The wire still carries it; replay shows the bubble via wire.
+            hook = getattr(agent, "steer_applied_hook", None)
+            if hook is not None:
+                try:
+                    hook(text)
+                except Exception:
+                    pass
+        agent.on_steer_applied = receive_steer
+        agent.tool_execution.conversation = agent.session_id
         previous_callback = agent.tool_execution.on_event
         agent.tool_execution.on_event = lambda event: self.store.append_event(agent.session_id, turn, event)
         try:
             if attachments:  # lets a resumed conversation show the same thumbnails
                 self.store.append_event(agent.session_id, turn, {"type": "user_attachments",
                                                                  "paths": [str(path) for path in attachments][:16]})
-            agent.ctx.history = self.store.wire_history(agent.session_id, config.provider_type, exclude_turn=turn)
+            agent.ctx.history = self._compacted_history(
+                agent.session_id,
+                self.store.wire_history(agent.session_id, config.provider_type, exclude_turn=turn))
+            agent.ctx.compact_dir = str(self.compact_dir)
             stream = agent.run(prompt)
             async for chunk in stream:
                 self.store.append_response(agent.session_id, turn, chunk)
@@ -229,6 +610,7 @@ class ConversationService:
         except Exception as exc:
             try:
                 self.store.append_event(agent.session_id, turn, agent_failure(exc, agent))
+                exc.isycode_recorded = True
             except Exception:
                 pass  # Preserve the original failure if diagnostic storage fails.
             raise
@@ -239,6 +621,7 @@ class ConversationService:
             finally:
                 agent.tool_execution.on_event = previous_callback
                 agent.on_reasoning = previous_reasoning
+                agent.on_usage = previous_usage
                 try:
                     if reasoning_size:
                         saved = {"type": "provider_reasoning", "text": "".join(reasoning),
@@ -254,4 +637,11 @@ class ConversationService:
                         except Exception:
                             pass  # Optional display history cannot mask turn outcome.
                 finally:
+                    leftovers = agent.drain_steers() if hasattr(agent, "drain_steers") else []
+                    agent.steer_leftovers = leftovers
+                    for text in leftovers:
+                        try:
+                            self.store.queue_message(agent.session_id, text)
+                        except Exception:
+                            pass
                     self.store.finish(turn, status, agent.messages)

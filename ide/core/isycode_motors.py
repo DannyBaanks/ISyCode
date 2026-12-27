@@ -279,6 +279,16 @@ def _inspect_generic_file(text: str) -> dict[str, Any]:
     }
 
 
+def _memory_payload(result):
+    """The old reader answers JSON; the isymem program answers text."""
+    if not result.success:
+        return {"error": result.stderr}
+    try:
+        return json.loads(result.stdout)
+    except ValueError:
+        return result.stdout
+
+
 async def run_isycode_motor(workspace: Path, arguments: dict[str, Any]) -> ExecutionResult:
     """Execute one of the composite OpenISy-style motors in a single call."""
     from core.isycode_tools import execute_isycode_readonly_tool
@@ -312,7 +322,7 @@ async def run_isycode_motor(workspace: Path, arguments: dict[str, Any]) -> Execu
             "query": query or root.name,
             "git_status": status.stdout if status.success else status.stderr,
             "recent_commits": log.stdout if log.success else log.stderr,
-            "isymem": json.loads(mem.stdout) if mem.success else {"error": mem.stderr},
+            "isymem": _memory_payload(mem),
             "resident_summary": resident,
         }
         return ExecutionResult(True, stdout=json.dumps(payload, indent=2, ensure_ascii=False))

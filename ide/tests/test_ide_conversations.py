@@ -141,3 +141,48 @@ def test_run_agent_records_user_attachments_without_stalling_turn(tmp_path):
     assert len(att_events) == 2
     assert att_events[0]["paths"] == [str(tmp_path / "captura.png")]
     assert store.turn_status(session) == "completed"
+
+
+def test_long_history_is_compacted_without_ai_and_full_text_kept(tmp_path, monkeypatch):
+    import os
+    import stat
+    import sys
+
+    fake = tmp_path / "isycompact-fake"
+    fake.write_text(
+        f"#!{sys.executable}\n"
+        "import json, sys\n"
+        "mode = sys.argv[1]\n"
+        "messages = json.load(sys.stdin)\n"
+        "if mode == 'texto':\n"
+        "    print('# Conversación completa (isycompact/1)')\n"
+        "    print()\n"
+        "    for i, m in enumerate(messages):\n"
+        "        print(f'## {i + 1} usuario')\n"
+        "        print(m.get('content', ''))\n"
+        "        print()\n"
+        "else:\n"
+        "    checkpoint = {'role': 'user', 'content': '<conversation-checkpoint>\\n<summary>\\n## Objective\\n- seguir\\n</summary>\\n</conversation-checkpoint>'}\n"
+        "    print(json.dumps([checkpoint, messages[-1]]))\n"
+        "    print('corte=3 antes=9000 despues=300', file=sys.stderr)\n",
+        encoding="utf-8")
+    fake.chmod(fake.stat().st_mode | stat.S_IEXEC)
+    monkeypatch.setenv("ISYCODE_ISYCOMPACT_BIN", str(fake))
+    monkeypatch.setenv("ISYCODE_ISYCOMPACT_LIMITE_CHARS", "200")
+
+    store = ConversationStore(tmp_path)
+    session = store.create()
+    service = ConversationService(store)
+    history = [{"role": "user", "content": "pedido viejo " + "x" * 500},
+               {"role": "assistant", "content": "respuesta vieja " + "y" * 500},
+               {"role": "user", "content": "pedido reciente"}]
+    compacted = service._compacted_history(session, history)
+    assert compacted[-1] == history[-1]
+    assert "conversation-checkpoint" in compacted[0]["content"]
+    texto = store.path.parent / "isycompact" / f"{session}.txt"
+    assert "pedido viejo" in texto.read_text(encoding="utf-8")
+
+    # Disabled: the original history goes out untouched.
+    monkeypatch.setenv("ISYCODE_ISYCOMPACT", "0")
+    assert service._compacted_history(session, history) == history
+    assert os.environ["ISYCODE_ISYCOMPACT"] == "0"

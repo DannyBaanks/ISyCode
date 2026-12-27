@@ -2,7 +2,7 @@
 
 from .. import theme
 from PySide6.QtCore import Qt, Signal
-from PySide6.QtWidgets import (QCheckBox, QComboBox, QFormLayout, QGroupBox,
+from PySide6.QtWidgets import (QCheckBox, QComboBox, QFormLayout, QGroupBox, QMessageBox,
                                QLabel, QPushButton, QScrollArea,
                                QSpinBox, QTreeWidget, QTreeWidgetItem,
                                QVBoxLayout, QWidget)
@@ -10,7 +10,9 @@ import json
 from pathlib import Path
 
 from core.ide_state import migrate_project_metadata, migrate_provider_metadata
+from core.ide_update import update_ide
 from core.ui_preferences import UiPreferences
+from ui.background import ask
 from ui.widgets import button_row, enable_on_selection, format_command, mono_font, stretch_columns
 
 
@@ -18,6 +20,7 @@ class SettingsPanel(QWidget):
     appearance_changed = Signal(dict)
     migration_done = Signal()
     workspace_change_requested = Signal()
+    restart_requested = Signal()
 
     def __init__(self, controller, parent=None):
         super().__init__(parent)
@@ -131,6 +134,21 @@ class SettingsPanel(QWidget):
         project_button.clicked.connect(lambda: self.migrate(True))
         box.addLayout(button_row(global_button, project_button, align="left"))
         sections.addWidget(migration)
+        update_group = QGroupBox("Actualizar ISyCode IDE")
+        update_box = QVBoxLayout(update_group)
+        update_box.setContentsMargins(18, 12, 18, 16)
+        update_hint = QLabel("Usa el actualizador de la terminal sobre la copia de este IDE: primero te muestra los cambios y solo los instala si aceptas.")
+        update_hint.setWordWrap(True)
+        update_box.addWidget(update_hint)
+        self.update_button = QPushButton("Buscar actualizaciones")
+        self.update_button.setProperty("variant", "primary")
+        self.update_button.clicked.connect(self.check_update)
+        update_box.addLayout(button_row(self.update_button, align="left"))
+        self.update_status = QLabel("")
+        self.update_status.setWordWrap(True)
+        self.update_status.setTextFormat(Qt.TextFormat.PlainText)
+        update_box.addWidget(self.update_status)
+        sections.addWidget(update_group)
         self.notice = QLabel("")
         self.notice.setWordWrap(True)
         self.notice.setTextFormat(Qt.TextFormat.PlainText)
@@ -228,3 +246,45 @@ class SettingsPanel(QWidget):
         self.notice.setText("Migración: " + report["status"] + "\nImportados: " + ", ".join(report["imported"]) +
                             "\nConflictos conservados: " + ", ".join(report["conflicts"]))
         self.migration_done.emit()
+
+
+    # --- update of this IDE, with the terminal's engine ----------------
+
+    def _update(self, check_only, done):
+        self.update_button.setEnabled(False)
+        self.update_status.setText("Buscando cambios…" if check_only else "Actualizando el IDE…")
+
+        def finished(result, error):
+            self.update_button.setEnabled(True)
+            status, words = result if error is None else ("error", "La actualización no pudo terminar; tu copia se conservó.")
+            self.update_status.setText(words)
+            done(status, words)
+        ask(self, lambda: update_ide(check_only=check_only), finished)
+
+    def check_update(self):
+        if self.busy_guard():
+            self.update_status.setText("Espera a que termine el agente o la operación Git antes de actualizar.")
+            return
+        self._update(True, self._offer_update)
+
+    def _offer_update(self, status, words):
+        if status != "available":
+            return
+        box = QMessageBox(QMessageBox.Icon.Question, "Actualizar el IDE",
+                          "Hay cambios nuevos para ISyCode IDE. ¿Los instalo?",
+                          QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No, self)
+        box.setInformativeText("Se integran en la copia desde la que corre este IDE. Si tiene cambios propios, se conservan "
+                               "con un commit de unión. Al terminar hay que reabrir el IDE.")
+        box.setDetailedText(words)
+        if box.exec() != QMessageBox.StandardButton.Yes:
+            return
+        if self.busy_guard():
+            self.update_status.setText("Empezó otro trabajo mientras tanto. Vuelve a pulsar cuando termine.")
+            return
+        self._update(False, self._offer_restart)
+
+    def _offer_restart(self, status, _words):
+        if status == "updated" and QMessageBox.question(
+                self, "IDE actualizado", "¿Reabro el IDE ahora para usar la versión nueva?") == QMessageBox.StandardButton.Yes:
+            self.restart_requested.emit()
+

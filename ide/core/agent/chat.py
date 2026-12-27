@@ -18,6 +18,7 @@ from textual import events
 from rich.text import Text
 
 from .run import Agent, AgentContext, AVAILABLE_TOOLS, DEFAULT_SYSTEM_PROMPT
+from ..tres_docs import compose_system_prompt
 from .providers import ProviderRegistry
 from .provider_screen import ProviderWizard, ProviderWizardState
 from ..policy import PolicyEngine
@@ -693,7 +694,7 @@ class IsycoAgentApp(App):
         self.context = AgentContext(
             provider_name=provider,
             model=model,
-            system_prompt=DEFAULT_SYSTEM_PROMPT,
+            system_prompt=compose_system_prompt(working_dir),
             working_dir=str(working_dir),
             max_turns=max_turns,
             mode=self.mode,
@@ -1085,7 +1086,7 @@ class IsycoAgentApp(App):
         self.context.history = []
         self.chat_log.clear()
         self.chat_log.add_system(WELCOME_MSG)
-        self.agent.messages = [{"role": "system", "content": DEFAULT_SYSTEM_PROMPT}]
+        self.agent.messages = [{"role": "system", "content": compose_system_prompt(self.working_dir)}]
 
     def resume_conversation(self, session):
         if not session:
@@ -1098,7 +1099,7 @@ class IsycoAgentApp(App):
             return
         self.conversation_id = session
         self.agent._session_started = False
-        self.agent.messages = [{"role": "system", "content": DEFAULT_SYSTEM_PROMPT}]
+        self.agent.messages = [{"role": "system", "content": compose_system_prompt(self.working_dir)}]
         self.context.history = []
         self.chat_log.clear()
         self.chat_log.add_system(WELCOME_MSG)

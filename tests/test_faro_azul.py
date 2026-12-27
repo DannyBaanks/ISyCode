@@ -74,8 +74,11 @@ def test_animated_strips_match_the_static_layout(width, rows):
     strips = art.animation_strips(width, rows, 0)
     assert [s.text for s in strips] == art.render_landscape(width, rows).plain.splitlines()
     assert all(cell_len(s.text) == s.cell_length == width for s in strips)
-    _, _, (left, top, right, bottom) = art.plan_landscape(width, rows)
-    assert left < 530 and right > 1052 and top == 0 and bottom >= 180
+    columns, _, (left, top, right, bottom) = art.plan_landscape(width, rows)
+    # Cover crop: the width is never letterboxed, and the top-anchored band
+    # keeps the moon and the lantern; the sides give way to the crop, not the
+    # other way round.
+    assert columns == width and left < 530 and right > 1052 and top == 0 and bottom >= 90
 
     # A narrow crop eases out to show the full wordmark and returns without
     # a cut. Wide views keep the same framing as the original village.

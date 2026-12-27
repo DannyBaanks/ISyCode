@@ -46,7 +46,14 @@ def folder(tmp_path):
 
 
 def settle(qtbot, panel):
-    qtbot.waitUntil(lambda: not panel._readers and panel._worker is None, timeout=8000)
+    """Nothing running, and nothing about to run: the view reads again 20 ms after a write ends."""
+    def idle():
+        return not panel._readers and panel._worker is None
+    while True:
+        qtbot.waitUntil(idle, timeout=8000)
+        qtbot.wait(40)
+        if idle():
+            return
 
 
 def connect(qtbot, window, folders=()):
@@ -170,7 +177,7 @@ def open_pull(qtbot, panel):
 
 def test_merge_is_closed_while_ci_is_red(qtbot, window):
     page = open_pull(qtbot, connect(qtbot, window))
-    assert not page.buttons["merge"].isEnabled() and "ci falló" in page.buttons["merge"].toolTip()
+    assert not page.buttons["merge"].isEnabled() and "tests (linux)" in page.buttons["merge"].toolTip()
     assert not page.buttons["fix"].isHidden() and page.buttons["review"].isHidden()  # nobody approves their own work
 
 
@@ -386,3 +393,28 @@ def test_what_the_agent_pushes_stops_waiting_to_be_uploaded(qtbot, window, folde
     assert fetched == [("Fixture/faro", "main"), ("Fixture/faro", "feat/marea")]
     assert panel.repo_page.local.pills["ahead"].isHidden() and panel.repo_page.local.buttons["push"].isHidden()
     assert window.git_notice.text() == "feat/marea · 0 por bajar · 0 por subir"
+
+
+def test_bypass_checkbox_lights_the_merge_button(qtbot, window):
+    page = open_pull(qtbot, connect(qtbot, window))
+    assert not page.buttons["merge"].isEnabled()          # required check red, checkbox off
+    assert not page.bypass.isHidden() and "bypass" in page.merge_note.text()
+    page.bypass.setChecked(True)
+    assert page.buttons["merge"].isEnabled() and "bypass" in page.buttons["merge"].toolTip()
+    page.bypass.setChecked(False)
+    assert not page.buttons["merge"].isEnabled()
+
+
+def test_merge_dialog_prefills_and_gates_the_bypass_oath(qtbot, window):
+    page = open_pull(qtbot, connect(qtbot, window))
+    methods = [("merge", "Commit de unión"), ("squash", "Squash")]
+    dialog = gh_views.MergeDialog(page.data, methods, who="Fixture", bypass=True)
+    qtbot.addWidget(dialog)
+    assert dialog.subject.text() == "Merge pull request #42 from feat/haz"
+    assert not dialog.accept_button.isEnabled()           # oath unchecked
+    dialog.oath.setChecked(True)
+    assert dialog.accept_button.isEnabled()
+    dialog.choice.setCurrentIndex(dialog.choice.findData("squash"))
+    assert dialog.subject.text().endswith("(#42)")
+    labels = " ".join(label.text() for label in dialog.findChildren(gh_views.QLabel))
+    assert "BYPASS" in labels and "verificado" in labels

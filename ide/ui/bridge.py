@@ -54,6 +54,18 @@ class ObservableAgent(Agent):
                                  "path": view.get("path", "."), "version": view.get("version", "")}
             except (ValueError, TypeError):
                 pass
+        # UI-only copy of the evidence: a whole-file write shows what it
+        # replaced, read back from the proposal record on disk. The result
+        # the model receives keeps the lean receipt, never the old text.
+        evidence = dict(result.evidence or {})
+        proposal = evidence.get("proposal")
+        if result.success and tool_call.name == "write" and isinstance(proposal, dict):
+            try:
+                record = self.tool_execution.proposals.inspect(str(proposal.get("proposal_id") or ""))
+            except Exception:
+                record = {}
+            if isinstance(record.get("before"), str) and record["before"]:
+                evidence = {**evidence, "proposal": {**proposal, "before": record["before"]}}
         self._emit({
             "type": "tool_result",
             "id": str(getattr(tool_call, "id", "")),
@@ -66,7 +78,7 @@ class ObservableAgent(Agent):
             "stderr_truncated": len(result.stderr or "") > shown[1],
             "returncode": result.returncode,
             "error_code": result.error_code,
-            "evidence": result.evidence or {},
+            "evidence": evidence,
             "project_view": discovery,
             "presentation": present_tool(tool_call.name, tool_call.arguments, {
                 "success": result.success, "stdout": result.stdout, "stderr": result.stderr,

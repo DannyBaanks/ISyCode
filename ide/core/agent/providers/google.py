@@ -69,7 +69,7 @@ class GoogleProvider(BaseProvider):
         parts, terminal, total, usage, finish = [], False, 0, None, "STOP"
         url = self.config.url_for(f"/models/{self.config.model}:streamGenerateContent")
         async with self.client.stream("POST", url, params={"alt": "sse"}, headers=self._build_headers(), json=self._payload(messages, tools)) as response:
-            response.raise_for_status()
+            await self.ensure_ok(response)
             async for line in response.aiter_lines():
                 if not line.startswith("data:"):
                     continue
@@ -102,7 +102,7 @@ class GoogleProvider(BaseProvider):
 
         url = self.config.url_for(f"/models/{self.config.model}:generateContent")
         resp = await self.client.post(url, headers=headers, json=payload)
-        resp.raise_for_status()
+        await self.ensure_ok(resp)
         data = resp.json()
         
         candidate = data["candidates"][0]

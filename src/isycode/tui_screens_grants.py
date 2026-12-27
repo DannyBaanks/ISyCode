@@ -570,6 +570,90 @@ class AddCredentialScreen(ModalScreen[dict[str, str] | None]):
         self.dismiss(None)
 
 
+class CustomOpenAIProviderScreen(Dialog):
+    """Register an OpenAI-compatible endpoint: name, base URL and API key.
+
+    Dismisses with {name, base_url, secret} or None. The secret field keeps
+    the id the clipboard guard refuses to copy from and is emptied before
+    the screen closes; saving still goes through the credential owner flow.
+    """
+
+    dialog_width = "wide"
+    dialog_cancel_result = None
+
+    def dialog_heading(self) -> str:
+        return tr("Add an OpenAI API compatible provider")
+
+    def dialog_note(self) -> str:
+        return tr("Any endpoint that speaks the OpenAI chat-completions protocol. "
+                  "The name is the label you will see in the provider list; models "
+                  "are read from /v1/models after the key is saved.")
+
+    def dialog_hint(self) -> str:
+        return tr("The key is never stored in this project, its logs or the chat.")
+
+    def compose_body(self) -> ComposeResult:
+        name = Input(placeholder=tr("Shown in the provider list"), id="custom-provider-name")
+        name.border_title = tr("Name")
+        yield name
+        base_url = Input(placeholder=tr("https://api.example.com/v1"), id="custom-provider-url")
+        base_url.border_title = tr("Endpoint (base URL)")
+        yield base_url
+        secret = Input(placeholder=tr("Paste API key…"), password=True, id="custom-provider-secret")
+        secret.border_title = tr("API key")
+        yield secret
+        yield Static("", id="custom-provider-error", markup=False)
+
+    def dialog_actions(self) -> tuple[DialogAction, ...]:
+        return (DialogAction("custom-provider-cancel", tr("Cancel")),
+                DialogAction("custom-provider-save", tr("Add provider"), "primary"))
+
+    def on_mount(self, event) -> None:
+        # The frame would focus the first action; this form starts in its first field.
+        event.prevent_default()
+        for field in self.query("#custom-provider-name"):
+            field.focus()
+
+    def on_input_submitted(self, event: Input.Submitted) -> None:
+        event.stop()
+        self._save()
+
+    def dismiss_action(self, action_id: str) -> None:
+        if action_id == "custom-provider-save":
+            self._save()
+        else:
+            self._clear_and_dismiss(None)
+
+    def action_cancel(self) -> None:
+        self._clear_and_dismiss(None)
+
+    def _save(self) -> None:
+        name = self.query_one("#custom-provider-name", Input).value.strip()
+        base_url = self.query_one("#custom-provider-url", Input).value.strip()
+        secret = self.query_one("#custom-provider-secret", Input).value.strip()
+        error = self.query_one("#custom-provider-error", Static)
+        if not name:
+            error.update(tr("Give the provider a name."))
+            error.display = True
+            self.query_one("#custom-provider-name", Input).focus()
+            return
+        if not base_url.startswith(("http://", "https://")):
+            error.update(tr("The endpoint must be an http(s) URL, for example https://api.example.com/v1"))
+            error.display = True
+            self.query_one("#custom-provider-url", Input).focus()
+            return
+        if not secret:
+            error.update(tr("Paste the API key first."))
+            error.display = True
+            self.query_one("#custom-provider-secret", Input).focus()
+            return
+        self._clear_and_dismiss({"name": name, "base_url": base_url, "secret": secret})
+
+    def _clear_and_dismiss(self, result: dict[str, str] | None) -> None:
+        self.query_one("#custom-provider-secret", Input).value = ""
+        self.dismiss(result)
+
+
 class ProviderKeyScreen(Dialog):
     """Ask for a provider's API key: where to create it, then one masked field.
 

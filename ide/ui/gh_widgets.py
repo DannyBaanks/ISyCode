@@ -68,6 +68,16 @@ def lasted(started: str, finished: str) -> str:
     return f"{seconds // 60} min {seconds % 60} s" if seconds < 3600 else f"{seconds // 3600} h {seconds % 3600 // 60} min"
 
 
+def clock(started: str, usual: int = 0) -> str:
+    """Time of something that is running, and what it usually takes."""
+    if parse_date(started) is None:
+        return ""
+    gone = lasted(started, datetime.now(timezone.utc).isoformat()) or "0 s"
+    if not usual:
+        return gone
+    return f"{gone} de ~{usual} s" if usual < 60 else f"{gone} de ~{round(usual / 60)} min"
+
+
 def pill(text: str = "", tone: str = "none") -> QLabel:
     label = QLabel(text)
     label.setTextFormat(Qt.TextFormat.PlainText)
@@ -166,6 +176,24 @@ class RowDelegate(QStyledItemDelegate):
         for symbol, color in reversed(data.get("marks", ())):
             icon(symbol, color, 16).paint(painter, right - 16, middle - 8, 16, 16)
             right -= 22
+        if data.get("bar"):
+            # What is missing grows to the left and what is new to the right, on a scale where one is visible and a thousand fits.
+            behind, ahead = data["bar"]
+            axis = right - 66
+            painter.setFont(small)
+            painter.setPen(QPen(QColor(theme.BORDER), 1))
+            painter.drawLine(QPointF(axis, middle - 9), QPointF(axis, middle + 10))
+            for number, side, color in ((behind, -1, theme.TEXT_FAINT), (ahead, 1, theme.ACCENT)):
+                size = min(1.0, math.log1p(number) / math.log1p(500)) * 34
+                if number:
+                    painter.setPen(Qt.PenStyle.NoPen)
+                    painter.setBrush(QColor(color))
+                    painter.drawRoundedRect(QRectF(axis + 3 if side > 0 else axis - 3 - size, middle - 3, size, 7), 2, 2)
+                painter.setPen(QColor(color if number else theme.TEXT_FAINT))
+                gap = int(size) + 8
+                spot = QRect(axis + gap, middle - 9, 40, 20) if side > 0 else QRect(axis - gap - 40, middle - 9, 40, 20)
+                painter.drawText(spot, Qt.AlignmentFlag.AlignVCenter | (Qt.AlignmentFlag.AlignLeft if side > 0 else Qt.AlignmentFlag.AlignRight), str(number))
+            right = axis - 78
         for text, tone in reversed(data.get("pills", ())):
             width = metrics.horizontalAdvance(text) + 18
             if right - width < left + 150:
@@ -566,29 +594,6 @@ class DiffView(QPlainTextEdit):
     def show_diff(self, text: str) -> None:
         cut = len(text) > self.MAX
         self.setPlainText(text[:self.MAX] + ("\n\n… Archivo recortado: es demasiado grande para mostrarlo entero." if cut else ""))
-
-
-class LogColors(QSyntaxHighlighter):
-    BAD = re.compile(r"^\s*(?:E\s|ERROR\b|FAILED\b|error\b|fatal:|\S+: error\b)|\b(?:AssertionError|Traceback|panicked)\b")
-
-    def highlightBlock(self, text: str) -> None:  # noqa: N802 (Qt API)
-        style = QTextCharFormat()
-        if text.startswith("── "):
-            style.setForeground(QColor(theme.TEXT))
-            style.setFontWeight(QFont.Weight.Bold)
-        elif self.BAD.search(text):
-            style.setForeground(QColor(theme.ERR))
-        else:
-            style.setForeground(QColor(theme.TEXT_DIM))
-        self.setFormat(0, len(text), style)
-
-
-class LogView(QPlainTextEdit):
-    def __init__(self, parent=None):
-        super().__init__(parent)
-        self.setObjectName("monoView")
-        self.setReadOnly(True)
-        self._colors = LogColors(self.document())
 
 
 class Card(QFrame):

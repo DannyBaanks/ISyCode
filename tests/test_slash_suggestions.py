@@ -69,7 +69,7 @@ def test_exact_models_command_opens_the_current_provider_picker(tmp_path,monkeyp
             screen=None
             for _ in range(30):
                 await p.pause()
-                if isinstance(app.screen, ModelsScreen):
+                if isinstance(app.screen, ModelsScreen) and app.screen.query('#models-title'):  # pushed and drawn
                     screen=app.screen
                     break
             assert isinstance(screen, ModelsScreen)
@@ -91,7 +91,7 @@ def test_models_with_a_provider_name_opens_that_provider(tmp_path,monkeypatch,ca
             screen=None
             for _ in range(30):
                 await p.pause()
-                if isinstance(app.screen, ModelsScreen):
+                if isinstance(app.screen, ModelsScreen) and app.screen.query('#models-title'):  # pushed and drawn
                     screen=app.screen
                     break
             assert isinstance(screen, ModelsScreen)

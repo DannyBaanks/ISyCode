@@ -26,6 +26,25 @@ def private_ide_state(tmp_path, monkeypatch):
     monkeypatch.setattr(keyring, "delete_password", remove)
 
 
+@pytest.fixture(autouse=True, scope="module")
+def no_windows_left_for_the_next_file():
+    """Whole windows left open are restyled by every later test: 200 of them turned 7 minutes into 2 hours."""
+    yield
+    if "PySide6.QtWidgets" not in sys.modules or "ui.main_window" not in sys.modules:
+        return
+    from PySide6.QtCore import QCoreApplication, QEvent
+    from PySide6.QtWidgets import QApplication
+    from ui.main_window import MainWindow
+    app = QApplication.instance()
+    for window in [widget for widget in (app.topLevelWidgets() if app else []) if isinstance(widget, MainWindow)]:
+        try:
+            window.close()
+            window.deleteLater()
+        except RuntimeError:  # already destroyed on the C++ side
+            continue
+    QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+
+
 def pytest_sessionfinish(session, exitstatus):
     """Tear Qt down while the QApplication is still alive.
 

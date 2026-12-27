@@ -23,9 +23,10 @@ def _config(
 
 @pytest.mark.parametrize("endpoint", [
     "http://provider.example/v1",
-    "http://127.0.0.1:8080/v1",
+    "http://localhost:8080/v1",
+    "http://127.0.0.1.example/v1",
 ])
-def test_api_keys_always_require_https(endpoint):
+def test_api_keys_require_https_off_loopback(endpoint):
     with pytest.raises(ValueError, match="HTTPS"):
         validate_config("fixture", _config(endpoint))
 
@@ -56,6 +57,16 @@ def test_anonymous_http_rejects_nonliteral_loopback(endpoint):
 ])
 def test_anonymous_literal_loopback_remains_supported(endpoint):
     assert validate_config("fixture", _config(endpoint, "none"))["endpoint"] == endpoint
+
+
+@pytest.mark.parametrize("endpoint", [
+    "http://127.0.0.1:3001/v1",
+    "http://[::1]:3001/v1",
+])
+def test_api_key_on_literal_loopback_stays_on_this_machine(endpoint):
+    # A local router (FreeLLMAPI) holds its own local key; it never leaves
+    # the machine, unlike remote HTTP or a resolvable "localhost" name.
+    assert validate_config("fixture", _config(endpoint))["endpoint"] == endpoint
 
 
 def test_authenticated_https_remains_supported():
