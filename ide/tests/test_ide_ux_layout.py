@@ -47,6 +47,11 @@ def test_narrow_controls_and_remembered_split(win, qtbot):
         assert shell.inspector.width() >= 420
         if width == 1024:
             assert shell.tree_button.isVisible() and not shell.project_rail.isVisible()
+            assert shell.conversation_title.x() - shell.tree_button.geometry().right() >= 8
+            shell.tree_button.click()
+            assert shell.project_rail.isVisible()
+            win._toggle_workspace()
+            assert not shell.project_rail.isVisible()
         for button in (*win.mode_buttons.values(), win.permissions, win.chat.send_button):
             assert button.isVisible() and button.width() >= button.minimumSizeHint().width()
         assert all(not chip.isVisible() or chip.width() >= chip.sizeHint().width()

@@ -180,6 +180,7 @@ class DesktopShell(QWidget):
         whole.setSpacing(0)
         top = QHBoxLayout()
         top.setContentsMargins(18, 10, 18, 10)
+        top.setSpacing(10)
         self.conversation_title = _ConversationTitle(title)
         self.conversation_title.setObjectName("conversationTitle")
         self.conversation_title.setTextFormat(Qt.TextFormat.PlainText)
