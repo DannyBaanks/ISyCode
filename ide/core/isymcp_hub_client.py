@@ -35,6 +35,7 @@ _ENV_KEY_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 
 _SUMMARY_CACHE: dict[tuple[str, int | None, tuple[str, ...]], tuple[float, dict[str, Any]]] = {}
 _SUMMARY_TTL_SECONDS = 45.0
+_MAX_RPC_LINE = 1024 * 1024  # A complete JSON-RPC response is one stdio line.
 
 
 def clear_hub_summary_cache() -> None:
@@ -243,6 +244,7 @@ class ISyMCPHubClient:
             stdin=asyncio.subprocess.PIPE,
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.PIPE,
+            limit=_MAX_RPC_LINE,
             env=env,
         )
         assert proc.stdin is not None and proc.stdout is not None
@@ -254,7 +256,10 @@ class ISyMCPHubClient:
 
         async def _read_response(expected_id: int) -> dict[str, Any]:
             while True:
-                line = await proc.stdout.readline()
+                try:
+                    line = await proc.stdout.readline()
+                except ValueError as exc:
+                    raise RuntimeError("La respuesta MCP supera el límite de 1 MiB por línea.") from exc
                 if not line:
                     err_txt = ""
                     if proc.stderr is not None:
