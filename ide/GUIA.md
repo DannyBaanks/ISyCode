@@ -175,8 +175,16 @@ La navegación izquierda abre pantallas completas. **Conversación** conserva
 chat al centro, proyecto/conversaciones a la izquierda y Editor/Cambios/Diff a
 la derecha. **Código + chat** amplía el editor y coloca el mismo chat en una
 columna compacta. Los botones superiores o `Ctrl+1` / `Ctrl+2` cambian la vista
-sin crear otra sesión ni vaciar el borrador. `Ctrl+K` abre la paleta de acciones.
-En ventanas pequeñas la navegación usa iconos con tooltip.
+sin crear otra sesión ni vaciar el borrador. Cada vista recuerda el reparto que
+ajustes al arrastrar el separador durante la sesión. En ventanas pequeñas la
+navegación usa iconos con ayuda al pasar el puntero. En **Código + chat**,
+**Archivos** o `Ctrl+B` recuperan el árbol cuando se pliega. **Ideas** reúne
+las sugerencias de la pantalla inicial cuando falta espacio.
+
+Usa `Ctrl+K` para buscar **Pruebas**, **Evidencia**, **Herramientas** o un
+archivo por nombre. Pulsa Enter para abrir la selección, elige «ventana
+aparte» para separar el panel o pulsa Esc para salir. `Ctrl+P` busca archivos
+directamente. El prefijo `>` limita cualquiera de las dos búsquedas a acciones.
 
 **Proveedor / Conexión** abre su pantalla mediante `Ctrl+Shift+P`. **Sistema** agrupa estado,
 políticas y memoria local. **Ajustes** configura la vista inicial, si se recuerda
@@ -378,7 +386,20 @@ a abrir el archivo. El agente no puede acceder a `.git`, `.isyvm` o
 `.isycode-ide` mediante las herramientas de archivos.
 
 `python` legado está **no disponible**. Usa `run_command` con una lista argv,
-o abre **Pruebas**, introduce argumentos JSON y pulsa **Revisar y ejecutar**.
+o abre **Pruebas**, revisa el comando sugerido o escribe el tuyo y pulsa
+**Revisar y ejecutar**. La detección lee los scripts de prueba de
+`package.json` sin ejecutarlos. Si hay varios, elige uno en la lista.
+Por ejemplo, `npm run test:e2e` solo se sugiere si el proyecto lo declara.
+Esto no instala dependencias ni abre un navegador. Cambiar de panel conserva
+tu edición. Al cambiar de carpeta se separan los comandos y la salida.
+
+**Falló** indica una ejecución fallida. **Sin casos** significa que la
+herramienta informó que no encontró pruebas. **Pruebas sin verificar** indica
+que falta un resumen reconocible. En **Evidencia → Recibos** puedes consultar
+los últimos 100 recibos de comandos del proyecto, incluso al reabrir el IDE.
+Los textos largos muestran una vista parcial. Los originales quedan en
+`.isycode-ide/commands/`. Un código de salida cero por sí solo no verifica la suite.
+
 El perfil obligatorio usa bwrap, namespaces Linux, red separada, entorno limpio
 y copia en tmpfs. Si las capacidades fallan, no se ejecuta en el host.
 

@@ -28,7 +28,7 @@ from core.fuzzy import matched_ranges, rank_candidates
 from ui.icons import file_icon, icon
 
 MAX_ENTRIES = 15_000
-SKIP_DIRS = frozenset({".git", ".venv", "venv", ".venv_linux", "node_modules", "__pycache__",
+SKIP_DIRS = frozenset({".git", ".isycode-ide", ".isyvm", ".venv", "venv", ".venv_linux", "node_modules", "__pycache__",
                        ".pytest_cache", ".mypy_cache", ".ruff_cache", ".cache", "dist", "build",
                        ".tox", ".idea", ".vscode-server"})
 RESULT_LIMIT = 200
@@ -70,12 +70,15 @@ class QuickOpenDialog(QDialog):
     command_selected = Signal(str)
 
     def __init__(self, root_dir: str | Path, on_open_file: Callable[[str], None] | None = None,
-                 actions: Iterable[Command | tuple] | None = None, parent: QWidget | None = None):
+                 actions: Iterable[Command | tuple] | None = None, parent: QWidget | None = None,
+                 *, include_commands: bool = False):
         super().__init__(parent)
         self.setWindowFlags(Qt.WindowType.Popup | Qt.WindowType.FramelessWindowHint)
         self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, False)
         self.setWindowTitle("Abrir rápido")
-        self.setMinimumWidth(720)
+        self.include_commands = include_commands
+        self.setObjectName("commandPalette")
+        self.setMinimumWidth(620)
         self.setMaximumHeight(600)
         self.root_dir = Path(root_dir).resolve()
         self._on_open_file = on_open_file
@@ -90,6 +93,8 @@ class QuickOpenDialog(QDialog):
         layout.setSpacing(8)
         self.input = QLineEdit()
         self.input.setPlaceholderText("Escribe para buscar archivos…  (> para comandos)")
+        if include_commands:
+            self.input.setPlaceholderText("Buscar archivos y comandos…  (> solo comandos)")
         self.input.setObjectName("paletteInput")
         self.input.setClearButtonEnabled(True)
         self.input.textChanged.connect(self._on_text_changed)
@@ -212,6 +217,7 @@ class QuickOpenDialog(QDialog):
         return text[1:].strip() if text.startswith(">") else text.strip()
 
     def _on_text_changed(self, text: str) -> None:
+        self.results.setCurrentRow(-1)
         self._refresh()
 
     def _refresh(self) -> None:
@@ -221,17 +227,24 @@ class QuickOpenDialog(QDialog):
         selected = self.results.currentRow()
         self.results.setUpdatesEnabled(False)
         self.results.clear()
-        if self._mode == "commands":
+        self._current_results = []
+        if self._mode == "commands" or self.include_commands:
             ranked = rank_candidates(query, self._commands, key=lambda c: c.match_text)
+            # Prefer the panel over its secondary window and fuzzy matches.
+            ranked = sorted(ranked, key=lambda c: (
+                query.casefold() not in (c.title.casefold(), c.keywords.casefold()),
+                c.id.startswith("float:"),
+            ))
             for command in ranked[:RESULT_LIMIT]:
                 item = QListWidgetItem(icon("code", size=20), command.title)
                 item.setData(Qt.ItemDataRole.UserRole, command.id)
+                item.setData(Qt.ItemDataRole.UserRole + 1, "command")
                 item.setToolTip(command.title)
                 _highlight(item, command.title, matched_ranges(query, command.title))
                 self.results.addItem(item)
             self._current_results = [c.id for c in ranked[:RESULT_LIMIT]]
             self.status.setText(f"{len(ranked)} comando(s)")
-        else:
+        if self._mode == "files" and (query or not self.include_commands):
             candidates = self._files if query else self._recent_first()
             ranked = rank_candidates(query, candidates)[:RESULT_LIMIT]
             for relative in ranked:
@@ -239,12 +252,17 @@ class QuickOpenDialog(QDialog):
                 item.setData(Qt.ItemDataRole.UserRole, relative)
                 item.setToolTip(str(self.root_dir / relative))
                 _highlight(item, relative, matched_ranges(query, relative))
-                self.results.addItem(item)
-            self._current_results = list(ranked)
+                if query.casefold() == relative.casefold():
+                    self.results.insertItem(0, item)
+                else:
+                    self.results.addItem(item)
+            self._current_results = [self.results.item(i).data(Qt.ItemDataRole.UserRole)
+                                     for i in range(self.results.count())]
             total = len(self._files)
             suffix = " · muestra acotada" if self._scan_partial else ""
             scanning = " · escaneando…" if self._scan_timer.isActive() else ""
-            self.status.setText(f"{total} archivo(s){scanning}{suffix}")
+            prefix = f"{self.results.count() - len(ranked)} comando(s) · " if self.include_commands else ""
+            self.status.setText(f"{prefix}{total} archivo(s){scanning}{suffix}")
         self.results.setUpdatesEnabled(True)
         if self.results.count():
             self.results.setCurrentRow(min(max(selected, 0), self.results.count() - 1))
@@ -298,7 +316,7 @@ class QuickOpenDialog(QDialog):
 
     def _activate_item(self, item: QListWidgetItem) -> None:
         data = item.data(Qt.ItemDataRole.UserRole)
-        if self._mode == "commands":
+        if item.data(Qt.ItemDataRole.UserRole + 1) == "command":
             self.command_selected.emit(str(data))
         else:
             self.file_selected.emit(str(self.root_dir / str(data)))
