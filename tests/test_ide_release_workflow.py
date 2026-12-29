@@ -61,3 +61,12 @@ def test_only_publish_job_has_release_write_permission():
     assert "persist-credentials: false" in linux_job
     assert "permissions:\n      contents: write" in publish_job
     assert "GH_REPO: ${{ github.repository }}" in publish_job
+
+
+def test_native_packages_start_qt_before_upload():
+    # --help succeeds even when Qt cannot load the bundled libglib.
+    source = _workflow_source()
+    assert "runs-on: ubuntu-22.04" in source
+    for platform in ("linux", "windows", "macos"):
+        job = source.split(f"  build-{platform}:\n")[1].split("uses: actions/upload-artifact")[0]
+        assert "--ui-check" in job

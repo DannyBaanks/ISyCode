@@ -229,7 +229,7 @@ Más detalle en [ide/GUIA.md](ide/GUIA.md) y [ide/README.md](ide/README.md).
 
 ## Estado
 
-**TUI 1.0.0rc2** e **ISyCode IDE 1.0.0** en esta rama. Más de
+**TUI 1.0.0rc3** e **ISyCode IDE 1.0.0** en esta rama. Más de
 **4,200 pruebas automáticas** en CI (3,900+ en la TUI y núcleo sobre
 **Linux, Windows y macOS**, más 330+ en ISyCode IDE). La versión final espera
 la prueba de usabilidad con 5 personas (gate **G9-05**,

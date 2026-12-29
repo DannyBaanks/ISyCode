@@ -17,15 +17,15 @@ En una versión publicada, los nueve archivos se descargan directamente en Relea
 Comprueba las versiones de los dos pyproject.toml desde la raíz del repositorio. Ejemplo para la segunda candidata de la terminal.
 
 ```bash
-GITHUB_REF=refs/tags/preview-v1.0.0rc2 python3 scripts/release_bundle.py versions
+GITHUB_REF=refs/tags/preview-v1.0.0rc3 python3 scripts/release_bundle.py versions
 ```
 
 ```text
-tui=1.0.0rc2
+tui=1.0.0rc3
 ide=1.0.0
 ```
 
-Solo el responsable de publicación debe enviar la etiqueta del commit verificado. Para esta candidata se usa `git push origin HEAD:refs/tags/preview-v1.0.0rc2`. Cada candidata nueva requiere una versión rc distinta. Nunca muevas una etiqueta publicada.
+Solo el responsable de publicación debe enviar la etiqueta del commit verificado. Para esta candidata se usa `git push origin HEAD:refs/tags/preview-v1.0.0rc3`. Cada candidata nueva requiere una versión rc distinta. Nunca muevas una etiqueta publicada.
 
 El canal de prueba exige comprobaciones de empaquetado, pruebas seleccionadas de la terminal, validación histórica de evidencias, suite del IDE y los nueve archivos con SHA-256. La CI completa del PR se ejecuta por separado. GitHub muestra la candidata como Pre-release y conserva Latest para el canal estable. Si un trabajo falla, revisa su registro y reintenta solo si el fallo es transitorio. Si cambió el producto, incrementa la versión.
 

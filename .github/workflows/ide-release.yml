@@ -8,7 +8,9 @@ permissions:
 jobs:
   build-linux:
     name: Build Linux AppImage (x86_64)
-    runs-on: ubuntu-latest
+    # PyInstaller also bundles native libraries from this runner. Keep the
+    # glibc baseline aligned with the terminal packages (Ubuntu 22.04).
+    runs-on: ubuntu-22.04
     timeout-minutes: 40
     defaults:
       run:
@@ -68,7 +70,7 @@ jobs:
           mkdir -p ../release-assets
           cp "$out_dir/ISyCode-IDE-x86_64.AppImage" ../release-assets/ISyCode-IDE-linux-x86_64.AppImage
           chmod +x ../release-assets/ISyCode-IDE-linux-x86_64.AppImage
-          ../release-assets/ISyCode-IDE-linux-x86_64.AppImage --help
+          timeout 90 ../release-assets/ISyCode-IDE-linux-x86_64.AppImage --ui-check
 
       - name: Upload Linux artifact
         uses: actions/upload-artifact@v7
@@ -119,7 +121,8 @@ jobs:
         run: |
           python -m PyInstaller --noconfirm --clean --distpath ../release-assets packaging/isycode_ide.spec
           if ($LASTEXITCODE -ne 0) { throw "IDE build failed" }
-          $app = Start-Process ../release-assets/ISyCode-IDE-windows-x86_64.exe -ArgumentList '--help' -Wait -PassThru
+          $app = Start-Process ../release-assets/ISyCode-IDE-windows-x86_64.exe -ArgumentList '--ui-check' -PassThru
+          if (!$app.WaitForExit(90000)) { throw "IDE startup timed out" }
           if ($app.ExitCode -ne 0) { throw "IDE startup failed" }
 
       - name: Upload Windows artifact
@@ -169,7 +172,7 @@ jobs:
         run: |
           python -m PyInstaller --noconfirm --clean --distpath dist-macos packaging/isycode_ide.spec
           test "$(uname -m)" = arm64
-          "dist-macos/ISyCode IDE.app/Contents/MacOS/isycode-ide" --help
+          python -c "import subprocess; subprocess.run(['dist-macos/ISyCode IDE.app/Contents/MacOS/isycode-ide', '--ui-check'], check=True, timeout=90)"
           mkdir -p ../release-assets dmg-stage
           cp -R "dist-macos/ISyCode IDE.app" dmg-stage/
           ln -s /Applications dmg-stage/Applications

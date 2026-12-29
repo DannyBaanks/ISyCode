@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "isycode"
-version = "1.0.0rc2"
+version = "1.0.0rc3"
 description = "ISyCo terminal agent with ISyCode-owned workspace authority and integrations"
 requires-python = ">=3.10"
 dependencies = [
