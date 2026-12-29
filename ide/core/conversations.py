@@ -6,6 +6,7 @@ import json
 import asyncio
 import os
 import sqlite3
+import time
 import uuid
 from contextlib import contextmanager, closing
 from pathlib import Path
@@ -16,6 +17,7 @@ from core import isycompact
 from core.agent.diagnostics import agent_failure
 from core.agent.providers.base import sanitize_openai_messages
 from core.ide_state import project_state
+from core.mincmd import PROJECT_BOOTSTRAP, translate
 from core.resident.store import utc_now
 
 
@@ -52,6 +54,36 @@ def _result_text(raw) -> str:
     if len(text) > 12000:
         text = text[:12000] + "\n\n… Resultado recortado en la vista guardada; el wire conserva el original."
     return text
+
+
+def _tool_view(name, args) -> tuple[str, dict]:
+    """The real tool behind a root command, exactly as the live card named it.
+
+    The model calls ``editar(accion="reemplazar", args=…)`` and the wire keeps that;
+    the person saw "Editar archivo".
+    """
+    name, args = str(name or "herramienta"), _tool_args(args)
+    try:
+        return translate(name, args) or (name, args)
+    except ValueError:  # an action that does not exist: show what was asked
+        return name, args
+
+
+def _fill_result(made: dict, raw) -> None:
+    """Unpack the envelope the model receives: the card shows the output, not its JSON."""
+    found = raw
+    if isinstance(raw, str) and raw.startswith("{"):
+        try:
+            found = json.loads(raw)
+        except ValueError:
+            pass  # shortened by the context budget: shown as it was kept
+    if isinstance(found, dict) and isinstance(found.get("success"), bool) and "stdout" in found:
+        made.update(result=_result_text(found["stdout"]), stderr=_result_text(found.get("stderr")),
+                    success=found["success"], error_code=str(found.get("error_code") or ""),
+                    returncode=found.get("returncode"),
+                    evidence=found["evidence"] if isinstance(found.get("evidence"), dict) else {})
+        return
+    made["result"] = _result_text(raw)
 
 
 def replay_segments(wire, events) -> list[dict]:
@@ -92,9 +124,10 @@ def replay_segments(wire, events) -> list[dict]:
     segments, cards = [], {}
 
     def card(call_id, name, args):
-        made = {"kind": "tool", "call_id": str(call_id or ""), "name": str(name or "herramienta"),
-                "arguments": _tool_args(args), "result": "", "success": None,
-                "error_code": "", "duration": None, "kept": True}
+        name, args = _tool_view(name, args)
+        made = {"kind": "tool", "call_id": str(call_id or ""), "name": name,
+                "arguments": args, "result": "", "stderr": "", "success": None,
+                "error_code": "", "returncode": None, "evidence": {}, "duration": None, "kept": True}
         segments.append(made)
         if made["call_id"]:
             cards[made["call_id"]] = made
@@ -124,13 +157,13 @@ def replay_segments(wire, events) -> list[dict]:
         elif role == "tool":
             made = cards.get(str(message.get("tool_call_id") or ""))
             if made is not None:
-                made["result"] = _result_text(content)
+                _fill_result(made, content)
         elif role == "user" and isinstance(content, list):
             for part in content:
                 if isinstance(part, dict) and part.get("type") == "tool_result":
                     made = cards.get(str(part.get("tool_use_id") or ""))
                     if made is not None:
-                        made["result"] = _result_text(part.get("content"))
+                        _fill_result(made, part.get("content"))
                         if part.get("is_error"):
                             made["success"] = False
         parts = message.get("parts")
@@ -145,9 +178,11 @@ def replay_segments(wire, events) -> list[dict]:
                 if isinstance(answer, dict):
                     made = cards.get(str(answer.get("id") or answer.get("name") or ""))
                     if made is not None:
-                        made["result"] = _result_text(answer.get("response"))
+                        _fill_result(made, answer.get("response"))
     for call_id, (payload, ended) in finished.items():
         made = cards.get(str(call_id))
+        if made is None and call_id == PROJECT_BOOTSTRAP:
+            continue  # the IDE's own reading, never a step of the agent
         if made is None:
             made = card(call_id, payload.get("tool"), {})
             made["kept"] = False
@@ -534,6 +569,54 @@ class ConversationStore:
             return wires
 
 
+class _ResponseBuffer:
+    """Streamed text saved in batches instead of one database transaction per fragment.
+
+    The first fragment is written at once and the rest at most ``SECONDS`` later, also when
+    the stream goes quiet: if the process dies, only that last instant is missing. Whoever
+    writes something else of the turn flushes first, so the saved order stays the real one.
+    A write that fails keeps its text for the next attempt.
+    """
+
+    SECONDS = 0.25
+    CHARS = 8_000
+
+    def __init__(self, store: ConversationStore, session: str, turn: str):
+        self._store, self._session, self._turn = store, session, turn
+        self._parts: list[str] = []
+        self._size = 0
+        self._saved_at = float("-inf")
+        self._timer: asyncio.TimerHandle | None = None
+
+    def add(self, text: str) -> None:
+        self._parts.append(text)
+        self._size += len(text)
+        wait = self._saved_at + self.SECONDS - time.monotonic()
+        if wait <= 0 or self._size >= self.CHARS:
+            self.flush()
+        elif self._timer is None:
+            self._timer = asyncio.get_running_loop().call_later(wait, self._late)
+
+    def _late(self) -> None:
+        self._timer = None
+        self.flush_quietly()
+
+    def flush(self) -> None:
+        if self._timer is not None:
+            self._timer.cancel()
+            self._timer = None
+        if self._parts:
+            self._store.append_response(self._session, self._turn, "".join(self._parts))
+            self._parts, self._size = [], 0
+            self._saved_at = time.monotonic()
+
+    def flush_quietly(self) -> None:
+        try:
+            self.flush()
+        except Exception:
+            pass  # still pending: the next flush retries it and reports the failure
+
+
 class ConversationService:
     """Run one agent turn with durable messages and a cross-process turn lease."""
 
@@ -584,6 +667,12 @@ class ConversationService:
             raise
         status = "failed"
         stream = None
+        answer = _ResponseBuffer(self.store, agent.session_id, turn)
+
+        def record(event):
+            answer.flush()
+            self.store.append_event(agent.session_id, turn, event)
+
         reasoning, reasoning_size, reasoning_truncated = [], 0, False
         previous_reasoning = getattr(agent, "on_reasoning", None)
 
@@ -606,7 +695,7 @@ class ConversationService:
                 previous_usage(event)
             try:
                 usage = event.get("usage") if isinstance(event, dict) else None
-                self.store.append_event(agent.session_id, turn, {
+                record({
                     "type": "usage", "provider": event.get("provider", ""),
                     "model": event.get("model", ""),
                     "usage": usage if isinstance(usage, dict) else None,
@@ -616,6 +705,7 @@ class ConversationService:
         agent.on_usage = receive_usage
         def receive_steer(text):
             try:
+                answer.flush()
                 self.store.append_steer(agent.session_id, turn, text)
             except Exception:
                 pass  # The wire still carries it; replay shows the bubble via wire.
@@ -628,24 +718,25 @@ class ConversationService:
         agent.on_steer_applied = receive_steer
         agent.tool_execution.conversation = agent.session_id
         previous_callback = agent.tool_execution.on_event
-        agent.tool_execution.on_event = lambda event: self.store.append_event(agent.session_id, turn, event)
+        agent.tool_execution.on_event = record
         try:
             if attachments:  # lets a resumed conversation show the same thumbnails
-                self.store.append_event(agent.session_id, turn, {"type": "user_attachments",
-                                                                 "paths": [str(path) for path in attachments][:16]})
+                record({"type": "user_attachments", "paths": [str(path) for path in attachments][:16]})
             agent.ctx.history = self._compacted_history(
                 agent.session_id,
                 self.store.wire_history(agent.session_id, config.provider_type, exclude_turn=turn))
             agent.ctx.compact_dir = str(self.compact_dir)
             stream = agent.run(prompt)
             async for chunk in stream:
-                self.store.append_response(agent.session_id, turn, chunk)
+                answer.add(chunk)
                 yield chunk
+            answer.flush()
             status = "completed"
         except (asyncio.CancelledError, GeneratorExit):
             status = "cancelled"
             raise
         except Exception as exc:
+            answer.flush_quietly()
             try:
                 self.store.append_event(agent.session_id, turn, agent_failure(exc, agent))
                 exc.isycode_recorded = True
@@ -657,6 +748,7 @@ class ConversationService:
                 if stream is not None:
                     await stream.aclose()
             finally:
+                answer.flush_quietly()
                 agent.tool_execution.on_event = previous_callback
                 agent.on_reasoning = previous_reasoning
                 agent.on_usage = previous_usage

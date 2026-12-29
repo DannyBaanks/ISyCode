@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from functools import partial
 from pathlib import Path
 
 from PySide6.QtCore import Qt, QTimer, QSize, QRectF
@@ -17,6 +18,7 @@ from .context_menus import ContextMenus
 from .thread import AgentWorker
 from .panels.chat import ChatPanel
 from .token_meter import TokenMeter
+from .turn_trail import TurnTrail
 from .panels.config import ConfigPanel
 from .panels.conversations import ConversationsPanel
 from .panels.github import GitHubPanel
@@ -53,6 +55,11 @@ MAX_TURNS = 20
 _STATUS_ES = {"completed": "completo", "complete": "completo", "applied": "aplicado", "approved": "aprobado",
               "blocked": "bloqueado", "stale": "desactualizado", "rejected": "rechazado", "denied": "denegado", "pending": "pendiente", "cancelled": "cancelado",
               "interrupted": "interrumpido", "failed": "fallido", "partial": "parcial", "allowed": "permitido"}
+
+
+def _draw_all(steps) -> None:
+    for step in steps:
+        step()
 
 
 def _status_es(status: str) -> str:
@@ -532,7 +539,8 @@ class MainWindow(QMainWindow):
         self.chat.message_branch_requested.connect(self._branch_from_message)
         self.chat.stop_button.clicked.connect(self._stop_agent)
         self.chat.retry_now_requested.connect(self._retry_now)
-        self.chat.input.escape_pressed.connect(self._stop_agent)
+        self.chat.input.escape_pressed.connect(self._escape_in_composer)
+        self.chat.transcript_cleared.connect(self._tool_cards.clear)
         self.workspace = WorkspacePanel()
         self.workspace.set_root(self.controller.working_dir)
         self.chat.bay.set_project(self.controller.working_dir)
@@ -901,6 +909,9 @@ class MainWindow(QMainWindow):
         self._switch_draft(session_id)
         self._session_id = session_id
         self._worker = self._running_worker(self.controller.working_dir, session_id)
+        trail = getattr(self._worker, "trail", None)
+        if trail is not None and trail.closed:
+            self._worker = trail = None  # it said its last word: the store already has all of it
         self.conversations_panel.set_current(session_id, str(self.controller.working_dir.resolve()),
                                              reveal=reveal)
         self.panel_bar.conversation_title.setText(selected["title"])
@@ -949,6 +960,7 @@ class MainWindow(QMainWindow):
         tokens = 0
         last_user_prompt = ""
         from core.conversations import replay_segments
+        from core.recommendations import split_recommendations
 
         def replay(segments, entries, fallback=""):
             reasoning = [e["payload"] for e in entries if e["payload"]["type"] == "provider_reasoning"]
@@ -975,35 +987,62 @@ class MainWindow(QMainWindow):
                                       if e["payload"]["type"] not in {"provider_reasoning", "tool_started",
                                                                        "tool_finished", "usage"}])
 
+        # What is drawn, turn by turn: the records retry and branch count, and how to draw it.
+        turns: list[tuple[list[dict], list]] = []
+
+        def add(record, draw, *, opens=False):
+            if opens or not turns:
+                turns.append(([], []))
+            if record is not None:
+                turns[-1][0].append(record)
+            turns[-1][1].append(draw)
+
         # A turn has one merged assistant row. When the wire has the exact
         # interleaving, render it once after the prompt instead of duplicating
         # steers before or after that merged row.
         replayed = set()
+        running = getattr(self._worker, "saved_turn_id", "") if trail is not None else ""
+        if trail is not None and not running and status == "running" and transcript:
+            running = transcript[-1].get("turn") or ""  # begun this very instant
+        running_drawn = False
         for item in transcript:
             content = item.get("content") or ""
             turn = item.get("turn") or ""
             tokens += max(1, len(content) // 4) if content else 0
             if turn in replayed:
                 continue
+            record = {"role": item["role"], "content": split_recommendations(content)[0]}
             if item["role"] == "user":
                 last_user_prompt = content
                 entries = events_by_turn.get(turn, [])
                 attached = [path for event in entries if event["payload"]["type"] == "user_attachments"
                             for path in event["payload"].get("paths", [])]
-                self.chat.add_user_message(content, attachments=attached or None)
-                if turn and (turn not in answered or any(e["payload"]["type"] == "user_steer" for e in entries)):
+                add(record, partial(self.chat.add_user_message, content, attachments=attached or None), opens=True)
+                if turn and turn == running:
+                    # Its text and calls come from the trail; the store only has part of them.
+                    replayed.add(turn)
+                    events_by_turn.pop(turn, None)
+                    running_drawn = True
+                elif turn and (turn not in answered or any(e["payload"]["type"] == "user_steer" for e in entries)):
                     segments = replay_segments(wires.get(turn, []), entries)
                     if any(s["kind"] == "steer" for s in segments) and (
                             turn not in answered or any(s["kind"] == "text" for s in segments)):
                         replayed.add(turn)
-                        replay(segments, events_by_turn.pop(turn, []))
+                        add(None, partial(replay, segments, events_by_turn.pop(turn, [])))
                     elif turn not in answered:
-                        replay(segments, events_by_turn.pop(turn, []))
+                        add(None, partial(replay, segments, events_by_turn.pop(turn, [])))
             elif item["role"] == "assistant":
                 entries = events_by_turn.pop(turn, []) if turn else []
-                replay(replay_segments(wires.get(turn, []), entries), entries, content)
+                add(record, partial(replay, replay_segments(wires.get(turn, []), entries), entries, content))
         for turn, entries in events_by_turn.items():
-            replay(replay_segments(wires.get(turn, []), entries), entries)
+            if turn != running:
+                add(None, partial(replay, replay_segments(wires.get(turn, []), entries), entries))
+        if trail is not None and not running_drawn:  # so new that the store has not begun it yet
+            last_user_prompt = self._worker.prompt
+            add({"role": "user", "content": last_user_prompt},
+                partial(self.chat.add_user_message, last_user_prompt, attachments=getattr(self._worker, "attachments", None) or None),
+                opens=True)
+        self.chat.show_saved_turns([(records, partial(_draw_all, steps)) for records, steps in turns])
         self._last_prompt = last_user_prompt
         self.controller.ui_state_bus.emit("session_changed", session=session_id)
         self._total_tokens_estimated = tokens
@@ -1015,6 +1054,10 @@ class MainWindow(QMainWindow):
             for text in getattr(self._worker, "waiting_steers", list)():
                 self.chat.add_steer_queued(text)
             self.chat.add_system_message("Este turno sigue corriendo en esta conversación; puedes escribir un steer o cambiar de branch sin detenerlo.")
+            if trail is not None:
+                self._redraw_running_turn(trail)
+                if trail.progress:
+                    self.chat.set_agent_progress(trail.progress)
         elif status in {"interrupted", "cancelled", "failed"}:
             actions = []
             if last_user_prompt:
@@ -1025,8 +1068,12 @@ class MainWindow(QMainWindow):
                 "Puedes reintentar el último mensaje en el proyecto activo o abrir una carpeta de proyecto concreta antes de continuar.",
                 actions,
             )
+        if self._worker is None:
+            self.chat.set_status_ready()
+        self.chat.input.setFocus()
         self._sync_permissions()
         self._restore_approvals()
+        self.chat._scroll_to_bottom_forced()
         # Entering a chat from the sidebar must land on that chat, whatever
         # page/view was in front: resuming into a hidden chat looked like
         # the IDE wanted to open yet another conversation.
@@ -1862,6 +1909,7 @@ class MainWindow(QMainWindow):
         self._session_id = None
         self._worker = None
         self.chat.set_status_ready()
+        self.chat.input.setFocus()
         self.chat.clear_steer_queue()
         self.conversations_panel.set_current(None, str(chosen))
         self._provider_replacement_required = False
@@ -2132,6 +2180,7 @@ class MainWindow(QMainWindow):
             or self._bash_allow_session == session_key)
         self.permissions.setEnabled(False)
         worker = self._worker
+        worker.trail = TurnTrail().follow(worker)
         self._workers[self._worker_key(worker.working_dir, worker.session_id)] = worker
         worker.text_chunk.connect(lambda chunk, w=worker: self._on_chunk(chunk) if self._is_current_worker(w) else None)
         worker.usage_reported.connect(lambda event, w=worker: self._on_usage_reported(event) if self._is_current_worker(w) else None)
@@ -2276,7 +2325,8 @@ class MainWindow(QMainWindow):
         owner, tool_name, args, diff, _card = self._waiting_approvals[approval_id]
         card = self.chat.add_approval_card(
             approval_id, tool_name, args, diff,
-            origin=self._worker_origin(owner) if owner is not None else "")
+            origin=self._worker_origin(owner) if owner is not None else "",
+            take_keyboard=owner is not None and owner is self._worker)
         self._waiting_approvals[approval_id] = (owner, tool_name, args, diff, card)
 
         def answered(approved, aid=approval_id, w=owner):
@@ -2326,19 +2376,20 @@ class MainWindow(QMainWindow):
             self.chat.bay.show_state("editing" if tool_name in {"write", "edit"} else "reading", path)
         else:
             self.chat.bay.show_state("thinking")
-        call_id = event.get("id", "")
-        card = self.chat.add_tool_call(tool_name, arguments)
-        self._stream_active = True
+        self._draw_tool_call(event)
         self.chat.set_agent_progress({"phase": "tool", "tool": tool_name})
-        if card and call_id:
-            self._tool_cards[call_id] = card
         # Also update the ToolsPanel for detailed view
         self.tools_panel.on_tool_call(event)
 
-    def _on_tool_result(self, event: dict) -> None:
-        evidence = event.get("evidence") or {}
+    def _draw_tool_call(self, event: dict) -> None:
         call_id = event.get("id", "")
-        card = self._tool_cards.get(call_id)
+        card = self.chat.add_tool_call(event.get("tool", "?"), event.get("arguments", {}))
+        self._stream_active = True
+        if card and call_id:
+            self._tool_cards[call_id] = card
+
+    def _draw_tool_result(self, event: dict) -> None:
+        card = self._tool_cards.get(event.get("id", ""))
         if card:
             success = event.get("success", False)
             stdout = event.get("stdout", "")
@@ -2349,6 +2400,31 @@ class MainWindow(QMainWindow):
                             presentation=event.get("presentation"),
                             stdout_truncated=event.get("stdout_truncated", False),
                             stderr_truncated=event.get("stderr_truncated", False))
+
+    def _redraw_running_turn(self, trail: TurnTrail) -> None:
+        """The turn that went on while another conversation was in front, exactly as far as it got.
+
+        Its last bubble stays open: the next fragment and the result of the open call land
+        where they would have landed without leaving.
+        """
+        self._stream_active = False
+        with self.chat.replaying():
+            for kind, value in trail.items:
+                if kind in {"text", "reasoning"}:
+                    if not self._stream_active:
+                        self.chat.start_assistant_stream()
+                        self._stream_active = True
+                    (self.chat.append_chunk if kind == "text" else self.chat.append_reasoning)("".join(value))
+                elif kind == "tool_call":
+                    self._draw_tool_call(value)
+                elif kind == "tool_result":
+                    self._draw_tool_result(value)
+                elif kind == "steer":
+                    self.chat.add_user_message(value)
+
+    def _on_tool_result(self, event: dict) -> None:
+        evidence = event.get("evidence") or {}
+        self._draw_tool_result(event)
         # Also update the ToolsPanel
         self.tools_panel.on_tool_result(event)
         self.changes_panel.refresh()
@@ -2503,6 +2579,15 @@ class MainWindow(QMainWindow):
                 except RuntimeError:
                     pass
             self.config_panel.discover_models_silent(provider, _fill_card)
+
+    def _escape_in_composer(self) -> None:
+        """Esc answers the open question first: the button says "N o Esc". Only then it stops the turn."""
+        card = next((card for owner, *_request, card in self._waiting_approvals.values()
+                     if owner is self._worker and card is not None and not card._decided), None)
+        if card is not None:
+            card.reject_button.click()
+        else:
+            self._stop_agent()
 
     def _stop_agent(self) -> None:
         # Solo el turno de la conversación visible, resuelto por su clave:

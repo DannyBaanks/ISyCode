@@ -76,6 +76,10 @@ ROOT_DESCRIPTIONS = {
     "sistemas": "Mapa del proyecto (residente, escaneo) y motores guiados de varios pasos.",
 }
 
+#: Call id of the project view the IDE reads by itself before each turn. The
+#: agent never asked for it, so the saved conversation does not show it.
+PROJECT_BOOTSTRAP = "project-bootstrap"
+
 RESULT_LIMIT = 12000
 DEFAULT_BUDGET_TOKENS = 64000
 
