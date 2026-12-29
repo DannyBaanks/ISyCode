@@ -6,8 +6,8 @@ from pathlib import Path
 
 from PySide6.QtCore import Qt, QTimer, QSize, QRectF
 from PySide6.QtGui import QKeySequence, QShortcut, QPixmap, QPainter, QPen, QColor
-from PySide6.QtWidgets import (QApplication, QCheckBox, QComboBox, QDialog, QFileDialog, QFrame, QHBoxLayout, QLabel, QLineEdit,
-                                QInputDialog, QListWidget, QListWidgetItem, QMainWindow, QMenu, QMessageBox,
+from PySide6.QtWidgets import (QApplication, QCheckBox, QComboBox, QDialog, QFileDialog, QFrame, QHBoxLayout, QLabel,
+                                QInputDialog, QMainWindow, QMenu, QMessageBox,
                                 QPushButton, QSizePolicy, QToolBar,
                                 QToolButton, QVBoxLayout, QWidget)
 
@@ -98,82 +98,6 @@ class ConversationBashSwitch(QCheckBox):
             Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter,
             self.text(),
         )
-
-
-class CommandPaletteDialog(QDialog):
-    """Fuzzy-searchable command palette dialog (Ctrl+K)."""
-
-    def __init__(self, actions: list[tuple[str, str, callable]], parent=None):
-        super().__init__(parent)
-        self.setObjectName("commandPalette")
-        self.setWindowFlags(Qt.WindowType.Popup | Qt.WindowType.FramelessWindowHint)
-        self.resize(520, 320)
-        self._actions = actions
-        self._filtered: list[tuple[str, str, callable]] = list(actions)
-
-        layout = QVBoxLayout(self)
-        layout.setContentsMargins(12, 12, 12, 12)
-        layout.setSpacing(8)
-
-        self.input = QLineEdit()
-        self.input.setPlaceholderText("Escribe un comando o acción…  (Esc para cerrar)")
-        self.input.textChanged.connect(self._on_search)
-        self.input.returnPressed.connect(self._on_activate)
-        layout.addWidget(self.input)
-
-        self.list_widget = QListWidget()
-        self.list_widget.itemDoubleClicked.connect(lambda _item: self._on_activate())
-        layout.addWidget(self.list_widget)
-
-        self._populate_list()
-        self.input.setFocus()
-
-    def _populate_list(self) -> None:
-        self.list_widget.clear()
-        for label, shortcut, _cb in self._filtered:
-            text = f"{label}   [{shortcut}]" if shortcut else label
-            item = QListWidgetItem(text)
-            self.list_widget.addItem(item)
-        if self.list_widget.count() > 0:
-            self.list_widget.setCurrentRow(0)
-
-    def _on_search(self, text: str) -> None:
-        query = text.lower().strip()
-        if not query:
-            self._filtered = list(self._actions)
-        else:
-            self._filtered = [
-                (lbl, sc, cb) for (lbl, sc, cb) in self._actions
-                if query in lbl.lower() or (sc and query in sc.lower())
-            ]
-        self._populate_list()
-
-    def _on_activate(self) -> None:
-        row = self.list_widget.currentRow()
-        if 0 <= row < len(self._filtered):
-            _lbl, _sc, cb = self._filtered[row]
-            self.accept()
-            cb()
-
-    def keyPressEvent(self, event) -> None:
-        key = event.key()
-        if key == Qt.Key.Key_Down:
-            curr = self.list_widget.currentRow()
-            if curr < self.list_widget.count() - 1:
-                self.list_widget.setCurrentRow(curr + 1)
-            event.accept()
-            return
-        elif key == Qt.Key.Key_Up:
-            curr = self.list_widget.currentRow()
-            if curr > 0:
-                self.list_widget.setCurrentRow(curr - 1)
-            event.accept()
-            return
-        elif key == Qt.Key.Key_Escape:
-            self.reject()
-            event.accept()
-            return
-        super().keyPressEvent(event)
 
 
 class MainWindow(QMainWindow):
@@ -564,13 +488,9 @@ class MainWindow(QMainWindow):
         """Open the connections/models panel; kept as the public compatibility API."""
         self.panel_bar.show_title("Config")
 
-    def open_quick_open(self):
-        """Ctrl+P: fuzzy file opener & `>` command palette."""
-        try:
-            from .palette import Command, QuickOpenDialog
-        except ImportError:
-            self.open_command_palette()
-            return None
+    def open_quick_open(self, *, include_commands=False):
+        """Share the file scanner, labels and callbacks across Ctrl+P and Ctrl+K."""
+        from .palette import Command, QuickOpenDialog
         commands = [
             Command("new_session", "Nueva sesión", self._new_session, "Ctrl+N"),
             Command("open_workspace", "Abrir workspace…", self._open_workspace, "Ctrl+O"),
@@ -580,16 +500,23 @@ class MainWindow(QMainWindow):
             Command("toggle_drawer", "Mostrar/Ocultar navegación", self._toggle_drawer, "Ctrl+`"),
             Command("clear_chat", "Limpiar historial de chat", self._clear_chat),
             Command("stop_agent", "Detener agente en ejecución", self._stop_agent, "Esc"),
+            Command("close_panels", "Cerrar ventanas de panel", self.close_all_panel_windows),
         ]
         for panel in self.panel_bar.panels():
             t = panel.title()
-            commands.append(Command(f"panel:{t}", f"Panel: {t}", lambda title=t: self.panel_bar.show_title(title)))
+            label = self.panel_bar.display_name(t)
+            commands.append(Command(f"panel:{t}", label,
+                                    lambda title=t: self._show_destination(title), t))
+            commands.append(Command(f"float:{t}", f"{label} · ventana aparte",
+                                    lambda title=t: self.open_panel_window(title), t))
         dialog = QuickOpenDialog(
             self.controller.working_dir,
             on_open_file=self._open_file,
-            actions=commands,
+            actions=commands, include_commands=include_commands,
             parent=self,
         )
+        if self._quick_open_dialog is not None:
+            self._quick_open_dialog.deleteLater()
         self._quick_open_dialog = dialog
         dialog.show()
         return dialog
@@ -1909,6 +1836,9 @@ class MainWindow(QMainWindow):
         """Refresh every workspace-bound panel from one observable state event."""
         chosen = Path(workspace or self.controller.working_dir).resolve()
         self.spaces_panel.bind(chosen)
+        self.resident_panel.on_workspace_changed()
+        if self._quick_open_dialog is not None:
+            self._quick_open_dialog.reject()
         self._switch_draft(None, _payload.get("previous"))
         if hasattr(self.editor_panel, "reset_workspace"):
             self.editor_panel.reset_workspace()
@@ -1998,31 +1928,19 @@ class MainWindow(QMainWindow):
         elif shell.view == "conversation":
             shell.set_tree_visible_in_conversation(not shell.project_rail.isVisible())
         else:
-            shell.project_rail.setVisible(not shell.project_rail.isVisible())
-            self.workspace.show()
+            shell.toggle_code_tree()
 
     def _toggle_drawer(self) -> None:
         self.panel_bar.set_drawer_visible(not self.panel_bar.drawer_visible())
 
-    def open_command_palette(self) -> None:
-        actions: list[tuple[str, str, callable]] = [
-            ("Nueva sesión", "Ctrl+N", self._new_session),
-            ("Abrir workspace…", "Ctrl+O", self._open_workspace),
-            ("Alternar modo PLAN / CODER", "Shift+Tab", self._toggle_mode),
-            ("Abrir archivo rápido…", "Ctrl+P", self.open_quick_open),
-            ("Configurar conexiones y modelos…", "Ctrl+Shift+P", self.open_providers),
-            ("Mostrar/Ocultar Workspace (árbol)", "Ctrl+B", self._toggle_workspace),
-            ("Mostrar/Ocultar navegación", "Ctrl+`", self._toggle_drawer),
-            ("Limpiar historial de chat", "", self._clear_chat),
-            ("Detener agente en ejecución", "Esc", self._stop_agent),
-            ("Cerrar todas las ventanas flotantes", "", self.close_all_panel_windows),
-        ]
-        for panel in self.panel_bar.panels():
-            t = panel.title()
-            actions.append((f"Panel: {t} (ventana flotante)", "", lambda title=t: self.open_panel_window(title)))
+    def _show_destination(self, title):
+        if title in self.panel_windows:
+            self.open_panel_window(title)
+        else:
+            self.panel_bar.show_title(title)
 
-        dlg = CommandPaletteDialog(actions, self)
-        dlg.exec()
+    def open_command_palette(self):
+        return self.open_quick_open(include_commands=True)
 
     def _sync_empty_state(self) -> None:
         """The start screen names the project and only offers the setup still missing."""

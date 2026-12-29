@@ -74,6 +74,8 @@ class DesktopShell(QWidget):
         self._nav_visible = True
         self.view = "conversation"
         self._tree_in_conversation = False
+        self._tree_in_code = None
+        self._view_sizes = {}
         layout = QHBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(0)
@@ -143,6 +145,7 @@ class DesktopShell(QWidget):
         layout.addWidget(self.navigation)
         self.pages = _PageStack()
         self.pages.currentChanged.connect(self.pages.updateGeometry)
+        self.pages.currentChanged.connect(self._fit_navigation)
         self.pages.setObjectName("idePages")
         layout.addWidget(self.pages, 1)
 
@@ -177,10 +180,17 @@ class DesktopShell(QWidget):
         whole.setSpacing(0)
         top = QHBoxLayout()
         top.setContentsMargins(18, 10, 18, 10)
+        top.setSpacing(10)
         self.conversation_title = _ConversationTitle(title)
         self.conversation_title.setObjectName("conversationTitle")
         self.conversation_title.setTextFormat(Qt.TextFormat.PlainText)
         self.conversation_title.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
+        self.tree_button = QPushButton("Archivos")
+        self.tree_button.setIcon(icon("folder"))
+        self.tree_button.setToolTip("Mostrar u ocultar archivos · Ctrl+B")
+        self.tree_button.setCheckable(True)
+        self.tree_button.clicked.connect(self.toggle_code_tree)
+        top.addWidget(self.tree_button)
         top.addWidget(self.conversation_title, 1)
         top.addSpacing(10)
         group = QButtonGroup(self)
@@ -236,6 +246,8 @@ class DesktopShell(QWidget):
     def set_view(self, view, *, notify=True):
         if not self._ready or view not in {"conversation", "code"}:
             return
+        if self.inspector.isVisibleTo(self.work_page) and all(self.work_split.sizes()):
+            self._view_sizes[self.view] = self.work_split.sizes()
         self.view = view
         self.pages.setCurrentWidget(self.work_page)
         self.set_advanced_visible(False)
@@ -248,13 +260,19 @@ class DesktopShell(QWidget):
         # An unopened editor is not a useful inspector for a conversation.
         self.inspector.setVisible(view == "code" or self.editor.current_path is not None)
         # Conversation: chat history in the sidebar and the chat centred. Code: the file tree.
-        self.project_rail.setVisible(view == "code" or self._tree_in_conversation)
+        self._fit_navigation()
+        if view == "conversation":
+            self.project_rail.setVisible(self._tree_in_conversation)
         self.workspace.show()
         self.conversations.setVisible(view == "conversation" and not self._nav_compact)
         self._history_stretch.setVisible(not self.conversations.isVisibleTo(self.navigation))
-        self.work_split.setSizes([800, 500] if view == "code" else [760, 490])
+        default = [800, 500] if view == "code" else [760, 490]
+        self.work_split.setSizes(self._view_sizes.get(view, default))
         if notify:
             self.view_changed.emit(view)
+
+    def display_name(self, title):
+        return self._nav_labels.get(title, "Memoria local" if title == "Resident" else title)
 
     def show_title(self, title):
         panel = self._by_title.get(title)
@@ -432,7 +450,23 @@ class DesktopShell(QWidget):
 
     def resizeEvent(self, event):
         super().resizeEvent(event)
-        compact = self.width() < 1000
+        self._fit_navigation()
+
+    def toggle_code_tree(self):
+        self._tree_in_code = self.project_rail.isHidden()
+        self._fit_navigation()
+        self.workspace.show()
+
+    def _fit_navigation(self):
+        # Keep enough room for both the code and the composer on laptops.
+        code = self._ready and self.view == "code" and self.pages.currentWidget() is self.work_page
+        compact = self.width() < (1440 if code else 1000)
+        if self._ready:
+            self.tree_button.setVisible(code and (self.width() < 1150 or self._tree_in_code is False))
+            if code:
+                tree = self.width() >= 1150 if self._tree_in_code is None else self._tree_in_code
+                self.project_rail.setVisible(tree)
+                self.tree_button.setChecked(tree)
         self._nav_compact = compact
         # Reserve room for the composer before growing the history rail.
         width = NAV_COMPACT_WIDTH if compact else min(NAV_WIDTH, max(232, self.width() - 780))

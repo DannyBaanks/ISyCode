@@ -1,19 +1,6 @@
-name: ISyCode IDE Release
-
+name: ISyCode IDE packages
 on:
-  push:
-    tags:
-      - "ide-v*"
-  workflow_dispatch:
-    inputs:
-      tag:
-        description: "Release tag (e.g. ide-v1.0.0)"
-        required: true
-        default: "ide-v1.0.0"
-      prerelease:
-        description: "Mark as prerelease"
-        type: boolean
-        default: false
+  workflow_call:
 
 permissions:
   contents: read
@@ -21,17 +8,20 @@ permissions:
 jobs:
   build-linux:
     name: Build Linux AppImage (x86_64)
-    runs-on: ubuntu-latest
+    # PyInstaller also bundles native libraries from this runner. Keep the
+    # glibc baseline aligned with the terminal packages (Ubuntu 22.04).
+    runs-on: ubuntu-22.04
+    timeout-minutes: 40
     defaults:
       run:
         working-directory: ide
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           persist-credentials: false
 
       - name: Set up Python 3.12
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@v7
         with:
           python-version: "3.12"
 
@@ -59,37 +49,52 @@ jobs:
             --output "$RUNNER_TEMP/appimagetool-x86_64.AppImage"
           echo "ed4ce84f0d9caff66f50bcca6ff6f35aae54ce8135408b3fa33abfc3cb384eb0  $RUNNER_TEMP/appimagetool-x86_64.AppImage" | sha256sum --check --status
           chmod 0755 "$RUNNER_TEMP/appimagetool-x86_64.AppImage"
+          curl --fail --location --silent --show-error \
+            https://github.com/AppImage/type2-runtime/releases/download/20251108/runtime-x86_64 \
+            --output "$RUNNER_TEMP/appimage-runtime-x86_64"
+          echo "2fca8b443c92510f1483a883f60061ad09b46b978b2631c807cd873a47ec260d  $RUNNER_TEMP/appimage-runtime-x86_64" | sha256sum --check --status
+          chmod 0755 "$RUNNER_TEMP/appimage-runtime-x86_64"
 
       - name: Build Linux AppImage
         env:
           APPIMAGE_EXTRACT_AND_RUN: "1"
           ISYCODE_REQUIRE_ISYCOMPACT: "1"
         run: |
-          out_dir=$(python packaging/build_ide.py --appimagetool "$RUNNER_TEMP/appimagetool-x86_64.AppImage" | tail -n 1)
+          set -euo pipefail
+          python packaging/build_ide.py --appimagetool "$RUNNER_TEMP/appimagetool-x86_64.AppImage" \
+            --runtime-file "$RUNNER_TEMP/appimage-runtime-x86_64" | tee "$RUNNER_TEMP/ide-build.log" || {
+              cat dist/ide-*/build.log
+              exit 1
+            }
+          out_dir=$(tail -n 1 "$RUNNER_TEMP/ide-build.log")
           mkdir -p ../release-assets
           cp "$out_dir/ISyCode-IDE-x86_64.AppImage" ../release-assets/ISyCode-IDE-linux-x86_64.AppImage
           chmod +x ../release-assets/ISyCode-IDE-linux-x86_64.AppImage
-          ls -lh ../release-assets/
+          timeout 90 ../release-assets/ISyCode-IDE-linux-x86_64.AppImage --ui-check
 
       - name: Upload Linux artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: isycode-ide-linux
           path: release-assets/ISyCode-IDE-linux-x86_64.AppImage
           if-no-files-found: error
+          retention-days: 14
 
   build-windows:
     name: Build Windows Executable (x86_64)
     runs-on: windows-latest
+    timeout-minutes: 40
     defaults:
       run:
         working-directory: ide
         shell: pwsh
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
 
       - name: Set up Python 3.12
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@v7
         with:
           python-version: "3.12"
 
@@ -115,26 +120,33 @@ jobs:
           ISYCODE_ICON_PATH: "${{ github.workspace }}\\ide\\build_icon.ico"
         run: |
           python -m PyInstaller --noconfirm --clean --distpath ../release-assets packaging/isycode_ide.spec
-          Get-ChildItem ../release-assets
+          if ($LASTEXITCODE -ne 0) { throw "IDE build failed" }
+          $app = Start-Process ../release-assets/ISyCode-IDE-windows-x86_64.exe -ArgumentList '--ui-check' -PassThru
+          if (!$app.WaitForExit(90000)) { throw "IDE startup timed out" }
+          if ($app.ExitCode -ne 0) { throw "IDE startup failed" }
 
       - name: Upload Windows artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: isycode-ide-windows
           path: release-assets/ISyCode-IDE-windows-x86_64.exe
           if-no-files-found: error
+          retention-days: 14
 
   build-macos:
     name: Build macOS Disk Image (arm64)
     runs-on: macos-latest
+    timeout-minutes: 40
     defaults:
       run:
         working-directory: ide
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
 
       - name: Set up Python 3.12
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@v7
         with:
           python-version: "3.12"
 
@@ -159,78 +171,19 @@ jobs:
           ISYCODE_ICON_PATH: "${{ github.workspace }}/ide/build_icon.icns"
         run: |
           python -m PyInstaller --noconfirm --clean --distpath dist-macos packaging/isycode_ide.spec
+          test "$(uname -m)" = arm64
+          python -c "import subprocess; subprocess.run(['dist-macos/ISyCode IDE.app/Contents/MacOS/isycode-ide', '--ui-check'], check=True, timeout=90)"
           mkdir -p ../release-assets dmg-stage
           cp -R "dist-macos/ISyCode IDE.app" dmg-stage/
           ln -s /Applications dmg-stage/Applications
           hdiutil create -volname "ISyCode IDE" -srcfolder dmg-stage -ov -format UDZO \
             ../release-assets/ISyCode-IDE-macos-arm64.dmg
-          ls -lh ../release-assets/
+          hdiutil verify ../release-assets/ISyCode-IDE-macos-arm64.dmg
 
       - name: Upload macOS artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: isycode-ide-macos
           path: release-assets/ISyCode-IDE-macos-arm64.dmg
           if-no-files-found: error
-
-  publish-release:
-    name: Publish GitHub Release
-    needs: [build-linux, build-windows, build-macos]
-    runs-on: ubuntu-latest
-    permissions:
-      contents: write
-    steps:
-      - name: Download all platform artifacts
-        uses: actions/download-artifact@v4
-        with:
-          path: release-bundle
-          merge-multiple: true
-
-      - name: Compute SHA256SUMS
-        working-directory: release-bundle
-        run: |
-          sha256sum ISyCode-IDE-windows-x86_64.exe ISyCode-IDE-linux-x86_64.AppImage ISyCode-IDE-macos-arm64.dmg > SHA256SUMS.txt
-          cat SHA256SUMS.txt
-
-      - name: Publish Release to GitHub
-        env:
-          GH_TOKEN: ${{ github.token }}
-          GH_REPO: ${{ github.repository }}
-          TAG_NAME: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }}
-          IS_PRERELEASE: ${{ github.event_name == 'workflow_dispatch' && inputs.prerelease || false }}
-        run: |
-          cat > /tmp/release-notes.md <<'EOF'
-          ## ISyCode IDE — Binarios de escritorio
-
-          Compilados automáticamente por GitHub Actions para las tres plataformas:
-
-          | Plataforma | Archivo | Notas |
-          | --- | --- | --- |
-          | **Windows (x86_64)** | `ISyCode-IDE-windows-x86_64.exe` | Ejecutable portátil sin instalador |
-          | **Linux (x86_64)** | `ISyCode-IDE-linux-x86_64.AppImage` | `chmod +x` y ejecutar |
-          | **macOS (Apple Silicon)** | `ISyCode-IDE-macos-arm64.dmg` | Arrastrar `ISyCode IDE.app` a Aplicaciones |
-
-          Incluye `SHA256SUMS.txt` para verificar integridad de cada binario.
-          EOF
-
-          if gh release view "$TAG_NAME" >/dev/null 2>&1; then
-            gh release upload "$TAG_NAME" \
-              release-bundle/ISyCode-IDE-windows-x86_64.exe \
-              release-bundle/ISyCode-IDE-linux-x86_64.AppImage \
-              release-bundle/ISyCode-IDE-macos-arm64.dmg \
-              release-bundle/SHA256SUMS.txt \
-              --clobber
-          else
-            EXTRA_ARGS=""
-            if [ "$IS_PRERELEASE" = "true" ]; then
-              EXTRA_ARGS="--prerelease"
-            fi
-            gh release create "$TAG_NAME" \
-              release-bundle/ISyCode-IDE-windows-x86_64.exe \
-              release-bundle/ISyCode-IDE-linux-x86_64.AppImage \
-              release-bundle/ISyCode-IDE-macos-arm64.dmg \
-              release-bundle/SHA256SUMS.txt \
-              --title "ISyCode IDE $TAG_NAME" \
-              --notes-file /tmp/release-notes.md \
-              $EXTRA_ARGS
-          fi
+          retention-days: 14

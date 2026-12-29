@@ -54,7 +54,6 @@ def find_isymem_dir(working_dir: Path | None = None) -> Path | None:
         candidates.append(Path(working_dir) / "docs" / "agent" / "memory")
     candidates.extend([
         Path.home() / "Development" / "ISyCo" / "docs" / "agent" / "memory",
-        Path("/home/danny/Development/ISyCo/docs/agent/memory"),
     ])
     for cand in candidates:
         if cand.is_dir() and any(cand.glob("*.md")):
@@ -455,15 +454,17 @@ class ResidentPanel(QWidget):
         g_top = QHBoxLayout()
         self.graph_summary = QLabel("Memoria compartida isymem · Grafo interactivo")
         theme.set_role(self.graph_summary, "muted")
-        g_top.addWidget(self.graph_summary, 1)
+        self.graph_summary.setWordWrap(True)
+        g_layout.addWidget(self.graph_summary)
 
         self.graph_search = QLineEdit()
         self.graph_search.setPlaceholderText("Filtrar nodos isymem…")
         self.graph_search.setMaximumWidth(210)
         self.graph_search.textChanged.connect(self._apply_graph_filter)
-        g_top.addWidget(self.graph_search)
+        g_top.addWidget(self.graph_search, 1)
 
         self.graph_project = QComboBox()
+        self.graph_project.setMaximumWidth(230)
         self.graph_project.addItem("Todos los proyectos", "")
         self.graph_project.currentIndexChanged.connect(self._apply_graph_filter)
         g_top.addWidget(self.graph_project)
@@ -570,6 +571,16 @@ class ResidentPanel(QWidget):
         self._refresh_lists()
         self.refresh_isymem()
 
+    def on_workspace_changed(self):
+        self.query_input.clear()
+        self.view.clear()
+        self.node_content.clear()
+        self.node_title.setText("Selecciona un nodo del grafo")
+        self.node_meta.clear()
+        self.graph_search.clear()
+        self._refresh_lists()
+        self.refresh_isymem()
+
     def refresh_isymem(self) -> None:
         mem_dir = find_isymem_dir(self.controller.working_dir)
         self._isymem_graph = load_isymem_graph(mem_dir)
@@ -585,8 +596,11 @@ class ResidentPanel(QWidget):
         self.graph_project.blockSignals(False)
         n_nodes = len(self._isymem_graph.get("nodes", []))
         n_edges = len(self._isymem_graph.get("edges", []))
+        self.graph_summary.setToolTip(str(mem_dir or ""))
         if mem_dir:
-            self.graph_summary.setText(f"isymem · {n_nodes} memorias · {n_edges} conexiones ({mem_dir})")
+            local = mem_dir == self.controller.working_dir / "docs" / "agent" / "memory"
+            source = "Memoria del proyecto" if local else "Memoria compartida"
+            self.graph_summary.setText(f"{source} · {n_nodes} memorias · {n_edges} conexiones")
         else:
             self.graph_summary.setText("isymem no encontrado (esperado en docs/agent/memory/)")
         self._apply_graph_filter()

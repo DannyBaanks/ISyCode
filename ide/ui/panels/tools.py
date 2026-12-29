@@ -71,6 +71,7 @@ class ToolsPanel(QWidget):
         self.enabled_tools: set[str] = {
             t["name"] for t in self.tools_catalog if t.get("enabled", False)
         }
+        self._history_root = getattr(controller, "working_dir", None)
         self._pending: dict[str, QTreeWidgetItem] = {}
 
         layout = QVBoxLayout(self)
@@ -114,7 +115,7 @@ class ToolsPanel(QWidget):
 
         btn_row = QHBoxLayout()
         clear_btn = QPushButton("Limpiar historial")
-        clear_btn.clicked.connect(self.tree.clear)
+        clear_btn.clicked.connect(self._clear_history)
         btn_row.addWidget(clear_btn)
         btn_row.addStretch(1)
         log_layout.addLayout(btn_row)
@@ -294,9 +295,16 @@ class ToolsPanel(QWidget):
             description.setToolTip(t.get("description", ""))
             self.table.setItem(row, 3, description)
 
+    def _clear_history(self):
+        self._pending.clear()
+        self.tree.clear()
+
     def refresh_settings(self) -> None:
         if self.controller is None:
             return
+        if self.controller.working_dir != self._history_root:
+            self._clear_history()
+            self._history_root = self.controller.working_dir
         try:
             self.tools_catalog = self.controller.tool_settings.catalog()
         except (ValueError, OSError):

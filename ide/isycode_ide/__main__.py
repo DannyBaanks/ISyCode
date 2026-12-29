@@ -12,9 +12,9 @@ def main() -> int:
     if args and args[0] == "accounts":
         from .accounts import main as accounts_main
         return accounts_main(args[1:])
-    if args == ["--self-check"]:
+    if args in (["--self-check"], ["--ui-check"]):
         from .self_check import main as self_check
-        return self_check()
+        return self_check(ui_only=args == ["--ui-check"])
     if args and args[0] == "tui":
         from isyvm.agent_cli import main as tui_main
         return tui_main(args[1:] or ["chat"])

@@ -1378,6 +1378,13 @@ class EmptyState(QWidget):
             chip.clicked.connect(lambda _=False, text=prompt: self.suggestion_chosen.emit(text))
             chips.addWidget(chip)
             self.suggestion_buttons.append(chip)
+        self.ideas = QPushButton("Ideas")
+        menu = QMenu(self.ideas)
+        for label, prompt in self.SUGGESTIONS:
+            menu.addAction(label, lambda checked=False, text=prompt: self.suggestion_chosen.emit(text))
+        self.ideas.setMenu(menu)
+        self.ideas.hide()
+        chips.addWidget(self.ideas)
         chips.addStretch(1)
         footer.addLayout(chips)
         keys = QLabel(self.SHORTCUTS_FULL)
@@ -1628,6 +1635,11 @@ class ChatPanel(QWidget):
         self.input.files_dropped.connect(self.attach_files)
         self.input.focus_changed.connect(self._on_input_focus)
         writing.addWidget(self.input)
+        self.mode_row = QHBoxLayout()
+        self.mode_row.setSpacing(4)
+        self.mode_row.addStretch(1)
+        writing.addLayout(self.mode_row)
+        self._split_controls = False
         tools_row = QHBoxLayout()
         tools_row.setSpacing(6)
         self.attach_button = QPushButton()
@@ -1735,7 +1747,6 @@ class ChatPanel(QWidget):
         for card in self.findChildren(ApprovalCard):
             card.set_compact(compact)
         self._apply_reading_width()
-        self.stats_label.setVisible(not compact)
         for index in range(self.composer_controls.count()):
             widget = self.composer_controls.itemAt(index).widget()
             if widget is not None and widget.property("hideWhenCompact"):
@@ -1745,6 +1756,25 @@ class ChatPanel(QWidget):
 
     READING_WIDTH = 760
     BAY_MIN_HEIGHT = 520
+
+    def _fit_controls(self, width):
+        narrow = width < 670
+        if narrow != self._split_controls:
+            source, dest = ((self.composer_controls, self.mode_row) if narrow
+                            else (self.mode_row, self.composer_controls))
+            if source.count() >= 2:
+                # Keep keyboard focus, signals and the selected mode on the same widgets.
+                for index in range(2):
+                    dest.insertWidget(index, source.takeAt(0).widget())
+                self._split_controls = narrow
+        state = self.empty_state
+        state.ideas.setVisible(narrow)
+        for chip in state.suggestion_buttons:
+            chip.setVisible(not narrow)
+        self.stats_label.setVisible(not narrow and not self._compact)
+        plan = self._composer_notices.get("plan_mode")
+        if plan:
+            plan.notice_label.setText("Plan · solo lectura" if narrow else plan.notice_label.toolTip())
 
     def _apply_reading_width(self) -> None:
         """Keep transcript and composer in one centered reading column."""
@@ -1763,7 +1793,12 @@ class ChatPanel(QWidget):
         if (margins.left(), margins.right()) != (inset, right):
             self.messages_layout.setContentsMargins(inset, 16, right, 16)
         if hasattr(self, "composer"):
-            self.composer.layout().setContentsMargins(inset, 10, inset, 12)
+            self._fit_controls(column)
+            # Leave room above the composer for the animated cat during decisions.
+            card = self._active_approval_card
+            deciding = card is not None and not card._decided
+            top = 56 if deciding and motion().shows() else 10
+            self.composer.layout().setContentsMargins(inset, top, inset, 12)
 
     def eventFilter(self, watched, event) -> bool:
         if watched is self.scroll.viewport() and event.type() == event.Type.Resize:
@@ -2025,6 +2060,10 @@ class ChatPanel(QWidget):
                 btn.clicked.connect(lambda _checked=False, cb=callback: cb())
             row.addWidget(btn)
             notice.action_button = btn
+        if key == "plan_mode":
+            label.setToolTip(text)
+            if self._split_controls:
+                label.setText("Plan · solo lectura")
         self._composer_notices[key] = notice
         self._composer_notices_layout.addWidget(notice)
         self.composer_notices_container.show()
@@ -2070,6 +2109,8 @@ class ChatPanel(QWidget):
         card = ApprovalCard(approval_id, tool_name, arguments, diff, self, origin=origin)
         card.set_compact(self._compact)
         self._active_approval_card = card
+        card.decision_made.connect(self._apply_reading_width)
+        self._apply_reading_width()
         self._insert(card)
         self.set_agent_progress({"phase": "approval", "tool": tool_name})
         self._scroll_to_bottom_forced()
@@ -2413,6 +2454,7 @@ class ChatPanel(QWidget):
                 item.widget().deleteLater()
         self._streaming_bubble = None
         self._active_approval_card = None
+        self._apply_reading_width()
         self._message_records = []
         self.bay.rest()
         self.stack.setCurrentWidget(self.empty_state)

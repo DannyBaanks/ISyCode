@@ -189,8 +189,11 @@ terminal: primero comprueba sin instalar y solo actualiza si aceptas.
 
 ### Descargar binarios (Windows, Linux y macOS)
 
-Descarga el binario compilado (y `SHA256SUMS.txt`) desde
-[Releases](https://github.com/DannyBaanks/ISyCode/releases) (`ide-v1.0.0`):
+En [Releases](https://github.com/DannyBaanks/ISyCode/releases) busca la **versión preliminar conjunta** de ISyCode TUI e IDE. La insignia Latest apunta al último lanzamiento estable. Descarga el archivo de tu plataforma y compara su SHA-256 con `SHA256SUMS.txt`.
+
+Para la **terminal**, elige `isycode-<versión>-windows-x86_64.exe`, el binario Linux x64, su AppImage o su .deb, o el .pkg o .tar.gz de macOS Apple Silicon. Para el **IDE**, elige un archivo de esta tabla.
+
+Cada PR genera ambos productos en [ISyCode TUI + IDE](https://github.com/DannyBaanks/ISyCode/actions/workflows/packages.yml). Consulta la [guía de compilaciones](docs/releases/GUIA.md) para descargar artefactos o preparar un lanzamiento.
 
 | Plataforma | Archivo | Uso |
 | --- | --- | --- |
@@ -226,8 +229,7 @@ Más detalle en [ide/GUIA.md](ide/GUIA.md) y [ide/README.md](ide/README.md).
 
 ## Estado
 
-**v1.0.0-rc.1** (candidato a release; **ISyCode IDE v1.0.0** en esta rama, binarios publicados en
-[Releases](https://github.com/DannyBaanks/ISyCode/releases)). Más de
+**TUI 1.0.0rc3** e **ISyCode IDE 1.0.0** en esta rama. Más de
 **4,200 pruebas automáticas** en CI (3,900+ en la TUI y núcleo sobre
 **Linux, Windows y macOS**, más 330+ en ISyCode IDE). La versión final espera
 la prueba de usabilidad con 5 personas (gate **G9-05**,

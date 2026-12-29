@@ -4,6 +4,7 @@ the read-only ISyCo bridge contract viewer."""
 from __future__ import annotations
 
 from .. import theme
+from ..run_results import command_receipts
 from datetime import datetime
 import json
 
@@ -21,12 +22,13 @@ _STATUS_LABELS = {
     "applied": ("Aplicada", theme.OK), "ok": ("OK", theme.OK), "pass": ("PASS", theme.OK),
     "pending": ("Pendiente", theme.WARN), "proposed": ("Pendiente", theme.WARN),
     "rejected": ("Rechazada", theme.ERR), "reverted": ("Revertida", theme.TEXT_FAINT),
+    "falló": ("Falló", theme.ERR), "sin casos": ("Sin casos", theme.WARN),
     "fail": ("Fallo", theme.ERR), "failed": ("Fallo", theme.ERR),
 }
 _OPERATION_LABELS = {"edit": "Edición", "write": "Escritura", "create": "Creación",
                      "delete": "Borrado", "rename": "Renombrado", "patch": "Parche"}
 _FIELD_LABELS = [("operation", "Operación"), ("path", "Archivo"), ("tool", "Herramienta"),
-                 ("id", "ID"), ("created", "Creado"), ("before_sha256", "SHA-256 antes"),
+                 ("id", "ID"), ("request", "Ejecución"), ("returncode", "Salida"), ("created", "Creado"), ("before_sha256", "SHA-256 antes"),
                  ("after_sha256", "SHA-256 después"), ("error_code", "Error")]
 
 
@@ -184,23 +186,42 @@ class EvidencePanel(QWidget):
 
         layout.addWidget(self.tabs, stretch=1)
         self._live_receipts: list[dict] = []
+        self._commands = []
+        self._root = controller.working_dir.resolve()
         self.refresh_receipts()
 
     def record_tool_receipt(self, event: dict) -> None:
-        stamp = datetime.now().strftime("%H:%M:%S")
+        stamp = datetime.now().astimezone().isoformat(timespec="seconds")
         self._live_receipts.insert(0, {
             "time": stamp,
+            "root": self.controller.working_dir.resolve(),
             "source": str(event.get("tool", "tool")),
             "status": "OK" if event.get("success") else (event.get("error_code") or "FAIL"),
             "target": str(event.get("id", ""))[:16],
             "payload": event,
         })
-        self._live_receipts = self._live_receipts[:100]
-        self.refresh_receipts()
+        del self._live_receipts[100:]
+        self.refresh_receipts(reload_commands=bool((event.get("evidence") or {}).get("command")))
 
-    def refresh_receipts(self) -> None:
+    def refresh_receipts(self, *, reload_commands=True) -> None:
+        root = self.controller.working_dir.resolve()
+        if root != self._root:
+            self._root = root
+            self.tree.clear()
+            self.view.clear()
+            self.json_toggle.setChecked(False)
+            reload_commands = True
+        if reload_commands:
+            self._commands = list(command_receipts(root))
         self.receipts_tree.clear()
-        items: list[dict] = list(self._live_receipts)
+        recorded = {item["target"] for item in self._commands}
+        items = list(self._commands)
+        for item in self._live_receipts:
+            evidence = item["payload"].get("evidence") or {}
+            command = evidence.get("command") or {}
+            request = command.get("request") if isinstance(command, dict) else None
+            if item["root"] == root and str(request) not in recorded:
+                items.append(item)
         try:
             for rec in sorted(self.controller.proposals.list(), key=lambda r: r.get("created") or "", reverse=True):
                 items.append({
@@ -212,7 +233,7 @@ class EvidencePanel(QWidget):
                 })
         except (OSError, ValueError):
             pass
-        for entry in items:
+        for entry in sorted(items, key=lambda row: row["time"], reverse=True):
             status_text, status_color = _status_label(entry["status"])
             row = QTreeWidgetItem([_fmt_time(entry["time"]), _SOURCE_LABELS.get(entry["source"], entry["source"]),
                                    status_text, entry["target"]])
@@ -248,7 +269,7 @@ class EvidencePanel(QWidget):
         self.json_toggle.setEnabled(True)
         self.receipt_detail.setPlainText(json.dumps(payload, indent=2, ensure_ascii=False, default=str))
         data = payload if isinstance(payload, dict) else {}
-        status_text, status_color = _status_label(data.get("status") or current.text(2))
+        status_text, status_color = _status_label(current.text(2))
         title = escape(current.text(3) or "Recibo")
         rows = []
         for key, label in _FIELD_LABELS:
@@ -277,12 +298,15 @@ class EvidencePanel(QWidget):
         self.verify_button.setEnabled(False)
         self.tree.clear()
         self._worker = _VerifyWorker(self.controller, self)
+        self._worker.root = self._root
         self._worker.done.connect(self._on_verified)
         self._worker.failed.connect(self._on_verify_failed)
         self._worker.start()
 
     def _on_verified(self, summary: dict) -> None:
         self.verify_button.setEnabled(True)
+        if getattr(self.sender(), "root", self._root) != self._root:
+            return
         all_pass = True
         for target, data in summary.items():
             mark = "PASS" if data["passed"] == data["total"] else "FAIL"
@@ -298,6 +322,8 @@ class EvidencePanel(QWidget):
 
     def _on_verify_failed(self, message: str) -> None:
         self.verify_button.setEnabled(True)
+        if getattr(self.sender(), "root", self._root) != self._root:
+            return
         self.view.setPlainText(f"verifier error: {message}")
 
     def show_report(self) -> None:

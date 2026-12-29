@@ -1,6 +1,7 @@
 name: ISyCode IDE CI
 
 on:
+  workflow_call:
   push:
     branches: [main, "ide/**"]
     paths:
@@ -11,19 +12,24 @@ on:
       - "ide/**"
       - ".github/workflows/ide-ci.yml"
 
+permissions:
+  contents: read
+
 jobs:
   ide-smoke-and-tests:
-    name: IDE build, pytest & offscreen smoke (informative)
+    name: IDE build, pytest & offscreen smoke
     runs-on: ubuntu-latest
-    continue-on-error: true
+    timeout-minutes: 35
     defaults:
       run:
         working-directory: ide
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
 
       - name: Set up Python 3.12
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@v7
         with:
           python-version: "3.12"
 

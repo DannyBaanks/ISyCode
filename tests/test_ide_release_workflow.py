@@ -41,7 +41,17 @@ def test_appimagetool_is_pinned_and_verified_before_execution():
 
 def test_only_publish_job_has_release_write_permission():
     source = _workflow_source()
-    build_jobs, publish_job = source.split("  publish-release:\n", maxsplit=1)
+    packages = WORKFLOW.with_name("packages.yml").read_text()
+    build_jobs, publish_job = packages.split("  publish-release:\n", maxsplit=1)
+    build_jobs += source
+    assert "workflow_call:" in source
+    assert "github.event_name == 'push' && github.ref_type == 'tag'" in publish_job
+    assert "needs: [bundle, checks, ide-tests]" in publish_job
+    assert "flags=(--prerelease --latest=false)" in publish_job
+    assert "flags=(--draft)" in publish_job
+    assert "--clobber" not in publish_job
+    assert "--require-approved" in build_jobs
+    assert "pull_request:\n  push:" in packages
     linux_job = build_jobs.split("  build-linux:\n", maxsplit=1)[1].split(
         "\n  build-windows:", maxsplit=1
     )[0]
@@ -51,3 +61,12 @@ def test_only_publish_job_has_release_write_permission():
     assert "persist-credentials: false" in linux_job
     assert "permissions:\n      contents: write" in publish_job
     assert "GH_REPO: ${{ github.repository }}" in publish_job
+
+
+def test_native_packages_start_qt_before_upload():
+    # --help succeeds even when Qt cannot load the bundled libglib.
+    source = _workflow_source()
+    assert "runs-on: ubuntu-22.04" in source
+    for platform in ("linux", "windows", "macos"):
+        job = source.split(f"  build-{platform}:\n")[1].split("uses: actions/upload-artifact")[0]
+        assert "--ui-check" in job
