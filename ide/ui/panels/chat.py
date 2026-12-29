@@ -19,9 +19,10 @@ import html
 import re
 import json
 import time
+from contextlib import contextmanager
 from pathlib import Path
 
-import markdown
+from markdown_it import MarkdownIt
 from PySide6.QtCore import QBuffer, QIODevice, QPoint, QRect, QSize, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QDesktopServices, QFontMetrics, QGuiApplication, QImage, QKeySequence, QPainter, QPen, QShortcut, QTextCursor, QPixmap
 from PySide6.QtWidgets import (
@@ -69,9 +70,27 @@ def decode_code_copy_href(href: str) -> str | None:
         return None
 
 
+def _markdown_parser() -> MarkdownIt:
+    """CommonMark plus what models write daily: tables, strikethrough, bare links, line breaks.
+
+    Python-Markdown wants a blank line before every list and four spaces to nest one, and
+    no model writes that way: the list came out as one running line.
+    """
+    parser = MarkdownIt("commonmark", {"html": True, "linkify": True, "breaks": True})
+    parser.enable(["table", "strikethrough", "linkify"])
+    # Only written-out addresses: "app.py" is a file, not a site in Paraguay.
+    parser.linkify.set({"fuzzy_link": False, "fuzzy_email": False})
+    # _on_anchor decides what opens; a model just cannot fake the copy button.
+    parser.validateLink = lambda url: not url.strip().lower().startswith("isycode-copy:")
+    return parser
+
+
+_MARKDOWN = _markdown_parser()
+_TASK_ITEM = re.compile(r"(<li>(?:\s*<p>)?)\[([ xX])\](?=\s)")
+
+
 def _render_markdown(text: str) -> str:
-    body = markdown.markdown(
-        text, extensions=["fenced_code", "tables", "sane_lists"], output_format="html5")
+    body = _TASK_ITEM.sub(lambda m: m.group(1) + ("☐" if m.group(2) == " " else "☑"), _MARKDOWN.render(text))
     def _with_copy(match: re.Match) -> str:
         code = html.unescape(match.group(1))
         return (f'<div class="codeHead"><a href="{_code_copy_href(code)}">Copiar código</a></div>'
@@ -117,6 +136,28 @@ def _shrinkable(label: QLabel) -> QLabel:
     policy.setHeightForWidth(True)
     label.setSizePolicy(policy)
     return label
+
+
+class _NameLabel(QLabel):
+    """A plain title that shares its row: it asks for the width of its text and yields down to a few letters.
+
+    ``_shrinkable`` asks for nothing, so beside a stretch or an expanding neighbour the
+    layout gives it nothing: the text is there and nobody can see it. The hint of a wrapping
+    QLabel is no better, it asks for the narrowest shape of the text.
+    """
+
+    def __init__(self, text: str = "", parent=None):
+        super().__init__(text, parent)
+        self.setTextFormat(Qt.TextFormat.PlainText)
+        self.setWordWrap(True)
+        self.setMinimumWidth(48)
+        policy = QSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Preferred)
+        policy.setHeightForWidth(True)
+        self.setSizePolicy(policy)
+
+    def sizeHint(self) -> QSize:
+        width = self.fontMetrics().horizontalAdvance(self.text()) + 2 * self.margin() + 4
+        return QSize(width, self.heightForWidth(width))
 
 
 class AutoTextBrowser(QTextBrowser):
@@ -212,6 +253,7 @@ class PromptComposer(QPlainTextEdit):
         self._history: list[str] = []
         self._history_index = -1
         self._current_draft = ""
+        self.last_typed = float("-inf")
         self.setPlaceholderText("Pregunta, pega una foto (Ctrl+V) o arrastra archivos…")
         self.setTabChangesFocus(True)
         self.textChanged.connect(self._adjust_height)
@@ -273,6 +315,8 @@ class PromptComposer(QPlainTextEdit):
     def keyPressEvent(self, event) -> None:
         key = event.key()
         mods = event.modifiers()
+        if event.text().isprintable() and event.text():
+            self.last_typed = time.monotonic()
         newline_mods = (Qt.KeyboardModifier.ShiftModifier | Qt.KeyboardModifier.AltModifier
                         | Qt.KeyboardModifier.ControlModifier)
 
@@ -355,6 +399,11 @@ class ApprovalCard(QFrame):
     """Card shown when an agent action needs operator permission."""
 
     decision_made = Signal(object)
+    typed = Signal(str)  # someone started writing while the card had the keyboard
+
+    #: After taking the keyboard from the composer, Y and N wait this long: a letter
+    #: already on its way to a message must not decide anything.
+    KEYS_AFTER_MS = 700
 
     def __init__(self, approval_id: str, tool_name: str, arguments: dict, diff: str,
                  parent=None, origin: str = ""):
@@ -368,6 +417,7 @@ class ApprovalCard(QFrame):
         # puede aparecer viendo otra conversación; debe decir de quién es.
         self.origin = origin
         self._decided = False
+        self._keys_ready = True
         self._compact_mode = False
         self._approval_shortcuts = []
         self.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
@@ -396,23 +446,23 @@ class ApprovalCard(QFrame):
         header.setContentsMargins(14, 10, 10, 10)
         header.setSpacing(8)
         self._header_row = header
-        title = QLabel("Ejecutar comando" if command else f"Editar {Path(file_target).name if not paths else file_target}")
+        title = _NameLabel("Ejecutar comando" if command else f"Editar {Path(file_target).name if not paths else file_target}")
         title.setObjectName("approvalTitle")
-        title.setTextFormat(Qt.TextFormat.PlainText)
         title.setToolTip(cwd if command else file_target)
-        _shrinkable(title)
         self._title_label = title
         header.addWidget(title)
         added, removed = _diff_counts(self.diff) if not command else (0, 0)
+        # With a parent from the start: showing a loose label opens it as a tiny window that
+        # takes the keyboard away from the IDE for an instant.
         self.stats_label = QLabel(
-            f"<span style='color:{theme.OK}'>+{added}</span>&nbsp;&nbsp;<span style='color:{theme.ERR}'>−{removed}</span>")
+            f"<span style='color:{theme.OK}'>+{added}</span>&nbsp;&nbsp;<span style='color:{theme.ERR}'>−{removed}</span>", head)
         self.stats_label.setObjectName("approvalStats")
         self.stats_label.setTextFormat(Qt.TextFormat.RichText)
         self.stats_label.setVisible(not command and bool(self.diff))
         header.addWidget(self.stats_label)
         where = "en la carpeta del proyecto" if cwd in {".", ""} else f"en {cwd}"
         self._target_text = where if command else ""
-        self.target_label = QLabel(self._target_text)
+        self.target_label = QLabel(self._target_text, head)
         self.target_label.setObjectName("approvalTarget")
         self.target_label.setTextFormat(Qt.TextFormat.PlainText)
         self.target_label.setVisible(command)
@@ -461,7 +511,7 @@ class ApprovalCard(QFrame):
         self._wide_need = max(560, title.sizeHint().width() + self._actions.sizeHint().width() + 160)
         header.addWidget(self._actions)
         layout.addWidget(head)
-        self.origin_label = QLabel(f"Conversación: {self.origin}" if self.origin else "")
+        self.origin_label = QLabel(f"Conversación: {self.origin}" if self.origin else "", self)
         self.origin_label.setObjectName("approvalOrigin")
         self.origin_label.setTextFormat(Qt.TextFormat.PlainText)
         self.origin_label.setContentsMargins(14, 0, 14, 6)
@@ -537,11 +587,34 @@ class ApprovalCard(QFrame):
         self.always_button.setVisible(visible)
         self.more_actions_button.setText("Más opciones ▾" if visible else "Más opciones ▸")
 
+    def take_keyboard(self) -> None:
+        """Y, N and Esc answer here without a click. Any other letter goes back to the composer."""
+        self._keys_ready = False
+        for shortcut in self._approval_shortcuts[:2]:
+            shortcut.setEnabled(False)
+        QTimer.singleShot(self.KEYS_AFTER_MS, self, self._ready_keys)
+        self.reject_button.setFocus()
+
+    def _ready_keys(self) -> None:
+        self._keys_ready = True
+        for shortcut in self._approval_shortcuts[:2]:
+            shortcut.setEnabled(not self._decided)
+
     def keyPressEvent(self, event) -> None:
         focus = QApplication.focusWidget()
         if isinstance(focus, (QPlainTextEdit, QLineEdit)):
             super().keyPressEvent(event)
             return
+        plain = event.modifiers() in (Qt.KeyboardModifier.NoModifier, Qt.KeyboardModifier.ShiftModifier)
+        text = event.text()
+        if plain and not self._decided and text.strip() and text.isprintable():
+            if text.lower() not in {"y", "n"}:
+                self.typed.emit(text)
+                event.accept()
+                return
+            if not self._keys_ready:
+                event.accept()
+                return
         if event.modifiers() == Qt.KeyboardModifier.NoModifier and not self._decided:
             key = event.key()
             if key == Qt.Key.Key_Y:
@@ -580,6 +653,7 @@ class ApprovalCard(QFrame):
         if getattr(self, "_applied_compact_state", None) == state:
             return
         self._applied_compact_state = state
+        focused = next((button for button in self._actions.findChildren(QPushButton) if button.hasFocus()), None)
         # Narrow columns: the decision moves under the diff so no button is clipped.
         if narrow:
             self._header_row.removeWidget(self._actions)
@@ -592,6 +666,8 @@ class ApprovalCard(QFrame):
         if self.always_button is not None:
             self.always_button.setText("Siempre" if narrow else "Permitir siempre")
         self._actions.setVisible(not self._decided)
+        if focused is not None:  # changing rows changes its parent, and Qt drops the focus
+            focused.setFocus()
 
     def resizeEvent(self, event):
         super().resizeEvent(event)
@@ -711,7 +787,8 @@ class ToolCard(QFrame):
         top.addWidget(self.header_label, 1)
         self.status_label = QLabel()
         self.status_label.setTextFormat(Qt.TextFormat.PlainText)
-        _shrinkable(self.status_label)
+        # At most 22 characters: it keeps its full width and the title gives way.
+        self.status_label.setSizePolicy(QSizePolicy.Policy.Minimum, QSizePolicy.Policy.Preferred)
         top.addWidget(self.status_label)
         self.expand_button = QPushButton("Detalles ▸")
         self.expand_button.setProperty("variant", "ghost")
@@ -1500,6 +1577,7 @@ class ChatPanel(QWidget):
     # new branch; branch forks the conversation up to and including it.
     message_retry_requested = Signal(int)
     message_branch_requested = Signal(int)
+    transcript_cleared = Signal()
     #: Skip the reconnection wait (only offered when the provider allows it).
     retry_now_requested = Signal()
 
@@ -1510,6 +1588,13 @@ class ChatPanel(QWidget):
         self._composer_notices: dict[str, QFrame] = {}
         self._user_scrolled_up = False
         self._message_records: list[dict] = []
+        self._replaying = False
+        # Turns of a saved conversation not drawn yet: (their records, how to draw them), oldest first.
+        self._earlier: list[tuple[list[dict], object]] = []
+        self._earlier_button: QPushButton | None = None
+        self._insert_at: int | None = None
+        self._record_at: int | None = None
+        self._from_bottom: int | None = None
         self._auto_scrolling = False
         self._selection_browser = None
         self._selection_timer = QTimer(self)
@@ -1820,7 +1905,84 @@ class ChatPanel(QWidget):
 
     def _insert(self, widget: QWidget) -> None:
         self._show_conversation()
-        self.messages_layout.insertWidget(self.messages_layout.count() - 1, widget)
+        if self._insert_at is None:
+            self.messages_layout.insertWidget(self.messages_layout.count() - 1, widget)
+        else:
+            self.messages_layout.insertWidget(self._insert_at, widget)
+            self._insert_at += 1
+
+    # --- saved conversations ------------------------------------------------
+
+    #: Turns drawn when a conversation opens, and each time the reader reaches the top.
+    TURNS_SHOWN = 12
+
+    @contextmanager
+    def replaying(self):
+        """Draw saved messages: no focus, no turn status and no scenery, only the transcript."""
+        before, self._replaying = self._replaying, True
+        try:
+            yield
+        finally:
+            self._replaying = before
+
+    def show_saved_turns(self, turns: list[tuple[list[dict], object]]) -> None:
+        """Draw the last turns now and keep the older ones for when they are read.
+
+        Each turn brings its records, so retry and branch count every message of the
+        conversation even while its first ones are not on screen.
+        """
+        cut = max(0, len(turns) - self.TURNS_SHOWN)
+        self._earlier = list(turns[:cut])
+        self._message_records = [dict(record) for records, _draw in self._earlier for record in records]
+        self._sync_earlier_button()
+        with self.replaying():
+            for _records, draw in turns[cut:]:
+                draw()
+
+    def show_earlier(self) -> None:
+        """Draw the previous turns above, without moving what is being read."""
+        if not self._earlier or self._insert_at is not None:
+            return
+        cut = max(0, len(self._earlier) - self.TURNS_SHOWN)
+        turns, self._earlier = self._earlier[cut:], self._earlier[:cut]
+        first = sum(len(records) for records, _draw in self._earlier)
+        del self._message_records[first:first + sum(len(records) for records, _draw in turns)]
+        bar = self.scroll.verticalScrollBar()
+        self._from_bottom = bar.maximum() - bar.value()
+        self._user_scrolled_up = True
+        self._sync_earlier_button()
+        self._insert_at = 1 if self._earlier else 0
+        self._record_at = first
+        streaming, self._streaming_bubble = self._streaming_bubble, None
+        try:
+            with self.replaying():
+                for _records, draw in turns:
+                    draw()
+        finally:
+            self._streaming_bubble = streaming
+            self._insert_at = self._record_at = None
+        # The new messages measure themselves once laid out; until then the distance to the end holds.
+        QTimer.singleShot(400, self, self._release_reading_place)
+
+    def _release_reading_place(self) -> None:
+        self._from_bottom = None
+
+    def _sync_earlier_button(self) -> None:
+        if not self._earlier:
+            if self._earlier_button is not None:
+                self.messages_layout.removeWidget(self._earlier_button)
+                self._earlier_button.hide()
+                self._earlier_button.deleteLater()
+                self._earlier_button = None
+            return
+        if self._earlier_button is None:
+            self._earlier_button = QPushButton()
+            self._earlier_button.setProperty("variant", "ghost")
+            self._earlier_button.setCursor(Qt.CursorShape.PointingHandCursor)
+            self._earlier_button.clicked.connect(self.show_earlier)
+            self.messages_layout.insertWidget(0, self._earlier_button)
+        count = len(self._earlier)
+        self._earlier_button.setText(f"Ver mensajes anteriores · {count} turno{'s' if count != 1 else ''} más")
 
     # --- scrolling ----------------------------------------------------------
 
@@ -1873,10 +2035,20 @@ class ChatPanel(QWidget):
         if vbar.maximum() == 0 and value == 0 and self.messages_layout.count() > 1:
             self._user_scrolled_up = True
 
+    def _follow_target(self, maximum: int) -> int:
+        """Where following the conversation lands: its end, or the top of a decision taller than the view."""
+        card = self._active_approval_card
+        if card is not None and not card._decided and card.height() > self.scroll.viewport().height() - 16:
+            return max(0, min(maximum, card.y() - 8))
+        return maximum
+
     def _on_scroll_changed(self, value: int) -> None:
-        away = self.scroll.verticalScrollBar().maximum() - value > 40
+        bar = self.scroll.verticalScrollBar()
+        away = self._follow_target(bar.maximum()) - value > 40
         self._user_scrolled_up = away
         self.scroll_bottom_btn.setVisible(away)
+        if self._earlier and value == 0 and bar.maximum() > 0 and not self._auto_scrolling:
+            QTimer.singleShot(0, self, self.show_earlier)
         # A wheel event moves the viewport even with a stationary pointer.
         browser = self._selection_browser
         if browser is not None:
@@ -1891,9 +2063,12 @@ class ChatPanel(QWidget):
     def _on_range_changed(self, _min: int, maximum: int) -> None:
         # Scrollbar appearing/disappearing changes the viewport width.
         self._apply_reading_width()
+        if self._from_bottom is not None:  # older messages just arrived above
+            self._set_scroll_value(max(0, maximum - self._from_bottom))
+            return
         # Content grew: keep following unless the user scrolled away.
         if not self._user_scrolled_up and self._selection_browser is None:
-            self._set_scroll_value(maximum)
+            self._set_scroll_value(self._follow_target(maximum))
         else:
             away = maximum - self.scroll.verticalScrollBar().value() > 40
             self.scroll_bottom_btn.setVisible(away)
@@ -1901,13 +2076,16 @@ class ChatPanel(QWidget):
     def _scroll_to_bottom(self) -> None:
         if not self._user_scrolled_up and self._selection_browser is None:
             vbar = self.scroll.verticalScrollBar()
-            self._set_scroll_value(vbar.maximum())
+            self._set_scroll_value(self._follow_target(vbar.maximum()))
 
     def _scroll_to_bottom_forced(self) -> None:
+        if self._insert_at is not None:
+            return  # drawing above what is being read
         self._user_scrolled_up = False
+        self._from_bottom = None
         self.scroll_bottom_btn.hide()
         vbar = self.scroll.verticalScrollBar()
-        self._set_scroll_value(vbar.maximum())
+        self._set_scroll_value(self._follow_target(vbar.maximum()))
 
     # --- composer -----------------------------------------------------------
 
@@ -2018,6 +2196,7 @@ class ChatPanel(QWidget):
         if not text and self._pending_attachments:
             text = "Revisa los archivos adjuntos."
         self.input.clear()
+        self.input.last_typed = float("-inf")  # sent: nobody is writing any more
         self.prompt_submitted.emit(text)
 
     def _set_state(self, state: str, text: str) -> None:
@@ -2088,11 +2267,18 @@ class ChatPanel(QWidget):
         return [dict(item) for item in self._message_records]
 
     def _register_message(self, role: str, content: str, widget) -> int:
-        index = len(self._message_records)
-        self._message_records.append({"role": role, "content": content})
-        widget.retry_requested.connect(lambda i=index: self.message_retry_requested.emit(i))
-        widget.branch_requested.connect(lambda i=index: self.message_branch_requested.emit(i))
+        record = {"role": role, "content": content}
+        index = len(self._message_records) if self._record_at is None else self._record_at
+        self._message_records.insert(index, record)
+        if self._record_at is not None:
+            self._record_at += 1
+        # Its place is looked up when pressed: older messages can arrive above it.
+        widget.retry_requested.connect(lambda r=record: self.message_retry_requested.emit(self._record_index(r)))
+        widget.branch_requested.connect(lambda r=record: self.message_branch_requested.emit(self._record_index(r)))
         return index
+
+    def _record_index(self, record: dict) -> int:
+        return next((i for i, item in enumerate(self._message_records) if item is record), -1)
 
     def _choose_recommendation(self, text: str) -> None:
         # Clicking a neon bubble sends it as the next message; while a turn
@@ -2105,7 +2291,7 @@ class ChatPanel(QWidget):
     # --- approvals ----------------------------------------------------------
 
     def add_approval_card(self, approval_id: str, tool_name: str, arguments: dict,
-                          diff: str, origin: str = "") -> ApprovalCard:
+                          diff: str, origin: str = "", *, take_keyboard: bool = True) -> ApprovalCard:
         card = ApprovalCard(approval_id, tool_name, arguments, diff, self, origin=origin)
         card.set_compact(self._compact)
         self._active_approval_card = card
@@ -2114,15 +2300,37 @@ class ChatPanel(QWidget):
         self._insert(card)
         self.set_agent_progress({"phase": "approval", "tool": tool_name})
         self._scroll_to_bottom_forced()
-        focus = QApplication.focusWidget()
-        typing_in_input = (
-            isinstance(focus, (QPlainTextEdit, QLineEdit))
-            or self.input.hasFocus()
-            or bool(self.input.toPlainText().strip())
-        )
-        if not typing_in_input:
-            card.reject_button.setFocus()
+        card.typed.connect(self._type_in_composer)
+        self._offer_keyboard(card, from_composer=take_keyboard)
         return card
+
+    def _offer_keyboard(self, card: ApprovalCard, *, from_composer: bool) -> None:
+        """The composer is where the cursor rests after sending: empty and quiet, it hands the
+        keyboard to the question of its own turn. A message being written always keeps it."""
+        if card._decided or self.input.toPlainText().strip():
+            return
+        focus = QApplication.focusWidget()
+        if focus is not self.input:
+            if not isinstance(focus, (QPlainTextEdit, QLineEdit)):
+                card.reject_button.setFocus()
+        elif from_composer:
+            quiet = time.monotonic() - self.input.last_typed
+            if quiet < 1.0:
+                QTimer.singleShot(int(1000 * (1.0 - quiet)) + 20, card,
+                                  lambda: self._offer_keyboard(card, from_composer=True))
+                return
+            card.decision_made.connect(self._keyboard_back)
+            card.take_keyboard()
+
+    def _type_in_composer(self, text: str) -> None:
+        self.input.setFocus()
+        self.input.insertPlainText(text)
+
+    def _keyboard_back(self, _decision) -> None:
+        """The answered card returns the keyboard it took, unless the person already moved on."""
+        focus = QApplication.focusWidget()
+        if focus is None or not isinstance(focus, (QPlainTextEdit, QLineEdit)):
+            self.input.setFocus()
 
     def active_approval_card(self) -> ApprovalCard | None:
         return self._active_approval_card
@@ -2138,7 +2346,8 @@ class ChatPanel(QWidget):
     def start_assistant_stream(self) -> None:
         self._streaming_bubble = StreamingAssistantBubble(self)
         self._insert(self._streaming_bubble)
-        self.set_status_working()
+        if not self._replaying:
+            self.set_status_working()
         self._scroll_to_bottom()
 
     def append_chunk(self, chunk: str) -> None:
@@ -2152,7 +2361,7 @@ class ChatPanel(QWidget):
                     self._register_message("assistant", previous.visible_text(), previous)
             self.start_assistant_stream()
         self._streaming_bubble.append_chunk(chunk)
-        if self.live:
+        if self.live and not self._replaying:
             self.life.fed(len(chunk))
         self._scroll_to_bottom()
 
@@ -2160,7 +2369,7 @@ class ChatPanel(QWidget):
         if self._streaming_bubble is None:
             self.start_assistant_stream()
         self._streaming_bubble.append_reasoning(text)
-        if self.live:
+        if self.live and not self._replaying:
             self.life.fed(len(text))
         self._scroll_to_bottom()
 
@@ -2177,12 +2386,14 @@ class ChatPanel(QWidget):
         if card is None:
             return
         success = segment.get("success")
-        result = segment.get("result") or ""
+        error_code = segment.get("error_code", "")
+        card.set_result(bool(success) if success is not None else True, segment.get("result") or "",
+                        segment.get("stderr") or "", segment.get("evidence") or {},
+                        cancelled=error_code == "CANCELLED", error_code=error_code,
+                        returncode=segment.get("returncode"))
         duration = segment.get("duration")
-        if duration is not None:
-            result = (result + f"\n\nDuración guardada: {duration:.1f} s").strip()
-        card.set_result(bool(success) if success is not None else True, result, "",
-                        error_code=segment.get("error_code", ""))
+        if duration is not None:  # beside the result: inside it, the JSON of a listing stopped being JSON
+            card.status_label.setToolTip(f"{card.status_label.toolTip()} · duró {duration:.1f} s")
         if success is None:
             card.status_label.setText("guardada · sin estado")
 
@@ -2199,7 +2410,8 @@ class ChatPanel(QWidget):
                 row.chosen.connect(self._choose_recommendation)
                 self._insert(row)
         self._streaming_bubble = None
-        self.set_status_ready()
+        if not self._replaying:
+            self.set_status_ready()
         self._scroll_to_bottom()
 
     def add_change_summary(self, decisions) -> None:
@@ -2351,7 +2563,13 @@ class ChatPanel(QWidget):
             self.life.finish(happy)
             self.bay.show_state("done" if happy else "failed")
 
+    def _keyboard_is_free(self) -> bool:
+        """True when nobody is using the keyboard outside this chat (the editor, the terminal, a filter…)."""
+        focus = self.window().focusWidget()
+        return focus is None or focus is self.window() or self.isAncestorOf(focus)
+
     def set_status_ready(self) -> None:
+        free = self._keyboard_is_free()  # hiding the stop button below already moves the focus
         self._progress_timer.stop()
         if hasattr(self, "retry_now_button"):
             self.retry_now_button.setVisible(False)
@@ -2365,7 +2583,8 @@ class ChatPanel(QWidget):
         self.input.setReadOnly(False)
         self.input.setPlaceholderText("Pide un cambio o haz una pregunta…")
         self.send_button.setToolTip("Enviar · Enter")
-        self.input.setFocus()
+        if free:
+            self.input.setFocus()
 
     def set_status_error(self, message: str) -> None:
         self._progress_timer.stop()
@@ -2454,8 +2673,10 @@ class ChatPanel(QWidget):
                 item.widget().deleteLater()
         self._streaming_bubble = None
         self._active_approval_card = None
+        self._earlier, self._earlier_button, self._from_bottom = [], None, None
         self._apply_reading_width()
         self._message_records = []
+        self.transcript_cleared.emit()
         self.bay.rest()
         self.stack.setCurrentWidget(self.empty_state)
         self._sync_empty_layout()

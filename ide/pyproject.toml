@@ -22,7 +22,7 @@ dependencies = [
 [project.optional-dependencies]
 flowsight = ["mcp>=1.26,<2", "Pillow", "numpy", "opencv-python-headless", "scipy"]
 dev = ["pytest>=8.0", "pytest-qt>=4.5"]
-ui = ["PySide6>=6.7", "pyinstaller>=6.0", "Markdown>=3.6", "Pygments>=2.18"]
+ui = ["PySide6>=6.7", "pyinstaller>=6.0", "Markdown>=3.6", "markdown-it-py[linkify]>=3.0", "Pygments>=2.18"]
 
 [project.scripts]
 isycode-ide = "isycode_ide:main"

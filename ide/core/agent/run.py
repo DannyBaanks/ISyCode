@@ -22,7 +22,7 @@ from ..resident import ResidentRecorder
 from ..resident import ResidentReader
 from ..tool_execution import ToolExecutionService
 from .. import isycompact
-from ..mincmd import (compact_history, compact_payload, context_budget, estimate_tokens, page_lines, root_schemas,
+from ..mincmd import (PROJECT_BOOTSTRAP, compact_history, compact_payload, context_budget, estimate_tokens, page_lines, root_schemas,
                       translate as translate_root)
 from ..token_usage import compact_tokens, normalize_usage
 from .providers.failures import RETRY_OFFSETS, RETRY_WINDOW, failure_kind, retry_wait, wait_text
@@ -857,7 +857,7 @@ class Agent:
         self._project_snapshot = None
         self._hub_summary = None
         if self.tool_execution.settings.enabled("project_tree"):
-            view = await self.tool_execution.execute(ToolCall("project_tree", {"path": "."}, "project-bootstrap"),
+            view = await self.tool_execution.execute(ToolCall("project_tree", {"path": "."}, PROJECT_BOOTSTRAP),
                                                      mode=self.ctx.mode, actor="AGENT", plan=self.ctx.plan_context)
             if view.success:
                 self._project_snapshot = json.loads(view.stdout)
