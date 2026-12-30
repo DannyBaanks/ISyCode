@@ -13,6 +13,7 @@ from pathlib import Path
 
 import httpx
 
+from core.efforts import valid_level
 from core.ide_state import atomic_write, state_home, state_lock
 from core.model_facts import facts_of
 
@@ -59,8 +60,9 @@ def validate_field(field: str, value):
         if not isinstance(value, bool):
             raise ValueError(f"{field}: sí/no")
     elif field == "reasoning_effort":
-        if value not in {"", "low", "medium", "high", "xhigh"}:
-            raise ValueError("reasoning_effort: low|medium|high|xhigh")
+        # The provider decides the words (core.efforts); only their shape is checked here.
+        if value != "" and not valid_level(value):
+            raise ValueError("reasoning_effort: una sola palabra, como la escribe el proveedor")
     return value
 
 

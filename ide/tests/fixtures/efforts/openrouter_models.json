@@ -1,0 +1,53 @@
+{
+ "data": [
+  {
+   "id": "openai/gpt-6-astra",
+   "context_length": 400000,
+   "supported_parameters": [
+    "reasoning",
+    "reasoning_effort"
+   ],
+   "reasoning": {
+    "mandatory": false,
+    "default_enabled": true,
+    "supported_efforts": [
+     "xhigh",
+     "high",
+     "medium",
+     "low",
+     "none"
+    ],
+    "default_effort": "medium"
+   }
+  },
+  {
+   "id": "x/obligado",
+   "reasoning": {
+    "mandatory": true,
+    "supported_efforts": [
+     "high",
+     "low",
+     "none"
+    ],
+    "default_effort": "high"
+   }
+  },
+  {
+   "id": "x/sin-lista",
+   "reasoning": {
+    "mandatory": false,
+    "supported_efforts": null
+   }
+  },
+  {
+   "id": "x/sin-seleccion",
+   "reasoning": {
+    "mandatory": false
+   }
+  },
+  {
+   "id": "meta-llama/llama-4",
+   "context_length": 131072
+  }
+ ]
+}

@@ -1,0 +1,86 @@
+{
+ "data": [
+  {
+   "id": "claude-opus-5-5",
+   "display_name": "Claude Opus 5.5",
+   "type": "model",
+   "max_input_tokens": 1000000,
+   "max_tokens": 128000,
+   "capabilities": {
+    "batch": {
+     "supported": true
+    },
+    "effort": {
+     "high": {
+      "supported": true
+     },
+     "low": {
+      "supported": true
+     },
+     "max": {
+      "supported": true
+     },
+     "medium": {
+      "supported": true
+     },
+     "supported": true,
+     "xhigh": {
+      "supported": true
+     }
+    },
+    "thinking": {
+     "supported": true
+    }
+   }
+  },
+  {
+   "id": "claude-opus-4-6",
+   "type": "model",
+   "capabilities": {
+    "effort": {
+     "high": {
+      "supported": true
+     },
+     "low": {
+      "supported": true
+     },
+     "max": {
+      "supported": true
+     },
+     "medium": {
+      "supported": true
+     },
+     "supported": true,
+     "xhigh": {
+      "supported": false
+     }
+    }
+   }
+  },
+  {
+   "id": "claude-haiku-4-5",
+   "type": "model",
+   "capabilities": {
+    "effort": {
+     "high": {
+      "supported": false
+     },
+     "low": {
+      "supported": false
+     },
+     "max": {
+      "supported": false
+     },
+     "medium": {
+      "supported": false
+     },
+     "supported": false,
+     "xhigh": {
+      "supported": false
+     }
+    }
+   }
+  }
+ ],
+ "has_more": false
+}

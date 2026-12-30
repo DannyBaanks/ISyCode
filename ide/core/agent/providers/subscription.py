@@ -17,11 +17,14 @@ class SubscriptionProvider(BaseProvider):
         super().__init__(config, secret_broker)
         self.accounts = SubscriptionService()
 
+    def _effort(self) -> dict:
+        return {"effort": self.config.reasoning_effort} if self.config.reasoning_effort else {}
+
     async def complete(self, messages, tools=None):
         if self.config.provider_type == "codex-subscription":
             identity = self.accounts.identity(self.config.provider_type)
             async with CodexConnector(identity["executable"], Path(identity["home"]), timeout_s=self.config.timeout) as peer:
-                response = await peer.complete(self.config.model, messages, tools)
+                response = await peer.complete(self.config.model, messages, tools, **self._effort())
             return CompletionResponse(response["text"], convert_tool_calls_openai(response["tool_calls"]) or None,
                                       "tool_calls" if response["tool_calls"] else "stop", response.get("usage"))
         if self.config.provider_type == "grok-subscription":
@@ -43,7 +46,7 @@ class SubscriptionProvider(BaseProvider):
                              "messages": messages, "tools": tools or []}, ensure_ascii=False).encode()
         if len(prompt) > 8_000_000:
             raise SubscriptionError("El contexto supera el límite del conector.")
-        output = await capture_process(self.accounts.claude_command(identity, self.config.model, schema), input_data=prompt,
+        output = await capture_process(self.accounts.claude_command(identity, self.config.model, schema, self.config.reasoning_effort), input_data=prompt,
                                        cwd=identity["home"], env=self.accounts.environment(identity), timeout=self.config.timeout, limit=8_000_000)
         if output.returncode:
             raise SubscriptionError("Claude rechazó el turno. Comprueba sesión, límites o versión del CLI.")
@@ -92,7 +95,7 @@ class SubscriptionProvider(BaseProvider):
                     def chunk(kind, value):
                         if kind == "content":
                             queue.put_nowait(ProviderEvent("text", value))
-                    result = await peer.complete(self.config.model, messages, tools, chunk)
+                    result = await peer.complete(self.config.model, messages, tools, chunk, **self._effort())
                 response = CompletionResponse(result["text"], convert_tool_calls_openai(result["tool_calls"]) or None,
                                               "tool_calls" if result["tool_calls"] else "stop", result.get("usage"))
                 await queue.put(ProviderEvent("completed", response=response))

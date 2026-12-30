@@ -16,6 +16,7 @@ import time
 import httpx
 
 from core.agent.providers.registry import ProviderRegistry, validate_config
+from core import efforts
 from core.model_facts import remember
 from core.ide_state import atomic_write, state_home, state_lock
 
@@ -169,6 +170,8 @@ class ProviderService:
             from core.subscriptions import SubscriptionService
             try:
                 report = await SubscriptionService().inspect(config.provider_type)
+                if report.get("catalog"):
+                    self._remember_efforts(name, report["catalog"])
                 return ConnectionReport(name, report["state"], "Sesión del conector comprobada; generación aún sin verificar.", tuple(report["models"]))
             except (ValueError, OSError):
                 return ConnectionReport(name, "connector_error", "Revisa el CLI y el perfil privado en Suscripciones.")
@@ -228,6 +231,10 @@ class ProviderService:
                 remember(name, items[:1000])
             except (OSError, ValueError):
                 pass  # The window and prices are a courtesy; the list itself is what was asked.
+            if config.provider_type != "ollama":  # its list does not carry them: load_efforts asks per model
+                self._remember_efforts(name, items[:1000])
+                if not any(isinstance(item, dict) and efforts.efforts_of(item) for item in items[:1000]):
+                    await self._lmstudio_efforts(config, key)
             return ConnectionReport(name, "catalog_available", "Catálogo consultado. La generación y las herramientas aún no se han comprobado.", tuple(sorted(ids)))
         except httpx.TimeoutException:
             return ConnectionReport(name, "timeout", "Se agotó el tiempo de conexión. Revisa el endpoint y el servicio.")
@@ -235,6 +242,55 @@ class ProviderService:
             return ConnectionReport(name, "network_error", "No se pudo conectar. Revisa el endpoint, la red o el servidor local.")
         except (ValueError, TypeError):
             return ConnectionReport(name, "invalid_response", "El endpoint no devolvió un catálogo válido.")
+
+    @staticmethod
+    def _remember_efforts(name: str, items: list) -> None:
+        try:
+            efforts.remember(name, items)
+        except (OSError, ValueError):
+            pass  # Without a cache the selector stays hidden; the connection still works.
+
+    async def load_efforts(self, name: str, model: str) -> efforts.Efforts:
+        """Ask the provider which efforts this model takes, and keep the answer.
+
+        No generation and no tokens: a model list, a model card or a CLI's greeting.
+        Raises ``ValueError`` or ``httpx.HTTPError`` when it could not be asked; what was
+        known before stays.
+        """
+        config = self.registry.get_config(name, model)
+        if config.provider_type == "claude-subscription":
+            from core.subscriptions import SubscriptionService
+            service = SubscriptionService()
+            efforts.remember(name, await service.claude_catalog(service.identity(config.provider_type)))
+        elif config.provider_type == "ollama":
+            async with httpx.AsyncClient(timeout=config.timeout, follow_redirects=False) as client:
+                response = await client.post(config.base_url("/api/chat") + "/api/show", json={"model": model})
+                response.raise_for_status()
+                card = response.json()
+            efforts.remember_one(name, model, card if isinstance(card, dict) else {})
+        else:
+            report = await self.inspect_config(config)
+            if report.state not in {"catalog_available", "signed_in"}:
+                raise ValueError(report.message)
+        return efforts.lookup(name, model)
+
+    async def _lmstudio_efforts(self, config, key: str | None) -> None:
+        """LM Studio only tells the efforts in its own list, next to the OpenAI-shaped one.
+
+        Asked only to a literal loopback address, with the same local key as the first list.
+        """
+        url = httpx.URL(config.endpoint)
+        if config.provider_type != "openai-compatible" or url.host not in {"127.0.0.1", "::1"}:
+            return
+        headers = {"Authorization": f"Bearer {key}"} if key and config.auth != "none" else {}
+        try:
+            async with httpx.AsyncClient(timeout=3, follow_redirects=False) as client:
+                response = await client.get(url.copy_with(path="/api/v1/models"), headers=headers)
+            models = response.json().get("models") if response.status_code == 200 else None
+        except (httpx.HTTPError, ValueError, AttributeError):
+            return  # Another local server: it simply does not have that list.
+        if isinstance(models, list):
+            self._remember_efforts(config.name, models)
 
     async def utim_account(self, name: str = "UTIM") -> dict:
         """Plan and quota of a UTIM account, from its own API with the saved key.

@@ -45,6 +45,8 @@ class GoogleProvider(BaseProvider):
             contents.append({"role": "model" if role == "assistant" else "user", "parts": parts})
         payload = {"contents": contents, "generationConfig": {"temperature": self.config.temperature,
                     "maxOutputTokens": self.config.max_tokens}}
+        if self.config.reasoning_effort:
+            payload["generationConfig"]["thinkingConfig"] = {"thinkingLevel": self.config.reasoning_effort}
         if system:
             payload["systemInstruction"] = {"parts": [{"text": "\n\n".join(system)}]}
         if tools:

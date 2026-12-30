@@ -1,0 +1,33 @@
+{
+ "object": "list",
+ "data": [
+  {
+   "id": "mistral-large-4",
+   "object": "model",
+   "capabilities": {
+    "reasoning": true,
+    "completion_chat": true
+   },
+   "reasoning_efforts": [
+    "none",
+    "high"
+   ]
+  },
+  {
+   "id": "magistral-medium",
+   "object": "model",
+   "capabilities": {
+    "reasoning": true
+   },
+   "reasoning_efforts": []
+  },
+  {
+   "id": "codestral",
+   "object": "model",
+   "capabilities": {
+    "reasoning": false
+   },
+   "reasoning_efforts": null
+  }
+ ]
+}

@@ -7,6 +7,11 @@ from .base import BaseProvider, ProviderConfig, CompletionResponse, ProviderEven
 
 
 class OllamaProvider(BaseProvider):
+    def _think(self) -> dict:
+        """``think`` takes the exact value that /api/show lists: true, false or a level's name."""
+        level = self.config.reasoning_effort
+        return {"think": {"true": True, "false": False}.get(level, level)} if level else {}
+
     def build_tool_messages(self, response, results):
         names = {call.id: call.name for call in response.tool_calls or []}
         return [{"role": "assistant", "content": response.content,
@@ -16,7 +21,7 @@ class OllamaProvider(BaseProvider):
 
     async def stream_completion(self, messages, tools=None):
         payload = {"model": self.config.model, "messages": messages, "stream": True,
-                   "options": {"temperature": self.config.temperature, "num_predict": self.config.max_tokens}}
+                   "options": {"temperature": self.config.temperature, "num_predict": self.config.max_tokens}, **self._think()}
         if tools:
             payload["tools"] = tools
         text, thinking, calls, total, terminal, usage, finish = [], [], [], 0, False, None, "stop"
@@ -63,6 +68,7 @@ class OllamaProvider(BaseProvider):
                 "num_predict": self.config.max_tokens,
             },
             "stream": False,
+            **self._think(),
         }
         if tools:
             payload["tools"] = tools
@@ -97,6 +103,7 @@ class OllamaProvider(BaseProvider):
                 "num_predict": self.config.max_tokens,
             },
             "stream": True,
+            **self._think(),
         }
         if tools:
             payload["tools"] = tools

@@ -94,6 +94,8 @@ usan archivos ficticios y se distinguen de los mockups de diseño.
 6. Pulsa **Guardar conexión** y selecciónala en la barra superior.
 7. Pulsa **Probar modelo** antes de enviar el primer mensaje.
 
+El botón ▷ de la caja de texto hace la misma prueba con el modelo elegido.
+
 Anthropic adapta la opción de temperatura a la firma del SDK instalado. Si
 el SDK no la admite, se usa su valor por defecto. Las peticiones API no siguen
 redirecciones con la clave; configura directamente el endpoint correcto.
@@ -106,6 +108,40 @@ Dejar la clave vacía al editar conserva la existente. La pantalla indica
 keyring, memoria de sesión o ausencia de clave. Si indica memoria, tendrás
 que introducirla de nuevo al reiniciar. Importar `auth.json` copia solo
 registros API; no configura automáticamente los endpoints ni importa OAuth.
+
+### Effort: cuánto piensa el modelo
+
+Junto al modelo, en la caja de texto, hay una luna si ese modelo deja elegir su effort.
+Al pulsarla se abre el selector: cada parada del camino es un nivel que publica el
+proveedor. Más arriba el modelo piensa más, tarda más y gasta más tokens. Bajo el
+horizonte es **Automático**: no se manda nada y decide el proveedor. El anillo marca el
+nivel que el proveedor dice usar por defecto.
+
+Se mueve con el mouse, con las flechas, **Inicio** y **Fin**, o sin abrirlo con `Alt+.` y
+`Alt+,`. Cada modelo guarda el suyo y vale desde el siguiente turno. También está en la
+pestaña **Modelo**.
+
+El IDE no trae una lista de niveles. Los lee de donde cada proveedor los publica y los
+guarda en `model_efforts.json`; la flecha circular del selector vuelve a preguntar.
+
+| Proveedor | De dónde salen | ¿Dice cuál usa por defecto? |
+| --- | --- | --- |
+| ChatGPT (Codex) | `model/list` del CLI oficial | Sí |
+| Claude (Claude Code) | saludo del CLI oficial, sin iniciar un turno | No |
+| Anthropic API | `/v1/models` | No |
+| OpenRouter, xAI, DeepSeek, Venice | su lista de modelos | Sí |
+| Mistral, Vercel AI Gateway | su lista de modelos | No |
+| Ollama 0.34.3 o posterior | `/api/show`, modelo por modelo | Sí |
+| LM Studio | su lista propia, `/api/v1/models` | Sí |
+
+La API de OpenAI, Groq, Gemini, Kimi, Cerebras, Hugging Face, Fireworks y Together no
+documentan los niveles en su lista. NVIDIA, Z.AI, Nebius, OpenCode Go, SPUR, Adaption, UTIM
+y FreeLLMAPI tampoco constan. Con ellos la luna no aparece, salvo que su lista los traiga
+en alguna de las formas anteriores. Si conoces el nivel por su documentación, escríbelo en
+la pestaña **Modelo**: se manda tal cual y la luna aparece para poder quitarlo.
+
+Si el proveedor retira el nivel que tenías, el modelo vuelve a **Automático** y la luna
+queda en amarillo con la explicación. Si rechaza un nivel, el error lo nombra.
 
 ### Traer claves de otros programas
 
@@ -265,6 +301,7 @@ tarjetas y el diff siguen siendo la referencia.
 | Bahía del proyecto | Una casa por carpeta. El faro alumbra la que toca el agente. Una ventana se enciende solo cuando un cambio quedó aplicado ahí, y se apaga con una conversación nueva. |
 | Líneas que vuelan | Un cambio aprobado va a su casa cuando de verdad se aplicó. Uno rechazado cae y desaparece. |
 | Gato | Camina mientras espera al modelo, olfatea al leer, teclea al escribir, corre con un comando, levanta la pata si espera tu permiso y duerme en reposo. Se ondula y dice `RAM 91%` o `CPU 97%` cuando tu PC da un salto de memoria o procesador, o casi se queda sin ella. |
+| Luna del effort | Sube y se llena con el nivel elegido, y el mar se agita: más arriba piensa, tarda y gasta más. |
 | Marea | El borde de la caja de texto sube con el texto que llega del modelo. Quieto significa que no llega nada. |
 | Haz | Al abrir otra carpeta con **Ctrl+O** puede aparecer un barrido visual. El selector de proyectos y los chats cambian directamente. La bahía muestra las carpetas existentes, incluida `native` cuando forma parte del proyecto. |
 | Constelación | En **Pruebas**, una estrella por prueba y una constelación por archivo; roja si falló. Lee salidas de pytest y unittest. Con otras no aparece. Pasados 400 resultados muestra todos los fallos y una muestra del resto. |

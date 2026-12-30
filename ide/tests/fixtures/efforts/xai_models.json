@@ -1,0 +1,28 @@
+{
+ "object": "list",
+ "data": [
+  {
+   "id": "grok-420-reasoning",
+   "object": "model",
+   "created": 1,
+   "owned_by": "xai",
+   "aliases": [],
+   "capabilities": {
+    "reasoning_effort": [
+     "low",
+     "medium",
+     "high",
+     "xhigh"
+    ],
+    "default_reasoning_effort": "high"
+   }
+  },
+  {
+   "id": "grok-4-fast",
+   "object": "model",
+   "created": 1,
+   "owned_by": "xai",
+   "aliases": []
+  }
+ ]
+}

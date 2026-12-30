@@ -12,8 +12,27 @@ import json
 import shlex
 from typing import Any, Iterable
 
+from PySide6.QtCore import Qt
 from PySide6.QtGui import QFont, QFontDatabase
-from PySide6.QtWidgets import QAbstractItemView, QHBoxLayout, QHeaderView, QWidget
+from PySide6.QtWidgets import (QAbstractItemView, QComboBox, QHBoxLayout, QHeaderView, QStyle, QStyleOptionComboBox,
+                               QStylePainter, QWidget)
+
+
+class NameCombo(QComboBox):
+    """For names like ``company/family-version``: with little room the start is cut, not the version."""
+
+    def paintEvent(self, _event) -> None:  # noqa: N802 (Qt API)
+        painter = QStylePainter(self)
+        option = QStyleOptionComboBox()
+        self.initStyleOption(option)
+        if self.currentIndex() < 0 and self.placeholderText():
+            option.currentText = self.placeholderText()
+        painter.drawComplexControl(QStyle.ComplexControl.CC_ComboBox, option)
+        room = self.style().subControlRect(QStyle.ComplexControl.CC_ComboBox, option,
+                                           QStyle.SubControl.SC_ComboBoxEditField, self).width()
+        room -= 0 if option.currentIcon.isNull() else option.iconSize.width() + 8
+        option.currentText = option.fontMetrics.elidedText(option.currentText, Qt.TextElideMode.ElideLeft, max(0, room - 2))
+        painter.drawControl(QStyle.ControlElement.CE_ComboBoxLabel, option)
 
 
 def button_row(*widgets: QWidget, align: str = "right", spacing: int = 8) -> QHBoxLayout:

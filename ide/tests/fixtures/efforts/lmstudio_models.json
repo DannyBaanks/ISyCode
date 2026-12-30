@@ -1,0 +1,35 @@
+{
+ "models": [
+  {
+   "type": "llm",
+   "key": "google/gemma-4-26b-a4b",
+   "capabilities": {
+    "vision": true,
+    "trained_for_tool_use": true,
+    "reasoning": {
+     "allowed_options": [
+      "off",
+      "on"
+     ],
+     "default": "on"
+    }
+   }
+  },
+  {
+   "type": "llm",
+   "key": "deepseek/deepseek-r1",
+   "capabilities": {
+    "reasoning": {
+     "allowed_options": [
+      "on"
+     ],
+     "default": "on"
+    }
+   }
+  },
+  {
+   "type": "embedding",
+   "key": "nomic"
+  }
+ ]
+}

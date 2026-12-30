@@ -258,6 +258,20 @@ QToolButton#composerChip {{
     color: {TEXT_DIM}; padding: 3px 8px; font-size: 13px;
 }}
 QToolButton#composerChip:hover {{ background: {SURFACE_3}; color: {TEXT}; }}
+QToolButton#composerChip:focus {{ background: {SURFACE_3}; color: {TEXT}; }}
+QToolButton#composerChip[tone="warn"] {{ color: {WARN}; }}
+QLabel#effortEnd {{ color: {TEXT_FAINT}; font-size: 12px; }}
+QLabel#effortName {{ color: {TEXT}; font-size: 20px; font-weight: 600; }}
+QLabel#effortWord {{ color: {TEXT_FAINT}; font-family: {MONO}; font-size: 12px; }}
+QLabel#effortMeaning {{ color: {TEXT_DIM}; font-size: 13px; }}
+QLabel#effortSource {{ color: {TEXT_FAINT}; font-size: 12px; }}
+QLabel#effortSource[tone="warn"] {{ color: {WARN}; }}
+QPushButton#effortAuto {{
+    background: transparent; border: 1px solid {BORDER}; border-radius: 12px;
+    color: {TEXT_DIM}; padding: 3px 12px; font-size: 13px; min-height: 18px;
+}}
+QPushButton#effortAuto:hover {{ background: {SURFACE_3}; color: {TEXT}; }}
+QPushButton#effortAuto:focus {{ border-color: {ACCENT}; }}
 QToolButton#composerChip::menu-indicator {{ image: none; width: 0; }}
 QPushButton#composerIconButton {{
     background: transparent; border: 1px solid {BORDER}; border-radius: 15px;

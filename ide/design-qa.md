@@ -124,3 +124,19 @@ are preserved with manifests; no earlier capture or raw test log was replaced.
 - [x] Spanish manual updated with actual menu usage and asset provenance.
 
 Final result: **passed**
+
+# Effort selector — 30 December 2026
+
+- **Direction.** Three pictures were compared: the lighthouse beam, a tide gauge and the moon.
+  The moon was built: it reads at 18 px in the message box, takes any number of stops, and
+  already belongs to the cover. The beam repeats the cover's own; the gauge crowds with 7 names.
+- **States rendered with the real widgets:** automatic, 2, 3, 5 and 7 levels, thinking off,
+  a level written by hand, a level withdrawn by the provider, and the narrow column at 1024 px.
+  Codex's 7 levels are its real answer; the 3 invented names are a fixture.
+- **Not by colour alone.** Height, phase, name and words carry the level. Yellow marks a
+  withdrawn level, always with its sentence.
+- **Input.** A `QSlider`: arrows, Home, End, a named slider for screen readers. Reduced motion
+  jumps to the stop; animations off removes the scenery and keeps the stops.
+- **Room.** The model's name lost width, so it is now cut at the start (`…/claude-opus-5.5`) and
+  the "Probar" button became an icon with an accessible name.
+- **Not demonstrated:** a screen reader in use, a Wayland session, and turns with real models.

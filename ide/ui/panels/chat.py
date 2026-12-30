@@ -1836,6 +1836,8 @@ class ChatPanel(QWidget):
             widget = self.composer_controls.itemAt(index).widget()
             if widget is not None and widget.property("hideWhenCompact"):
                 widget.setVisible(not compact)
+            elif widget is not None and widget.property("iconWhenCompact"):
+                widget.set_compact(compact)
         self.empty_state.keys.setText(EmptyState.SHORTCUTS_COMPACT if compact else EmptyState.SHORTCUTS_FULL)
         self.input.setPlaceholderText("Pide un cambio o haz una pregunta…")
 

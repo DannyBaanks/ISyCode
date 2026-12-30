@@ -3,9 +3,11 @@ from __future__ import annotations
 
 import asyncio
 
+from PySide6.QtCore import Signal
 from PySide6.QtWidgets import (QComboBox, QFormLayout, QFrame, QHBoxLayout, QLabel, QLineEdit,
                                QMessageBox, QPushButton, QScrollArea, QVBoxLayout, QWidget)
 
+from core.efforts import level_label, lookup as known_efforts, valid_level
 from core.model_facts import lookup
 from core.model_profiles import FIELDS, ModelProfileStore, fetch_provider_values
 
@@ -27,7 +29,7 @@ LABELS = {
 YES_NO = (("Sin definir", None), ("Sí", True), ("No", False))
 CHOICES = {
     "supports_tools": YES_NO, "supports_vision": YES_NO, "supports_stream": YES_NO,
-    "reasoning_effort": (("Sin definir", None), ("Bajo", "low"), ("Medio", "medium"), ("Alto", "high"), ("Muy alto", "xhigh")),
+    "reasoning_effort": (("Automático", None),),  # the rest comes from the provider: see _offer_efforts
 }
 #: What the provider's list already told the IDE, shown as a hint where nothing is set.
 KNOWN = {"context_window": "context", "max_tokens": "output", "price_input": "price_in", "price_output": "price_out"}
@@ -36,6 +38,8 @@ ORIGINS = {"manual": "puesto por ti", "proveedor": "del proveedor"}
 
 
 class ModeloPanel(QWidget):
+    saved = Signal(str, str)   # provider, model
+
     def __init__(self, controller, parent=None):
         super().__init__(parent)
         self.controller = controller
@@ -72,6 +76,9 @@ class ModeloPanel(QWidget):
                     widget.addItem(label, value)
             else:
                 widget = QLineEdit()
+            if field == "reasoning_effort":
+                widget.setInsertPolicy(QComboBox.InsertPolicy.NoInsert)
+                widget.editTextChanged.connect(self._effort_typed)
             origin = QLabel("")
             theme.set_role(origin, "muted")
             origin.setMinimumWidth(110)
@@ -123,6 +130,40 @@ class ModeloPanel(QWidget):
         self.model_edit.setText(model)
         self._load()
 
+    def refresh_model(self, provider: str, model: str) -> None:
+        """Something else changed this model's sheet (the effort of the message box)."""
+        if (provider, model) == self._shown and not self._edited():
+            self._load()
+
+    def _offer_efforts(self, provider, model, value) -> str:
+        """Fill the effort with what the provider publishes. Returns what to say about its origin."""
+        widget = self.inputs["reasoning_effort"]
+        known = known_efforts(provider, model)
+        widget.blockSignals(True)
+        # With no published levels it can be written by hand, as the provider's documentation spells it.
+        widget.setEditable(known.state in {"silent", "unknown"})
+        widget.clear()
+        widget.addItem("Automático", None)
+        for level in known.levels:
+            widget.addItem(level.label if level.label.lower() == level.id.lower() else f"{level.label} ({level.id})", level.id)
+        if value and widget.findData(value) < 0 and known.state != "none":
+            widget.addItem(level_label(value) if known.state == "levels" else value, value)
+        widget.setCurrentIndex(max(0, widget.findData(value)))
+        widget.setEnabled(known.state != "none")
+        widget.blockSignals(False)
+        return {"levels": "según el proveedor", "none": "no se elige", "silent": "el proveedor no lo dice"}.get(known.state, "sin consultar")
+
+    def _effort_typed(self, _text) -> None:
+        self.status.setText("")
+
+    def _read_effort(self):
+        widget = self.inputs["reasoning_effort"]
+        if not widget.isEditable():
+            return widget.currentData()
+        text = widget.currentText().strip()
+        index = widget.findText(text)
+        return widget.itemData(index) if index >= 0 else text or None
+
     def _provider_changed(self, *_):
         self.model_edit.clear()  # another provider's model means nothing here
         self._load()
@@ -136,6 +177,8 @@ class ModeloPanel(QWidget):
         return provider, model
 
     def _read(self, field):
+        if field == "reasoning_effort":
+            return self._read_effort()
         widget = self.inputs[field]
         return widget.currentData() if field in CHOICES else widget.text().strip()
 
@@ -152,12 +195,15 @@ class ModeloPanel(QWidget):
             cell = profile.get(field) if isinstance(profile.get(field), dict) else {}
             value, widget = cell.get("value"), self.inputs[field]
             hint = known.get(KNOWN.get(field, ""))
-            if field in CHOICES:
+            said = ""
+            if field == "reasoning_effort":
+                said = self._offer_efforts(provider, model, value)
+            elif field in CHOICES:
                 widget.setCurrentIndex(max(0, widget.findData(value)))
             else:
                 widget.setText("" if value is None else str(value))
                 widget.setPlaceholderText(f"{hint:,}" if hint is not None else "sin dato")
-            origin = ORIGINS.get(cell.get("origin", ""), "según el proveedor" if hint is not None else "sin definir")
+            origin = ORIGINS.get(cell.get("origin", ""), said or ("según el proveedor" if hint is not None else "sin definir"))
             self.origins[field].setText(origin)
             self.origins[field].setToolTip(" · ".join(part for part in (cell.get("updated_at", "")[:10], cell.get("source_url", "")) if part))
         self._saved = {field: self._read(field) for field in FIELDS}
@@ -175,6 +221,8 @@ class ModeloPanel(QWidget):
                 if value in (None, ""):
                     self.store.clear_field(provider, model, field)
                     continue
+                if field == "reasoning_effort" and not valid_level(value):
+                    raise ValueError("Esfuerzo de razonamiento: escribe una sola palabra, como la pide el proveedor.")
                 if field not in CHOICES:
                     text = value.replace(",", "") if field != "temperature" else value.replace(",", ".")
                     try:
@@ -186,6 +234,8 @@ class ModeloPanel(QWidget):
             self.status.setText(str(exc))
             return  # What was typed stays, to be corrected.
         self._load()
+        if changed:
+            self.saved.emit(provider, model)
         self.status.setText(f"Ficha guardada: {provider} · {model}." if changed else "No hay cambios que guardar.")
 
     def _fetch(self):
