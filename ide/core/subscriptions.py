@@ -96,20 +96,42 @@ class SubscriptionService:
                    XDG_CACHE_HOME=str(home / ".cache"), DISABLE_AUTOUPDATER="1", NO_COLOR="1")
         return env
 
-    def claude_command(self, identity, model, schema):
+    async def claude_catalog(self, identity) -> list[dict]:
+        """The models of the official CLI, with the efforts of each one. It greets; no turn is started."""
+        greeting = {"type": "control_request", "request_id": "catalog", "request": {"subtype": "initialize"}}
+        output = await capture_process(
+            [identity["executable"], "--restricted", "--safe-mode", "--tools", "", "--strict-mcp-config",
+             "--mcp-config", '{"mcpServers":{}}', "--setting-sources", "", "--settings", '{"disableAllHooks":true}',
+             "--permission-mode", "manual", "--permission-prompts", "none", "--no-chrome", "--no-session-persistence",
+             "--print", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose"],
+            input_data=(json.dumps(greeting) + "\n").encode(), cwd=identity["home"], env=self.environment(identity),
+            timeout=30, limit=4_000_000)
+        for line in output.stdout.splitlines():
+            try:
+                answer = json.loads(line)
+            except ValueError:
+                continue
+            answer = answer.get("response") if isinstance(answer, dict) and answer.get("type") == "control_response" else None
+            models = answer.get("response", {}).get("models") if isinstance(answer, dict) and isinstance(answer.get("response"), dict) else None
+            if isinstance(models, list):
+                return models
+        raise SubscriptionError("Claude no dio su lista de modelos.")
+
+    def claude_command(self, identity, model, schema, effort=""):
         return [identity["executable"], "--restricted", "--safe-mode", "--tools", "", "--strict-mcp-config",
                 "--mcp-config", '{"mcpServers":{}}', "--setting-sources", "", "--settings", '{"disableAllHooks":true}',
                 "--permission-mode", "manual", "--permission-prompts", "none", "--no-chrome",
                 "--no-session-persistence", "--model", model, "--print", "--output-format", "json",
-                "--json-schema", json.dumps(schema)]
+                "--json-schema", json.dumps(schema), *(["--effort", effort] if effort else [])]
 
     async def inspect(self, kind):
         identity = self.identity(kind)
         if kind == "codex-subscription":
             async with CodexConnector(identity["executable"], Path(identity["home"]), timeout_s=30) as peer:
                 account = await peer.account()
+                models = await peer.models() if account["authenticated"] else []
                 return {"authenticated": account["authenticated"], "state": "signed_in" if account["authenticated"] else "login_required",
-                        "models": await peer.models() if account["authenticated"] else [], "method": account["method"]}
+                        "models": models, "method": account["method"], "catalog": getattr(peer, "catalog", [])}
         if kind == "claude-subscription":
             output = await capture_process([identity["executable"], "--safe-mode", "--restricted", "--setting-sources", "", "auth", "status", "--json"],
                                            env=self.environment(identity), cwd=identity["home"], timeout=20, limit=65536)

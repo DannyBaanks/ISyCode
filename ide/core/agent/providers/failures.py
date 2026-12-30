@@ -26,6 +26,7 @@ _WAIT = re.compile(r"(?:retry|try again|wait)[^0-9]{0,24}(\d{1,6}(?:\.\d+)?)\s*(
 _CONTEXT = re.compile(r"context.{0,24}(?:length|window|limit)|too many tokens|maximum.{0,24}tokens.{0,40}prompt|prompt is too long", re.I)
 _OUTPUT = re.compile(r"max_(?:completion_)?tokens|maxOutputTokens|num_predict", re.I)
 _USAGE = re.compile(r"stream_options|include_usage", re.I)
+_EFFORT = re.compile(r"effort|thinking.?level|\bthink(?:ing)?\b", re.I)
 _NO_MODEL = re.compile(r"model.{0,80}(?:not found|does not exist|not exist|unknown|invalid|unavailable|not supported)|no such model|unknown model", re.I)
 _FIELD = re.compile(r"[A-Za-z0-9_.\-\[\]]{1,80}\Z")
 
@@ -106,6 +107,11 @@ def http_failure(config, status: int, headers, body: bytes | str) -> ProviderHTT
         kind, message = "credit", f"{name} pide saldo para usar {model} (HTTP 402). Elige otro modelo o recarga en su sitio."
     elif status == 403:
         kind, message = "access", f"Tu cuenta de {name} no tiene permiso para usar {model} (HTTP 403). Elige otro modelo."
+    elif status in {400, 422} and getattr(config, "reasoning_effort", "") and _EFFORT.search(text + " " + signals.param):
+        # Before the model check: "this model does not support reasoning_effort" names both.
+        kind = "effort"
+        message = (f"{model} no aceptó el effort «{config.reasoning_effort}» (HTTP {status}). "
+                   "Elige otro nivel o déjalo en Automático.")
     elif status in {404, 410} or _NO_MODEL.search(text):
         kind = "model"
         message = f"{name} no tiene disponible el modelo {model} (HTTP {status}). Elige otro de su lista."

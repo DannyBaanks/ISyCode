@@ -19,6 +19,14 @@ def _usage(usage) -> dict:
     return counted
 
 
+def _effort(config, accepted) -> dict:
+    """``output_config.effort``, also through an SDK older than the parameter."""
+    if not config.reasoning_effort:
+        return {}
+    value = {"output_config": {"effort": config.reasoning_effort}}
+    return value if "output_config" in accepted else {"extra_body": value}
+
+
 class AnthropicProvider(BaseProvider):
     async def stream_completion(self, messages: list[dict], tools: list = None):
         client = self._get_client()
@@ -26,8 +34,10 @@ class AnthropicProvider(BaseProvider):
                   "messages": [message for message in messages if message["role"] != "system"],
                   "system": next((message["content"] for message in messages if message["role"] == "system"), ""),
                   "max_tokens": self.config.max_tokens}
-        if "temperature" in inspect.signature(client.messages.stream).parameters:
+        accepted = inspect.signature(client.messages.stream).parameters
+        if "temperature" in accepted:
             kwargs["temperature"] = self.config.temperature
+        kwargs.update(_effort(self.config, accepted))
         if tools:
             kwargs["tools"] = self._convert_tools(tools)
         import anthropic
@@ -86,8 +96,10 @@ class AnthropicProvider(BaseProvider):
         if tools:
             kwargs["tools"] = self._convert_tools(tools)
 
-        if "temperature" in inspect.signature(client.messages.create).parameters:
+        accepted = inspect.signature(client.messages.create).parameters
+        if "temperature" in accepted:
             kwargs["temperature"] = self.config.temperature
+        kwargs.update(_effort(self.config, accepted))
         resp = await client.messages.create(**kwargs)
 
         content = ""

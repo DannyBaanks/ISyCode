@@ -18,6 +18,7 @@ from .google import GoogleProvider
 from .ollama import OllamaProvider
 from .claude import ClaudeCodeProvider
 from .subscription import SubscriptionProvider
+from core.efforts import to_send
 from core.subscriptions import ENDPOINTS as SUBSCRIPTION_ENDPOINTS
 from ...secret_broker import SecretBroker
 from ...ide_state import state_home, atomic_write, state_lock
@@ -195,7 +196,8 @@ class ProviderRegistry:
         return ProviderConfig(name=name, provider_type=config["provider"], model=config["model"],
                               endpoint=config["endpoint"], timeout=config["timeout"],
                               max_tokens=config["max_tokens"], temperature=config["temperature"],
-                              auth=config["auth"], reasoning_effort=limits.get("reasoning_effort") or "",
+                              auth=config["auth"],
+                              reasoning_effort=to_send(name, config["model"], limits.get("reasoning_effort")),
                               supports_tools=limits.get("supports_tools") is not False)
 
     def get(self, name: str, model: str | None = None) -> BaseProvider:

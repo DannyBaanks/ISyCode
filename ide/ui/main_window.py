@@ -35,6 +35,8 @@ from .panels.isymcp import ISyMCPControlPanel
 from .panels.workspace import WorkspacePanel
 from .shell import DesktopShell
 from .effects import BeamWipe, LandingLines
+from .effort import EffortChip
+from .widgets import NameCombo
 from .icons import icon, model_icon, provider_icon
 from .motion import motion
 from .panels.settings import SettingsPanel
@@ -226,7 +228,7 @@ class MainWindow(QMainWindow):
         self.provider_combo.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToContents)
         self.provider_combo.setToolTip("Conexión del siguiente turno · Ctrl+Shift+P para configurarlas")
         self.provider_combo.currentTextChanged.connect(self._on_provider_changed)
-        self.model_combo = QComboBox()
+        self.model_combo = NameCombo()
         self.model_combo.setObjectName("composerCombo")
         self.model_combo.setMinimumWidth(96)
         self.model_combo.setMaximumWidth(260)
@@ -237,7 +239,14 @@ class MainWindow(QMainWindow):
         self.model_combo.setPlaceholderText("Modelo…")
         self.model_combo.setToolTip("Modelo del siguiente turno")
         self.model_combo.currentTextChanged.connect(self._on_model_changed)
-        self.model_ping_button = QPushButton("Probar")
+        self.effort_chip = EffortChip(self.controller.provider_registry,
+                                      ask_alone=os.environ.get("QT_QPA_PLATFORM") != "offscreen")
+        self.effort_chip.changed.connect(self._on_effort_changed)
+        self.effort_chip.announced.connect(lambda text: self.statusBar().showMessage(text, 12000))
+        self.model_ping_button = QPushButton()  # only the icon: the model's name needs the room
+        self.model_ping_button.setIcon(icon("play"))
+        self.model_ping_button.setIconSize(QSize(14, 14))
+        self.model_ping_button.setAccessibleName("Probar el modelo")
         self.model_ping_button.setObjectName("composerChipButton")
         self.model_ping_button.setToolTip("Probar el modelo: envía un mensaje corto y guarda cuánto tarda o el error")
         self.model_ping_button.clicked.connect(self._ping_current_model)
@@ -345,6 +354,7 @@ class MainWindow(QMainWindow):
         composer_controls.addWidget(self.permissions)
         composer_controls.addWidget(self.provider_combo)
         composer_controls.addWidget(self.model_combo)
+        composer_controls.addWidget(self.effort_chip)
         composer_controls.addWidget(self.model_ping_button)
         # Next to the editor the chat is narrow: keep mode and model, the rest is one click away.
         self.provider_combo.setProperty("hideWhenCompact", True)
@@ -502,6 +512,8 @@ class MainWindow(QMainWindow):
             Command("new_session", "Nueva sesión", self._new_session, "Ctrl+N"),
             Command("open_workspace", "Abrir workspace…", self._open_workspace, "Ctrl+O"),
             Command("toggle_mode", "Alternar modo PLAN / CODER", self._toggle_mode, "Shift+Tab"),
+            *([Command("effort", "Cambiar el effort del modelo…", self.effort_chip.open, "Alt+. / Alt+,")]
+              if self.effort_chip.available() else []),
             Command("providers", "Configurar conexiones y modelos…", self.open_providers, "Ctrl+Shift+P"),
             Command("toggle_workspace", "Mostrar/Ocultar Workspace (árbol)", self._toggle_workspace, "Ctrl+B"),
             Command("toggle_drawer", "Mostrar/Ocultar navegación", self._toggle_drawer, "Ctrl+`"),
@@ -683,6 +695,7 @@ class MainWindow(QMainWindow):
         self.modelo_panel = ModeloPanel(self.controller)
         self.panel_bar.add_panel("Modelo", self.modelo_panel, status="")
         self.config_panel.providers_changed.connect(self.modelo_panel.refresh_providers)
+        self.modelo_panel.saved.connect(lambda _provider, _model: self.effort_chip.refresh())
 
         # Terminal panel
         self.terminal_panel = TerminalPanel(self.controller)
@@ -1157,6 +1170,11 @@ class MainWindow(QMainWindow):
             self._refresh_model_window()
         if hasattr(self, "modelo_panel"):
             self.modelo_panel.show_model(self.provider_combo.currentData() or "", txt.strip())
+        self.effort_chip.set_model(self.provider_combo.currentData() or "", txt.strip())
+
+    def _on_effort_changed(self, provider: str, model: str) -> None:
+        if hasattr(self, "modelo_panel"):
+            self.modelo_panel.refresh_model(provider, model)
 
     def _set_ping_badge_visible(self, visible: bool) -> None:
         self._ping_badge_requested = bool(visible)
@@ -1348,6 +1366,7 @@ class MainWindow(QMainWindow):
                 self.model_combo.setCurrentText(current)
             self._leave_missing_model(provider)
             self._refresh_model_window()  # the list also brought the size of its context
+            self.effort_chip.refresh()    # and how hard each model can think
 
     def _leave_missing_model(self, provider: str) -> None:
         """A connection saved with another provider's model answers 404 to every turn.
@@ -1962,6 +1981,8 @@ class MainWindow(QMainWindow):
         add_sc("Ctrl+`", self._toggle_drawer)
         add_sc("Ctrl+O", self._open_workspace)
         add_sc("Ctrl+M", self._toggle_mode)
+        add_sc("Alt+.", lambda: self.effort_chip.step(1))
+        add_sc("Alt+,", lambda: self.effort_chip.step(-1))
         add_sc("Shift+Backtab", self._toggle_mode)
         add_sc("Ctrl+N", self._new_session)
         add_sc("Ctrl+1", lambda: self.panel_bar.set_view("conversation"))

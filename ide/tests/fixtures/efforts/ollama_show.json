@@ -1,0 +1,48 @@
+{
+ "gpt-oss": {
+  "capabilities": [
+   "completion",
+   "tools",
+   "thinking"
+  ],
+  "thinking": {
+   "values": [
+    "low",
+    "medium",
+    "high"
+   ],
+   "default": "medium"
+  }
+ },
+ "gemma4": {
+  "capabilities": [
+   "completion",
+   "thinking",
+   "vision"
+  ],
+  "thinking": {
+   "values": [
+    false,
+    true
+   ],
+   "default": true
+  }
+ },
+ "llama3.1": {
+  "capabilities": [
+   "completion",
+   "tools"
+  ],
+  "thinking": {
+   "values": [
+    false
+   ],
+   "default": false
+  }
+ },
+ "viejo": {
+  "capabilities": [
+   "completion"
+  ]
+ }
+}

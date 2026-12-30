@@ -1,0 +1,19 @@
+{
+ "object": "list",
+ "data": [
+  {
+   "id": "deepseek-v4-pro",
+   "object": "model",
+   "owned_by": "deepseek",
+   "context_window": 1000000,
+   "effort": {
+    "supported_levels": [
+     "low",
+     "high",
+     "max"
+    ],
+    "default_level": "high"
+   }
+  }
+ ]
+}

@@ -1,0 +1,32 @@
+{
+ "object": "list",
+ "data": [
+  {
+   "id": "zai-org-glm-5-1",
+   "type": "text",
+   "model_spec": {
+    "capabilities": {
+     "supportsReasoning": true,
+     "supportsReasoningEffort": true,
+     "reasoningEffortOptions": [
+      "none",
+      "low",
+      "medium",
+      "high"
+     ],
+     "defaultReasoningEffort": "low"
+    }
+   }
+  },
+  {
+   "id": "venice-uncensored",
+   "type": "text",
+   "model_spec": {
+    "capabilities": {
+     "supportsReasoning": false,
+     "supportsReasoningEffort": false
+    }
+   }
+  }
+ ]
+}

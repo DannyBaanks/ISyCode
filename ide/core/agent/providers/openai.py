@@ -205,6 +205,8 @@ class OpenAIProvider(BaseProvider):
             "temperature": self.config.temperature,
             "max_tokens": self.config.max_tokens,
         }
+        if self.config.reasoning_effort:
+            payload["reasoning_effort"] = self.config.reasoning_effort
         if tools:
             payload["tools"] = tools
             payload["tool_choice"] = "auto"
@@ -239,6 +241,8 @@ class OpenAIProvider(BaseProvider):
             "max_tokens": self.config.max_tokens,
             "stream": True,
         }
+        if self.config.reasoning_effort:
+            payload["reasoning_effort"] = self.config.reasoning_effort
         if tools:
             payload["tools"] = tools
             payload["tool_choice"] = "auto"

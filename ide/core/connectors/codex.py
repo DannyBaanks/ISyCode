@@ -464,7 +464,9 @@ class CodexConnector:
                 "plan": plan if method == "chatgpt" else None}
 
     async def models(self) -> list[str]:
+        """The visible models. ``catalog`` keeps their entries, with the efforts of each one."""
         models: list[str] = []
+        self.catalog: list[dict] = []
         cursor: str | None = None
         cursors: set[str] = set()
         for _ in range(8):
@@ -479,6 +481,7 @@ class CodexConnector:
                 model = _string(entry.get("model"))
                 if not entry.get("hidden", False) and model not in models:
                     models.append(model)
+                    self.catalog.append(entry)
             cursor = result.get("nextCursor")
             if cursor is None:
                 return models
