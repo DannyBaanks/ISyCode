@@ -26,7 +26,6 @@ from PySide6.QtWidgets import (
     QPushButton,
     QSplitter,
     QTabWidget,
-    QTableWidget,
     QTableWidgetItem,
     QVBoxLayout,
     QWidget,
@@ -242,7 +241,7 @@ class ISyMCPControlPanel(QWidget):
         self.mcp_warning_banner.hide()
         m_lay.addWidget(self.mcp_warning_banner)
 
-        self.mcp_table = QTableWidget(0, 6)
+        self.mcp_table = theme.data_table(0, 6)
         self.mcp_table.setHorizontalHeaderLabels(["Servidor", "Transporte", "Comando / URL", "Estado", "Permiso", "Tools"])
         self.mcp_table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
         self.mcp_table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
@@ -291,7 +290,7 @@ class ISyMCPControlPanel(QWidget):
         sk_lay.addLayout(sk_top)
 
         sk_split = QSplitter(Qt.Orientation.Horizontal)
-        self.skills_table = QTableWidget(0, 4)
+        self.skills_table = theme.data_table(0, 4)
         self.skills_table.setHorizontalHeaderLabels(["Activa", "Skill", "Origen", "Descripción"])
         self.skills_table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
         self.skills_table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
@@ -324,7 +323,7 @@ class ISyMCPControlPanel(QWidget):
         self.hook_run_btn.setProperty("variant", "primary")
         self.hook_run_btn.clicked.connect(self._run_hook); h_top.addWidget(self.hook_run_btn)
         h_lay.addLayout(h_top)
-        self.hooks_table = QTableWidget(0, 5)
+        self.hooks_table = theme.data_table(0, 5)
         self.hooks_table.setHorizontalHeaderLabels(["Estado", "Evento", "Matcher", "Comando", "Fuente"])
         self.hooks_table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
         self.hooks_table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
@@ -357,7 +356,7 @@ class ISyMCPControlPanel(QWidget):
         self.memory_save_btn.clicked.connect(self._save_memory); mem_top.addWidget(self.memory_save_btn)
         mem_lay.addLayout(mem_top)
         mem_split = QSplitter(Qt.Orientation.Horizontal)
-        self.memory_table = QTableWidget(0, 4)
+        self.memory_table = theme.data_table(0, 4)
         self.memory_table.setHorizontalHeaderLabels(["Archivo", "Tamaño", "Raíz", "Snippet"])
         self.memory_table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
         self.memory_table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
@@ -383,7 +382,7 @@ class ISyMCPControlPanel(QWidget):
         self.conn_summary = QLabel("Conectores locales y herramientas públicas de ISyCo")
         theme.set_role(self.conn_summary, "muted")
         c_lay.addWidget(self.conn_summary)
-        self.conn_table = QTableWidget(0, 4)
+        self.conn_table = theme.data_table(0, 4)
         self.conn_table.setHorizontalHeaderLabels(["Conector", "Estado", "Ubicación / Puerto", "Descripción"])
         self.conn_table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
         self.conn_table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)

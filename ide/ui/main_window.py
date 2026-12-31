@@ -184,11 +184,7 @@ class MainWindow(QMainWindow):
 
     def showEvent(self, event):
         super().showEvent(event)
-        QApplication.instance().installEventFilter(self.context_menus)
-
-    def hideEvent(self, event):
-        QApplication.instance().removeEventFilter(self.context_menus)
-        super().hideEvent(event)
+        self.context_menus.watch(self)
 
     # --- construction -------------------------------------------------
 
@@ -3375,6 +3371,7 @@ class MainWindow(QMainWindow):
 
     def _shutdown_workers_and_terminal(self) -> list:
         """Stop host terminal and cancel+wait all running QThread workers (bounded)."""
+        self.controller.subagent_manager.cancel_all()
         terminal = getattr(self, "terminal_panel", None)
         if terminal is not None and hasattr(terminal, "shutdown"):
             try:

@@ -5,7 +5,7 @@ from __future__ import annotations
 from operator import attrgetter
 from pathlib import Path
 
-from PySide6.QtCore import QEvent, QModelIndex, QObject, QPersistentModelIndex, Qt
+from PySide6.QtCore import QEvent, QModelIndex, QObject, QPersistentModelIndex, Qt, QTimer
 from PySide6.QtGui import QContextMenuEvent
 from PySide6.QtWidgets import (
     QApplication, QAbstractItemView, QAbstractSpinBox, QDialog,
@@ -70,11 +70,21 @@ def _nearest(chain, kinds):
 
 
 class ContextMenus(QObject):
-    """Route a Qt context request once, including widgets created after startup."""
+    """Route a Qt context request once, including widgets created after startup.
+
+    It watches the widgets of the window one by one, never the whole application: an application
+    filter written in Python also gets the events of the objects inside QtWebEngine, and PySide
+    crashes the process when it wraps them (moving the mouse over a page closed the IDE).
+    """
 
     def __init__(self, window):
         super().__init__(window)
         self.window = window
+        self._grown: list[QWidget] = []
+        self._grow_timer = QTimer(self)
+        self._grow_timer.setSingleShot(True)
+        self._grow_timer.setInterval(0)
+        self._grow_timer.timeout.connect(self._watch_grown)
         shell = window.panel_bar
         self.panels = {p.title(): p.content() for p in shell.panels()}
         self.roots = {panel: title for title, panel in self.panels.items()}
@@ -94,8 +104,35 @@ class ContextMenus(QObject):
             top = top.parentWidget()
         return False
 
+    def watch(self, widget):
+        """Watch a widget and everything below it, except the inside of a web page."""
+        pending = [widget]
+        while pending:
+            current = pending.pop()
+            if current.inherits("QWebEngineView"):
+                continue
+            current.installEventFilter(self)
+            pending.extend(current.findChildren(QWidget, options=Qt.FindChildOption.FindDirectChildrenOnly))
+
+    def _watch_grown(self):
+        grown, self._grown = self._grown, []
+        for widget in grown:
+            if isValid(widget):
+                self.watch(widget)
+
     def eventFilter(self, widget, event):
         kind = event.type()
+        if kind == QEvent.Type.ChildPolished:
+            if isinstance(event.child(), QWidget):
+                self.watch(event.child())
+            return False
+        if kind == QEvent.Type.ChildAdded:
+            # A finished widget can move in without being polished again. A new one is still half built
+            # here, so look on the next turn of the loop.
+            if isinstance(widget, QWidget) and isValid(self) and widget not in self._grown:
+                self._grown.append(widget)
+                self._grow_timer.start()
+            return False
         if kind == QEvent.Type.ContextMenu:
             keyboard = event.reason() == QContextMenuEvent.Reason.Keyboard
         elif kind == QEvent.Type.KeyPress:
@@ -268,7 +305,10 @@ class ContextMenus(QObject):
             if op == "page":
                 _add(menu, label, lambda key=name: self.show_panel(key))
                 continue
-            target = attrgetter(name)(self if name.startswith("window.") else panel)
+            try:
+                target = attrgetter(name)(self if name.startswith("window.") else panel)
+            except AttributeError:      # a panel without its engine shows only a notice (Navegador, iPhone)
+                continue
             if op == "click":
                 _button(menu, label, target)
             elif op == "focus":

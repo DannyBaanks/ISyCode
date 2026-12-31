@@ -14,7 +14,7 @@ from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (QAbstractItemView, QCheckBox, QDialog,
                                 QFormLayout, QHBoxLayout, QHeaderView,
                                 QLabel, QLineEdit, QMessageBox,
-                                QPlainTextEdit, QPushButton, QTabWidget, QTableWidget, QTableWidgetItem,
+                                QPlainTextEdit, QPushButton, QTabWidget, QTableWidgetItem,
                                 QTextBrowser, QTreeWidget, QTreeWidgetItem, QVBoxLayout,
                                 QWidget)
 
@@ -165,7 +165,7 @@ class ToolsPanel(QWidget):
         mgmt_top.addWidget(add_tool_btn)
         mgmt_layout.addLayout(mgmt_top)
 
-        self.table = QTableWidget(0, 4)
+        self.table = theme.data_table(0, 4)
         self.table.setHorizontalHeaderLabels(["Activa", "Nombre", "Tipo", "Descripción"])
         self.table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
         self.table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
@@ -194,7 +194,7 @@ class ToolsPanel(QWidget):
         eco_top.addWidget(self.eco_refresh_btn)
         eco_layout.addLayout(eco_top)
 
-        self.eco_table = QTableWidget(0, 4)
+        self.eco_table = theme.data_table(0, 4)
         self.eco_table.setHorizontalHeaderLabels(["Herramienta", "Estado", "Ruta / Endpoint", "Descripción"])
         self.eco_table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
         self.eco_table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)

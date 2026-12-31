@@ -9,9 +9,8 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from PySide6.QtCore import QEvent, QObject
 from PySide6.QtGui import QColor, QFont, QFontDatabase, QPalette
-from PySide6.QtWidgets import QApplication, QTableView
+from PySide6.QtWidgets import QApplication, QTableWidget
 
 _THEME_ASSETS = (Path(__file__).parent / "assets" / "theme").as_posix()
 _FONT_DIR = Path(__file__).parent / "assets" / "fonts"
@@ -674,16 +673,13 @@ def repolish(widget) -> None:
     widget.update()
 
 
-class _TablePolisher(QObject):
-    """Hide Qt's numeric row header on every table; rows already carry their own identity."""
-
-    def eventFilter(self, obj, event):  # noqa: N802 (Qt API)
-        if event.type() == QEvent.Type.Polish and isinstance(obj, QTableView) and not obj.property("keepRowNumbers"):
-            obj.verticalHeader().setVisible(False)
-        return False
+def data_table(rows: int, columns: int) -> QTableWidget:
+    """A table without Qt's numeric row header: rows already carry their own identity."""
+    table = QTableWidget(rows, columns)
+    table.verticalHeader().setVisible(False)
+    return table
 
 
-_POLISHER: _TablePolisher | None = None
 _FONTS_LOADED: list[str] | None = None
 
 
@@ -729,7 +725,3 @@ def apply_theme(app: QApplication) -> None:
                  "QListView", "QTreeView", "QHeaderView", "QMenu", "QMenuBar", "QMessageBox", "QStatusBar",
                  "QTabBar", "QTipLabel", "QDockWidgetTitle", "QMdiSubWindowTitleBar", "QTitleBar"):
         app.setFont(font, name)
-    global _POLISHER
-    if _POLISHER is None:
-        _POLISHER = _TablePolisher(app)
-        app.installEventFilter(_POLISHER)
