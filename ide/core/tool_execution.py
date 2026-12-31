@@ -275,6 +275,15 @@ class ToolExecutionService:
             # fuera del panel; la aprobación vive en Plan y cola.
             return PolicyDecision(True, RuntimeLayer.LAYER_A,
                                   "Plan visible: borrador del agente, aprobación humana")
+        if name in {"isycode_mcp_execute", "isycode_mcp_chain"}:
+            from core.managers import mcp_denied
+            servers = [str(arguments.get("server") or "")]
+            if name == "isycode_mcp_chain":
+                steps = arguments.get("steps") if isinstance(arguments.get("steps"), list) else []
+                servers += [str(step.get("server") or "") for step in steps if isinstance(step, dict)]
+            denied = next((server for server in servers if mcp_denied(self.workspace, server)), "")
+            if denied:
+                return self._deny("MCP_PERMISSION_DENIED", f"El servidor MCP '{denied}' está en deny en Managers para este workspace.")
         if name == "isycode_mcp_execute" and (
                 str(arguments.get("server", "")).strip().lower() == "iphone"
                 or str(arguments.get("tool", "")).strip().lower().startswith("iphone_")):

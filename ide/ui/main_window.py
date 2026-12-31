@@ -808,6 +808,14 @@ class MainWindow(QMainWindow):
         add("redo", "Redo del ultimo undo (abre Checkpoints, no a ciegas)",
             lambda _a="": self._command_checkpoints("redo"), icon="[>>]",
             category="Workspace", aliases=("rehacer",), live=True)
+        for slash, title, tab in (("skills", "Skills", "skills"), ("hooks", "Hooks", "hooks"),
+                                  ("memoria", "Memoria", "memoria")):
+            if slash not in registry.names():
+                add(slash, title, lambda _a="", t=tab: (self._show_destination("ISyMCP"), self.isymcp_panel.select_tab(t)),
+                    icon="[*]", category="Managers", aliases=("memory",) if slash == "memoria" else (), live=True)
+        if "mcp" not in registry.names():
+            add("mcp", "Managers MCP", lambda _a="": (self._show_destination("ISyMCP"), self.isymcp_panel.select_tab("mcp")),
+                icon="[*]", category="Managers", aliases=("isymcp", "managers"), live=True)
         for slash, title, dest, icon, aliases in (
             ("navegador", "Navegador", "Navegador", "[o]", ("browser",)),
             ("iphone", "iPhone", "iPhone", "[#]", ()),
@@ -818,13 +826,12 @@ class MainWindow(QMainWindow):
             ("hive", "Hive/isymem", "Hive/isymem", "[*]", ()),
             ("isymem", "Hive/isymem", "Hive/isymem", "[*]", ()),
             ("gus", "GUS", "GUS", "[*]", ()),
-            ("mcp", "ISyMCP", "ISyMCP", "[*]", ("isymcp",)),
             ("git", "GitHub y Git", "GitHub", "[+]", ("github",)),
             ("diff", "Diff", "Diff", "[+/-]", ()),
             ("cambios", "Cambios", "Cambios", "[+/-]", ("changes",)),
             ("procesos", "Procesos", "Procesos", "[>]", ("processes",)),
             ("terminal", "Terminal", "Terminal", "[>2]", ()),
-            ("tools", "Herramientas", "Tool calls", "[*]", ("skills", "rtk", "herramientas")),
+            ("tools", "Herramientas", "Tool calls", "[*]", ("rtk", "herramientas")),
             ("evidence", "Evidencia", "Evidence", "[=]", ("evidencia",)),
             ("workspace", "Espacios", "Espacios", "[#]", ("context", "espacios")),
             ("settings", "Ajustes", "Ajustes", "[~]", ("ajustes", "config")),

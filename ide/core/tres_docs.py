@@ -97,9 +97,16 @@ def _agents_doc(working_dir: str | Path) -> str:
 
 
 def compose_system_prompt(working_dir: str | Path) -> str:
-    return "\n\n".join([
-        "Eres el agente de ISyCode IDE. Tu entrada son tres documentos.",
-        _agents_doc(working_dir), ISYMEM_DOC, ISYMCP_DOC])
+    parts = ["Eres el agente de ISyCode IDE. Tu entrada son tres documentos.",
+             _agents_doc(working_dir), ISYMEM_DOC, ISYMCP_DOC]
+    try:
+        from .managers import active_skill_guidance
+        guidance = active_skill_guidance(working_dir)
+    except Exception:
+        guidance = ""
+    if guidance:
+        parts.append(guidance)
+    return "\n\n".join(parts)
 
 
 def est_tokens(text: str) -> int:
