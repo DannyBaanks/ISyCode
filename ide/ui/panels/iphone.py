@@ -1,8 +1,11 @@
 """Panel iPhone: espejo humano + host del gate del agente.
 
-Avanzado→iPhone. El humano inicia el espejo explícitamente (polling de
-iphone_screenshot vía hub ISyMCP, latest frame, sin guardar imagen y sin
-levantar el viewer/MJPEG con token); la sesión expira sola. Indicador
+Avanzado→iPhone. El humano inicia el espejo explícitamente; la sesión
+expira sola. Ojos fase 2: MJPEG de WDA (9100) vía forward usbmux solo a
+127.0.0.1, latest-frame con throttle, sin token y sin puentear el 8100 de
+control; si MJPEG no está, fallback a polling iphone_screenshot vía hub.
+Ningún frame del stream llega al agente: su captura y toda acción siguen
+por el gate con aprobación. Indicador
 HUMANO/AGENTE/ESPERANDO/DETENIDO en texto+color. Click en la imagen solo
 con takeover activo (control humano explícito, agente ciego). Detener
 revoca grants y para el espejo; Revocar solo quita grants del agente.
@@ -13,6 +16,7 @@ core/iphone_gate.py. Nunca se mata WDA ni se abre Gmail/ajustes desde aquí
 from __future__ import annotations
 
 import asyncio
+import os
 import threading
 import time
 from collections import deque
@@ -23,6 +27,7 @@ from PySide6.QtWidgets import (QApplication, QHBoxLayout, QLabel, QPushButton, Q
                                QWidget)
 
 from core.iphone_host import IPhoneHost, letterbox_rect, letterbox_to_points
+from core.iphone_mjpeg import MjpegError, MjpegStream
 from core.iphone_receipts import append_receipt
 
 _STATE_STYLE = {
@@ -31,7 +36,7 @@ _STATE_STYLE = {
     "ESPERANDO": "background:#713f12;color:#fef9c3",
     "DETENIDO": "background:#7f1d1d;color:#fee2e2",
 }
-_TARGET_PERIOD = 0.33  # objetivo; medido 31 dic: screenshot hub ~1.25 s y WDA serializa, fps real <1 (sin viewer/MJPEG con token)
+_TARGET_PERIOD = 0.33  # polling fallback; medido 31 dic: hub ~1.25 s, fps <1. MJPEG medido: ~26 fps crudos, emisión UI <=15
 
 
 class _MirrorView(QWidget):
@@ -80,43 +85,88 @@ class _MirrorView(QWidget):
 
 
 class _PollWorker(QThread):
-    """Polling acotado en hilo propio: latest frame, sin cola de frames."""
+    """Espejo en hilo propio: MJPEG latest-frame o fallback polling.
+
+    MJPEG solo ojos humanos; al fallar (sin forwarder/teléfono/stream)
+    avisa y sigue por polling hub sin matar WDA. stop() cierra stream y
+    mata el forwarder. El estado (foreground/WDA) va en hilo aparte para
+    no frenar los frames.
+    """
 
     frame_ready = Signal(object)
     status_ready = Signal(object)
     failed = Signal(str)
+    source_ready = Signal(str)
 
-    def __init__(self, host, parent=None):
+    def __init__(self, host, use_mjpeg=True, parent=None):
         super().__init__(parent)
         self._host = host
+        self._use_mjpeg = use_mjpeg
         self._running = True
+        self._stream = None
+        self.source = "polling"
 
     def stop(self):
         self._running = False
+        if self._stream is not None:
+            self._stream.stop()
+
+    def _alive(self):
+        return self._running and self._host.state()["mirroring"]
+
+    def _status_loop(self):
+        while self._alive():
+            try:
+                self.status_ready.emit(asyncio.run(self._host.fetch_status()))
+            except Exception as exc:
+                self.failed.emit(str(getattr(exc, "message", exc))[:300])
+            for _ in range(20):
+                if not self._alive():
+                    return
+                time.sleep(0.25)
 
     def run(self):
-        frames = 0
-        while self._running and self._host.state()["mirroring"]:
+        threading.Thread(target=self._status_loop, daemon=True).start()
+        if self._use_mjpeg:
+            try:
+                self._stream = MjpegStream().start()
+                self.source = "mjpeg"
+                self.source_ready.emit("mjpeg")
+                self._stream.run(self.frame_ready.emit,
+                                 should_stop=lambda: not self._alive())
+                return
+            except MjpegError as exc:
+                if not self._alive():
+                    return
+                self.failed.emit(f"MJPEG no disponible ({exc.message}) "
+                                 "Espejo por polling.")
+            finally:
+                if self._stream is not None:
+                    self._stream.stop()
+                    self._stream = None
+            if not self._alive():
+                return
+        self.source = "polling"
+        self.source_ready.emit("polling")
+        while self._alive():
             started = time.monotonic()
             try:
-                if frames % 10 == 0:
-                    self.status_ready.emit(asyncio.run(self._host.fetch_status()))
                 frame = asyncio.run(self._host.fetch_frame())
-            except Exception as exc:  # hub/WDA caído: avisar y bajar el ritmo
+            except Exception as exc:
                 self.failed.emit(str(getattr(exc, "message", exc))[:300])
                 self.msleep(1000)
                 continue
-            frames += 1
+            frame.setdefault("source", "polling")
             self.frame_ready.emit(frame)
             elapsed = time.monotonic() - started
             wait = max(0.05, _TARGET_PERIOD - elapsed)
-            if elapsed > 1.0:  # latencia alta: no apilar peticiones
+            if elapsed > 1.0:
                 wait = 0.2
             self.msleep(int(wait * 1000))
 
 
 class IPhonePanel(QWidget):
-    def __init__(self, controller=None, parent=None, host=None):
+    def __init__(self, controller=None, parent=None, host=None, use_mjpeg=None):
         super().__init__(parent)
         self.controller = controller
         workspace = getattr(controller, "working_dir", None)
@@ -124,6 +174,13 @@ class IPhonePanel(QWidget):
         if workspace is not None:
             self.host.workspace = workspace
         self.available = self.host.available
+        # MJPEG solo con host real (sin cliente inyectado de tests) y sin
+        # opt-out ISYCODE_IPHONE_MJPEG=0; si no, polling fase 1.
+        if use_mjpeg is None:
+            use_mjpeg = (not getattr(self.host, "client_injected", False)
+                         and os.environ.get("ISYCODE_IPHONE_MJPEG", "1") != "0")
+        self.use_mjpeg = bool(use_mjpeg)
+        self._source = "—" 
         self._worker = None
         self._frame_times = deque(maxlen=30)
         self._last_frame_at = 0.0
@@ -136,7 +193,7 @@ class IPhonePanel(QWidget):
         self.mirror_button = QPushButton("Iniciar espejo")
         self.mirror_button.setAccessibleName("Iniciar o detener el espejo del iPhone")
         self.mirror_button.setToolTip(
-            "Inicia una sesión de espejo de 10 min (polling vía ISyMCP, sin "
+            "Inicia una sesión de espejo de 10 min (MJPEG local o polling, sin "
             "guardar imagen). El agente no puede iniciarla; expira sola.")
         self.mirror_button.clicked.connect(self._toggle_mirror)
         self.state_label = QLabel("DETENIDO")
@@ -226,7 +283,8 @@ class IPhonePanel(QWidget):
             self._start_worker()
             self._notice("Espejo activo 10 min. El agente puede pedir estado/"
                          "elementos con grant y captura/acciones con tu "
-                         "aprobación cada vez. Takeover lo ciega.")
+                         "aprobación cada vez. Takeover lo ciega (el stream "
+                     "sigue solo para tus ojos; ningún frame va al agente).")
         self._refresh()
 
     def _toggle_takeover(self):
@@ -282,10 +340,12 @@ class IPhonePanel(QWidget):
     # -- polling ------------------------------------------------------------
     def _start_worker(self):
         self._stop_worker()
-        self._worker = _PollWorker(self.host, self)
+        self._worker = _PollWorker(self.host, use_mjpeg=self.use_mjpeg,
+                                   parent=self)
         self._worker.frame_ready.connect(self._on_frame)
         self._worker.status_ready.connect(self._on_status)
         self._worker.failed.connect(lambda msg: self._notice(f"Espejo: {msg}"))
+        self._worker.source_ready.connect(self._on_source)
         self._worker.start()
 
     def _stop_worker(self):
@@ -293,6 +353,20 @@ class IPhonePanel(QWidget):
             self._worker.stop()
             self._worker.wait(3000)
             self._worker = None
+
+    def _on_source(self, source):
+        self._source = source
+        self._notice("Espejo MJPEG activo (ojos locales; acciones por el "
+                     "gate)." if source == "mjpeg" else
+                     "Espejo por polling (MJPEG no disponible).")
+        if self.host.workspace is not None:
+            try:
+                append_receipt(self.host.workspace, action="espejo_fuente",
+                               actor="HUMANO", approval="human",
+                               result="ok", detail=f"fuente={source}")
+            except OSError:
+                pass
+        self._refresh()
 
     def _on_status(self, status):
         self._status = status or {}
@@ -306,6 +380,9 @@ class IPhonePanel(QWidget):
         state = self.host.state()
         screen = (state["screen_width"] or frame["width"],
                   state["screen_height"] or frame["height"])
+        if image.height() > 1400:  # pintar 1170x2532 entero es desperdicio
+            image = image.scaledToHeight(
+                1400, Qt.TransformationMode.SmoothTransformation)
         self.mirror.set_frame(QPixmap.fromImage(image), screen)
         now = time.monotonic()
         self._frame_times.append(now)
@@ -314,6 +391,10 @@ class IPhonePanel(QWidget):
         if len(self._frame_times) >= 2:
             span = self._frame_times[-1] - self._frame_times[0]
             fps = (len(self._frame_times) - 1) / span if span > 0 else 0.0
+        if frame.get("source"):
+            self._source = frame["source"]
+        if frame.get("fps"):
+            fps = frame["fps"]
         self._metrics = {"fps": fps, "latency_ms": frame["latency_ms"],
                          "width": frame["width"], "height": frame["height"],
                          "bytes": frame["bytes"]}
@@ -337,7 +418,8 @@ class IPhonePanel(QWidget):
         metrics = self._metrics
         age = (time.monotonic() - self._last_frame_at) if self._last_frame_at else None
         self.metrics_label.setText(
-            f"FPS {metrics['fps']:.1f} · latencia {metrics['latency_ms']:.0f} ms · "
+            f"{self._source} · FPS stream {metrics['fps']:.1f} · intervalo "
+            f"{metrics['latency_ms']:.0f} ms · "
             f"resolución {metrics['width']}x{metrics['height']} · "
             f"edad frame {age:.1f} s" if age is not None else
             "FPS — · latencia — · resolución — · edad frame —")

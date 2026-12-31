@@ -179,6 +179,7 @@ class IPhoneHost:
     def __init__(self, workspace=None, client=None, clock=time.monotonic):
         self.workspace = workspace
         self._client = client  # inyectable en tests (fake hub)
+        self.client_injected = client is not None  # fake => sin MJPEG real
         self._clock = clock
         self._lock = threading.Lock()
         self._mirroring = False
