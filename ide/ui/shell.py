@@ -15,7 +15,8 @@ from .panels.collapsible import CollapsiblePanel
 NAVIGATION = [
     ("Conversaciones", "Conversación", "chat"), ("Editor", "Código", "code"),
     ("GitHub", "Git", "github"), ("Procesos", "Procesos", "eye"),
-    ("Espacios", "Espacios", "system"), ("Subagentes", "Subagentes", "sparkles"),
+    ("Espacios", "Espacios", "system"), ("Plan y cola", "Plan y cola", "tests"),
+    ("Subagentes", "Subagentes", "sparkles"),
     ("Modelo", "Modelo", "provider"), ("Sistemas", "Sistemas", "system"),
     ("ISyMCP", "ISyMCP", "mcp"), ("Tool calls", "Herramientas", "tools"),
     ("Tests", "Pruebas", "tests"), ("Evidence", "Evidencia", "evidence"),
@@ -26,12 +27,12 @@ NAVIGATION = [
 ]
 
 NAV_SECTIONS = (
-    ("Trabajo", {"Conversaciones", "Editor", "GitHub", "Procesos", "Espacios", "Subagentes", "Modelo", "Sistemas"}),
+    ("Trabajo", {"Conversaciones", "Editor", "GitHub", "Procesos", "Espacios", "Plan y cola", "Subagentes", "Modelo", "Sistemas"}),
     ("Avanzado", {"ISyMCP", "Tool calls", "Tests", "Evidence", "Status", "Policy", "Terminal", "Navegador", "iPhone"}),
     ("Cuenta", {"Config", "Ajustes"}),
 )
 PRIMARY_TITLES = ("Conversaciones", "Editor", "GitHub", "Procesos", "Espacios",
-                  "Subagentes", "Modelo", "Sistemas")
+                  "Plan y cola", "Subagentes", "Modelo", "Sistemas")
 ADVANCED_TITLES = ("ISyMCP", "Tool calls", "Tests", "Evidence", "Status", "Policy", "Terminal", "Navegador", "iPhone")
 FOOTER_TITLES = ("Config", "Ajustes")
 NAV_WIDTH = 264

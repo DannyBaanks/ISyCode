@@ -134,9 +134,16 @@ class AgentWorker(QThread):
         return self._service.turn_id
 
     def queue_steer(self, text: str) -> bool:
-        """Steer from the GUI thread; buffered until the agent exists."""
+        """Steer from the GUI thread; persistente si hay sesión guardada."""
         if self._cancelled or not str(text).strip():
             return False
+        if self._session_id:
+            try:
+                self._controller.plan_queue_store.enqueue(
+                    self._session_id, str(text).strip(), kind="steer")
+                return True
+            except ValueError:
+                return False
         if self._agent is not None:
             return self._agent.queue_steer(text)
         if len(self._early_steers) >= 8:
@@ -146,6 +153,9 @@ class AgentWorker(QThread):
 
     def waiting_steers(self) -> list[str]:
         """Instructions queued and not applied yet, to show them again on return."""
+        if self._session_id:
+            return [q["text"] for q in self._controller.plan_queue_store.pending(
+                self._session_id, "steer")]
         return self._agent.waiting_steers() if self._agent is not None else list(self._early_steers)
 
     def retry_now(self) -> bool:
@@ -310,6 +320,7 @@ class AgentWorker(QThread):
             )
             self._agent = agent
             agent.tool_execution.desktop_enabled = True
+            agent.tool_execution.plan_enabled = bool(self._session_id)
             browser_host = getattr(self._controller, "browser_host", None)
             if browser_host is not None and getattr(browser_host, "available", False):
                 agent.tool_execution.browser_enabled = True

@@ -13,6 +13,7 @@ from core import isycompact
 from core.browser_snapshot import BROWSER_TOOLS
 from core.iphone_gate import IPHONE_TOOLS
 from core.subagents import SUBAGENT_TOOLS
+from core.plan_queue import PLAN_TOOLS, PlanQueueStore
 from core.policy import PolicyDecision, RuntimeLayer
 from core.proposals import ProposalError, ProposalService
 from core.resident import ResidentReader, SelfScanner
@@ -58,6 +59,8 @@ class ToolExecutionService:
         # el hijo nace con esto apagado (profundidad 1).
         self.subagents_enabled = False
         self.subagent_host = None
+        self.plan_enabled = False
+        self.plan_queue_store = PlanQueueStore(self.workspace)
         self.settings = ToolSettings(self.workspace)
         self.proposals = ProposalService(self.workspace)
         self.on_event = None
@@ -258,6 +261,20 @@ class ToolExecutionService:
                                   "La herramienta está desactivada en este proyecto.")
             return PolicyDecision(True, RuntimeLayer.LAYER_A,
                                   "Subagentes: aprobación por lanzamiento + límites + recibos")
+        if name in PLAN_TOOLS:
+            if not self.plan_enabled or actor != "AGENT" or not self.conversation:
+                return self._deny("PLAN_SESSION_REQUIRED",
+                                  "Plan disponible solo en una conversación guardada de la IDE.")
+            if mode not in {"plan", "coder"}:
+                return self._deny("INVALID_MODE", "El modo del agente no es válido.")
+            if not self.settings.enabled(name):
+                return self._deny("TOOL_DISABLED",
+                                  "La herramienta está desactivada en este proyecto.")
+            # Proponer no ejecuta nada y actualizar exige plan aprobado por el
+            # humano (core/plan_queue.py): no hay tarjeta porque no hay efecto
+            # fuera del panel; la aprobación vive en Plan y cola.
+            return PolicyDecision(True, RuntimeLayer.LAYER_A,
+                                  "Plan visible: borrador del agente, aprobación humana")
         if name == "isycode_mcp_execute" and (
                 str(arguments.get("server", "")).strip().lower() == "iphone"
                 or str(arguments.get("tool", "")).strip().lower().startswith("iphone_")):
@@ -501,6 +518,9 @@ class ToolExecutionService:
             elif name in IPHONE_TOOLS:
                 from core.iphone_gate import execute_iphone
                 result = await execute_iphone(self, name, arguments, call_id, approve, mode=mode)
+            elif name in PLAN_TOOLS:
+                from core.plan_queue import execute_plan
+                result = await execute_plan(self, name, arguments, call_id, approve, mode=mode)
             elif name in SUBAGENT_TOOLS:
                 from core.subagents import execute_subagent
                 result = await execute_subagent(self, name, arguments, call_id, approve, mode=mode)

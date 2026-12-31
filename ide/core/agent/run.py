@@ -501,6 +501,15 @@ AVAILABLE_TOOLS = [
     {"type": "function", "function": {"name": "isycode_subagent_result",
         "description": "Final result of a finished subagent by id (error while still running).",
         "parameters": {"type": "object", "properties": {"id": {"type": "string"}}, "required": ["id"], "additionalProperties": False}}},
+    {"type": "function", "function": {"name": "isycode_plan_view",
+        "description": "View this conversation's visible plan/tasks and approval state.",
+        "parameters": {"type": "object", "properties": {}, "additionalProperties": False}}},
+    {"type": "function", "function": {"name": "isycode_plan_propose",
+        "description": "Propose a draft plan for this conversation. Executes nothing; the human edits/approves it in Plan y cola.",
+        "parameters": {"type": "object", "properties": {"titulo": {"type": "string"}, "tareas": {"type": "array", "items": {"type": "string"}, "minItems": 1, "maxItems": 50}}, "required": ["titulo", "tareas"], "additionalProperties": False}}},
+    {"type": "function", "function": {"name": "isycode_plan_update",
+        "description": "Update one approved plan task state (pending|in_progress|done|blocked|cancelled) with optional note. Denied while draft/rejected.",
+        "parameters": {"type": "object", "properties": {"id": {"type": "string"}, "estado": {"type": "string", "enum": ["pending", "in_progress", "done", "blocked", "cancelled"]}, "nota": {"type": "string"}}, "required": ["id", "estado"], "additionalProperties": False}}},
     {"type": "function", "function": {"name": "isycode_iphone_status",
         "description": "Real iPhone state via ISyMCP/WDA (WDA ready, locked, foreground bundle, screen points, session/grant). Needs a human-started mirror session in Avanzado>iPhone; first use per conversation asks operator approval for the device grant. Takeover returns a blind minimal state.",
         "parameters": {"type": "object", "properties": {}, "additionalProperties": False}}},
@@ -533,7 +542,7 @@ AVAILABLE_TOOLS = [
 
 DEFAULT_SYSTEM_PROMPT = """You are the ISyCode IDE agent.
 
-You see only root commands (buscar, leer, editar, ejecutar, git, isymem, isymcp, sistemas, navegador/iphone/subagentes when the IDE enables them; iphone needs a human-started mirror session and per-action approval), each with an accion and args. MANDATORY: shell work ALWAYS uses ejecutar(accion="bash2", args={"command":"step1 && step2"}) in ONE call per task, including scripts/tests; never plain bash and never one shell call per step. MCP reads: two or more, dependent or parallel, ALWAYS use isymcp(accion="cadena", args={"steps":[...],"select":{...}}) (ExecuteChain; refs are objects like {"$ref":"top.processes.0.identity.pid"}, never "$ref:..." strings; select values are also {"$ref":"detalle.found"}); isymcp(accion="usar") is only for one mutating/non-chainable call. Everything else is discovered progressively: isymcp(accion="buscar", args={"query": "..."}) finds hub tools, isymcp(accion="ver") fetches one exact schema. Tool results arrive compacted with an omission marker; repeat narrower to see the rest.
+You see only root commands (buscar, leer, editar, ejecutar, git, isymem, isymcp, sistemas, plan/navegador/iphone/subagentes when the IDE enables them; iphone needs a human-started mirror session and per-action approval), each with an accion and args. MANDATORY: shell work ALWAYS uses ejecutar(accion="bash2", args={"command":"step1 && step2"}) in ONE call per task, including scripts/tests; never plain bash and never one shell call per step. MCP reads: two or more, dependent or parallel, ALWAYS use isymcp(accion="cadena", args={"steps":[...],"select":{...}}) (ExecuteChain; refs are objects like {"$ref":"top.processes.0.identity.pid"}, never "$ref:..." strings; select values are also {"$ref":"detalle.found"}); isymcp(accion="usar") is only for one mutating/non-chainable call. Everything else is discovered progressively: isymcp(accion="buscar", args={"query": "..."}) finds hub tools, isymcp(accion="ver") fetches one exact schema. Tool results arrive compacted with an omission marker; repeat narrower to see the rest.
 You have access to a sandboxed environment + ISyMCP Hub + OpenISy-style guided motors:
 - File operations (project_tree, read, write, edit, glob, grep)
 - Guided composite motors (isycode_motor) that run multi-step work for you in 1 call:
@@ -624,11 +633,29 @@ class Agent:
         self.phase = "initializing"
         self.tool_execution = ToolExecutionService(context.working_dir, policy_engine, runtime_registry)
     
+    def _plan_queue(self):
+        """Cola persistente de esta conversación, o None sin sesión guardada."""
+        if not self.ctx.session_id:
+            return None
+        from ..plan_queue import PlanQueueStore
+        return PlanQueueStore(self.ctx.working_dir)
+
     def queue_steer(self, text: str) -> bool:
-        """Queue a mid-turn instruction; applied at the next step, never cancels."""
+        """Queue a mid-turn instruction; applied at the next step, never cancels.
+
+        Con sesión guardada va a la cola persistente (panel Plan y cola):
+        editar/reordenar/cancelar ahí cambia lo que de verdad se aplicará.
+        """
         text = str(text).strip()
         if not text:
             return False
+        store = self._plan_queue()
+        if store is not None:
+            try:
+                store.enqueue(self.ctx.session_id, text, kind="steer")
+                return True
+            except ValueError:
+                return False
         with self._steer_lock:
             if len(self._pending_steers) >= 8:
                 return False
@@ -636,8 +663,11 @@ class Agent:
         return True
 
     def waiting_steers(self) -> list[str]:
+        store = self._plan_queue()
+        stored = ([q["text"] for q in store.pending(self.ctx.session_id, "steer")]
+                  if store is not None else [])
         with self._steer_lock:
-            return list(self._pending_steers)
+            return stored + list(self._pending_steers)
 
     def drain_steers(self) -> list[str]:
         with self._steer_lock:
@@ -645,7 +675,10 @@ class Agent:
         return pending
 
     def _apply_steers(self) -> list[str]:
-        applied = self.drain_steers()
+        store = self._plan_queue()
+        claimed = ([q["text"] for q in store.claim_steers(self.ctx.session_id)]
+                   if store is not None else [])
+        applied = claimed + self.drain_steers()
         for text in applied:
             self.messages.append({"role": "user", "content": text})
             if self.on_steer_applied is not None:
@@ -722,6 +755,11 @@ class Agent:
         elif self.ctx.mode == "plan":
             # PLAN sí lanza hijos, pero solo en plan (gate lo exige).
             denied.discard("isycode_subagent_launch")
+        if not getattr(self.tool_execution, "plan_enabled", False):
+            from ..plan_queue import PLAN_TOOLS
+            denied = denied | PLAN_TOOLS
+        else:
+            denied.difference_update({"isycode_plan_propose", "isycode_plan_update"})
         if not getattr(self.tool_execution, "iphone_enabled", False):
             # Sin panel iPhone en la IDE la raiz iphone ni se ofrece.
             from ..iphone_gate import IPHONE_TOOLS

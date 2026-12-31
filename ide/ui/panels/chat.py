@@ -2740,6 +2740,11 @@ class ChatPanel(QWidget):
         self._render_steer_queue()
         self.add_user_message(text)
 
+    def set_steer_queue(self, texts) -> None:
+        """La cola persistente manda: el aviso refleja panel/worker, sin duplicar."""
+        self._steer_queue = list(texts)
+        self._render_steer_queue()
+
     def clear_steer_queue(self) -> None:
         self._steer_queue = []
         self._render_steer_queue()
@@ -2749,7 +2754,7 @@ class ChatPanel(QWidget):
         if not queue:
             self.clear_composer_notice("steer")
             return
-        lines = "\n".join(f"↪ steer en cola: {item}" for item in queue)
+        lines = "\n".join(f"[->] steer en cola: {item}" for item in queue)
         self.set_composer_notice("steer", lines + "\nEntra en el siguiente paso, sin detener el turno.")
 
     def set_status_working(self) -> None:

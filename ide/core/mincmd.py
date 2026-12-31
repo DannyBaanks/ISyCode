@@ -53,6 +53,8 @@ ROOT_ACTIONS: dict[str, dict[str, str]] = {
     "subagentes": {"lanzar": "isycode_subagent_launch", "listar": "isycode_subagent_list",
                    "estado": "isycode_subagent_status", "cancelar": "isycode_subagent_cancel",
                    "resultado": "isycode_subagent_result"},
+    "plan": {"ver": "isycode_plan_view", "proponer": "isycode_plan_propose",
+             "actualizar": "isycode_plan_update"},
     "iphone": {"estado": "isycode_iphone_status",
                "elementos": "isycode_iphone_elements",
                "captura": "isycode_iphone_screenshot",
@@ -97,6 +99,8 @@ ARG_HINTS = {
     "isycode_iphone_swipe": "desde_x,desde_y,hasta_x,hasta_y,segundos?",
     "isycode_iphone_type": "texto,enviar?", "isycode_iphone_button": "boton",
     "isycode_iphone_launch": "app",
+    "isycode_plan_view": "", "isycode_plan_propose": "titulo,tareas[]",
+    "isycode_plan_update": "id,estado=pending|in_progress|done|blocked|cancelled,nota?",
     "isycode_mcp_chain": "steps[],select?",
     "isycode_subagent_launch": "tarea,proveedor?,modelo?,modo?,pasos?,timeout_s?,presupuesto_tokens?,presupuesto_usd?",
     "isycode_subagent_list": "", "isycode_subagent_status": "id",
@@ -124,6 +128,10 @@ ROOT_DESCRIPTIONS = {
                   "El hijo no hereda grants de navegador/iPhone ni puede lanzar subagentes; "
                   "sus acciones sensibles piden tarjeta otra vez. Lanza solo trabajo separable "
                   "y recoge el resultado con su id.",
+    "plan": "Plan/tareas visible de esta conversación (panel Plan y cola). "
+            "ver() lee; proponer(titulo,tareas[]) deja un BORRADOR que el humano edita/aprueba "
+            "(proponer no ejecuta nada); actualizar(id,estado,nota?) solo si el plan está aprobado. "
+            "En trabajo de varios pasos propón el plan primero y marca in_progress/done con evidencia.",
     "iphone": "iPhone real conectado vía ISyMCP/WDA. La sesión de espejo la inicia el humano en Avanzado→iPhone "
               "(expira sola); sin sesión todo deniega. estado/elementos(filtro?,limite?) de solo lectura con grant "
               "por conversación (primera vez pide aprobación); captura/tap(x,y)/tap_elemento(texto)/swipe/escribir(texto)"

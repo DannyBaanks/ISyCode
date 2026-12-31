@@ -48,6 +48,7 @@ READONLY_ISYCODE_TOOLS = {
     "isycode_subagent_list",
     "isycode_subagent_status",
     "isycode_subagent_result",
+    "isycode_plan_view",
 }
 
 MUTATING_ISYCODE_TOOLS = {
@@ -71,6 +72,8 @@ MUTATING_ISYCODE_TOOLS = {
     "isycode_iphone_launch",
     "isycode_subagent_launch",
     "isycode_subagent_cancel",
+    "isycode_plan_propose",
+    "isycode_plan_update",
 }
 
 ALL_ISYCODE_TOOLS = READONLY_ISYCODE_TOOLS | MUTATING_ISYCODE_TOOLS

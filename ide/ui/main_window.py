@@ -47,6 +47,7 @@ from .panels.processes import ProcessesPanel
 from .panels.navegador import NavegadorPanel
 from .panels.iphone import IPhonePanel
 from .panels.subagentes import SubagentesPanel
+from .panels.plan_cola import PlanColaPanel
 import os
 from core.desktop_tools import talks_to_github
 from core import pr_review
@@ -595,19 +596,71 @@ class MainWindow(QMainWindow):
         if running is None:
             self._handle_prompt_submitted(text)
         elif running.queue_steer(text):
-            self.chat.add_steer_queued(text)
+            self._sync_plan_queue_ui()
         else:
             self._restore_draft("/steer " + text)
             self.chat.add_system_message("Cola de steer llena (8); tu texto quedó en la caja.")
 
     def _command_queue(self, arg=""):
+        """/queue <texto>: prompt del siguiente turno. Sin texto: panel."""
         text = (arg or "").strip()
-        if text:
-            self._command_steer(text)
+        if not text:
+            self._show_destination("Plan y cola")
             return
-        queue = getattr(self.chat, "_steer_queue", [])
+        if not self._session_id:
+            self.chat.add_system_message(
+                "[>>] /queue necesita una conversación guardada; envía un mensaje primero. Tu texto quedó en la caja.")
+            self._restore_draft("/queue " + text)
+            return
+        try:
+            self.controller.plan_queue_store.enqueue(self._session_id, text, kind="queue")
+        except ValueError as exc:
+            self._restore_draft("/queue " + text)
+            self.chat.add_system_message(f"[>>] {exc}; tu texto quedó en la caja.")
+            return
+        self._sync_plan_queue_ui()
+        running = self._running_worker(self.controller.working_dir, self._session_id)
         self.chat.add_system_message(
-            "[>] Cola steer: " + (" · ".join(queue) if queue else "vacía"))
+            "[>>] Encolado para el siguiente turno: " + text
+            + (" · se enviará solo al terminar este." if running
+               else " · envíalo desde Plan y cola o espera al próximo turno."))
+
+    def _sync_plan_queue_ui(self):
+        """Panel, aviso del composer y badge del rail leen la misma cola."""
+        if not hasattr(self, "plan_cola_panel"):
+            return
+        self.plan_cola_panel.refresh(force=True)
+        pending = []
+        if self._session_id:
+            try:
+                pending = self.controller.plan_queue_store.pending(self._session_id)
+            except ValueError:
+                pending = []
+        self.panel_bar.set_nav_badge("Plan y cola", len(pending))
+        self.chat.set_steer_queue([q["text"] for q in pending if q["kind"] == "steer"])
+
+    def _dispatch_queued_prompt(self, item_id=""):
+        """Reclama un queue y lo arranca; si no arranca, vuelve a la cola."""
+        if not self._session_id:
+            return False
+        if self._running_worker(self.controller.working_dir, self._session_id):
+            self.chat.add_system_message("[>>] Ya hay un turno corriendo; el encolado se enviará al terminar.")
+            return False
+        item = self.controller.plan_queue_store.claim_next_queue(
+            self._session_id, item_id or None)
+        if item is None:
+            self._sync_plan_queue_ui()
+            return False
+        self._sync_plan_queue_ui()
+        self._start_agent(item["text"])
+        if not self._running_worker(self.controller.working_dir, self._session_id):
+            # No arrancó (sin modelo, Git ocupado…): no se pierde el prompt.
+            self.controller.plan_queue_store.restore_queue(self._session_id, item["id"])
+            self._sync_plan_queue_ui()
+            self.chat.add_system_message("[>>] El prompt encolado no arrancó y volvió al frente de la cola.")
+            return False
+        self.chat.add_system_message("[>>] Prompt encolado enviado: " + item["text"][:160])
+        return True
 
     def _command_plan(self, arg=""):
         self._set_mode("plan")
@@ -707,8 +760,10 @@ class MainWindow(QMainWindow):
             category="Sesión", aliases=("status", "usage", "quota", "estado"), live=True)
         add("steer", "Steer al siguiente paso", self._command_steer, icon="[->]",
             category="Sesión", args_hint="<texto>", needs_args=True, live=True)
-        add("queue", "Cola de steer", self._command_queue, icon="[>]",
+        add("queue", "Encolar prompt siguiente turno / ver cola", self._command_queue, icon="[>]",
             category="Sesión", aliases=("cola",), args_hint="[texto]", live=True)
+        add("tareas", "Plan y cola", panel("Plan y cola"), icon="[=]", category="Agente",
+            aliases=("tasks", "plan-cola"), live=True)
         add("stop", "Detener agente en ejecución", lambda _a="": self._stop_agent(),
             icon="[#]", category="Sesión", aliases=("detener",), live=True)
         add("compact", "Compactar historial ahora (isycompact, con recibo)", self._command_compact,
@@ -1187,6 +1242,14 @@ class MainWindow(QMainWindow):
         self.config_panel.providers_changed.connect(
             self.subagentes_panel.refresh_providers)
 
+        self.plan_cola_panel = PlanColaPanel(self.controller)
+        self.plan_cola_panel.session_provider = lambda: self._session_id
+        self.plan_cola_panel.running_provider = lambda: bool(
+            self._running_worker(self.controller.working_dir, self._session_id))
+        self.plan_cola_panel.dispatch_requested.connect(self._dispatch_queued_prompt)
+        self.plan_cola_panel.queue_changed.connect(self._sync_plan_queue_ui)
+        self.panel_bar.add_panel("Plan y cola", self.plan_cola_panel, status="")
+
         self.settings_panel = SettingsPanel(self.controller)
         self.settings_panel.appearance_changed.connect(self._apply_appearance)
         self.settings_panel.migration_done.connect(self._migration_finished)
@@ -1353,6 +1416,7 @@ class MainWindow(QMainWindow):
         self._sync_permissions()
         self._restore_approvals()
         self.controller.ui_state_bus.emit("session_changed", session=None)
+        self._sync_plan_queue_ui()
         self._update_statusbar()
 
     @staticmethod
@@ -1576,8 +1640,7 @@ class MainWindow(QMainWindow):
             self.chat.live = True
             self.chat.set_status_working()
             self.context_meter.begin_turn()  # reset above left it at rest: the wave and tok/s go on
-            for text in getattr(self._worker, "waiting_steers", list)():
-                self.chat.add_steer_queued(text)
+            self._sync_plan_queue_ui()
             self.chat.add_system_message("Este turno sigue corriendo en esta conversación; puedes escribir un steer o cambiar de branch sin detenerlo.")
             if trail is not None:
                 self._redraw_running_turn(trail)
@@ -1593,6 +1656,7 @@ class MainWindow(QMainWindow):
                 "Puedes reintentar el último mensaje en el proyecto activo o abrir una carpeta de proyecto concreta antes de continuar.",
                 actions,
             )
+        self._sync_plan_queue_ui()
         if self._worker is None:
             self.chat.set_status_ready()
         self.chat.input.setFocus()
@@ -2637,7 +2701,7 @@ class MainWindow(QMainWindow):
                 return
             # Steer like the TUI: queue it for the next step, never cancel.
             if running.queue_steer(prompt):
-                self.chat.add_steer_queued(prompt)
+                self._sync_plan_queue_ui()
             else:
                 self.chat.input.setPlainText(prompt)
                 self.chat.add_system_message("Cola de steer llena (8); tu texto quedó en la caja.")
@@ -2758,7 +2822,7 @@ class MainWindow(QMainWindow):
         worker.approval_requested.connect(lambda *a, w=worker: self._on_approval_requested(*a, worker=w))
         worker.session_done.connect(lambda sid, w=worker: self._on_session_done(sid, worker=w))
         worker.agent_error.connect(lambda msg, w=worker: self._on_agent_error(msg, worker=w))
-        worker.steer_applied.connect(lambda text, w=worker: self.chat.mark_steer_applied(text) if self._is_current_worker(w) else None)
+        worker.steer_applied.connect(lambda text, w=worker: (self.chat.mark_steer_applied(text), self._sync_plan_queue_ui()) if self._is_current_worker(w) else None)
         worker.steer_leftover.connect(lambda text, w=worker: self._on_steer_leftover(text, w))
         worker.finished.connect(lambda w=worker: self._worker_finished(w))
         worker.start()
@@ -2805,8 +2869,8 @@ class MainWindow(QMainWindow):
     def _on_steer_leftover(self, text: str, worker) -> None:
         # Already persisted for the next turn by ConversationService; say so.
         if self._is_current_worker(worker):
-            self.chat.clear_steer_queue()
-            self.chat.add_system_message(f"Steer guardado para el siguiente turno (llegó al cerrar): {text}")
+            self._sync_plan_queue_ui()
+            self.chat.add_system_message(f"[->] Steer guardado en Plan y cola para el siguiente turno: {text}")
         self.conversations_panel.refresh()
 
     def _on_approval_requested(self, approval_id: str, tool_name: str, args: dict, diff: str, worker=None) -> None:
@@ -3050,9 +3114,15 @@ class MainWindow(QMainWindow):
         self.changes_panel.refresh()
         self.conversations_panel.refresh()
         self.settings_panel.refresh_grants()
+        self._sync_plan_queue_ui()
         if self._pending_new_session:
             self._pending_new_session = False
             self._new_session()
+        elif worker is not None and not getattr(worker, "_cancelled", False) \
+                and not getattr(worker, "last_diagnostic", None):
+            # [>>] queue: el siguiente prompt arranca solo tras un cierre limpio.
+            # Tras Detener o error no se dispara nada: queda visible en el panel.
+            QTimer.singleShot(0, lambda: self._dispatch_queued_prompt())
 
     def _on_agent_error(self, message: str, worker=None) -> None:
         if worker is not None and not self._is_current_worker(worker):

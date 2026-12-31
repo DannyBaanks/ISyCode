@@ -28,6 +28,7 @@ from core.ide_state import project_state
 from core.conversations import ConversationStore
 from core.tool_execution import ToolExecutionService
 from core.subagents import SubagentManager
+from core.plan_queue import PlanQueueStore
 
 from bridge.isyco_reader import list_contracts, read_contract
 
@@ -85,6 +86,7 @@ class AppController:
         self.tool_settings = self.tool_execution.settings
         self.proposals = self.tool_execution.proposals
         self.subagent_manager = SubagentManager(self.working_dir)
+        self.plan_queue_store = PlanQueueStore(self.working_dir)
         self.browser_host = None  # lo inyecta MainWindow si hay WebEngine
         self.iphone_host = None  # lo inyecta MainWindow (panel iPhone)
 
@@ -106,6 +108,7 @@ class AppController:
         self.proposals = self.tool_execution.proposals
         self.subagent_manager.cancel_all()
         self.subagent_manager = SubagentManager(self.working_dir)
+        self.plan_queue_store = PlanQueueStore(self.working_dir)
         self.ui_state_bus.emit(
             "workspace_changed", previous=previous, workspace=self.working_dir,
         )
