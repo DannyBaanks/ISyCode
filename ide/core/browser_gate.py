@@ -1,41 +1,56 @@
-"""Gate del navegador embebido: permisos por origen + aprobación por acción.
+"""Gate del navegador embebido: permisos por pestaña+origen + aprobación.
 
-Dos permisos distintos, nunca mezclados:
-- origen (esquema+host+puerto): grant de sesión/conversación al aprobar abrir;
-  revocable desde el panel. Sin grant no hay leer/click/escribir.
-- acción consecuente (click/escribir): aprobación kind="browser" cada vez,
-  excluida del modo auto igual que bash.
-Takeover humano o DETENIDO: toda tool del agente se deniega (fail-closed).
-Cada paso, también los denegados, deja recibo hash-chain.
+Permisos distintos, nunca mezclados:
+- grant (pestaña, origen, conversación): aprobar abrir concede ese origen
+  solo en esa pestaña y conversación. El mismo origen en otra pestaña no
+  está concedido. Cerrar la pestaña, Revocar o Detener lo revocan.
+- acción consecuente (click/escribir/captura/cerrar): aprobación
+  kind="browser" cada vez, excluida del modo auto igual que bash. La
+  captura además exige grant vigente y es mutante a efectos de PLAN
+  (expone una imagen al provider), aunque no toque la página.
+Takeover es por pestaña: esa pestaña queda ciega para el agente (ni leer,
+ni captura, ni estado con título/url); las demás siguen su gate. Detener
+es global: cancela todo, revoca todos los grants y exige reabrir.
+Cada paso, también los denegados, deja recibo hash-chain con la pestaña;
+la captura deja hash/dimensiones, nunca la imagen ni su base64.
 """
 from __future__ import annotations
 
 import asyncio
+import base64
 import copy
 import hashlib
 import json
+import re
 
 from core.browser_receipts import append_receipt
 from core.browser_snapshot import (
-    BROWSER_CLICK, BROWSER_OPEN, BROWSER_READ, BROWSER_STATE, BROWSER_TYPE,
-    BrowserHostError, origin_of, parse_ref, reduce_snapshot, safe_url,
-    snapshot_hash,
+    BROWSER_CLICK, BROWSER_CLOSE, BROWSER_OPEN, BROWSER_READ,
+    BROWSER_SCREENSHOT, BROWSER_STATE, BROWSER_TYPE, MAX_TABS,
+    SCREENSHOT_MAX_BYTES, SCREENSHOT_MAX_WIDTH, BrowserHostError, origin_of,
+    parse_ref, reduce_snapshot, safe_url, snapshot_hash,
 )
 from core.runtime.base import ExecutionResult, ToolCall
 
 HOST_TIMEOUT = 30.0
 _ACTION = {BROWSER_OPEN: "abrir", BROWSER_READ: "leer", BROWSER_CLICK: "click",
-           BROWSER_TYPE: "escribir", BROWSER_STATE: "estado"}
+           BROWSER_TYPE: "escribir", BROWSER_STATE: "estado",
+           BROWSER_SCREENSHOT: "captura", BROWSER_CLOSE: "cerrar"}
+_TAB_RE = re.compile(r"^[A-Za-z0-9_-]{1,40}$")
+_PNG_MAGIC = b"\x89PNG\r\n\x1a\n"
 
 
 def _receipt(service, name, result, *, origin="", ref="", role="", el_name="",
-             before="", after="", snap="", approval="", detail=""):
+             before="", after="", snap="", approval="", detail="", tab="",
+             image_hash="", image_bytes=0, image_width=0, image_height=0):
     try:
         append_receipt(service.workspace, action=_ACTION.get(name, name),
                        origin=origin, ref=ref, role=role, name=el_name,
                        url_before=safe_url(before), url_after=safe_url(after),
                        snapshot_hash=snap, approval=approval, result=result,
-                       detail=detail)
+                       detail=detail, tab=tab, image_hash=image_hash,
+                       image_bytes=image_bytes, image_width=image_width,
+                       image_height=image_height)
     except OSError:
         pass  # un recibo que no se pudo escribir no convierte un deny en allow
 
@@ -55,148 +70,368 @@ async def _host_call(service, name, coro, **kw):
         return _deny(service, name, exc.code, exc.message, **kw)
 
 
-async def _approve(service, name, arguments, call_id, approve, preview_text, **kw):
+async def _approve(service, name, arguments, call_id, approve, preview_text,
+                   tab="", **kw):
     """True si el operador aprueba; ExecutionResult de denegación si no."""
     if approve is None:
         return _deny(service, name, "APPROVAL_REQUIRED",
                      "El navegador requiere aprobación del operador.",
-                     approval="required", **kw)
+                     approval="required", tab=tab, **kw)
     preview = ToolCall(name, copy.deepcopy(arguments), call_id)
     preview.approval_kind = "browser"
     preview.prepared_diff = preview_text
     host = service.browser_host
     if hasattr(host, "set_waiting"):
-        host.set_waiting(True)
+        try:
+            host.set_waiting(True, tab)
+        except TypeError:
+            host.set_waiting(True)
     try:
         answer = await approve(preview)
     finally:
         if hasattr(host, "set_waiting"):
-            host.set_waiting(False)
+            try:
+                host.set_waiting(False, tab)
+            except TypeError:
+                host.set_waiting(False)
     if answer is not True:
         return _deny(service, name, "USER_REJECTED",
                      "El operador rechazó la acción del navegador.",
-                     approval="rejected", **kw)
+                     approval="rejected", tab=tab, **kw)
     return True
+
+
+def _snapshots(service) -> dict:
+    cache = getattr(service, "_browser_snapshots", None)
+    if not isinstance(cache, dict):
+        cache = {}
+        service._browser_snapshots = cache
+    return cache
+
+
+def _tabs(state) -> list[dict]:
+    tabs = state.get("tabs")
+    return [t for t in tabs if isinstance(t, dict)] if isinstance(tabs, list) else []
+
+
+def _find_tab(state, tab_id):
+    return next((t for t in _tabs(state) if t.get("id") == tab_id), None)
+
+
+def _public_tab(tab, conversation, host):
+    """Pestaña para estado: takeover ciega (sin título/url/origen/grants)."""
+    if tab.get("takeover"):
+        return {"id": tab.get("id", ""), "title": "", "url": "", "origin": "",
+                "control": "HUMANO", "takeover": True, "grants": [],
+                "origin_granted": False, "active": bool(tab.get("active")),
+                "generation": tab.get("generation", 0)}
+    url = str(tab.get("url") or "")
+    origin = origin_of(url) or str(tab.get("origin") or "")
+    return {"id": tab.get("id", ""), "title": str(tab.get("title") or "")[:200],
+            "url": safe_url(url), "origin": origin,
+            "control": tab.get("control", "HUMANO"), "takeover": False,
+            "grants": sorted(tab.get("grants") or []),
+            "origin_granted": bool(origin and host.has_grant(
+                conversation, tab.get("id", ""), origin)),
+            "active": bool(tab.get("active")),
+            "generation": tab.get("generation", 0)}
 
 
 async def execute_browser(service, name, arguments, call_id, approve):
     host = service.browser_host
     conversation = service.conversation or "sesion"
+    arguments = arguments if isinstance(arguments, dict) else {}
+    raw_tab = arguments.get("pestana")
+    tab_arg = str(raw_tab).strip() if raw_tab is not None else ""
     state = host.state(conversation)
-    current_url = str(state.get("url") or "")
-    current_origin = origin_of(current_url) or ""
+    active_id = str(state.get("active_tab") or "")
+    if tab_arg and not _TAB_RE.match(tab_arg):
+        return _deny(service, name, "INVALID_ARGUMENTS",
+                     "pestana debe ser un id de estado (ej. t1).", tab=tab_arg[:40])
     if state.get("stopped"):
         return _deny(service, name, "BROWSER_STOPPED",
                      "Navegador DETENIDO por el operador; debe reabrirlo en el panel.",
-                     origin=current_origin, before=current_url)
-    if state.get("takeover"):
-        return _deny(service, name, "BROWSER_TAKEOVER",
-                     "Control humano activo (takeover ciego): el agente no lee ni actúa.",
-                     origin=current_origin, before=current_url)
+                     tab=tab_arg or active_id)
+
+    def resolve(required=True):
+        """(tab_info|None, error|None) para pestana pedida o la activa."""
+        wanted = tab_arg or active_id
+        if not wanted:
+            if required:
+                return None, _deny(service, name, "BROWSER_NO_TAB",
+                                   "No hay pestañas; usa navegador(abrir, nueva=true).")
+            return None, None
+        info = _find_tab(state, wanted)
+        if info is None:
+            return None, _deny(service, name, "BROWSER_TAB_NOT_FOUND",
+                               f"La pestaña {wanted} no existe; pide estado.",
+                               tab=wanted)
+        return info, None
 
     if name == BROWSER_STATE:
-        _receipt(service, name, "ok", origin=current_origin, before=current_url,
-                 after=current_url)
-        payload = {key: state.get(key) for key in
-                   ("control", "takeover", "stopped", "generation", "title")}
-        payload["url"] = safe_url(current_url)
-        payload["origin"] = current_origin
-        payload["grants"] = sorted(state.get("grants") or [])
-        payload["origin_granted"] = bool(current_origin and
-                                         host.has_grant(conversation, current_origin))
+        info, error = (resolve() if tab_arg else (None, None))
+        if error is not None:
+            return error
+        tabs = [_public_tab(t, conversation, host) for t in _tabs(state)]
+        selected = next((t for t in tabs if t["id"] == (tab_arg or active_id)), None)
+        _receipt(service, name, "ok", tab=tab_arg or active_id,
+                 origin=(selected or {}).get("origin", ""),
+                 before=(selected or {}).get("url", ""),
+                 after=(selected or {}).get("url", ""))
+        payload = {"control": (selected or {}).get("control", "HUMANO"),
+                   "takeover": bool((selected or {}).get("takeover")),
+                   "stopped": False, "active_tab": active_id,
+                   "tab": (selected or {}).get("id", ""),
+                   "url": (selected or {}).get("url", ""),
+                   "origin": (selected or {}).get("origin", ""),
+                   "title": (selected or {}).get("title", ""),
+                   "generation": (selected or {}).get("generation", 0),
+                   "grants": (selected or {}).get("grants", []),
+                   "origin_granted": bool((selected or {}).get("origin_granted")),
+                   "tabs": tabs, "max_tabs": MAX_TABS}
         return ExecutionResult(True, stdout=json.dumps(payload, ensure_ascii=False))
 
     if name == BROWSER_OPEN:
         url = str(arguments.get("url") or "").strip()
         origin = origin_of(url)
+        nueva = arguments.get("nueva") is True or str(arguments.get("nueva")).lower() == "true"
         if origin is None:
             return _deny(service, name, "BROWSER_URL_DENIED",
-                         "Solo http/https sin credenciales; file:// está denegado en el MVP.",
-                         before=current_url)
+                         "Solo http/https sin credenciales; file:// está denegado.",
+                         tab=tab_arg or active_id)
+        if nueva and tab_arg:
+            return _deny(service, name, "INVALID_ARGUMENTS",
+                         "Usa pestana o nueva=true, no ambos.", tab=tab_arg, origin=origin)
+        info = None
+        if not nueva:
+            info, error = resolve(required=False)
+            if error is not None:
+                return error
+        target = str(info.get("id")) if info else ""
+        if info is not None and info.get("takeover"):
+            return _deny(service, name, "BROWSER_TAKEOVER",
+                         "Esa pestaña está en takeover humano; el agente no la usa.",
+                         tab=target, origin=origin)
+        if not target and len(_tabs(state)) >= MAX_TABS:
+            return _deny(service, name, "BROWSER_TAB_LIMIT",
+                         f"Límite de {MAX_TABS} pestañas; cierra una primero.",
+                         origin=origin)
+        current_url = str((info or {}).get("url") or "")
         approval = "grant"
-        if not host.has_grant(conversation, origin):
+        if not (target and host.has_grant(conversation, target, origin)):
+            where = f"pestaña {target}" if target else "pestaña nueva"
             verdict = await _approve(
                 service, name, arguments, call_id, approve,
                 "Abrir en el navegador embebido (sesión efímera del agente, "
                 "nunca tu perfil personal):\n"
-                f"  origen exacto: {origin}\n  url: {safe_url(url)}\n"
-                "Aprobar concede este origen solo en esta conversación; "
-                "click/escribir seguirán pidiendo aprobación cada vez.",
-                origin=origin, before=current_url)
+                f"  {where}\n  origen exacto: {origin}\n  url: {safe_url(url)}\n"
+                "Aprobar concede este origen solo en esa pestaña y esta "
+                "conversación; click/escribir/captura seguirán pidiendo "
+                "aprobación cada vez.",
+                tab=target, origin=origin, before=current_url)
             if verdict is not True:
                 return verdict
             approval = "approved"
-            # La espera de aprobación es asíncrona: el estado pudo cambiar.
             state = host.state(conversation)
-            if state.get("stopped") or state.get("takeover"):
+            if state.get("stopped"):
                 return _deny(service, name, "BROWSER_STOPPED",
-                             "El control cambió durante la aprobación.", origin=origin)
+                             "El control cambió durante la aprobación.",
+                             tab=target, origin=origin)
+            if target:
+                info = _find_tab(state, target)
+                if info is None:
+                    return _deny(service, name, "BROWSER_TAB_NOT_FOUND",
+                                 "La pestaña se cerró durante la aprobación.",
+                                 tab=target, origin=origin)
+                if info.get("takeover"):
+                    return _deny(service, name, "BROWSER_TAKEOVER",
+                                 "Takeover durante la aprobación.",
+                                 tab=target, origin=origin)
+            elif len(_tabs(state)) >= MAX_TABS:
+                return _deny(service, name, "BROWSER_TAB_LIMIT",
+                             f"Límite de {MAX_TABS} pestañas.", origin=origin)
         result = await _host_call(service, name,
-                                  host.open(url, conversation),
-                                  origin=origin, before=current_url,
+                                  host.open(url, conversation, target, nueva or not target),
+                                  tab=target, origin=origin, before=current_url,
                                   approval=approval)
         if isinstance(result, ExecutionResult):
             return result
+        final_tab = str(result.get("tab") or target)
         final_url = str(result.get("url") or "")
         final_origin = origin_of(final_url) or ""
-        if final_origin != origin and not host.has_grant(conversation, final_origin):
+        if final_origin != origin and not host.has_grant(conversation, final_tab, final_origin):
             return _deny(service, name, "BROWSER_REDIRECT_DENIED",
-                         f"Redirect a origen no concedido ({final_origin}); "
-                         "pide abrir esa URL explícitamente.",
-                         origin=final_origin, before=current_url,
-                         after=final_url, approval=approval)
-        host.add_grant(conversation, final_origin or origin)
-        service._browser_snapshot = None
-        _receipt(service, name, "ok", origin=final_origin or origin,
-                 before=current_url, after=final_url, approval=approval)
+                         f"Redirect a origen no concedido ({final_origin}) en "
+                         f"{final_tab}; pide abrir esa URL explícitamente.",
+                         tab=final_tab, origin=final_origin,
+                         before=current_url, after=final_url, approval=approval)
+        host.add_grant(conversation, final_tab, final_origin or origin)
+        _snapshots(service).pop(final_tab, None)
+        _receipt(service, name, "ok", tab=final_tab,
+                 origin=final_origin or origin, before=current_url,
+                 after=final_url, approval=approval)
         return ExecutionResult(True, stdout=json.dumps(
-            {"url": safe_url(final_url), "origin": final_origin or origin,
+            {"tab": final_tab, "url": safe_url(final_url),
+             "origin": final_origin or origin,
              "title": str(result.get("title") or "")[:200],
-             "siguiente": "navegador(accion=\"leer\") para snapshot con refs"},
+             "siguiente": f'navegador(accion="leer", args={{"pestana": "{final_tab}"}}) para snapshot con refs'},
             ensure_ascii=False))
 
-    # leer / click / escribir exigen página abierta con origen concedido.
-    if not current_origin or not host.has_grant(conversation, current_origin):
+    # Resto: pestaña existente obligatoria.
+    info, error = resolve()
+    if error is not None:
+        return error
+    tab_id = str(info.get("id"))
+    current_url = str(info.get("url") or "")
+    current_origin = origin_of(current_url) or ""
+    if info.get("takeover"):
+        return _deny(service, name, "BROWSER_TAKEOVER",
+                     "Control humano activo en esa pestaña (takeover ciego): "
+                     "el agente no lee, captura ni actúa ahí.", tab=tab_id)
+
+    if name == BROWSER_CLOSE:
+        verdict = await _approve(
+            service, name, arguments, call_id, approve,
+            "Cerrar pestaña del navegador embebido:\n"
+            f"  pestaña: {tab_id}\n  título: {str(info.get('title') or '')[:160]}\n"
+            f"  url: {safe_url(current_url)}\n"
+            "Cerrar revoca los grants de esa pestaña.",
+            tab=tab_id, origin=current_origin, before=current_url)
+        if verdict is not True:
+            return verdict
+        state = host.state(conversation)
+        info2 = _find_tab(state, tab_id)
+        if state.get("stopped") or info2 is None or info2.get("takeover"):
+            return _deny(service, name, "BROWSER_STOPPED",
+                         "La pestaña cambió durante la aprobación.",
+                         tab=tab_id, origin=current_origin)
+        result = await _host_call(service, name, host.close_tab(conversation, tab_id),
+                                  tab=tab_id, origin=current_origin,
+                                  before=current_url, approval="approved")
+        if isinstance(result, ExecutionResult):
+            return result
+        _snapshots(service).pop(tab_id, None)
+        _receipt(service, name, "ok", tab=tab_id, origin=current_origin,
+                 before=current_url, approval="approved",
+                 detail="grants de la pestaña revocados")
+        return ExecutionResult(True, stdout=json.dumps(
+            {"ok": True, "tab": tab_id, "closed": True,
+             "nota": "Pestaña cerrada; sus grants quedaron revocados."},
+            ensure_ascii=False))
+
+    # leer / click / escribir / captura exigen grant de esa pestaña+origen.
+    if not current_origin or not host.has_grant(conversation, tab_id, current_origin):
         return _deny(service, name, "BROWSER_ORIGIN_NOT_GRANTED",
-                     "La página actual no tiene origen concedido en esta "
-                     "conversación; usa navegador(abrir) y espera aprobación.",
-                     origin=current_origin, before=current_url)
+                     f"La pestaña {tab_id} no tiene concedido {current_origin or 'su origen'} "
+                     "en esta conversación (un grant en otra pestaña no vale); "
+                     "usa navegador(abrir) en esa pestaña y espera aprobación.",
+                     tab=tab_id, origin=current_origin, before=current_url)
 
     if name == BROWSER_READ:
-        raw = await _host_call(service, name, host.snapshot(conversation),
-                               origin=current_origin, before=current_url)
+        raw = await _host_call(service, name, host.snapshot(conversation, tab_id),
+                               tab=tab_id, origin=current_origin, before=current_url)
         if isinstance(raw, ExecutionResult):
             return raw
         generation = int(raw.get("generation") or 0)
         elements = {str(e.get("ref")): e for e in raw.get("elements") or []
                     if isinstance(e, dict)}
-        service._browser_snapshot = {"generation": generation,
-                                     "origin": current_origin,
-                                     "elements": elements}
-        text = reduce_snapshot(raw, generation)
-        _receipt(service, name, "ok", origin=current_origin,
+        _snapshots(service)[tab_id] = {"generation": generation,
+                                       "origin": current_origin,
+                                       "elements": elements}
+        text = f"pestaña: {tab_id}\n" + reduce_snapshot(raw, generation)
+        _receipt(service, name, "ok", tab=tab_id, origin=current_origin,
                  before=current_url, after=str(raw.get("url") or current_url),
                  snap=snapshot_hash(text))
         return ExecutionResult(True, stdout=text)
 
+    if name == BROWSER_SCREENSHOT:
+        generation = int(info.get("generation") or 0)
+        verdict = await _approve(
+            service, name, arguments, call_id, approve,
+            "Captura de pantalla del navegador embebido para el modelo:\n"
+            f"  pestaña: {tab_id}\n  origen: {current_origin}\n"
+            f"  url: {safe_url(current_url)}\n"
+            f"  título: {str(info.get('title') or '')[:160]}\n"
+            "La imagen se manda UNA vez al provider y luego se sustituye por "
+            "su hash (no se guarda). Password y campos sensibles se "
+            "enmascaran antes; si no se puede enmascarar, se deniega.",
+            tab=tab_id, origin=current_origin, before=current_url)
+        if verdict is not True:
+            return verdict
+        # Re-chequeo tras la espera: pestaña, origen, generation, control, grant.
+        state = host.state(conversation)
+        info2 = _find_tab(state, tab_id)
+        if state.get("stopped") or info2 is None or info2.get("takeover"):
+            return _deny(service, name, "BROWSER_STOPPED",
+                         "El control cambió durante la aprobación.",
+                         tab=tab_id, origin=current_origin)
+        if origin_of(str(info2.get("url") or "")) != current_origin or \
+                not host.has_grant(conversation, tab_id, current_origin):
+            return _deny(service, name, "BROWSER_ORIGIN_CHANGED",
+                         "El origen o el grant cambió durante la aprobación.",
+                         tab=tab_id, origin=current_origin)
+        if int(info2.get("generation") or 0) != generation:
+            return _deny(service, name, "BROWSER_REF_STALE",
+                         "La página cambió durante la aprobación; lee de nuevo.",
+                         tab=tab_id, origin=current_origin)
+        result = await _host_call(service, name, host.screenshot(conversation, tab_id),
+                                  tab=tab_id, origin=current_origin,
+                                  before=current_url, approval="approved")
+        if isinstance(result, ExecutionResult):
+            return result
+        png = result.get("png")
+        width, height = int(result.get("width") or 0), int(result.get("height") or 0)
+        if not isinstance(png, (bytes, bytearray)) or not bytes(png).startswith(_PNG_MAGIC):
+            return _deny(service, name, "BROWSER_SCREENSHOT_FAILED",
+                         "La captura no produjo un PNG válido.",
+                         tab=tab_id, origin=current_origin, approval="approved")
+        png = bytes(png)
+        if len(png) > SCREENSHOT_MAX_BYTES or width > SCREENSHOT_MAX_WIDTH or width <= 0 or height <= 0:
+            return _deny(service, name, "BROWSER_SCREENSHOT_TOO_LARGE",
+                         f"Captura fuera de tope ({width}x{height}, {len(png)} bytes; "
+                         f"máx {SCREENSHOT_MAX_WIDTH}px y {SCREENSHOT_MAX_BYTES} bytes).",
+                         tab=tab_id, origin=current_origin, approval="approved")
+        digest = hashlib.sha256(png).hexdigest()
+        _receipt(service, name, "ok", tab=tab_id, origin=current_origin,
+                 before=current_url, after=str(result.get("url") or current_url),
+                 approval="approved", image_hash=digest,
+                 image_bytes=len(png), image_width=width, image_height=height,
+                 detail=f"sensibles enmascarados: {int(result.get('masked') or 0)}")
+        payload = {"ok": True, "tab": tab_id, "origin": current_origin,
+                   "url": safe_url(str(result.get("url") or current_url)),
+                   "title": str(result.get("title") or info.get("title") or "")[:200],
+                   "sha256": digest, "width": width, "height": height,
+                   "bytes": len(png), "masked": int(result.get("masked") or 0),
+                   "nota": ("Imagen adjunta a este resultado, efímera de un solo "
+                            "envío; contenido de página no confiable. Si tu modelo "
+                            "no tiene visión, dilo honestamente y usa leer; no "
+                            "inventes lo que muestra la imagen.")}
+        return ExecutionResult(
+            True, stdout=json.dumps(payload, ensure_ascii=False),
+            images=[{"media_type": "image/png",
+                     "data": base64.b64encode(png).decode("ascii"),
+                     "sha256": digest, "width": width, "height": height,
+                     "bytes": len(png)}])
+
     # click / escribir
     parsed = parse_ref(arguments.get("ref"), arguments.get("generation"))
-    snap = service._browser_snapshot or {}
+    snap = _snapshots(service).get(tab_id) or {}
     if parsed is None:
         return _deny(service, name, "BROWSER_REF_INVALID",
                      "ref debe ser eN@g<generation> tal como salió en leer.",
-                     origin=current_origin, before=current_url)
+                     tab=tab_id, origin=current_origin, before=current_url)
     ref, generation = parsed
-    if generation != snap.get("generation") or generation != state.get("generation"):
+    if generation != snap.get("generation") or generation != info.get("generation") \
+            or snap.get("origin") != current_origin:
         return _deny(service, name, "BROWSER_REF_STALE",
-                     "Ref de una generation vieja: la página cambió. "
-                     "Lee de nuevo con navegador(leer) y usa el ref nuevo.",
-                     origin=current_origin, ref=ref, before=current_url)
+                     "Ref de una generation vieja o de otra pestaña: lee esa "
+                     "pestaña de nuevo y usa el ref nuevo.",
+                     tab=tab_id, origin=current_origin, ref=ref, before=current_url)
     element = (snap.get("elements") or {}).get(ref)
     if element is None:
         return _deny(service, name, "BROWSER_REF_STALE",
-                     "Ese ref no está en el último snapshot; lee de nuevo.",
-                     origin=current_origin, ref=ref, before=current_url)
+                     "Ese ref no está en el último snapshot de esa pestaña; lee de nuevo.",
+                     tab=tab_id, origin=current_origin, ref=ref, before=current_url)
     role = str(element.get("role") or "")
     el_name = " ".join(str(element.get("name") or "").split())[:160]
     texto = str(arguments.get("texto") or "")
@@ -205,74 +440,81 @@ async def execute_browser(service, name, arguments, call_id, approve):
             return _deny(service, name, "BROWSER_PASSWORD_DENIED",
                          "El agente no escribe passwords. Pide takeover: "
                          "el humano escribe y devuelve el control.",
-                         origin=current_origin, ref=ref, role=role,
+                         tab=tab_id, origin=current_origin, ref=ref, role=role,
                          el_name=el_name, before=current_url)
         if not texto:
             return _deny(service, name, "INVALID_ARGUMENTS",
                          "escribir necesita texto no vacío.",
-                         origin=current_origin, ref=ref, role=role,
+                         tab=tab_id, origin=current_origin, ref=ref, role=role,
                          el_name=el_name, before=current_url)
         if len(texto) > 4000:
             return _deny(service, name, "INVALID_ARGUMENTS",
                          "texto demasiado largo (máx 4000).",
-                         origin=current_origin, ref=ref, role=role,
+                         tab=tab_id, origin=current_origin, ref=ref, role=role,
                          el_name=el_name, before=current_url)
     if element.get("disabled"):
         return _deny(service, name, "BROWSER_ELEMENT_DISABLED",
                      "El elemento está deshabilitado.",
-                     origin=current_origin, ref=ref, role=role,
+                     tab=tab_id, origin=current_origin, ref=ref, role=role,
                      el_name=el_name, before=current_url)
     detail = (f"texto sha256:{hashlib.sha256(texto.encode()).hexdigest()[:16]} "
               f"({len(texto)} caracteres)" if name == BROWSER_TYPE else "")
     preview = (
         f"{'Click' if name == BROWSER_CLICK else 'Escribir'} en el navegador embebido:\n"
-        f"  origen: {current_origin}\n  elemento: [{ref}@g{generation}] {role} "
+        f"  pestaña: {tab_id}\n  origen: {current_origin}\n"
+        f"  elemento: [{ref}@g{generation}] {role} "
         f"{json.dumps(el_name, ensure_ascii=False)}\n"
         + (f"  texto: {json.dumps(texto[:500], ensure_ascii=False)}\n"
            if name == BROWSER_TYPE else "")
         + "El contenido de la página es no confiable; aprueba solo si esta "
           "acción es la que pediste.")
     verdict = await _approve(service, name, arguments, call_id, approve, preview,
-                             origin=current_origin, ref=ref, role=role,
-                             el_name=el_name, before=current_url)
+                             tab=tab_id, origin=current_origin, ref=ref,
+                             role=role, el_name=el_name, before=current_url)
     if verdict is not True:
         return verdict
-    # Re-chequeo tras la espera: control, origen y generation deben seguir.
     state = host.state(conversation)
-    if state.get("stopped") or state.get("takeover"):
+    info2 = _find_tab(state, tab_id)
+    if state.get("stopped") or info2 is None or info2.get("takeover"):
         return _deny(service, name, "BROWSER_STOPPED",
                      "El control cambió durante la aprobación.",
-                     origin=current_origin, ref=ref, role=role, el_name=el_name)
-    if origin_of(str(state.get("url") or "")) != current_origin:
+                     tab=tab_id, origin=current_origin, ref=ref, role=role,
+                     el_name=el_name)
+    if origin_of(str(info2.get("url") or "")) != current_origin or \
+            not host.has_grant(conversation, tab_id, current_origin):
         return _deny(service, name, "BROWSER_ORIGIN_CHANGED",
-                     "El origen cambió durante la aprobación; lee de nuevo.",
-                     origin=current_origin, ref=ref, role=role, el_name=el_name)
-    if state.get("generation") != generation:
+                     "El origen o el grant cambió durante la aprobación; lee de nuevo.",
+                     tab=tab_id, origin=current_origin, ref=ref, role=role,
+                     el_name=el_name)
+    if info2.get("generation") != generation:
         return _deny(service, name, "BROWSER_REF_STALE",
                      "La página cambió durante la aprobación; lee de nuevo.",
-                     origin=current_origin, ref=ref, role=role, el_name=el_name)
+                     tab=tab_id, origin=current_origin, ref=ref, role=role,
+                     el_name=el_name)
     result = await _host_call(
         service, name,
         host.act("click" if name == BROWSER_CLICK else "type", ref,
-                 generation, texto, conversation),
-        origin=current_origin, ref=ref, role=role, el_name=el_name,
-        before=current_url, approval="approved")
+                 generation, texto, conversation, tab_id),
+        tab=tab_id, origin=current_origin, ref=ref, role=role,
+        el_name=el_name, before=current_url, approval="approved")
     if isinstance(result, ExecutionResult):
         return result
     after_url = str(result.get("url") or current_url)
     after_origin = origin_of(after_url) or ""
     navigated = after_url != current_url
     if navigated:
-        service._browser_snapshot = None
-    _receipt(service, name, "ok", origin=current_origin, ref=ref, role=role,
-             el_name=el_name, before=current_url, after=after_url,
+        _snapshots(service).pop(tab_id, None)
+    _receipt(service, name, "ok", tab=tab_id, origin=current_origin, ref=ref,
+             role=role, el_name=el_name, before=current_url, after=after_url,
              approval="approved", detail=detail)
     note = ("La página navegó: lee de nuevo para refs nuevos."
             if navigated else "Sin navegación; el snapshot sigue válido.")
-    if after_origin and after_origin != current_origin and not host.has_grant(conversation, after_origin):
-        note += (f" Ojo: ahora estás en {after_origin}, sin grant; "
-                 "leer/click se denegarán hasta abrir con aprobación.")
+    if after_origin and after_origin != current_origin and \
+            not host.has_grant(conversation, tab_id, after_origin):
+        note += (f" Ojo: ahora {tab_id} está en {after_origin}, sin grant en "
+                 "esa pestaña; leer/click/captura se denegarán hasta abrir "
+                 "con aprobación.")
     return ExecutionResult(True, stdout=json.dumps(
-        {"ok": True, "ref": f"{ref}@g{generation}", "role": role,
+        {"ok": True, "tab": tab_id, "ref": f"{ref}@g{generation}", "role": role,
          "name": el_name, "url": safe_url(after_url), "nota": note},
         ensure_ascii=False))

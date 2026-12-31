@@ -58,6 +58,13 @@ TOOL_SUMMARIES_ES = {
     "isycode_rmdir": "Borra una carpeta vacía del proyecto (te pide aprobación).",
     "isycode_move_file": "Mueve o renombra un archivo del proyecto (te pide aprobación).",
     "isycode_delete_file": "Borra un archivo del proyecto (te pide aprobación).",
+    "isycode_browser_open": "Abre una URL en una pestaña del navegador embebido (grant por pestaña+origen, te pide aprobación).",
+    "isycode_browser_read": "Lee el snapshot de una pestaña aprobada, con refs para click/escribir.",
+    "isycode_browser_click": "Click en una pestaña del navegador (te pide aprobación cada vez).",
+    "isycode_browser_type": "Escribe en una pestaña del navegador (te pide aprobación; passwords denegados).",
+    "isycode_browser_state": "Lista pestañas, control y grants del navegador embebido.",
+    "isycode_browser_screenshot": "Captura una pestaña aprobada como imagen efímera para el modelo (te pide aprobación cada vez; campos sensibles enmascarados).",
+    "isycode_browser_close": "Cierra una pestaña del navegador y revoca sus grants (te pide aprobación).",
 }
 
 

@@ -19,9 +19,18 @@ BROWSER_READ = "isycode_browser_read"
 BROWSER_CLICK = "isycode_browser_click"
 BROWSER_TYPE = "isycode_browser_type"
 BROWSER_STATE = "isycode_browser_state"
+BROWSER_SCREENSHOT = "isycode_browser_screenshot"
+BROWSER_CLOSE = "isycode_browser_close"
 READONLY_BROWSER_TOOLS = {BROWSER_READ, BROWSER_STATE}
-MUTATING_BROWSER_TOOLS = {BROWSER_OPEN, BROWSER_CLICK, BROWSER_TYPE}
+# Captura es consecuente (expone imagen al provider): mutante a efectos de
+# PLAN, aunque no toque la página. Cerrar también muta estado/grants.
+MUTATING_BROWSER_TOOLS = {BROWSER_OPEN, BROWSER_CLICK, BROWSER_TYPE,
+                          BROWSER_SCREENSHOT, BROWSER_CLOSE}
 BROWSER_TOOLS = READONLY_BROWSER_TOOLS | MUTATING_BROWSER_TOOLS
+
+MAX_TABS = 12
+SCREENSHOT_MAX_WIDTH = 1280
+SCREENSHOT_MAX_BYTES = 1_500_000
 
 SNAPSHOT_LIMIT = 11000
 _REF_RE = re.compile(r"^(e\d+)(?:@g(\d+))?$")
@@ -139,6 +148,51 @@ SNAPSHOT_JS = r"""
 })()
 """
 
+
+# Enmascarado previo a captura: oculta password y campos sensibles y guarda
+# el estilo inline previo en dataset para restaurar exacto. Si algo falla,
+# el host deniega la captura (fail-closed), nunca captura sin enmascarar.
+MASK_SENSITIVE_JS = r"""
+(() => {
+  try {
+    const sel = 'input[type="password"],[data-sensitive],' +
+      '[autocomplete^="cc-" i],[autocomplete="one-time-code" i],' +
+      '[autocomplete="current-password" i],[autocomplete="new-password" i]';
+    let count = 0;
+    for (const el of document.querySelectorAll(sel)) {
+      if (el.dataset.isyMasked === '1') continue;
+      el.dataset.isyMasked = '1';
+      el.dataset.isyPrevVisibility = el.style.visibility || '';
+      el.dataset.isyPrevFilter = el.style.filter || '';
+      el.dataset.isyPrevColor = el.style.color || '';
+      el.style.visibility = 'hidden';
+      el.style.filter = 'blur(12px)';
+      el.style.color = 'transparent';
+      count += 1;
+    }
+    return JSON.stringify({ok: true, masked: count});
+  } catch (e) {
+    return JSON.stringify({ok: false, error: String(e && e.message || e)});
+  }
+})()
+"""
+
+UNMASK_SENSITIVE_JS = r"""
+(() => {
+  let count = 0;
+  for (const el of document.querySelectorAll('[data-isy-masked="1"]')) {
+    el.style.visibility = el.dataset.isyPrevVisibility || '';
+    el.style.filter = el.dataset.isyPrevFilter || '';
+    el.style.color = el.dataset.isyPrevColor || '';
+    delete el.dataset.isyMasked;
+    delete el.dataset.isyPrevVisibility;
+    delete el.dataset.isyPrevFilter;
+    delete el.dataset.isyPrevColor;
+    count += 1;
+  }
+  return JSON.stringify({ok: true, restored: count});
+})()
+"""
 
 def act_js(action: str, ref: str, text: str = "") -> str:
     """JS de click/escribir por ref. Sin evaluate libre: solo estas dos acciones."""

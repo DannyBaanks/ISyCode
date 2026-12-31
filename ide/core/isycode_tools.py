@@ -53,6 +53,8 @@ MUTATING_ISYCODE_TOOLS = {
     "isycode_browser_open",
     "isycode_browser_click",
     "isycode_browser_type",
+    "isycode_browser_screenshot",
+    "isycode_browser_close",
 }
 
 ALL_ISYCODE_TOOLS = READONLY_ISYCODE_TOOLS | MUTATING_ISYCODE_TOOLS

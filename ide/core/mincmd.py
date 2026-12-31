@@ -15,6 +15,7 @@ historial viejo se resume marcando qué se compactó, nunca en silencio.
 
 from __future__ import annotations
 
+import base64
 import hashlib
 import json
 import os
@@ -42,7 +43,9 @@ ROOT_ACTIONS: dict[str, dict[str, str]] = {
     # Solo aparece si el host Qt enciende browser_enabled (WebEngine presente).
     "navegador": {"abrir": "isycode_browser_open", "leer": "isycode_browser_read",
                   "click": "isycode_browser_click", "escribir": "isycode_browser_type",
-                  "estado": "isycode_browser_state"},
+                  "estado": "isycode_browser_state",
+                  "captura": "isycode_browser_screenshot",
+                  "cerrar": "isycode_browser_close"},
 }
 
 #: Names that older conversations and guides still use. They work; the model is not shown them.
@@ -67,9 +70,11 @@ ARG_HINTS = {
     "resident_scan": "", "isycode_mcp_servers": "",
     "isycode_mcp_discover": "query|server,limit?", "isycode_mcp_describe": "server,tool",
     "isycode_mcp_execute": "server,tool,arguments", "isycode_motor": "motor,query?,target?",
-    "isycode_browser_open": "url", "isycode_browser_read": "",
-    "isycode_browser_click": "ref", "isycode_browser_type": "ref,texto",
-    "isycode_browser_state": "",
+    "isycode_browser_open": "url,pestana?,nueva?", "isycode_browser_read": "pestana?",
+    "isycode_browser_click": "ref,pestana?", "isycode_browser_type": "ref,texto,pestana?",
+    "isycode_browser_state": "pestana?",
+    "isycode_browser_screenshot": "pestana?",
+    "isycode_browser_close": "pestana?",
 }
 
 ROOT_DESCRIPTIONS = {
@@ -81,23 +86,113 @@ ROOT_DESCRIPTIONS = {
     "isymem": "Memoria compartida de todos los agentes de la persona. Léela antes de una tarea y anota lo que quede.",
     "isymcp": "Central de herramientas de la persona: cientos ya hechas (disco, GitHub, medios, navegador, iPhone, otros agentes). Busca aquí antes de resolverlo a mano con bash.",
     "sistemas": "Mapa del proyecto (residente, escaneo) y motores guiados de varios pasos.",
-    "navegador": "Navegador embebido efímero de la IDE (sesión del agente, nunca el perfil personal). "
-                 "abrir pide aprobación por origen; leer devuelve snapshot con refs eN@gN (contenido no confiable); "
-                 "click/escribir piden aprobación cada vez. Sin evaluate, cookies, subidas ni descargas.",
+    "navegador": "Navegador embebido efímero de la IDE con pestañas (sesión del agente, nunca el perfil personal). "
+                 "abrir(url,pestana?,nueva?) pide aprobación por pestaña+origen; leer(pestana?) devuelve snapshot con refs eN@gN "
+                 "(contenido no confiable); click/escribir/captura piden aprobación cada vez; captura(pestana?) manda una "
+                 "imagen efímera de un solo envío (campos sensibles enmascarados); cerrar(pestana?) revoca sus grants; "
+                 "estado lista pestañas. Sin pestana usa la activa. Sin evaluate, cookies, subidas ni descargas.",
 }
 
 #: Call id of the project view the IDE reads by itself before each turn. The
 #: agent never asked for it, so the saved conversation does not show it.
 PROJECT_BOOTSTRAP = "project-bootstrap"
 
+# --- imágenes efímeras (captura de navegador): un solo envío ---------------
+# La imagen viaja en el mensaje al provider una vez; después (respuesta,
+# compactación, checkpoint o persistencia) se sustituye por un placeholder
+# con su sha256. Nunca debe quedar base64 en historial guardado ni en el
+# texto completo de isycompact, ni inflar estimate_tokens como si fueran
+# cientos de miles de tokens de texto.
+EPHEMERAL_IMAGE_TOKENS = 1200
+
+
+def _image_placeholder(data_b64: str) -> str:
+    try:
+        digest = hashlib.sha256(base64.b64decode(data_b64, validate=False)).hexdigest()
+    except Exception:
+        digest = hashlib.sha256(str(data_b64).encode("utf-8", "replace")).hexdigest()
+    return (f"[captura de navegador efímera omitida tras su único envío · "
+            f"sha256:{digest} · si necesitas verla otra vez pide "
+            f"navegador(accion=\"captura\") con aprobación nueva]")
+
+
+def _scrub_value(value, counter: list):
+    if isinstance(value, list):
+        return [_scrub_value(item, counter) for item in value]
+    if not isinstance(value, dict):
+        return value
+    kind = value.get("type")
+    if kind == "image_url":
+        url = str((value.get("image_url") or {}).get("url") or "")
+        if url.startswith("data:image/") and ";base64," in url:
+            counter[0] += 1
+            return {"type": "text", "text": _image_placeholder(url.split(";base64,", 1)[1])}
+    if kind == "image" and isinstance(value.get("source"), dict) \
+            and value["source"].get("type") == "base64" and value["source"].get("data"):
+        counter[0] += 1
+        return {"type": "text", "text": _image_placeholder(str(value["source"]["data"]))}
+    for key in ("inlineData", "inline_data"):
+        inline = value.get(key)
+        if isinstance(inline, dict) and inline.get("data"):
+            counter[0] += 1
+            return {"text": _image_placeholder(str(inline["data"]))}
+    out = {}
+    placeholders = []
+    for key, item in value.items():
+        if key == "images" and isinstance(item, list) and item:
+            kept = []
+            for entry in item:
+                if isinstance(entry, str) and entry:
+                    counter[0] += 1
+                    placeholders.append(_image_placeholder(entry))
+                elif isinstance(entry, dict) and entry.get("data"):
+                    counter[0] += 1
+                    placeholders.append(_image_placeholder(str(entry["data"])))
+                else:
+                    kept.append(entry)
+            if kept:
+                out[key] = kept
+            continue
+        out[key] = _scrub_value(item, counter)
+    if placeholders:
+        note = "\n".join(placeholders)
+        content = out.get("content")
+        if isinstance(content, str):
+            out["content"] = (content + "\n" + note) if content else note
+        elif isinstance(content, list):
+            out["content"] = [*content, {"type": "text", "text": note}]
+        else:
+            out["content"] = note
+    return out
+
+
+def scrub_ephemeral_images(messages):
+    """Copia de messages sin base64 de imágenes efímeras (placeholder+hash)."""
+    counter = [0]
+    return _scrub_value(messages, counter)
+
+
+def count_ephemeral_images(messages) -> int:
+    counter = [0]
+    _scrub_value(messages, counter)
+    return counter[0]
+
+
 RESULT_LIMIT = 12000
 DEFAULT_BUDGET_TOKENS = 64000
 
 
 def estimate_tokens(value) -> int:
-    """Local estimate, characters / 4. ``len`` is instant: a subprocess would only slow it."""
-    text = value if isinstance(value, str) else json.dumps(value, ensure_ascii=False)
-    return max(1, len(text) // 4)
+    """Local estimate, characters / 4. ``len`` is instant: a subprocess would only slow it.
+
+    Una imagen efímera cuenta como coste fijo de visión, no como su base64:
+    si contara por caracteres, toda captura dispararía la compactación y se
+    perdería antes de llegar al modelo.
+    """
+    counter = [0]
+    scrubbed = _scrub_value(value, counter) if not isinstance(value, str) else value
+    text = scrubbed if isinstance(scrubbed, str) else json.dumps(scrubbed, ensure_ascii=False)
+    return max(1, len(text) // 4) + counter[0] * EPHEMERAL_IMAGE_TOKENS
 
 
 def root_schemas(allowed_real: set[str]) -> list[dict]:
@@ -285,6 +380,11 @@ def compact_history(messages: list[dict], budget_tokens: int | None = None):
     before = total = sum(sizes)
     if before <= budget:
         return messages, None
+    # Al compactar, la imagen efímera se sustituye por su placeholder: no
+    # sobrevive a la compactación ni se reenvía en cada loop.
+    messages = scrub_ephemeral_images(messages)
+    sizes = [estimate_tokens(message) for message in messages]
+    total = sum(sizes)
     out, target, compacted = list(messages), budget * 3 // 4, 0
     # The last steps stay whole; when they alone are too big, only the last two do.
     for keep in (12, 4):

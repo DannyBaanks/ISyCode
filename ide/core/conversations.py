@@ -17,7 +17,7 @@ from core import isycompact
 from core.agent.diagnostics import agent_failure
 from core.agent.providers.base import sanitize_openai_messages
 from core.ide_state import project_state
-from core.mincmd import PROJECT_BOOTSTRAP, translate
+from core.mincmd import PROJECT_BOOTSTRAP, scrub_ephemeral_images, translate
 from core.resident.store import utc_now
 
 
@@ -422,7 +422,7 @@ class ConversationStore:
                         history.append({"role": "assistant", "content": partial["content"]})
                 history.extend({"role": item["role"], "content": item["content"]}
                                for item in db.execute("SELECT role,content FROM messages WHERE session=? AND seq>? AND (?='' OR turn!=?) AND role IN ('user','assistant') ORDER BY seq", (session, last, exclude_turn, exclude_turn)))
-                return self._clean_wire(history, family)
+                return self._clean_wire(scrub_ephemeral_images(history), family)
             # A different wire format cannot reuse the old provider's tool blocks.
             return self._clean_wire([{"role": item["role"], "content": item["content"]}
                     for item in db.execute("SELECT role,content FROM messages WHERE session=? AND (?='' OR turn!=?) AND role IN ('user','assistant') ORDER BY seq", (session, exclude_turn, exclude_turn))], family)
@@ -461,7 +461,10 @@ class ConversationStore:
         if status not in {"completed", "cancelled", "failed", "interrupted"}:
             raise ValueError("Estado de turno inválido.")
         # Current system context is rebuilt on every turn, never saved as history.
-        wire = [message for message in (wire or []) if message.get("role") != "system"]
+        # Captura efímera: jamás base64 en el wire guardado, ni si el turno
+        # se canceló antes de la primera respuesta del provider.
+        wire = scrub_ephemeral_images(
+            [message for message in (wire or []) if message.get("role") != "system"])
         with self._connection() as db:
             db.execute("UPDATE turns SET status=?,wire=?,updated=? WHERE id=? AND status='running'",
                        (status, json.dumps(wire, ensure_ascii=False), utc_now(), turn))

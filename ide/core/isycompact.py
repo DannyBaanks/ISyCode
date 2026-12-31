@@ -71,8 +71,13 @@ def _run(mode: str, messages: list[dict], options: dict) -> subprocess.Completed
 
 
 def full_text(messages: list[dict]) -> str | None:
-    """The whole conversation as numbered plain text, never clipped."""
-    result = _run("texto", messages, {})
+    """The whole conversation as numbered plain text, never clipped.
+
+    Las imágenes efímeras se sustituyen por placeholder+hash antes: el texto
+    completo guardado en disco nunca lleva base64 de una captura.
+    """
+    from .mincmd import scrub_ephemeral_images
+    result = _run("texto", scrub_ephemeral_images(messages), {})
     if result is None:
         return None
     text = result.stdout.decode("utf-8", errors="replace")
@@ -181,6 +186,8 @@ def fit_history(messages: list[dict], budget_tokens: int, *,
     lives. What the person asked last goes whole after the checkpoint when
     the cut left it behind.
     """
+    from .mincmd import scrub_ephemeral_images
+    messages = scrub_ephemeral_images(messages)
     head = 0
     while head < len(messages) and messages[head].get("role") in {"system", "developer"}:
         head += 1
@@ -214,6 +221,8 @@ def _is_request(message: dict) -> bool:
 
 
 def _history(messages: list[dict], options: dict) -> list[dict] | None:
+    from .mincmd import scrub_ephemeral_images
+    messages = scrub_ephemeral_images(messages)
     result = _run("historial", messages, options)
     if result is None:
         return None

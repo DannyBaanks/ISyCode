@@ -47,7 +47,7 @@ class ToolExecutionService:
         # inyecta el panel como browser_host (core nunca importa Qt).
         self.browser_enabled = False
         self.browser_host = None
-        self._browser_snapshot = None
+        self._browser_snapshots = {}  # por pestaña: refs/generation no se mezclan
         self.settings = ToolSettings(self.workspace)
         self.proposals = ProposalService(self.workspace)
         self.on_event = None
@@ -205,7 +205,7 @@ class ToolExecutionService:
             from core.isycode_tools import MUTATING_ISYCODE_TOOLS as _MUT
             if mode == "plan" and name in _MUT:
                 return self._deny("PLAN_MODE_WRITE_DENIED",
-                                  "PLAN no abre ni actúa en el navegador; "
+                                  "PLAN no abre, actúa, captura ni cierra en el navegador; "
                                   "leer/estado solo sobre página ya aprobada.")
             if not self.settings.enabled(name):
                 return self._deny("TOOL_DISABLED",

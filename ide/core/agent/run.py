@@ -23,7 +23,7 @@ from ..resident import ResidentReader
 from ..tool_execution import ToolExecutionService
 from .. import isycompact
 from ..mincmd import (PROJECT_BOOTSTRAP, compact_history, compact_payload, context_budget, estimate_tokens, page_lines, root_schemas,
-                      translate as translate_root)
+                      scrub_ephemeral_images, translate as translate_root)
 from ..token_usage import compact_tokens, normalize_usage
 from .providers.failures import RETRY_OFFSETS, RETRY_WINDOW, failure_kind, retry_wait, wait_text
 from .providers.pace import PACE
@@ -453,23 +453,29 @@ AVAILABLE_TOOLS = [
         }
     },
     {"type": "function", "function": {"name": "isycode_browser_open",
-        "description": "Open an http/https URL in the IDE embedded ephemeral browser. New origin needs operator approval; file:// denied.",
-        "parameters": {"type": "object", "properties": {"url": {"type": "string"}},
+        "description": "Open an http/https URL in the IDE embedded ephemeral browser tab. Grant is per tab+origin+conversation; new origin in that tab needs operator approval; file:// denied. nueva=true opens a new tab; without pestana uses the active tab (or creates one).",
+        "parameters": {"type": "object", "properties": {"url": {"type": "string"}, "pestana": {"type": "string"}, "nueva": {"type": "boolean"}},
                        "required": ["url"], "additionalProperties": False}}},
     {"type": "function", "function": {"name": "isycode_browser_read",
-        "description": "Accessibility snapshot of the approved page: refs eN@generation, untrusted content delimited, <=11000 chars.",
-        "parameters": {"type": "object", "properties": {}, "additionalProperties": False}}},
+        "description": "Accessibility snapshot of the approved tab: refs eN@generation per tab, untrusted content delimited, <=11000 chars.",
+        "parameters": {"type": "object", "properties": {"pestana": {"type": "string"}}, "additionalProperties": False}}},
     {"type": "function", "function": {"name": "isycode_browser_click",
-        "description": "Click a snapshot ref (eN@generation). Needs operator approval every time; stale generation is a hard error.",
-        "parameters": {"type": "object", "properties": {"ref": {"type": "string"}},
+        "description": "Click a snapshot ref (eN@generation) in a tab. Needs operator approval every time; stale generation is a hard error.",
+        "parameters": {"type": "object", "properties": {"ref": {"type": "string"}, "pestana": {"type": "string"}},
                        "required": ["ref"], "additionalProperties": False}}},
     {"type": "function", "function": {"name": "isycode_browser_type",
-        "description": "Type text into a snapshot ref. Needs operator approval every time; password fields are denied (human takeover).",
-        "parameters": {"type": "object", "properties": {"ref": {"type": "string"}, "texto": {"type": "string"}},
+        "description": "Type text into a snapshot ref in a tab. Needs operator approval every time; password fields are denied (human takeover).",
+        "parameters": {"type": "object", "properties": {"ref": {"type": "string"}, "texto": {"type": "string"}, "pestana": {"type": "string"}},
                        "required": ["ref", "texto"], "additionalProperties": False}}},
     {"type": "function", "function": {"name": "isycode_browser_state",
-        "description": "Browser control state, current origin and granted origins for this conversation.",
-        "parameters": {"type": "object", "properties": {}, "additionalProperties": False}}},
+        "description": "Browser tabs (id, title, safe url, origin, control, grants, active) and control state for this conversation.",
+        "parameters": {"type": "object", "properties": {"pestana": {"type": "string"}}, "additionalProperties": False}}},
+    {"type": "function", "function": {"name": "isycode_browser_screenshot",
+        "description": "Screenshot of an approved tab as ONE ephemeral image to the model (sensitive fields masked first). Needs tab grant plus operator approval every time; denied in PLAN, takeover or stopped. If the model has no vision, say so honestly instead of inventing what the image shows.",
+        "parameters": {"type": "object", "properties": {"pestana": {"type": "string"}}, "additionalProperties": False}}},
+    {"type": "function", "function": {"name": "isycode_browser_close",
+        "description": "Close a browser tab and revoke its grants. Without pestana closes the active tab.",
+        "parameters": {"type": "object", "properties": {"pestana": {"type": "string"}}, "additionalProperties": False}}},
 ]
 
 
@@ -774,6 +780,9 @@ class Agent:
                     if event.kind == "text":
                         said.append(event.text)
                     elif event.kind == "completed":
+                        # Primera respuesta recibida: la captura efímera ya se
+                        # envió una vez; fuera base64 del historial en memoria.
+                        self.messages = scrub_ephemeral_images(self.messages)
                         self._writing_seconds = time.monotonic() - first if first is not None else 0.0
                         if config:
                             usage = normalize_usage(getattr(event.response, "usage", None))
@@ -804,6 +813,7 @@ class Agent:
                     "provider_wait": getattr(exc, "wait", None),
                 }
                 if wait is None:
+                    self.messages = scrub_ephemeral_images(self.messages)
                     raise
                 attempts += 1
                 self.retry_state["attempts"] = attempts
@@ -1040,11 +1050,16 @@ class Agent:
                         if hint:
                             payload["hint"] = hint
                     result_content = json.dumps(payload, ensure_ascii=False)
-                    tool_results.append({
+                    entry = {
                         "tool_call_id": tool_call.id,
                         "name": raw_call.name,
                         "content": result_content,
-                    })
+                    }
+                    if getattr(result, "images", None):
+                        # Solo al wire del provider, una vez; el payload de
+                        # texto (stdout/evidencia) nunca lleva el base64.
+                        entry["images"] = result.images
+                    tool_results.append(entry)
                     if self.emit_tool_text:
                         if result.success:
                             yield f"\n✅ {tool_call.name}: {result.stdout[:200]}"

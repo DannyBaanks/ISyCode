@@ -16,7 +16,8 @@ from pathlib import Path
 _LOCK = threading.Lock()
 GENESIS = "0" * 64
 _FIELDS = ("ts", "action", "origin", "ref", "role", "name", "url_before",
-           "url_after", "snapshot_hash", "approval", "result", "detail")
+           "url_after", "snapshot_hash", "approval", "result", "detail",
+           "tab", "image_hash", "image_bytes", "image_width", "image_height")
 
 
 def receipts_path(workspace) -> Path:
@@ -45,7 +46,10 @@ def _last_hash(path: Path) -> str:
 
 def append_receipt(workspace, *, action, origin="", ref="", role="", name="",
                    url_before="", url_after="", snapshot_hash="",
-                   approval="", result="", detail="") -> dict:
+                   approval="", result="", detail="", tab="",
+                   image_hash="", image_bytes=0, image_width=0,
+                   image_height=0) -> dict:
+    # Nunca la imagen: solo su hash y dimensiones (ver captura efímera).
     path = receipts_path(workspace)
     record = {
         "ts": datetime.now(timezone.utc).isoformat(timespec="seconds"),
@@ -56,6 +60,10 @@ def append_receipt(workspace, *, action, origin="", ref="", role="", name="",
         "snapshot_hash": str(snapshot_hash)[:64],
         "approval": str(approval)[:40], "result": str(result)[:40],
         "detail": " ".join(str(detail).split())[:300],
+        "tab": str(tab)[:40], "image_hash": str(image_hash)[:64],
+        "image_bytes": int(image_bytes) if type(image_bytes) is int else 0,
+        "image_width": int(image_width) if type(image_width) is int else 0,
+        "image_height": int(image_height) if type(image_height) is int else 0,
     }
     with _LOCK:
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -82,7 +90,9 @@ def verify_chain(path) -> tuple[bool, int, str]:
             return False, count, f"línea {number}: JSON inválido"
         if record.get("prev_hash") != prev:
             return False, count, f"línea {number}: prev_hash no encadena"
-        body = {key: record.get(key, "") for key in _FIELDS}
+        # Recibos viejos no traen campos nuevos: excluir ausentes mantiene su
+        # hash; borrar un campo de uno nuevo cambia el digest y se detecta.
+        body = {key: record[key] for key in _FIELDS if key in record}
         body["prev_hash"] = record.get("prev_hash", "")
         if _digest(body) != record.get("hash"):
             return False, count, f"línea {number}: hash no coincide (editado)"

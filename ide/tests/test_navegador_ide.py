@@ -25,6 +25,12 @@ def test_raiz_navegador_traduce_y_solo_se_ofrece_habilitada():
         "isycode_browser_open", {"url": "https://x.dev"})
     assert translate("navegador", {"accion": "click", "args": {"ref": "e2@g1"}})[0] == "isycode_browser_click"
     assert translate("navegador", {"accion": "escribir", "args": {"ref": "e1@g1", "texto": "a"}})[0] == "isycode_browser_type"
+    assert translate("navegador", {"accion": "captura", "args": {"pestana": "t2"}}) == (
+        "isycode_browser_screenshot", {"pestana": "t2"})
+    assert translate("navegador", {"accion": "cerrar", "args": {"pestana": "t2"}}) == (
+        "isycode_browser_close", {"pestana": "t2"})
+    assert translate("navegador", {"accion": "abrir", "args": {"url": "https://x.dev", "nueva": True}}) == (
+        "isycode_browser_open", {"url": "https://x.dev", "nueva": True})
     sin = {r["function"]["name"] for r in root_schemas({"read"})}
     assert "navegador" not in sin
     con = {r["function"]["name"]: r for r in root_schemas(
@@ -70,42 +76,99 @@ def test_recibos_hash_chain_y_tamper(tmp_path):
 
 
 class FakeHost:
+    """Host por pestaña: grants (conversación, pestaña, origen)."""
     available = True
+    PNG = __import__("base64").b64decode(
+        "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8Xw8AAwMCAO+ip1sAAAAASUVORK5CYII=")
 
     def __init__(self):
-        self.url = ""
-        self.generation = 1
+        self.tabs = {"t1": {"id": "t1", "url": "", "title": "Demo",
+                            "generation": 1, "takeover": False}}
+        self.active = "t1"
+        self._next = 2
         self.grants = {}
-        self.takeover = False
         self.stopped = False
         self.acts = []
         self.redirect_to = ""
 
+    @property
+    def url(self):
+        return self.tabs[self.active]["url"] if self.active in self.tabs else ""
+
+    @url.setter
+    def url(self, value):
+        self.tabs[self.active]["url"] = value
+
+    @property
+    def generation(self):
+        return self.tabs[self.active]["generation"]
+
+    @property
+    def takeover(self):
+        return self.tabs[self.active]["takeover"] if self.active in self.tabs else False
+
+    @takeover.setter
+    def takeover(self, value):
+        self.tabs[self.active]["takeover"] = value
+
+    def add_tab(self, url=""):
+        tab_id = f"t{self._next}"; self._next += 1
+        self.tabs[tab_id] = {"id": tab_id, "url": url, "title": "Demo",
+                             "generation": 1, "takeover": False}
+        return tab_id
+
     def state(self, conversation=""):
-        return {"control": "HUMANO", "takeover": self.takeover,
-                "stopped": self.stopped, "url": self.url, "title": "Demo",
-                "generation": self.generation,
-                "grants": sorted(self.grants.get(conversation, set()))}
+        tabs = [{**t, "control": "HUMANO", "active": t["id"] == self.active,
+                 "grants": sorted(self.grants.get((conversation, t["id"]), set()))}
+                for t in self.tabs.values()]
+        selected = next((t for t in tabs if t["active"]), {})
+        return {"control": "HUMANO", "takeover": bool(selected.get("takeover")),
+                "stopped": self.stopped, "url": selected.get("url", ""),
+                "title": selected.get("title", ""),
+                "generation": selected.get("generation", 0),
+                "active_tab": self.active if self.active in self.tabs else "",
+                "tabs": tabs, "grants": selected.get("grants", [])}
 
-    def has_grant(self, conversation, origin):
-        return origin in self.grants.get(conversation, set())
+    def has_grant(self, conversation, tab, origin):
+        return origin in self.grants.get((conversation, tab), set())
 
-    def add_grant(self, conversation, origin):
-        self.grants.setdefault(conversation, set()).add(origin)
+    def add_grant(self, conversation, tab, origin):
+        self.grants.setdefault((conversation, tab), set()).add(origin)
 
-    async def open(self, url, conversation):
-        self.url = self.redirect_to or url
-        self.generation += 1
-        return {"url": self.url, "title": "Demo"}
+    def set_waiting(self, waiting, tab=""):
+        pass
 
-    async def snapshot(self, conversation):
-        raw = snapshot_from_html(HTML, self.url, self.generation)
-        raw["generation"] = self.generation
+    async def open(self, url, conversation, tab="", new=False):
+        if new or not tab:
+            tab = self.add_tab()
+        self.active = tab
+        self.tabs[tab]["url"] = self.redirect_to or url
+        self.tabs[tab]["generation"] += 1
+        return {"tab": tab, "url": self.tabs[tab]["url"], "title": "Demo",
+                "generation": self.tabs[tab]["generation"]}
+
+    async def snapshot(self, conversation, tab):
+        info = self.tabs[tab]
+        raw = snapshot_from_html(HTML, info["url"], info["generation"])
+        raw["generation"] = info["generation"]
+        raw["tab"] = tab
         return raw
 
-    async def act(self, action, ref, generation, text, conversation):
+    async def act(self, action, ref, generation, text, conversation, tab):
         self.acts.append((action, ref, text))
-        return {"url": self.url}
+        return {"tab": tab, "url": self.tabs[tab]["url"]}
+
+    async def screenshot(self, conversation, tab):
+        return {"tab": tab, "url": self.tabs[tab]["url"], "title": "Demo",
+                "png": self.PNG, "width": 1, "height": 1, "masked": 1}
+
+    async def close_tab(self, conversation, tab):
+        info = self.tabs.pop(tab)
+        for key in [k for k in self.grants if k[1] == tab]:
+            del self.grants[key]
+        if self.active == tab:
+            self.active = next(iter(self.tabs), "")
+        return {"tab": tab, "url": info["url"], "closed": True}
 
 
 def make_service(tmp_path, host=None, enabled=True):
@@ -143,9 +206,15 @@ def test_gate_plan_deniega_mutantes_y_lee_solo_con_grant(tmp_path):
     assert denied.error_code == "PLAN_MODE_WRITE_DENIED"
     sin_grant = run(service, "isycode_browser_read", {}, mode="plan")
     assert sin_grant.error_code == "BROWSER_ORIGIN_NOT_GRANTED"
-    host.add_grant("conv-1", "https://example.com")
+    host.add_grant("conv-1", "t1", "https://example.com")
     ok = run(service, "isycode_browser_read", {}, mode="plan")
     assert ok.success and "NO CONFIABLE" in ok.stdout
+    # Captura expone imagen al provider: consecuente, denegada en PLAN
+    # aunque haya grant. Cerrar también muta.
+    assert run(service, "isycode_browser_screenshot", {}, mode="plan",
+               approve=approver([])).error_code == "PLAN_MODE_WRITE_DENIED"
+    assert run(service, "isycode_browser_close", {}, mode="plan",
+               approve=approver([])).error_code == "PLAN_MODE_WRITE_DENIED"
 
 
 def test_gate_abrir_pide_aprobacion_browser_y_concede_origen(tmp_path):
@@ -157,7 +226,7 @@ def test_gate_abrir_pide_aprobacion_browser_y_concede_origen(tmp_path):
              approve=approver(kinds))
     assert ok.success and kinds[0][0] == "browser"
     assert "https://example.com" in kinds[0][1]
-    assert host.has_grant("conv-1", "https://example.com")
+    assert host.has_grant("conv-1", "t1", "https://example.com")
     # Segundo abrir al mismo origen: grant vigente, sin nueva aprobación.
     kinds.clear()
     ok2 = run(service, "isycode_browser_open",
@@ -217,7 +286,7 @@ def test_gate_password_takeover_detenido_y_redirect(tmp_path):
     redirect = run(service, "isycode_browser_open",
                    {"url": "https://nuevo.example.com/"}, approve=approver([]))
     assert redirect.error_code == "BROWSER_REDIRECT_DENIED"
-    assert not host.has_grant("conv-1", "https://otro.example.net")
+    assert not host.has_grant("conv-1", "t1", "https://otro.example.net")
 
 
 def test_auto_no_aprueba_kind_browser():
@@ -245,3 +314,149 @@ def test_auto_no_aprueba_kind_browser():
         assert worker.resolve_approval(captured["id"], True)
         return await task
     assert asyncio.run(scenario()) is True
+
+
+def test_grants_aislados_por_pestana_y_estado_lista(tmp_path):
+    host, service, _snap = _open_and_read(tmp_path)  # t1 con grant example.com
+    t2 = host.add_tab("https://example.com/otra")  # mismo origen, sin grant
+    assert host.has_grant("conv-1", "t1", "https://example.com")
+    assert not host.has_grant("conv-1", t2, "https://example.com")
+    assert run(service, "isycode_browser_read",
+               {"pestana": t2}).error_code == "BROWSER_ORIGIN_NOT_GRANTED"
+    assert run(service, "isycode_browser_screenshot", {"pestana": t2},
+               approve=approver([])).error_code == "BROWSER_ORIGIN_NOT_GRANTED"
+    estado = json.loads(run(service, "isycode_browser_state", {}).stdout)
+    by_id = {t["id"]: t for t in estado["tabs"]}
+    assert by_id["t1"]["origin_granted"] is True
+    assert by_id[t2]["origin_granted"] is False
+    assert by_id[t2]["url"] == "https://example.com/otra"
+    # Abrir nueva al mismo origen pide aprobación otra vez (grant por pestaña).
+    kinds = []
+    nueva = run(service, "isycode_browser_open",
+                {"url": "https://example.com/nueva", "nueva": True},
+                approve=approver(kinds))
+    assert nueva.success and kinds and kinds[0][0] == "browser"
+    t3 = json.loads(nueva.stdout)["tab"]
+    assert t3 not in {"t1", t2}
+    assert host.has_grant("conv-1", t3, "https://example.com")
+    # Snapshot/refs de t1 no valen en t3 aunque compartan origen.
+    gen_t1 = host.tabs["t1"]["generation"]
+    stale = run(service, "isycode_browser_click",
+                {"ref": f"e5@g{gen_t1}", "pestana": t3}, approve=approver([]))
+    assert stale.error_code == "BROWSER_REF_STALE"
+
+
+def test_cerrar_pestana_revoca_grants_y_recibo(tmp_path):
+    host, service, _snap = _open_and_read(tmp_path)
+    sin_aprobar = run(service, "isycode_browser_close", {"pestana": "t1"})
+    assert sin_aprobar.error_code == "APPROVAL_REQUIRED"
+    kinds = []
+    ok = run(service, "isycode_browser_close", {"pestana": "t1"},
+             approve=approver(kinds))
+    assert ok.success and kinds[0][0] == "browser"
+    assert "t1" not in host.tabs
+    assert not host.has_grant("conv-1", "t1", "https://example.com")
+    assert run(service, "isycode_browser_read",
+               {"pestana": "t1"}).error_code == "BROWSER_TAB_NOT_FOUND"
+    records = [json.loads(x) for x in
+               receipts_path(tmp_path).read_text(encoding="utf-8").splitlines()]
+    cerrar = [r for r in records if r["action"] == "cerrar" and r["result"] == "ok"]
+    assert cerrar and cerrar[-1]["tab"] == "t1"
+    assert verify_chain(receipts_path(tmp_path))[0]
+
+
+def test_captura_exige_grant_aprobacion_y_sin_takeover(tmp_path):
+    import base64
+    import hashlib
+    host = FakeHost(); host.url = "https://example.com/"
+    service = make_service(tmp_path, host)
+    sin_grant = run(service, "isycode_browser_screenshot", {}, approve=approver([]))
+    assert sin_grant.error_code == "BROWSER_ORIGIN_NOT_GRANTED"
+    host.add_grant("conv-1", "t1", "https://example.com")
+    sin_aprobar = run(service, "isycode_browser_screenshot", {})
+    assert sin_aprobar.error_code == "APPROVAL_REQUIRED"
+    kinds = []
+    ok = run(service, "isycode_browser_screenshot", {"pestana": "t1"},
+             approve=approver(kinds))
+    assert ok.success and kinds[0][0] == "browser" and "Captura" in kinds[0][1]
+    assert ok.images and ok.images[0]["media_type"] == "image/png"
+    png = base64.b64decode(ok.images[0]["data"])
+    assert png.startswith(b"\x89PNG")
+    digest = hashlib.sha256(png).hexdigest()
+    assert ok.images[0]["sha256"] == digest
+    # Ni stdout ni recibos llevan el base64; el recibo lleva hash/dimensiones.
+    assert ok.images[0]["data"] not in ok.stdout
+    receipts = receipts_path(tmp_path).read_text(encoding="utf-8")
+    assert ok.images[0]["data"] not in receipts
+    record = [json.loads(x) for x in receipts.splitlines()
+              if json.loads(x)["action"] == "captura"][-1]
+    assert record["tab"] == "t1" and record["image_hash"] == digest
+    assert record["image_bytes"] == len(png)
+    assert record["image_width"] == 1 and record["approval"] == "approved"
+    host.takeover = True
+    assert run(service, "isycode_browser_screenshot", {},
+               approve=approver([])).error_code == "BROWSER_TAKEOVER"
+    # Estado con takeover: pestaña ciega, sin título/url/grants.
+    estado = json.loads(run(service, "isycode_browser_state", {}).stdout)
+    assert estado["tabs"][0]["url"] == "" and estado["tabs"][0]["grants"] == []
+
+
+def test_providers_forman_imagen_y_scrub_efimero():
+    import base64
+    from core.agent.providers.anthropic import AnthropicProvider
+    from core.agent.providers.base import BaseProvider, ToolCall as ProviderCall
+    from core.agent.providers.google import GoogleProvider
+    from core.agent.providers.ollama import OllamaProvider
+    from core.mincmd import (compact_history, estimate_tokens,
+                             scrub_ephemeral_images)
+    data = base64.b64encode(FakeHost.PNG).decode()
+    image = {"media_type": "image/png", "data": data, "sha256": "a" * 64,
+             "width": 1, "height": 1, "bytes": len(FakeHost.PNG)}
+    response = SimpleNamespace(content="", tool_calls=[
+        ProviderCall("c1", "navegador", {"accion": "captura"})], wire=None)
+    results = [{"tool_call_id": "c1", "name": "navegador",
+                "content": "{\"ok\": true}", "images": [image]}]
+
+    class _Base(BaseProvider):
+        async def complete(self, messages, tools=None):
+            raise NotImplementedError
+        async def stream(self, messages, tools=None):
+            yield ""
+    openai_msgs = _Base.__new__(_Base).build_tool_messages(response, results)
+    assert openai_msgs[1]["role"] == "tool"
+    assert openai_msgs[2]["content"][1]["image_url"]["url"] == \
+        f"data:image/png;base64,{data}"
+
+    anthropic_msgs = AnthropicProvider.__new__(
+        AnthropicProvider).build_tool_messages(response, results)
+    block = anthropic_msgs[1]["content"][0]["content"][1]
+    assert block == {"type": "image", "source": {
+        "type": "base64", "media_type": "image/png", "data": data}}
+
+    google = GoogleProvider.__new__(GoogleProvider)
+    google.config = SimpleNamespace(temperature=0.0, max_tokens=100,
+                                    reasoning_effort="")
+    google_msgs = google.build_tool_messages(response, results)
+    payload = google._payload(google_msgs, None)
+    parts = payload["contents"][-1]["parts"]
+    assert {"inlineData": {"mimeType": "image/png", "data": data}} in parts
+
+    ollama_msgs = OllamaProvider.__new__(OllamaProvider).build_tool_messages(
+        response, results)
+    assert ollama_msgs[-1]["images"] == [data]
+
+    for messages in (openai_msgs, anthropic_msgs, google_msgs, ollama_msgs):
+        # La imagen no infla la estimación como texto base64.
+        assert estimate_tokens(messages) < 5000
+        scrubbed = scrub_ephemeral_images(messages)
+        assert data not in json.dumps(scrubbed)
+        assert "sha256:" in json.dumps(scrubbed)
+    # Bajo presupuesto no se compacta ni se pierde antes del primer envío;
+    # al compactar de verdad, el placeholder sustituye al base64.
+    kept, report = compact_history(openai_msgs, budget_tokens=100000)
+    assert report is None and data in json.dumps(kept)
+    big = [{"role": "system", "content": "s"},
+           *[{"role": "tool", "tool_call_id": str(i), "content": "x" * 4000}
+             for i in range(20)], *openai_msgs]
+    compacted, report = compact_history(big, budget_tokens=2000)
+    assert report is not None and data not in json.dumps(compacted)

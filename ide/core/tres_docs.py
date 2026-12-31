@@ -35,7 +35,7 @@ editar(escribir|reemplazar|carpeta|quitar_carpeta|mover|borrar) ·
 ejecutar(comando|bash|verificar) · git(estado|diff|log|worktrees|ci) ·
 isymem(recordar|proyecto|ver|anotar|cerrar|guardar) ·
 isymcp(buscar|ver|usar|servidores) · sistemas(residente|escaneo|motor) ·
-navegador(abrir|leer|click|escribir|estado)
+navegador(abrir|leer|click|escribir|estado|captura|cerrar) · pestañas con args pestana/nueva; captura es imagen efímera de un solo envío
 ISyMCP reúne cientos de herramientas ya hechas y probadas. Úsalo ANTES de improvisar
 con bash cuando la tarea sea de: disco y limpieza, GitHub, video, audio e imágenes,
 navegador, iPhone, terminales, ingeniería inversa, modelos y datasets, u otros agentes.
