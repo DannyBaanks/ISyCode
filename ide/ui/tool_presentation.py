@@ -8,6 +8,8 @@ from __future__ import annotations
 import json
 import shlex
 
+from core import bash2
+
 BROAD_GLOBS = {"**/*", "**", "*", "./**/*", "./*"}
 TITLES = {"project_tree": "Árbol del proyecto", "read": "Leer archivo",
           "write": "Crear archivo", "edit": "Editar archivo", "glob": "Buscar archivos",
@@ -162,12 +164,8 @@ def present_tool(name, arguments, result=None):
         subject = "Comando: " + compact(command)
     elif name in {"bash", "host_bash"}:
         command = str(args.get("command", ""))
-        marker = "--stream "
-        if "bash2" in command and marker in command:
-            try:
-                command = shlex.split(command.rsplit(marker, 1)[1])[0]
-            except (ValueError, IndexError):
-                pass
+        inside = bash2.unwrap(command)
+        command = command if inside is None else inside
         subject = "$ " + compact(command, 300)
     else:
         subject = title + (" · " + compact(args.get("target")) if args.get("target") else "")

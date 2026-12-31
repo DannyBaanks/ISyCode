@@ -6,6 +6,7 @@ import re
 import time
 from pathlib import Path
 
+from core import bash2
 from core.ide_state import atomic_write, state_home, state_lock
 from core.processes import capture_process, ProcessFailure
 from core.runtime.base import ExecutionResult, ToolCall
@@ -134,10 +135,15 @@ async def bash(workspace, args, call_id, recipient, approve, recheck):
     if (set(args) != {"command"} or not isinstance(command, str) or not command.strip()
             or len(command) > 8192 or "\0" in command):
         return denied("Se requiere un comando Bash válido.", "INVALID_ARGUMENTS")
+    shown, tool = bash2.unwrap(command), "Bash²"
+    if shown is None:
+        shown, tool = command, "Bash"
+    elif not bash2.find():
+        return denied(bash2.MISSING, "BASH2_UNAVAILABLE")
     preview = ToolCall(BASH, {"cwd": str(workspace)}, call_id)
     preview.approval_kind = "bash"
-    preview.prepared_diff = (f"Bash sin aislamiento en {workspace}\nAcceso a red, credenciales y archivos "
-                             "con tus permisos. Los cambios son inmediatos.\n\n" + command)
+    preview.prepared_diff = (f"{tool} sin aislamiento en {workspace}\nAcceso a red, credenciales y archivos "
+                             "con tus permisos. Los cambios son inmediatos.\n\n" + shown)
     answer = await approve(preview) if approve else False
     if answer is not True and answer != "conversation":
         return denied("No se autorizó Bash.")
@@ -160,4 +166,4 @@ async def bash(workspace, args, call_id, recipient, approve, recheck):
                                                    else "conversation" if conversation else "reviewed"}})
     if not proc.stdout and not proc.stderr:
         return result
-    return await share(result, recipient, approve, call_id, f"Bash · código {proc.returncode}")
+    return await share(result, recipient, approve, call_id, f"{tool} · código {proc.returncode}")

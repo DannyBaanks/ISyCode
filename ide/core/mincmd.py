@@ -19,7 +19,8 @@ import base64
 import hashlib
 import json
 import os
-import shlex
+
+from . import bash2
 
 # raíz -> {acción: herramienta real}
 ROOT_ACTIONS: dict[str, dict[str, str]] = {
@@ -302,15 +303,7 @@ def translate(name: str, arguments: dict | None):
         command = str(args.get("command") or "").strip()
         if not command:
             raise ValueError("args de ejecutar(bash2) requiere command con la cadena && completa.")
-        quoted = shlex.quote(command)
-        args = {"command": (
-            'bash2_bin="${ISYCODE_BASH2:-}"; '
-            '[ -x "$bash2_bin" ] || bash2_bin="tools/isywatch/bash2"; '
-            '[ -x "$bash2_bin" ] || bash2_bin="$HOME/Development/ISyCo/tools/isywatch/bash2"; '
-            '[ -x "$bash2_bin" ] || bash2_bin="$(command -v bash2 || true)"; '
-            '[ -x "$bash2_bin" ] || { echo "BASH2_UNAVAILABLE: no se encontró bash2; no uses bash directo" >&2; exit 127; }; '
-            f'exec "$bash2_bin" --stream {quoted}'
-        )}
+        args = {"command": bash2.wrap(command)}
     if name == "isymem" and accion in {"cerrar", "guardar"}:
         args["kind"] = {"cerrar": "close", "guardar": "save"}[accion]
     return actions[accion], args

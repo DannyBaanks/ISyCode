@@ -291,16 +291,8 @@ def render_custom(spec: CommandSpec, args: str) -> str:
 
 def bash2_wrapped(command: str) -> str:
     """La misma envoltura fail-closed que ejecutar(bash2) del modelo."""
-    import shlex
-    quoted = shlex.quote(command)
-    return (
-        'bash2_bin="${ISYCODE_BASH2:-}"; '
-        '[ -x "$bash2_bin" ] || bash2_bin="tools/isywatch/bash2"; '
-        '[ -x "$bash2_bin" ] || bash2_bin="$HOME/Development/ISyCo/tools/isywatch/bash2"; '
-        '[ -x "$bash2_bin" ] || bash2_bin="$(command -v bash2 || true)"; '
-        '[ -x "$bash2_bin" ] || { echo "BASH2_UNAVAILABLE: no se encontró bash2; no se usó bash directo" >&2; exit 127; }; '
-        f'exec "$bash2_bin" --stream {quoted}'
-    )
+    from core import bash2
+    return bash2.wrap(command)
 
 
 # --- recibos del composer (hash-chain, sin comando ni salida en claro) ----
