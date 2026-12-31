@@ -49,6 +49,7 @@ from .panels.navegador import NavegadorPanel
 from .panels.iphone import IPhonePanel
 from .panels.subagentes import SubagentesPanel
 from .panels.plan_cola import PlanColaPanel
+from .panels.isyco_systems import CasesAuditPanel, GusPanel, HivePanel, IshypPanel
 import os
 from core.desktop_tools import talks_to_github
 from core import checkpoints as checkpoint_core
@@ -810,7 +811,13 @@ class MainWindow(QMainWindow):
         for slash, title, dest, icon, aliases in (
             ("navegador", "Navegador", "Navegador", "[o]", ("browser",)),
             ("iphone", "iPhone", "iPhone", "[#]", ()),
-            ("sistemas", "Sistemas", "Sistemas", "[*]", ("systems", "isymem", "hive", "gus", "isyco")),
+            ("sistemas", "Sistemas", "Sistemas", "[*]", ("systems", "isyco")),
+            ("ishyp", "ishyp", "ishyp", "[>]", ()),
+            ("cases", "Casos/Audit", "Casos/Audit", "[=]", ("casos",)),
+            ("audit", "Casos/Audit", "Casos/Audit", "[=]", ("auditoria",)),
+            ("hive", "Hive/isymem", "Hive/isymem", "[*]", ()),
+            ("isymem", "Hive/isymem", "Hive/isymem", "[*]", ()),
+            ("gus", "GUS", "GUS", "[*]", ()),
             ("mcp", "ISyMCP", "ISyMCP", "[*]", ("isymcp",)),
             ("git", "GitHub y Git", "GitHub", "[+]", ("github",)),
             ("diff", "Diff", "Diff", "[+/-]", ()),
@@ -818,7 +825,7 @@ class MainWindow(QMainWindow):
             ("procesos", "Procesos", "Procesos", "[>]", ("processes",)),
             ("terminal", "Terminal", "Terminal", "[>2]", ()),
             ("tools", "Herramientas", "Tool calls", "[*]", ("skills", "rtk", "herramientas")),
-            ("evidence", "Evidencia", "Evidence", "[=]", ("cases", "audit", "evidencia")),
+            ("evidence", "Evidencia", "Evidence", "[=]", ("evidencia",)),
             ("workspace", "Espacios", "Espacios", "[#]", ("context", "espacios")),
             ("settings", "Ajustes", "Ajustes", "[~]", ("ajustes", "config")),
             ("editor", "Editor", "Editor", "[=]", ()),
@@ -1187,6 +1194,16 @@ class MainWindow(QMainWindow):
 
         self.systems_panel = SystemsPanel(self.controller)
         self.panel_bar.add_panel("Sistemas", self.systems_panel, status="")
+
+        # Paneles propios ISyCo (Avanzado): lectura honesta, sin revivir nada.
+        self.ishyp_panel = IshypPanel(self.controller)
+        self.panel_bar.add_panel("ishyp", self.ishyp_panel, status="")
+        self.cases_audit_panel = CasesAuditPanel(self.controller)
+        self.panel_bar.add_panel("Casos/Audit", self.cases_audit_panel, status="")
+        self.hive_panel = HivePanel(self.controller)
+        self.panel_bar.add_panel("Hive/isymem", self.hive_panel, status="")
+        self.gus_panel = GusPanel(self.controller)
+        self.panel_bar.add_panel("GUS", self.gus_panel, status="")
 
         self.processes_panel = ProcessesPanel(self.controller)
         self.panel_bar.add_panel("Procesos", self.processes_panel, status="")

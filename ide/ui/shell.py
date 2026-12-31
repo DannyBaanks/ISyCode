@@ -22,18 +22,20 @@ NAVIGATION = [
     ("Tests", "Pruebas", "tests"), ("Evidence", "Evidencia", "evidence"),
     ("Status", "Sistema", "system"), ("Policy", "Políticas", "policy"),
     ("Navegador", "Navegador", "external"), ("iPhone", "iPhone", "external"),
+    ("ishyp", "ishyp", "eye"), ("Casos/Audit", "Casos/Audit", "evidence"),
+    ("Hive/isymem", "Hive/isymem", "system"), ("GUS", "GUS", "sparkles"),
     ("Config", "Conexiones", "provider"), ("Ajustes", "Ajustes", "settings"),
     ("Terminal", "Terminal", "terminal"),
 ]
 
 NAV_SECTIONS = (
     ("Trabajo", {"Conversaciones", "Editor", "GitHub", "Procesos", "Espacios", "Plan y cola", "Subagentes", "Modelo", "Sistemas"}),
-    ("Avanzado", {"ISyMCP", "Tool calls", "Tests", "Evidence", "Status", "Policy", "Terminal", "Navegador", "iPhone"}),
+    ("Avanzado", {"ISyMCP", "Tool calls", "Tests", "Evidence", "Status", "Policy", "Terminal", "Navegador", "iPhone", "ishyp", "Casos/Audit", "Hive/isymem", "GUS"}),
     ("Cuenta", {"Config", "Ajustes"}),
 )
 PRIMARY_TITLES = ("Conversaciones", "Editor", "GitHub", "Procesos", "Espacios",
                   "Plan y cola", "Subagentes", "Modelo", "Sistemas")
-ADVANCED_TITLES = ("ISyMCP", "Tool calls", "Tests", "Evidence", "Status", "Policy", "Terminal", "Navegador", "iPhone")
+ADVANCED_TITLES = ("ISyMCP", "Tool calls", "Tests", "Evidence", "Status", "Policy", "Terminal", "Navegador", "iPhone", "ishyp", "Casos/Audit", "Hive/isymem", "GUS")
 FOOTER_TITLES = ("Config", "Ajustes")
 NAV_WIDTH = 264
 NAV_COMPACT_WIDTH = 58
