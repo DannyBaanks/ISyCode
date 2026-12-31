@@ -10,7 +10,8 @@ from pathlib import Path
 
 from core import desktop_tools as desktop
 from core import isycompact
-from core.policy import RuntimeLayer
+from core.browser_snapshot import BROWSER_TOOLS
+from core.policy import PolicyDecision, RuntimeLayer
 from core.proposals import ProposalError, ProposalService
 from core.resident import ResidentReader, SelfScanner
 from core.runtime.base import ExecutionResult, ToolCall
@@ -42,6 +43,11 @@ class ToolExecutionService:
         self.policy = policy
         self.runtimes = runtimes
         self.desktop_enabled = False
+        # Navegador embebido: solo el host Qt con WebEngine lo enciende e
+        # inyecta el panel como browser_host (core nunca importa Qt).
+        self.browser_enabled = False
+        self.browser_host = None
+        self._browser_snapshot = None
         self.settings = ToolSettings(self.workspace)
         self.proposals = ProposalService(self.workspace)
         self.on_event = None
@@ -190,6 +196,25 @@ class ToolExecutionService:
         )
 
     def _gate(self, name, arguments, mode, actor, plan):
+        if name in BROWSER_TOOLS:
+            if not self.browser_enabled or self.browser_host is None or actor != "AGENT":
+                return self._deny("UNAVAILABLE_TOOL",
+                                  "Navegador disponible solo en la IDE con QtWebEngine.")
+            if mode not in {"plan", "coder"}:
+                return self._deny("INVALID_MODE", "El modo del agente no es válido.")
+            from core.isycode_tools import MUTATING_ISYCODE_TOOLS as _MUT
+            if mode == "plan" and name in _MUT:
+                return self._deny("PLAN_MODE_WRITE_DENIED",
+                                  "PLAN no abre ni actúa en el navegador; "
+                                  "leer/estado solo sobre página ya aprobada.")
+            if not self.settings.enabled(name):
+                return self._deny("TOOL_DISABLED",
+                                  "La herramienta está desactivada en este proyecto.")
+            # Red explícita y acotada: la policy genérica NETWORK sigue denegada;
+            # la única salida es este navegador efímero con grant por origen +
+            # aprobación por acción (core/browser_gate.py) y recibos.
+            return PolicyDecision(True, RuntimeLayer.LAYER_A,
+                                  "Navegador embebido: origen concedido + aprobación por acción")
         if name in {desktop.CI, desktop.BASH} or name.startswith("local_"):
             if not self.desktop_enabled or actor != "AGENT" or mode not in {"plan", "coder"}:
                 return self._deny("UNAVAILABLE_TOOL", "Disponible solo en el IDE.")
@@ -419,6 +444,9 @@ class ToolExecutionService:
                 result = ExecutionResult(True, stdout=json.dumps(guidance, ensure_ascii=False))
             elif name == "resident_scan":
                 result = ExecutionResult(True, stdout=json.dumps(SelfScanner(self.workspace).scan(), ensure_ascii=False))
+            elif name in BROWSER_TOOLS:
+                from core.browser_gate import execute_browser
+                result = await execute_browser(self, name, arguments, call_id, approve)
             elif name in READONLY_ISYCODE_TOOLS:
                 memory_access = None
                 if self._requests_shared_memory(name, arguments):

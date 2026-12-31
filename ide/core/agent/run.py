@@ -452,12 +452,30 @@ AVAILABLE_TOOLS = [
             }
         }
     },
+    {"type": "function", "function": {"name": "isycode_browser_open",
+        "description": "Open an http/https URL in the IDE embedded ephemeral browser. New origin needs operator approval; file:// denied.",
+        "parameters": {"type": "object", "properties": {"url": {"type": "string"}},
+                       "required": ["url"], "additionalProperties": False}}},
+    {"type": "function", "function": {"name": "isycode_browser_read",
+        "description": "Accessibility snapshot of the approved page: refs eN@generation, untrusted content delimited, <=11000 chars.",
+        "parameters": {"type": "object", "properties": {}, "additionalProperties": False}}},
+    {"type": "function", "function": {"name": "isycode_browser_click",
+        "description": "Click a snapshot ref (eN@generation). Needs operator approval every time; stale generation is a hard error.",
+        "parameters": {"type": "object", "properties": {"ref": {"type": "string"}},
+                       "required": ["ref"], "additionalProperties": False}}},
+    {"type": "function", "function": {"name": "isycode_browser_type",
+        "description": "Type text into a snapshot ref. Needs operator approval every time; password fields are denied (human takeover).",
+        "parameters": {"type": "object", "properties": {"ref": {"type": "string"}, "texto": {"type": "string"}},
+                       "required": ["ref", "texto"], "additionalProperties": False}}},
+    {"type": "function", "function": {"name": "isycode_browser_state",
+        "description": "Browser control state, current origin and granted origins for this conversation.",
+        "parameters": {"type": "object", "properties": {}, "additionalProperties": False}}},
 ]
 
 
 DEFAULT_SYSTEM_PROMPT = """You are the ISyCode IDE agent.
 
-You see only eight root commands (buscar, leer, editar, ejecutar, git, isymem, isymcp, sistemas), each with an accion and args. Everything else is discovered progressively: isymcp(accion="buscar", args={"query": "..."}) finds hub tools, isymcp(accion="ver") fetches one exact schema, isymcp(accion="usar") executes it via ISyMCP Hub. Tool results arrive compacted with an omission marker; repeat narrower to see the rest.
+You see only nine root commands (buscar, leer, editar, ejecutar, git, isymem, isymcp, sistemas, navegador when the IDE enables it), each with an accion and args. Everything else is discovered progressively: isymcp(accion="buscar", args={"query": "..."}) finds hub tools, isymcp(accion="ver") fetches one exact schema, isymcp(accion="usar") executes it via ISyMCP Hub. Tool results arrive compacted with an omission marker; repeat narrower to see the rest.
 You have access to a sandboxed environment + ISyMCP Hub + OpenISy-style guided motors:
 - File operations (project_tree, read, write, edit, glob, grep)
 - Guided composite motors (isycode_motor) that run multi-step work for you in 1 call:
@@ -636,6 +654,10 @@ class Agent:
             from ..desktop_tools import CI
             tools = tools + [t for t in self.tool_execution.settings.desktop()
                              if self.ctx.mode == "coder" or t["function"]["name"] == CI]
+        if not getattr(self.tool_execution, "browser_enabled", False):
+            # Sin host Qt + WebEngine la raiz navegador ni se ofrece (TUI incluido).
+            from ..browser_snapshot import BROWSER_TOOLS
+            denied = denied | BROWSER_TOOLS
         allowed = {tool["function"]["name"] for tool in tools
                    if tool["function"]["name"] not in denied
                    and self.tool_execution.settings.enabled(tool["function"]["name"])}

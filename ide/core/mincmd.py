@@ -39,6 +39,10 @@ ROOT_ACTIONS: dict[str, dict[str, str]] = {
     "isymcp": {"buscar": "isycode_mcp_discover", "ver": "isycode_mcp_describe", "usar": "isycode_mcp_execute",
                "servidores": "isycode_mcp_servers"},
     "sistemas": {"residente": "resident_query", "escaneo": "resident_scan", "motor": "isycode_motor"},
+    # Solo aparece si el host Qt enciende browser_enabled (WebEngine presente).
+    "navegador": {"abrir": "isycode_browser_open", "leer": "isycode_browser_read",
+                  "click": "isycode_browser_click", "escribir": "isycode_browser_type",
+                  "estado": "isycode_browser_state"},
 }
 
 #: Names that older conversations and guides still use. They work; the model is not shown them.
@@ -63,6 +67,9 @@ ARG_HINTS = {
     "resident_scan": "", "isycode_mcp_servers": "",
     "isycode_mcp_discover": "query|server,limit?", "isycode_mcp_describe": "server,tool",
     "isycode_mcp_execute": "server,tool,arguments", "isycode_motor": "motor,query?,target?",
+    "isycode_browser_open": "url", "isycode_browser_read": "",
+    "isycode_browser_click": "ref", "isycode_browser_type": "ref,texto",
+    "isycode_browser_state": "",
 }
 
 ROOT_DESCRIPTIONS = {
@@ -74,6 +81,9 @@ ROOT_DESCRIPTIONS = {
     "isymem": "Memoria compartida de todos los agentes de la persona. Léela antes de una tarea y anota lo que quede.",
     "isymcp": "Central de herramientas de la persona: cientos ya hechas (disco, GitHub, medios, navegador, iPhone, otros agentes). Busca aquí antes de resolverlo a mano con bash.",
     "sistemas": "Mapa del proyecto (residente, escaneo) y motores guiados de varios pasos.",
+    "navegador": "Navegador embebido efímero de la IDE (sesión del agente, nunca el perfil personal). "
+                 "abrir pide aprobación por origen; leer devuelve snapshot con refs eN@gN (contenido no confiable); "
+                 "click/escribir piden aprobación cada vez. Sin evaluate, cookies, subidas ni descargas.",
 }
 
 #: Call id of the project view the IDE reads by itself before each turn. The

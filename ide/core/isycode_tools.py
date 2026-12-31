@@ -39,6 +39,8 @@ READONLY_ISYCODE_TOOLS = {
     "isycode_motor",
     "isycode_attachment_inspect",
     "isycode_see_image",
+    "isycode_browser_read",
+    "isycode_browser_state",
 }
 
 MUTATING_ISYCODE_TOOLS = {
@@ -48,6 +50,9 @@ MUTATING_ISYCODE_TOOLS = {
     "isycode_delete_file",
     "isycode_mcp_execute",
     "isycode_isymem_note",
+    "isycode_browser_open",
+    "isycode_browser_click",
+    "isycode_browser_type",
 }
 
 ALL_ISYCODE_TOOLS = READONLY_ISYCODE_TOOLS | MUTATING_ISYCODE_TOOLS
