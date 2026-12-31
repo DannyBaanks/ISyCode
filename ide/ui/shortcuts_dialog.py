@@ -19,6 +19,7 @@ SHORTCUTS = (
     ("Composer", "/", "Comandos slash con autocompletado"),
     ("Composer", "@", "Adjuntar archivo del workspace"),
     ("Composer", "!", "Shell bash2 con aprobación y recibo"),
+    ("Composer", "/checkpoints · /undo · /redo", "Timeline de checkpoints por turno (undo/redo con aprobacion, nunca a ciegas)"),
     ("Composer", "Tab", "Completar sugerencia del composer"),
     ("Agente", "Ctrl+M / Shift+Tab", "Alternar Plan / Coder"),
     ("Agente", "Alt+. / Alt+,", "Subir o bajar esfuerzo"),

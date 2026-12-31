@@ -31,6 +31,7 @@ from .panels.terminal import TerminalPanel
 from .panels.tests import TestsPanel
 from .panels.tools import ToolsPanel
 from .panels.changes import ChangesPanel
+from .panels.checkpoints import CheckpointsPanel
 from .panels.isymcp import ISyMCPControlPanel
 from .panels.workspace import WorkspacePanel
 from .shell import DesktopShell
@@ -50,6 +51,7 @@ from .panels.subagentes import SubagentesPanel
 from .panels.plan_cola import PlanColaPanel
 import os
 from core.desktop_tools import talks_to_github
+from core import checkpoints as checkpoint_core
 from core import pr_review
 from core.provider_service import ModelPingStore, PingResult, ProviderService
 from core.ui_preferences import UiPreferences
@@ -796,6 +798,15 @@ class MainWindow(QMainWindow):
             "Expande esta idea con opciones y riesgos: " + a) if a.strip() else
             self.chat.add_system_message("Uso: /idea <idea>"),
             icon="[*]", category="Agente", args_hint="<idea>", needs_args=True)
+        add("checkpoints", "Checkpoints: timeline undo/redo por turno",
+            lambda _a="": self._command_checkpoints(), icon="[<<]",
+            category="Workspace", aliases=("checkpoint",), live=True)
+        add("undo", "Undo del ultimo turno (abre Checkpoints, no a ciegas)",
+            lambda _a="": self._command_checkpoints("undo"), icon="[<<]",
+            category="Workspace", aliases=("deshacer",), live=True)
+        add("redo", "Redo del ultimo undo (abre Checkpoints, no a ciegas)",
+            lambda _a="": self._command_checkpoints("redo"), icon="[>>]",
+            category="Workspace", aliases=("rehacer",), live=True)
         for slash, title, dest, icon, aliases in (
             ("navegador", "Navegador", "Navegador", "[o]", ("browser",)),
             ("iphone", "iPhone", "iPhone", "[#]", ()),
@@ -851,6 +862,50 @@ class MainWindow(QMainWindow):
             registry.register(spec)
         self._command_registry = registry
         return registry
+
+    def _command_checkpoints(self, action="") -> None:
+        self._show_destination("Checkpoints")
+        if action == "undo":
+            record = self.checkpoints_panel.select_latest(state="applied")
+        elif action == "redo":
+            record = self.checkpoints_panel.select_latest(state="undone")
+        else:
+            record = self.checkpoints_panel.select_latest()
+        if action and record is None:
+            self.chat.add_system_message(
+                f"[<<] No hay checkpoint para {action} en este workspace.")
+        elif action:
+            self.chat.add_system_message(
+                f"[<<] /{action} no ejecuta a ciegas: revisa el diff en "
+                "Checkpoints y aprueba ahi. Solo archivos capturados del "
+                "workspace; no deshace red/GitHub/DB/procesos ni excluidos.")
+
+    def _finish_checkpoint(self, worker) -> None:
+        """Cierra el checkpoint del turno (tambien error/cancelado)."""
+        turn = getattr(worker, "checkpoint_turn", None) if worker else None
+        if turn is None:
+            return
+        worker.checkpoint_turn = None
+        try:
+            record = checkpoint_core.finish_turn(turn)
+        except Exception as exc:  # el checkpoint jamas tumba el cierre
+            record = None
+            if self._is_current_worker(worker):
+                self.chat.add_system_message(
+                    f"[<<] Checkpoint no disponible ({type(exc).__name__}); "
+                    "el turno no se bloqueo.")
+        if hasattr(self, "checkpoints_panel"):
+            self.checkpoints_panel.refresh()
+        if record is not None and self._is_current_worker(worker):
+            if record.get("completeness") != "complete":
+                self.chat.add_system_message(
+                    "[<<] Checkpoint PARTIAL/UNAVAILABLE (undo denegado): "
+                    + "; ".join(record.get("reasons") or ["incompleto"])
+                    + " · revisa /checkpoints")
+            else:
+                self.chat.add_system_message(
+                    f"[<<] Checkpoint del turno: {len(record.get('files', []))} "
+                    "archivo(s) · /checkpoints para undo/redo con aprobacion.")
 
     def _restore_draft(self, text: str) -> None:
         self.chat.input.setPlainText(text)
@@ -1164,6 +1219,14 @@ class MainWindow(QMainWindow):
 
         self.changes_panel = ChangesPanel(self.controller)
         self.changes_collapsible = self.panel_bar.add_panel("Cambios", self.changes_panel, status="")
+
+        self.checkpoints_panel = CheckpointsPanel(self.controller)
+        self.checkpoints_panel.busy_guard = lambda: self._agent_busy_for(
+            self.controller.working_dir)
+        self.checkpoints_collapsible = self.panel_bar.add_panel(
+            "Checkpoints", self.checkpoints_panel, status="")
+        self.checkpoints_panel.count_changed.connect(
+            lambda n: self.panel_bar.set_nav_badge("Checkpoints", n))
 
         self.isymcp_panel = ISyMCPControlPanel(self.controller)
         self.isymcp_collapsible = self.panel_bar.add_panel("ISyMCP", self.isymcp_panel, status="")
@@ -2505,6 +2568,8 @@ class MainWindow(QMainWindow):
         self.settings_panel.refresh()
         self.tools_panel.refresh_settings()
         self.changes_panel.refresh()
+        if hasattr(self, 'checkpoints_panel'):
+            self.checkpoints_panel.refresh()
         if hasattr(self.tests_panel, "refresh_discovery"):
             self.tests_panel.refresh_discovery()
         if hasattr(self.evidence_panel, "refresh_receipts"):
@@ -2825,6 +2890,26 @@ class MainWindow(QMainWindow):
         worker.steer_applied.connect(lambda text, w=worker: (self.chat.mark_steer_applied(text), self._sync_plan_queue_ui()) if self._is_current_worker(w) else None)
         worker.steer_leftover.connect(lambda text, w=worker: self._on_steer_leftover(text, w))
         worker.finished.connect(lambda w=worker: self._worker_finished(w))
+        same_folder = [w for w in others if Path(w.working_dir).resolve()
+                       == self.controller.working_dir.resolve()]
+        for other in same_folder:
+            checkpoint_core.mark_overlapped(
+                getattr(other, "checkpoint_turn", None))
+        try:
+            worker.checkpoint_turn = checkpoint_core.begin_turn(
+                self.controller.working_dir, session=self._session_id or "",
+                prompt=prompt, provider=str(provider), model=str(model),
+                overlapped=bool(same_folder))
+            if not worker.checkpoint_turn.complete:
+                self.chat.add_system_message(
+                    "[<<] Checkpoint de este turno sera PARTIAL (undo "
+                    "denegado): " + "; ".join(worker.checkpoint_turn.reasons[:5])
+                    + " · el turno sigue igual.")
+        except Exception as exc:  # captura fail-closed, turno no bloqueado
+            worker.checkpoint_turn = None
+            self.chat.add_system_message(
+                f"[<<] Checkpoint no disponible ({type(exc).__name__}); "
+                "el turno sigue sin undo de archivos.")
         worker.start()
         self.conversations_panel.set_current(self._session_id, str(self.controller.working_dir.resolve()),
                                              reveal=creating)
@@ -3096,6 +3181,7 @@ class MainWindow(QMainWindow):
         self.conversations_panel.refresh()
 
     def _worker_finished(self, worker=None) -> None:
+        self._finish_checkpoint(worker or self._worker)
         self._expire_approvals(worker or self._worker)
         if worker is not None:
             key = self._worker_key(worker.working_dir, worker.session_id)
