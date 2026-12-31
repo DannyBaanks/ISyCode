@@ -13,11 +13,11 @@ from pathlib import Path
 
 import psutil
 
-from core import isycompact
+from core import compact_receipts, isycompact
 from core.agent.diagnostics import agent_failure
 from core.agent.providers.base import sanitize_openai_messages
 from core.ide_state import project_state
-from core.mincmd import PROJECT_BOOTSTRAP, scrub_ephemeral_images, translate
+from core.mincmd import PROJECT_BOOTSTRAP, estimate_tokens, scrub_ephemeral_images, translate
 from core.resident.store import utc_now
 
 
@@ -244,6 +244,12 @@ class ConversationStore:
                     kind TEXT NOT NULL, payload TEXT NOT NULL, created TEXT NOT NULL
                 );
             """)
+            turn_cols = {row[1] for row in db.execute("PRAGMA table_info(turns)")}
+            if "through_seq" not in turn_cols:
+                # A compaction turn carries the folded wire and no messages of
+                # its own: through_seq is the last message it already covers,
+                # so wire_history does not re-append the whole transcript.
+                db.execute("ALTER TABLE turns ADD COLUMN through_seq INTEGER NOT NULL DEFAULT 0")
             cols = {row[1] for row in db.execute("PRAGMA table_info(sessions)")}
             for name, decl in (("branch", "TEXT NOT NULL DEFAULT ''"),
                                ("pr_number", "INTEGER"),
@@ -437,7 +443,7 @@ class ConversationStore:
         format share this history, so changing model or provider midway loses nothing."""
         family = wire_family(protocol)
         with self._connection() as db:
-            rows = db.execute("SELECT id,wire,protocol,status FROM turns WHERE session=? AND id!=? AND status!='running' ORDER BY created DESC,rowid DESC",
+            rows = db.execute("SELECT id,wire,protocol,status,through_seq FROM turns WHERE session=? AND id!=? AND status!='running' ORDER BY created DESC,rowid DESC",
                               (session, exclude_turn)).fetchall()
             for row in rows:
                 if wire_family(row["protocol"]) != family:
@@ -448,6 +454,7 @@ class ConversationStore:
                 if not history:
                     continue
                 last = db.execute("SELECT MAX(seq) FROM messages WHERE turn=?", (row["id"],)).fetchone()[0] or 0
+                last = max(last, row["through_seq"] if "through_seq" in row.keys() else 0)
                 if row["status"] != "completed" and history[-1].get("role") == "user" and isinstance(history[-1].get("content"), str) \
                         and not history[-1]["content"].startswith("[host]"):
                     # It ended before any tool: its partial text is only in the messages.
@@ -502,6 +509,45 @@ class ConversationStore:
         with self._connection() as db:
             db.execute("UPDATE turns SET status=?,wire=?,updated=? WHERE id=? AND status='running'",
                        (status, json.dumps(wire, ensure_ascii=False), utc_now(), turn))
+
+    def save_compaction(self, session: str, wire: list[dict], protocol: str,
+                        payload: dict) -> str:
+        """Persist a manual /compact as its own completed turn.
+
+        The original messages and turn wires stay untouched (nothing is
+        deleted or rewritten): the new turn's wire is the folded history
+        the next turn sends, through_seq marks what it already covers, and
+        the compaction event carries the capsule the GUI replays. Refused
+        while a turn of this conversation is really running.
+        """
+        wire = scrub_ephemeral_images(
+            [message for message in (wire or []) if message.get("role") != "system"])
+        if not wire:
+            raise ValueError("La compactación no produjo historial; no se guardó nada.")
+        identifier, now = uuid.uuid4().hex, utc_now()
+        with self._connection() as db:
+            db.execute("BEGIN IMMEDIATE")
+            if not db.execute("SELECT id FROM sessions WHERE id=?", (session,)).fetchone():
+                raise ValueError("La conversación no existe.")
+            running = db.execute(
+                "SELECT status,pid,process_start FROM turns WHERE session=? AND status='running'",
+                (session,)).fetchall()
+            if any(self._still_running(row) for row in running):
+                raise ValueError("Esta conversación tiene un turno corriendo; espera a que termine o deténlo antes de /compact.")
+            through = db.execute(
+                "SELECT MAX(seq) FROM messages WHERE session=?", (session,)).fetchone()[0] or 0
+            db.execute(
+                "INSERT INTO turns(id,session,status,pid,process_start,provider,model,created,updated,protocol,wire,through_seq)"
+                " VALUES(?,?,'completed',?,?,?,?,?,?,?,?,?)",
+                (identifier, session, os.getpid(), self._process_start(os.getpid()),
+                 "isycompact", "determinista (sin IA)", now, now, protocol,
+                 json.dumps(wire, ensure_ascii=False), through))
+            event = {**payload, "type": "compaction", "through_seq": through}
+            db.execute("INSERT INTO events(session,turn,kind,payload,created) VALUES(?,?,?,?,?)",
+                       (session, identifier, "compaction",
+                        json.dumps(event, ensure_ascii=False), now))
+            db.execute("UPDATE sessions SET updated=? WHERE id=?", (now, session))
+        return identifier
 
     def can_resume(self, session: str, turn: str, prompt: str) -> bool:
         """Only resume the actual failed attempt, never a matching old prompt."""
@@ -583,7 +629,7 @@ class ConversationStore:
             # events.turn references turns: a pre-turn failure still gets a
             # minimal failed turn row so its diagnostic is never lost.
             turn_id, now = uuid.uuid4().hex, utc_now()
-            db.execute("INSERT INTO turns VALUES (?,?,?,?,?,?,?,?,?,?,?)",
+            db.execute("INSERT INTO turns(id,session,status,pid,process_start,provider,model,created,updated,protocol,wire) VALUES (?,?,?,?,?,?,?,?,?,?,?)",
                        (turn_id, session, "failed", os.getpid(), self._process_start(os.getpid()),
                         "", "", now, now, "", "[]"))
             db.execute("INSERT INTO events(session,turn,kind,payload,created) VALUES(?,?,?,?,?)",
@@ -654,6 +700,31 @@ class _ResponseBuffer:
             pass  # still pending: the next flush retries it and reports the failure
 
 
+def _capsule_text(messages: list[dict] | None) -> str:
+    """The checkpoint summary inside a folded history, tags stripped."""
+    for message in messages or []:
+        content = message.get("content")
+        if isinstance(content, str) and "<conversation-checkpoint>" in content:
+            text = content.split("<conversation-checkpoint>", 1)[1]
+            text = text.split("</conversation-checkpoint>", 1)[0]
+            return text.replace("<summary>", "").replace("</summary>", "").strip()
+    return ""
+
+
+def _with_focus(messages: list[dict], focus: str) -> list[dict]:
+    """Keep the person's focus inside the capsule the model reads next."""
+    out = []
+    for message in messages:
+        content = message.get("content")
+        if isinstance(content, str) and "</conversation-checkpoint>" in content:
+            note = ("\n## Foco pedido al compactar (manual, /compact)\n"
+                    f"- {focus}\n")
+            message = {**message, "content": content.replace(
+                "</conversation-checkpoint>", note + "</conversation-checkpoint>", 1)}
+        out.append(message)
+    return out
+
+
 class ConversationService:
     """Run one agent turn with durable messages and a cross-process turn lease."""
 
@@ -686,7 +757,98 @@ class ConversationService:
         if text:
             texto_path = isycompact.write_full_text(self.compact_dir, session, text)
         compacted = isycompact.compact_history(history, texto_path=texto_path)
-        return compacted if compacted is not None else history
+        if compacted is None:
+            return history
+        try:  # accounting never breaks the turn, like usage events
+            compact_receipts.append_receipt(
+                self.store.workspace, trigger="auto-turno", session=session,
+                result="applied", capsule=_capsule_text(compacted),
+                checkpoint_file=str(texto_path or ""), checkpoint_text=text or "",
+                messages_before=len(history), messages_after=len(compacted),
+                tokens_before_est=estimate_tokens(history),
+                tokens_after_est=estimate_tokens(compacted))
+        except Exception:
+            pass
+        return compacted
+
+    def compact_now(self, session: str, focus: str = "") -> dict:
+        """Manual /compact: fold this conversation now, with a receipt.
+
+        Same mechanism as the auto-compact (isycompact checkpoint + full
+        numbered text on disk, no model), scaled to this history instead
+        of waiting for the auto ceiling. Fail-closed: disabled/missing
+        engine, no checkpoint file, or a result that does not shrink all
+        raise ValueError with the reason and leave the saved history
+        exactly as it was. The original messages are never deleted; the
+        folded wire is what the next turn sends. ``focus`` is kept inside
+        the capsule the model reads next turn (the deterministic engine
+        does not select by it, and the GUI says so).
+        """
+        focus = " ".join(str(focus or "").split())[:500]
+        row = next((item for item in self.store.list() if item["id"] == session), None)
+        if row is None:
+            raise ValueError("La conversación no existe; abre una antes de /compact.")
+        if self.store.turn_status(session) == "running":
+            raise ValueError("Esta conversación tiene un turno corriendo; espera a que termine o deténlo antes de /compact.")
+        protocol = row.get("protocol") or ""
+        history = self.store.wire_history(session, protocol)
+        before_chars = len(json.dumps(history, ensure_ascii=False))
+        before_tokens = estimate_tokens(history) if history else 0
+
+        def refuse(reason: str):
+            try:
+                compact_receipts.append_receipt(
+                    self.store.workspace, trigger="manual", session=session,
+                    result="refused", detail=reason, focus=focus,
+                    messages_before=len(history), messages_after=len(history),
+                    tokens_before_est=before_tokens, tokens_after_est=before_tokens)
+            except Exception:
+                pass  # the refusal itself is the message; receipt is evidence
+            raise ValueError(reason + " Historial intacto, no se compactó nada.")
+
+        if len(history) < 4 or before_chars < 6_000:
+            refuse(f"Nada que compactar todavía: {len(history)} mensajes, ~{before_tokens} tokens estimados.")
+        reason = isycompact.unavailable_reason()
+        if reason:
+            refuse(f"No puedo compactar: {reason}.")
+        text = isycompact.full_text(history)
+        texto_path = (isycompact.write_full_text(self.compact_dir, session, text)
+                      if text else None)
+        if not texto_path:
+            refuse("No pude guardar el texto completo numerado en disco; sin checkpoint citable no compacto.")
+        limite = min(96_000, max(6_000, before_chars // 2))
+        compacted = isycompact.compact_history(
+            history, texto_path=texto_path, limite_chars=limite,
+            reciente_chars=max(2_000, limite // 3),
+            max_chars=min(12_000, max(2_000, limite // 6)))
+        capsule = _capsule_text(compacted) if compacted else ""
+        after_tokens = estimate_tokens(compacted) if compacted else before_tokens
+        if not compacted or not capsule or after_tokens >= before_tokens:
+            refuse("isycompact no redujo este historial (sin cápsula o sin ahorro); el texto completo sí quedó guardado en " + str(texto_path) + ".")
+        if focus:
+            compacted = _with_focus(compacted, focus)
+            capsule = _capsule_text(compacted)
+            after_tokens = estimate_tokens(compacted)
+        payload = {
+            "trigger": "manual", "focus": focus, "capsule": capsule[:24_000],
+            "checkpoint_path": str(texto_path),
+            "messages_before": len(history), "messages_after": len(compacted),
+            "tokens_before_est": before_tokens, "tokens_after_est": after_tokens,
+        }
+        turn = self.store.save_compaction(session, compacted, protocol, payload)
+        receipt, receipt_error = {}, ""
+        try:
+            receipt = compact_receipts.append_receipt(
+                self.store.workspace, trigger="manual", session=session,
+                result="applied", focus=focus, capsule=capsule,
+                checkpoint_file=str(texto_path), checkpoint_text=text or "",
+                messages_before=len(history), messages_after=len(compacted),
+                tokens_before_est=before_tokens, tokens_after_est=after_tokens)
+        except Exception as exc:  # compaction stands; say the receipt failed
+            receipt_error = f"{type(exc).__name__}: {exc}"
+        return {**payload, "turn": turn, "receipt_hash": receipt.get("hash", ""),
+                "receipt_path": str(compact_receipts.receipts_path(self.store.workspace)),
+                "receipt_error": receipt_error}
 
     async def run_agent(self, agent, prompt: str, attachments: list[str] | None = None):
         config = agent.ctx.provider_config or agent.provider_registry.get_config(agent.ctx.provider_name, agent.ctx.model or None)

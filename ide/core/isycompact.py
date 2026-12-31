@@ -49,6 +49,20 @@ def binary_path() -> Path | None:
     return Path(found) if found else None
 
 
+def unavailable_reason() -> str | None:
+    """Why compaction cannot run, in words for the person, or None if it can.
+
+    Fail-closed callers show this instead of compacting in silence or
+    dropping history: disabled and missing-binary are different fixes.
+    """
+    if os.environ.get("ISYCODE_ISYCOMPACT", "1").strip() == "0":
+        return "isycompact está apagado (ISYCODE_ISYCOMPACT=0)"
+    if binary_path() is None:
+        return ("no se encontró el binario isycompact (ni en el repo, ni en el "
+                "bundle, ni en el PATH; ISYCODE_ISYCOMPACT_BIN lo puede apuntar)")
+    return None
+
+
 def _run(mode: str, messages: list[dict], options: dict) -> subprocess.CompletedProcess | None:
     binary = binary_path()
     if binary is None:
@@ -154,14 +168,20 @@ def read_full_text(directory: str, stem: str, path: object) -> str | None:
     return None if text is None else re.sub("[\r\x0b\x0c\x1c-\x1e\x85\u2028\u2029]", " ", text)
 
 
-def compact_history(messages: list[dict], *, texto_path: str | Path | None = None) -> list[dict] | None:
+def compact_history(messages: list[dict], *, texto_path: str | Path | None = None,
+                    limite_chars: int | None = None, reciente_chars: int | None = None,
+                    max_chars: int | None = None) -> list[dict] | None:
     """System, checkpoint and recent messages, or None to send as-is.
 
     Limits come from the environment so a small-window provider (the
     Adaption ceiling that motivated this) can tighten them without code:
     ISYCODE_ISYCOMPACT_LIMITE_CHARS / _RECIENTE_CHARS / _MAX_CHARS.
+    Explicit limits are the manual /compact: the person asked now, so the
+    ceiling scales to this history instead of waiting for the auto one.
     """
-    def limit(name: str, default: int) -> int:
+    def limit(name: str, default: int, explicit: int | None) -> int:
+        if explicit is not None and explicit > 0:
+            return explicit
         try:
             value = int(os.environ.get(name, ""))
         except ValueError:
@@ -169,9 +189,9 @@ def compact_history(messages: list[dict], *, texto_path: str | Path | None = Non
         return value if value > 0 else default
 
     return _history(messages, {
-        "max-chars": limit("ISYCODE_ISYCOMPACT_MAX_CHARS", 12_000),
-        "limite-chars": limit("ISYCODE_ISYCOMPACT_LIMITE_CHARS", 96_000),
-        "reciente-chars": limit("ISYCODE_ISYCOMPACT_RECIENTE_CHARS", 32_000),
+        "max-chars": limit("ISYCODE_ISYCOMPACT_MAX_CHARS", 12_000, max_chars),
+        "limite-chars": limit("ISYCODE_ISYCOMPACT_LIMITE_CHARS", 96_000, limite_chars),
+        "reciente-chars": limit("ISYCODE_ISYCOMPACT_RECIENTE_CHARS", 32_000, reciente_chars),
         "herramienta-chars": 6_000,
         "texto": texto_path,
     })

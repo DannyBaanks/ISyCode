@@ -2595,6 +2595,46 @@ class ChatPanel(QWidget):
         self._insert(label)
         self._scroll_to_bottom()
 
+    def add_compact_capsule(self, title: str, body: str) -> QFrame:
+        """The /compact capsule: what was folded, visible and expandable.
+
+        Header and the first lines always show; the full deterministic
+        summary is one tap away instead of flooding the transcript.
+        """
+        card = QFrame(self)
+        card.setObjectName("approvalCard")
+        card.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred)
+        box = QVBoxLayout(card)
+        box.setContentsMargins(14, 10, 14, 10)
+        box.setSpacing(8)
+        hdr = QLabel(title)
+        hdr.setObjectName("approvalTitle")
+        hdr.setTextFormat(Qt.TextFormat.PlainText)
+        _shrinkable(hdr)
+        box.addWidget(hdr)
+        preview = body if len(body) <= 1200 else body[:1200].rstrip() + "…"
+        label = QLabel(preview)
+        label.setObjectName("compactCapsuleBody")
+        label.setTextFormat(Qt.TextFormat.PlainText)
+        label.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        _shrinkable(label)
+        label.setStyleSheet(f"color: {theme.TEXT_DIM}; font-size: 12px;")
+        box.addWidget(label)
+        card.capsule_body = label
+        if preview != body:
+            toggle = QPushButton("Ver cápsula completa")
+            toggle.setProperty("variant", "primary")
+            def flip(_checked=False, btn=toggle, lab=label, full=body, short=preview):
+                expanded = lab.text() == full
+                lab.setText(short if expanded else full)
+                btn.setText("Ver cápsula completa" if expanded else "Ocultar cápsula")
+            toggle.clicked.connect(flip)
+            card.capsule_toggle = toggle
+            box.addWidget(toggle)
+        self._insert(card)
+        self._scroll_to_bottom()
+        return card
+
     def add_recovery_card(
         self,
         title: str,

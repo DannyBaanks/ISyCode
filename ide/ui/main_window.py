@@ -631,6 +631,65 @@ class MainWindow(QMainWindow):
         if (arg or "").strip():
             self.conversations_panel.search.setText(arg.strip())
 
+    def _command_compact(self, arg=""):
+        """/compact [foco]: isycompact ahora, con cápsula y recibo.
+
+        No reintenta ningún prompt (eso sigue en la tarjeta de recuperación
+        y en compact_first): pliega el historial guardado de esta
+        conversación, deja el original intacto y el siguiente turno envía
+        la cápsula + lo reciente. Fail-closed: el error dice la razón.
+        """
+        if not self._session_id:
+            self.chat.add_system_message(
+                "[~] /compact necesita una conversación guardada: envía un mensaje o abre una en Conversaciones. No se compactó nada.")
+            return
+        if self._running_worker(self.controller.working_dir, self._session_id):
+            self.chat.add_system_message(
+                "[~] /compact espera a que termine el turno de esta conversación; tu historial quedó intacto.")
+            return
+        from core.conversations import ConversationService
+        try:
+            result = ConversationService(self.controller.conversations).compact_now(
+                self._session_id, focus=(arg or "").strip())
+        except ValueError as exc:
+            self.chat.add_system_message(f"[~] {exc}")
+            return
+        except Exception as exc:
+            self.chat.add_system_message(
+                f"[~] /compact falló: {type(exc).__name__}: {exc} · Historial intacto, no se compactó nada.")
+            return
+        self._draw_compaction(result, live=True)
+        self._total_tokens_estimated = result["tokens_after_est"]
+        self._update_context_meter(self._total_tokens_estimated)
+        try:
+            self.conversations_panel.refresh()
+        except Exception:
+            pass
+
+    def _draw_compaction(self, payload: dict, *, live: bool = False) -> None:
+        """One capsule card, same live and on replay after a restart."""
+        before, after = payload.get("tokens_before_est", 0), payload.get("tokens_after_est", 0)
+        saved = round(100 * (before - after) / before) if before else 0
+        lines = [f"~{before:,} → ~{after:,} tokens estimados (−{saved}%) · "
+                 f"{payload.get('messages_before', '?')} → {payload.get('messages_after', '?')} mensajes en el wire",
+                 "Historial original intacto en esta conversación; el siguiente turno envía la cápsula + lo reciente."]
+        if payload.get("checkpoint_path"):
+            lines.append(f"Texto completo numerado (citable por línea): {payload['checkpoint_path']}")
+        if payload.get("focus"):
+            lines.append(f"Foco guardado en la cápsula para el modelo: {payload['focus']} "
+                         "(isycompact es determinista: no selecciona por el foco)")
+        if live and payload.get("receipt_hash"):
+            lines.append(f"Recibo hash-chain: {payload['receipt_hash'][:16]}… en {payload.get('receipt_path', 'compact-receipts.jsonl')}")
+        elif live and payload.get("receipt_error"):
+            lines.append(f"Ojo: compactó, pero el recibo no se pudo escribir: {payload['receipt_error']}")
+        elif not live:
+            lines.append("Recibo en .isycode-ide/compact-receipts.jsonl (hash-chain).")
+        body = "\n".join(lines)
+        if payload.get("capsule"):
+            body += "\n\n" + str(payload["capsule"])
+        self.chat.add_compact_capsule(
+            "[~] Compactado con isycompact (sin IA) · cápsula", body)
+
     def _refresh_command_registry(self):
         registry = CommandRegistry()
         add = registry.add
@@ -652,8 +711,8 @@ class MainWindow(QMainWindow):
             category="Sesión", aliases=("cola",), args_hint="[texto]", live=True)
         add("stop", "Detener agente en ejecución", lambda _a="": self._stop_agent(),
             icon="[#]", category="Sesión", aliases=("detener",), live=True)
-        add("compact", "Compactar y reintentar", lambda _a="": self._retry_last_prompt(self._last_prompt, compact=True),
-            icon="[~]", category="Sesión", aliases=("compactar",))
+        add("compact", "Compactar historial ahora (isycompact, con recibo)", self._command_compact,
+            icon="[~]", category="Sesión", aliases=("compactar",), args_hint="[foco]")
         add("retry", "Reintentar último mensaje", lambda _a="": self._retry_last_prompt(self._last_prompt),
             icon="[>]", category="Sesión", aliases=("reintentar",))
         add("resume", "Continuar turno cortado", lambda _a="": self._retry_last_prompt(self._last_prompt, resume=True),
@@ -1320,6 +1379,8 @@ class MainWindow(QMainWindow):
                 self.chat.end_assistant_stream(self._reasoning_status(item))
             elif item["type"] == "agent_failed":
                 self.chat.add_system_message(item.get("code", "AGENT_INTERNAL_ERROR") + " · " + item.get("message", "") + " · paso " + str(item.get("step", "?")))
+            elif item["type"] == "compaction":
+                self._draw_compaction(item)
             elif item["type"] == "command_decided":
                 self.chat.add_system_message("Comando · " + _status_es(item.get("status", "desconocido")) + " · permiso " + item.get("scope", "sin permiso"))
         if decisions:
@@ -1440,11 +1501,28 @@ class MainWindow(QMainWindow):
         # interleaving, render it once after the prompt instead of duplicating
         # steers before or after that merged row.
         replayed = set()
+        # A /compact turn has no messages: its capsule draws where it
+        # happened (through_seq), not piled after the whole transcript,
+        # and its folded wire is never replayed as if it were new text.
+        compactions = []
+        for turn_id, entries in list(events_by_turn.items()):
+            found = [e["payload"] for e in entries
+                     if e["payload"].get("type") == "compaction"]
+            if found:
+                compactions.append((found[0].get("through_seq") or 0, found[0]))
+                events_by_turn.pop(turn_id, None)
+        compactions.sort(key=lambda item: item[0])
+        all_compactions = list(compactions)
+        def flush_compactions(before_seq=None):
+            while compactions and (before_seq is None or compactions[0][0] < before_seq):
+                _through, payload = compactions.pop(0)
+                add(None, partial(self._draw_compaction, payload))
         running = getattr(self._worker, "saved_turn_id", "") if trail is not None else ""
         if trail is not None and not running and status == "running" and transcript:
             running = transcript[-1].get("turn") or ""  # begun this very instant
         running_drawn = False
         for item in transcript:
+            flush_compactions(item.get("seq") or 0)
             content = item.get("content") or ""
             turn = item.get("turn") or ""
             tokens += max(1, len(content) // 4) if content else 0
@@ -1473,6 +1551,7 @@ class MainWindow(QMainWindow):
             elif item["role"] == "assistant":
                 entries = events_by_turn.pop(turn, []) if turn else []
                 add(record, partial(replay, replay_segments(wires.get(turn, []), entries), entries, content))
+        flush_compactions()
         for turn, entries in events_by_turn.items():
             if turn != running:
                 add(None, partial(replay, replay_segments(wires.get(turn, []), entries), entries))
@@ -1481,6 +1560,13 @@ class MainWindow(QMainWindow):
             add({"role": "user", "content": last_user_prompt},
                 partial(self.chat.add_user_message, last_user_prompt, attachments=getattr(self._worker, "attachments", None) or None),
                 opens=True)
+        if all_compactions:
+            # The meter estimates what the next turn sends: the capsule plus
+            # whatever was said after it, not the whole original transcript.
+            through, payload = all_compactions[-1]
+            tokens = payload.get("tokens_after_est") or tokens
+            tokens += sum(max(1, len(item.get("content") or "") // 4)
+                          for item in transcript if (item.get("seq") or 0) > through)
         self.chat.show_saved_turns([(records, partial(_draw_all, steps)) for records, steps in turns])
         self._last_prompt = last_user_prompt
         self.controller.ui_state_bus.emit("session_changed", session=session_id)
