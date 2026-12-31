@@ -84,6 +84,8 @@ QLabel#ideBrand {{ color: {TEXT}; font-size: 16px; font-weight: 600; padding-rig
 QFrame#ideNavigation {{ background: {SIDEBAR}; border-right: 1px solid {BORDER_SOFT}; }}
 QFrame#ideNavigation QWidget, QFrame#ideNavigation QListWidget {{ background: transparent; }}
 QFrame#ideNavigationSeparator {{ background: {BORDER_SOFT}; border: none; margin: 4px 6px; }}
+QScrollArea#ideAdvancedList, QWidget#ideAdvancedRows {{ background: transparent; border: none; }}
+QLabel#navigationSection {{ color: {TEXT_FAINT}; font-size: 12px; font-weight: 500; }}
 QPushButton#ideNavigationItem {{
     text-align: left; padding: 7px 10px; background: transparent;
     color: {TEXT_DIM}; border: none; border-radius: 8px; min-height: 18px;

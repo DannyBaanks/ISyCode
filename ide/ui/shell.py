@@ -5,38 +5,41 @@ from __future__ import annotations
 from PySide6.QtCore import Qt, Signal, QSize
 from PySide6.QtGui import QPainter
 from PySide6.QtWidgets import (QButtonGroup, QFrame, QHBoxLayout, QLabel,
-                               QPushButton, QSizePolicy, QSplitter,
+                               QPushButton, QScrollArea, QSizePolicy, QSplitter,
                                QStackedWidget, QTabWidget, QVBoxLayout, QWidget)
 
 from .icons import icon
 from .panels.collapsible import CollapsiblePanel
 
 
+# Every destination has its own symbol: with the narrow rail the icon is all there is.
 NAVIGATION = [
     ("Conversaciones", "Conversación", "chat"), ("Editor", "Código", "code"),
-    ("GitHub", "Git", "github"), ("Procesos", "Procesos", "eye"),
-    ("Espacios", "Espacios", "system"), ("Plan y cola", "Plan y cola", "tests"),
+    ("GitHub", "Git", "github"), ("Procesos", "Procesos", "run"),
+    ("Espacios", "Espacios", "find-folder"), ("Plan y cola", "Plan y cola", "ok"),
     ("Subagentes", "Subagentes", "sparkles"),
     ("Modelo", "Modelo", "provider"), ("Sistemas", "Sistemas", "system"),
     ("ISyMCP", "ISyMCP", "mcp"), ("Tool calls", "Herramientas", "tools"),
+    ("Navegador", "Navegador", "external"), ("iPhone", "iPhone", "eye"),
+    ("Checkpoints", "Checkpoints", "refresh"),
     ("Tests", "Pruebas", "tests"), ("Evidence", "Evidencia", "evidence"),
-    ("Status", "Sistema", "system"), ("Policy", "Políticas", "policy"),
-    ("Navegador", "Navegador", "external"), ("iPhone", "iPhone", "external"),
-    ("ishyp", "ishyp", "eye"), ("Casos/Audit", "Casos/Audit", "evidence"),
-    ("Hive/isymem", "Hive/isymem", "system"), ("GUS", "GUS", "sparkles"),
-    ("Config", "Conexiones", "provider"), ("Ajustes", "Ajustes", "settings"),
-    ("Terminal", "Terminal", "terminal"),
+    ("Terminal", "Terminal", "terminal"), ("Policy", "Políticas", "lock"),
+    ("Status", "Estado", "laptop"),
+    ("ishyp", "ishyp", "play"), ("Casos/Audit", "Casos/Audit", "tag"),
+    ("Hive/isymem", "Hive/isymem", "book"), ("GUS", "GUS", "star"),
+    ("Config", "Conexiones", "user"), ("Ajustes", "Ajustes", "settings"),
 ]
 
-NAV_SECTIONS = (
-    ("Trabajo", {"Conversaciones", "Editor", "GitHub", "Procesos", "Espacios", "Plan y cola", "Subagentes", "Modelo", "Sistemas"}),
-    ("Avanzado", {"ISyMCP", "Tool calls", "Tests", "Evidence", "Status", "Policy", "Terminal", "Navegador", "iPhone", "ishyp", "Casos/Audit", "Hive/isymem", "GUS"}),
-    ("Cuenta", {"Config", "Ajustes"}),
-)
 PRIMARY_TITLES = ("Conversaciones", "Editor", "GitHub", "Procesos", "Espacios",
                   "Plan y cola", "Subagentes", "Modelo", "Sistemas")
-ADVANCED_TITLES = ("ISyMCP", "Tool calls", "Tests", "Evidence", "Status", "Policy", "Terminal", "Navegador", "iPhone", "ishyp", "Casos/Audit", "Hive/isymem", "GUS")
+ADVANCED_GROUPS = (
+    ("Agente", ("ISyMCP", "Tool calls", "Navegador", "iPhone", "Checkpoints")),
+    ("Proyecto", ("Tests", "Evidence", "Terminal", "Policy", "Status")),
+    ("ISyCo", ("ishyp", "Casos/Audit", "Hive/isymem", "GUS")),
+)
+ADVANCED_TITLES = tuple(title for _group, titles in ADVANCED_GROUPS for title in titles)
 FOOTER_TITLES = ("Config", "Ajustes")
+NAV_SECTIONS = (("Trabajo", set(PRIMARY_TITLES)), ("Avanzado", set(ADVANCED_TITLES)), ("Cuenta", set(FOOTER_TITLES)))
 NAV_WIDTH = 264
 NAV_COMPACT_WIDTH = 58
 
@@ -64,6 +67,25 @@ class _PageStack(QStackedWidget):
         if page is not None:
             size.setWidth(max(page.minimumWidth(), page.minimumSizeHint().width()))
         return size
+
+
+class _AdvancedList(QScrollArea):
+    """The advanced pages scroll inside the rail: opening them never makes the window taller."""
+
+    def __init__(self, content, parent=None):
+        super().__init__(parent)
+        self.setObjectName("ideAdvancedList")
+        self.setFrameShape(QFrame.Shape.NoFrame)
+        self.setWidgetResizable(True)
+        self.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Maximum)
+        self.setWidget(content)
+
+    def sizeHint(self):
+        return QSize(super().sizeHint().width(), self.widget().sizeHint().height())
+
+    def minimumSizeHint(self):
+        return QSize(0, 96)     # about three rows, so what is below still fits
 
 
 class DesktopShell(QWidget):
@@ -134,12 +156,19 @@ class DesktopShell(QWidget):
         self.advanced_button.setAccessibleName("Avanzado")
         self.advanced_button.clicked.connect(lambda: self.set_advanced_visible(not self.advanced_box.isVisible()))
         nav.addWidget(self.advanced_button)
-        self.advanced_box = QWidget()
-        advanced = QVBoxLayout(self.advanced_box)
+        rows = QWidget()
+        rows.setObjectName("ideAdvancedRows")
+        advanced = QVBoxLayout(rows)
         advanced.setContentsMargins(10, 0, 0, 4)
         advanced.setSpacing(2)
-        for title in ADVANCED_TITLES:
-            advanced.addWidget(nav_button(title))
+        for group, titles in ADVANCED_GROUPS:
+            heading = QLabel(group)
+            heading.setObjectName("navigationSection")
+            heading.setContentsMargins(12, 8, 0, 2)
+            advanced.addWidget(heading)
+            for title in titles:
+                advanced.addWidget(nav_button(title))
+        self.advanced_box = _AdvancedList(rows)
         self.advanced_box.setVisible(False)
         nav.addWidget(self.advanced_box)
         separator = QFrame()
@@ -325,6 +354,8 @@ class DesktopShell(QWidget):
             self.set_advanced_visible(False)
         if title in self.nav_buttons:
             self.nav_buttons[title].setChecked(True)
+            if title in ADVANCED_TITLES:
+                self.advanced_box.ensureWidgetVisible(self.nav_buttons[title], 0, 24)
         elif location == "group":
             self.nav_buttons["Status"].setChecked(True)
         if previous and previous is not panel:
