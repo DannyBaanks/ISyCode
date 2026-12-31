@@ -32,6 +32,8 @@ from PySide6.QtWidgets import (
     QHBoxLayout,
     QLabel,
     QLineEdit,
+    QListWidget,
+    QListWidgetItem,
     QMenu,
     QPlainTextEdit,
     QPushButton,
@@ -254,9 +256,23 @@ class PromptComposer(QPlainTextEdit):
         self._history_index = -1
         self._current_draft = ""
         self.last_typed = float("-inf")
-        self.setPlaceholderText("Pregunta, pega una foto (Ctrl+V) o arrastra archivos…")
+        self.setPlaceholderText("Pregunta · / comandos · @archivo · !shell · pega una foto…")
         self.setTabChangesFocus(True)
+        # Autocompletado de gramática: MainWindow inyecta el proveedor
+        # (registro único de comandos + archivos del workspace).
+        self._suggestion_provider = None
+        self._suggestions: list[dict] = []
+        self._suggestion_popup = QListWidget(self.window())
+        self._suggestion_popup.setObjectName("composerSuggestions")
+        self._suggestion_popup.setWindowFlags(Qt.WindowType.ToolTip)
+        self._suggestion_popup.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self._suggestion_popup.setMouseTracking(True)
+        self._suggestion_popup.hide()
+        self._suggestion_popup.itemClicked.connect(
+            lambda item: self._accept_suggestion(self._suggestion_popup.row(item)))
         self.textChanged.connect(self._adjust_height)
+        self.textChanged.connect(self._refresh_suggestions)
+        self.cursorPositionChanged.connect(self._refresh_suggestions)
         self.setFixedHeight(self.MIN_H)
 
     def focusInEvent(self, event) -> None:  # noqa: N802 (Qt API)
@@ -264,6 +280,7 @@ class PromptComposer(QPlainTextEdit):
         self.focus_changed.emit(True)
 
     def focusOutEvent(self, event) -> None:  # noqa: N802 (Qt API)
+        self._hide_suggestions()
         super().focusOutEvent(event)
         self.focus_changed.emit(False)
 
@@ -312,9 +329,90 @@ class PromptComposer(QPlainTextEdit):
         if self.height() != target:
             self.setFixedHeight(target)
 
+    # --- autocompletado / @ ! -------------------------------------------
+    def set_suggestion_provider(self, provider) -> None:
+        self._suggestion_provider = provider
+
+    def suggestions_visible(self) -> bool:
+        return self._suggestion_popup.isVisible()
+
+    def _refresh_suggestions(self) -> None:
+        if self._suggestion_provider is None or not self.hasFocus():
+            self._hide_suggestions(); return
+        try:
+            rows = self._suggestion_provider(
+                self.toPlainText(), self.textCursor().position()) or []
+        except Exception:
+            rows = []
+        self._suggestions = list(rows)[:12]
+        if not self._suggestions:
+            self._hide_suggestions(); return
+        popup = self._suggestion_popup
+        popup.clear()
+        for row in self._suggestions:
+            detail = row.get("detail", "")
+            label = row.get("label", "") + (f"  ·  {detail}" if detail else "")
+            item = QListWidgetItem(label)
+            item.setToolTip(detail or label)
+            popup.addItem(item)
+        popup.setCurrentRow(0)
+        width = max(320, min(640, self.width()))
+        height = min(320, 8 + 30 * len(self._suggestions))
+        popup.setFixedSize(width, height)
+        anchor = self.mapToGlobal(QPoint(0, 0))
+        popup.move(anchor.x(), max(0, anchor.y() - height - 6))
+        popup.show(); popup.raise_()
+
+    def _hide_suggestions(self) -> None:
+        self._suggestions = []
+        self._suggestion_popup.hide()
+
+    def _move_suggestion(self, delta: int) -> bool:
+        if not self.suggestions_visible() or not self._suggestions:
+            return False
+        row = self._suggestion_popup.currentRow()
+        row = max(0, min(len(self._suggestions) - 1, row + delta))
+        self._suggestion_popup.setCurrentRow(row)
+        return True
+
+    def _accept_suggestion(self, index: int | None = None) -> bool:
+        if not self.suggestions_visible() or not self._suggestions:
+            return False
+        if index is None:
+            index = self._suggestion_popup.currentRow()
+        if not 0 <= index < len(self._suggestions):
+            return False
+        row = self._suggestions[index]
+        start, end = int(row.get("start", 0)), int(row.get("end", 0))
+        insert = str(row.get("insert", ""))
+        cursor = self.textCursor()
+        cursor.setPosition(max(0, min(start, len(self.toPlainText()))))
+        cursor.setPosition(max(0, min(end, len(self.toPlainText()))),
+                           QTextCursor.MoveMode.KeepAnchor)
+        cursor.insertText(insert)
+        self.setTextCursor(cursor)
+        self._hide_suggestions()
+        self.setFocus()
+        return True
+
     def keyPressEvent(self, event) -> None:
         key = event.key()
         mods = event.modifiers()
+        if self.suggestions_visible():
+            if key == Qt.Key.Key_Down and self._move_suggestion(1):
+                event.accept(); return
+            if key == Qt.Key.Key_Up and self._move_suggestion(-1):
+                event.accept(); return
+            if key in (Qt.Key.Key_Tab, Qt.Key.Key_Return, Qt.Key.Key_Enter):
+                # Enter solo completa si el token aún no es exacto; si ya es
+                # el comando completo, Enter envía (como la TUI).
+                row = self._suggestions[self._suggestion_popup.currentRow()]                     if self._suggestions else {}
+                exact = self.toPlainText().strip() == str(row.get("insert", "")).strip()
+                if key == Qt.Key.Key_Tab or not exact:
+                    if self._accept_suggestion():
+                        event.accept(); return
+            if key == Qt.Key.Key_Escape:
+                self._hide_suggestions(); event.accept(); return
         if event.text().isprintable() and event.text():
             self.last_typed = time.monotonic()
         newline_mods = (Qt.KeyboardModifier.ShiftModifier | Qt.KeyboardModifier.AltModifier
@@ -1641,6 +1739,7 @@ class ChatPanel(QWidget):
     transcript_cleared = Signal()
     #: Skip the reconnection wait (only offered when the provider allows it).
     retry_now_requested = Signal()
+    grammar_requested = Signal()  # botón [/]: paleta/registro único
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -1798,6 +1897,13 @@ class ChatPanel(QWidget):
         self.attach_button.setToolTip("Adjuntar archivos o imágenes · también puedes pegar con Ctrl+V o arrastrar")
         self.attach_button.clicked.connect(self._pick_attachments_dialog)
         tools_row.addWidget(self.attach_button)
+        self.grammar_button = QPushButton("[/]")
+        self.grammar_button.setObjectName("composerIconButton")
+        self.grammar_button.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.grammar_button.setAccessibleName("Comandos del composer")
+        self.grammar_button.setToolTip("Comandos · / slash · @archivo · !shell · Ctrl+K paleta")
+        self.grammar_button.clicked.connect(lambda _checked=False: self.grammar_requested.emit())
+        tools_row.addWidget(self.grammar_button)
         # MainWindow places the mode and model selectors here.
         self.composer_controls = QHBoxLayout()
         self.composer_controls.setSpacing(2)

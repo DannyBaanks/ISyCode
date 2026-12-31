@@ -5,7 +5,7 @@ from __future__ import annotations
 from functools import partial
 from pathlib import Path
 
-from PySide6.QtCore import Qt, QTimer, QSize, QRectF
+from PySide6.QtCore import Qt, QTimer, QSize, QRectF, QProcess
 from PySide6.QtGui import QKeySequence, QShortcut, QPixmap, QPainter, QPen, QColor
 from PySide6.QtWidgets import (QApplication, QCheckBox, QComboBox, QDialog, QFileDialog, QFrame, QHBoxLayout, QLabel,
                                 QInputDialog, QMainWindow, QMenu, QMessageBox,
@@ -52,6 +52,10 @@ from core.desktop_tools import talks_to_github
 from core import pr_review
 from core.provider_service import ModelPingStore, PingResult, ProviderService
 from core.ui_preferences import UiPreferences
+from core.composer_commands import (
+    CommandRegistry, append_receipt as append_composer_receipt,
+    bash2_wrapped, find_mentions, load_custom_commands, parse_prompt,
+    render_custom, resolve_mention, scan_workspace_files, search_files)
 from .diff import render_diff
 
 MAX_TURNS = 20
@@ -139,6 +143,10 @@ class MainWindow(QMainWindow):
         self._close_retries = 0
         self._restart_requested = False
         self._quick_open_dialog = None
+        self._command_registry = None
+        self._composer_files_cache = None
+        self._shell_process = None
+        self._shell_state = None
         self.ui_preferences = UiPreferences()
         self.controller.ui_state_bus.connect("workspace_changed", self._on_workspace_changed)
         self.controller.ui_state_bus.connect("provider_changed", lambda **_: self._refresh_provider_models())
@@ -149,6 +157,8 @@ class MainWindow(QMainWindow):
         self._build_central()
         self._build_toolbar()
         self._build_statusbar()
+        self._refresh_command_registry()
+        self.chat.input.set_suggestion_provider(self._composer_suggestions)
         self.context_menus = ContextMenus(self)
         self._populate_panels_menu()
         self._setup_shortcuts()
@@ -509,27 +519,417 @@ class MainWindow(QMainWindow):
         """Open the connections/models panel; kept as the public compatibility API."""
         self.panel_bar.show_title("Config")
 
+    # --- registro único de comandos: paleta Ctrl+K = slash = botones ---
+    def _show_panel_command(self, title):
+        return lambda _arg="": self._show_destination(title)
+
+    def _command_help(self, arg=""):
+        registry = self._refresh_command_registry()
+        rows = registry.search(arg, limit=80) if arg else registry.all()
+        lines = ["[ / ] Comandos del composer · /comando · @archivo · !shell (bash2, con aprobación)"]
+        category = None
+        for spec in rows:
+            if spec.category != category:
+                category = spec.category
+                lines.append(f"— {category}")
+            hint = f" {spec.args_hint}" if spec.args_hint else ""
+            live = " · en vivo" if spec.live else ""
+            lines.append(f"{spec.icon} /{spec.slash}{hint} · {spec.title}{live}")
+        lines.append("Custom: .isycode/commands/<nombre>.md (plantilla, sin permisos extra).")
+        self.chat.add_system_message("\n".join(lines))
+
+    def _command_status(self, arg=""):
+        running = self._running_worker(self.controller.working_dir, self._session_id)
+        self.chat.add_system_message(
+            f"[=] Sesión · workspace {self.controller.working_dir} · modo {self.controller.mode()} · "
+            f"conexión {self.provider_combo.currentData() or '—'} · modelo {self.model_combo.currentText() or '—'} · "
+            f"permisos {self._permissions} · turno {'corriendo' if running else 'listo'} · "
+            f"tokens estimados {self._total_tokens_estimated}")
+
+    def _command_doctor(self, arg=""):
+        import sys
+        self._show_destination("Status")
+        self.chat.add_system_message(
+            f"[+] Doctor local (sin red) · Python {sys.version.split()[0]} · "
+            f"workspace {self.controller.working_dir} · paneles {len(self.panel_bar.panels())} · "
+            f"comandos {len(self._refresh_command_registry().all())} · "
+            f"navegador {'sí' if getattr(self.controller, 'browser_host', None) else 'no'} · "
+            f"iPhone {'sí' if getattr(self.controller, 'iphone_host', None) else 'no'}")
+
+    def _command_permissions(self, arg=""):
+        mode = (arg or "").strip().lower()
+        aliases = {"preguntar": "ask", "normal": "normal", "catalogo": "discover",
+                   "catálogo": "discover", "auto": "auto", "ask": "ask",
+                   "discover": "discover"}
+        if not mode:
+            self.chat.add_system_message(
+                f"[!] Permisos: {self._permissions}. Uso: /permissions ask|normal|discover|auto")
+            return
+        if mode not in aliases:
+            self.chat.add_system_message("Uso: /permissions ask|normal|discover|auto")
+            return
+        self._choose_permissions(aliases[mode])
+
+    def _command_models(self, arg=""):
+        wanted = (arg or "").strip()
+        if wanted and self.model_combo.findText(wanted) >= 0:
+            self.model_combo.setCurrentText(wanted)
+            self.chat.add_system_message(f"[=] Modelo: {wanted}")
+            return
+        self._show_destination("Modelo")
+        if wanted:
+            self.chat.add_system_message(f"Modelo «{wanted}» no está en la conexión actual; elige en Modelo/Conexiones.")
+
+    def _command_sessions(self, arg=""):
+        self._show_destination("Conversaciones")
+        if (arg or "").strip():
+            self.conversations_panel.search.setText(arg.strip())
+            self.conversations_panel.search.setFocus()
+
+    def _command_steer(self, arg=""):
+        text = (arg or "").strip()
+        if not text:
+            self.chat.add_system_message("Uso: /steer <instrucción para el siguiente paso>")
+            return
+        running = self._running_worker(self.controller.working_dir, self._session_id)
+        if running is None:
+            self._handle_prompt_submitted(text)
+        elif running.queue_steer(text):
+            self.chat.add_steer_queued(text)
+        else:
+            self._restore_draft("/steer " + text)
+            self.chat.add_system_message("Cola de steer llena (8); tu texto quedó en la caja.")
+
+    def _command_queue(self, arg=""):
+        text = (arg or "").strip()
+        if text:
+            self._command_steer(text)
+            return
+        queue = getattr(self.chat, "_steer_queue", [])
+        self.chat.add_system_message(
+            "[>] Cola steer: " + (" · ".join(queue) if queue else "vacía"))
+
+    def _command_plan(self, arg=""):
+        self._set_mode("plan")
+        if (arg or "").strip():
+            self._handle_prompt_submitted(arg.strip())
+
+    def _command_open_file(self, arg=""):
+        wanted = (arg or "").strip().lstrip("@")
+        if not wanted:
+            self.open_quick_open()
+            return
+        try:
+            path = resolve_mention(self.controller.working_dir, wanted)
+        except ValueError as exc:
+            self.chat.add_system_message(str(exc))
+            return
+        self._open_file(str(path.relative_to(Path(self.controller.working_dir).resolve())))
+
+    def _command_search(self, arg=""):
+        self.focus_transcript_search()
+        if (arg or "").strip():
+            self.conversations_panel.search.setText(arg.strip())
+
+    def _refresh_command_registry(self):
+        registry = CommandRegistry()
+        add = registry.add
+        panel = self._show_panel_command
+        add("help", "Ayuda de comandos", self._command_help, icon="[?]", category="Composer",
+            aliases=("ayuda", "commands"), args_hint="[filtro]", live=True)
+        add("new", "Nueva sesión", lambda _a="": self._new_session(), icon="[+]",
+            category="Sesión", aliases=("nueva",), live=True)
+        add("clear", "Limpiar historial de chat", lambda _a="": self._clear_chat(),
+            icon="[x]", category="Sesión", aliases=("limpiar",), live=True)
+        add("sessions", "Conversaciones", self._command_sessions, icon="[=]",
+            category="Sesión", aliases=("conversaciones", "resume-list"),
+            args_hint="[buscar]", live=True)
+        add("session", "Estado de la sesión", self._command_status, icon="[=]",
+            category="Sesión", aliases=("status", "usage", "quota", "estado"), live=True)
+        add("steer", "Steer al siguiente paso", self._command_steer, icon="[->]",
+            category="Sesión", args_hint="<texto>", needs_args=True, live=True)
+        add("queue", "Cola de steer", self._command_queue, icon="[>]",
+            category="Sesión", aliases=("cola",), args_hint="[texto]", live=True)
+        add("stop", "Detener agente en ejecución", lambda _a="": self._stop_agent(),
+            icon="[#]", category="Sesión", aliases=("detener",), live=True)
+        add("compact", "Compactar y reintentar", lambda _a="": self._retry_last_prompt(self._last_prompt, compact=True),
+            icon="[~]", category="Sesión", aliases=("compactar",))
+        add("retry", "Reintentar último mensaje", lambda _a="": self._retry_last_prompt(self._last_prompt),
+            icon="[>]", category="Sesión", aliases=("reintentar",))
+        add("resume", "Continuar turno cortado", lambda _a="": self._retry_last_prompt(self._last_prompt, resume=True),
+            icon="[>]", category="Sesión", aliases=("continuar",))
+        add("models", "Modelos", self._command_models, icon="[=]", category="Modelo",
+            aliases=("model", "modelo", "modelos"), args_hint="[modelo]", live=True)
+        add("providers", "Configurar conexiones y modelos…", lambda _a="": self.open_providers(),
+            icon="[*]", category="Modelo", aliases=("keys", "accounts", "conexiones"), live=True)
+        add("effort", "Cambiar el effort del modelo…",
+            lambda _a="": self.effort_chip.open() if hasattr(self, "effort_chip") else None,
+            icon="[~]", category="Modelo", live=True)
+        add("plan", "Modo PLAN", self._command_plan, icon="[=]", category="Agente",
+            args_hint="[tarea]", live=True)
+        add("coder", "Modo CODER", lambda _a="": self._set_mode("coder"), icon="[>]",
+            category="Agente", live=True)
+        add("mode", "Alternar modo PLAN / CODER", lambda _a="": self._toggle_mode(),
+            icon="[~]", category="Agente", aliases=("modo",), live=True)
+        add("permissions", "Permisos de aprobación", self._command_permissions, icon="[!]",
+            category="Agente", aliases=("permisos",), args_hint="[ask|normal|discover|auto]", live=True)
+        add("subagent", "Subagentes", panel("Subagentes"), icon="[*]", category="Agente",
+            aliases=("subagentes", "subagents"), live=True)
+        add("review", "Pedir revisión al agente", lambda a="": self._handle_prompt_submitted(
+            "Revisa con evidencia y sin cambiar archivos: " + (a or "el cambio actual")),
+            icon="[?]", category="Agente", aliases=("revisar",), args_hint="[qué]")
+        add("idea", "Expandir una idea", lambda a="": self._handle_prompt_submitted(
+            "Expande esta idea con opciones y riesgos: " + a) if a.strip() else
+            self.chat.add_system_message("Uso: /idea <idea>"),
+            icon="[*]", category="Agente", args_hint="<idea>", needs_args=True)
+        for slash, title, dest, icon, aliases in (
+            ("navegador", "Navegador", "Navegador", "[o]", ("browser",)),
+            ("iphone", "iPhone", "iPhone", "[#]", ()),
+            ("sistemas", "Sistemas", "Sistemas", "[*]", ("systems", "isymem", "hive", "gus", "isyco")),
+            ("mcp", "ISyMCP", "ISyMCP", "[*]", ("isymcp",)),
+            ("git", "GitHub y Git", "GitHub", "[+]", ("github",)),
+            ("diff", "Diff", "Diff", "[+/-]", ()),
+            ("cambios", "Cambios", "Cambios", "[+/-]", ("changes",)),
+            ("procesos", "Procesos", "Procesos", "[>]", ("processes",)),
+            ("terminal", "Terminal", "Terminal", "[>2]", ()),
+            ("tools", "Herramientas", "Tool calls", "[*]", ("skills", "rtk", "herramientas")),
+            ("evidence", "Evidencia", "Evidence", "[=]", ("cases", "audit", "evidencia")),
+            ("workspace", "Espacios", "Espacios", "[#]", ("context", "espacios")),
+            ("settings", "Ajustes", "Ajustes", "[~]", ("ajustes", "config")),
+            ("editor", "Editor", "Editor", "[=]", ()),
+            ("tests", "Tests", "Tests", "[>]", ()),
+        ):
+            if slash not in registry.names():
+                add(slash, title, panel(dest), icon=icon, category="Paneles",
+                    aliases=tuple(a for a in aliases if a not in registry.names()), live=True)
+        # Paneles restantes como slash generado (mismo destino que el rail).
+        import re as _re, unicodedata as _ud
+        for item in self.panel_bar.panels():
+            title = item.title()
+            slug = _re.sub(r"[^a-z0-9]+", "-", _ud.normalize("NFKD", title)
+                           .encode("ascii", "ignore").decode().lower()).strip("-")
+            if slug and slug not in registry.names():
+                add(slug, self.panel_bar.display_name(title), panel(title), icon="[#]",
+                    category="Paneles", live=True)
+        add("open", "Abrir archivo del workspace", self._command_open_file, icon="[=]",
+            category="Workspace", aliases=("abrir", "readme"), args_hint="[@archivo]", live=True)
+        add("search", "Buscar en transcripts", self._command_search, icon="[?]",
+            category="Workspace", aliases=("buscar",), args_hint="[texto]", live=True)
+        add("open-workspace", "Abrir workspace…", lambda _a="": self._open_workspace(),
+            icon="[#]", category="Workspace", aliases=("open-folder",), live=True)
+        add("tree", "Mostrar/Ocultar Workspace (árbol)", lambda _a="": self._toggle_workspace(),
+            icon="[#]", category="Workspace", aliases=("arbol",), live=True)
+        add("drawer", "Mostrar/Ocultar navegación", lambda _a="": self._toggle_drawer(),
+            icon="[#]", category="Workspace", live=True)
+        add("commit", "Revisar y commitear en GitHub", lambda _a="": (
+            self._show_destination("GitHub"),
+            self.chat.add_system_message("[+/-] Commit: revisa el diff en GitHub/Cambios y confirma ahí; /commit no commitea a ciegas.")),
+            icon="[+/-]", category="Workspace", live=True)
+        add("doctor", "Diagnóstico local", self._command_doctor, icon="[+]",
+            category="Sistema", aliases=("check",), live=True)
+        add("shortcuts", "Atajos de teclado", lambda _a="": self.open_shortcuts(),
+            icon="[?]", category="Sistema", aliases=("atajos",), live=True)
+        add("close-panels", "Cerrar ventanas de panel", lambda _a="": self.close_all_panel_windows(),
+            icon="[x]", category="Sistema", live=True)
+        add("exit", "Salir de ISyCode IDE", lambda _a="": self.close(), icon="[x]",
+            category="Sistema", aliases=("quit", "salir"), live=True)
+        for spec in load_custom_commands(self.controller.working_dir, registry.names()):
+            registry.register(spec)
+        self._command_registry = registry
+        return registry
+
+    def _restore_draft(self, text: str) -> None:
+        self.chat.input.setPlainText(text)
+        self.chat.input.moveCursor(self.chat.input.textCursor().MoveOperation.End)
+        self.chat.input.setFocus()
+
+    def _dispatch_command(self, spec, args="", *, source="slash") -> bool:
+        running = self._running_worker(self.controller.working_dir, self._session_id)
+        if running is not None and not spec.live:
+            self._restore_draft(f"/{spec.slash}" + (f" {args}" if args else ""))
+            self.chat.add_system_message(
+                f"/{spec.slash} espera a que termine el turno (no interrumpe el streaming); "
+                "tu comando quedó en la caja. Los de vista/estado sí corren en vivo.")
+            return False
+        try:
+            if spec.custom:
+                append_composer_receipt(self.controller.working_dir, action="custom",
+                                        name=spec.slash, approval="user", result="expanded",
+                                        detail=source)
+                self._handle_prompt_submitted(render_custom(spec, args), expanded=True)
+            elif spec.handler is not None:
+                spec.handler(args or "")
+                append_composer_receipt(self.controller.working_dir, action="slash",
+                                        name=spec.slash, approval="user", result="ok",
+                                        detail=source)
+            return True
+        except Exception as exc:
+            append_composer_receipt(self.controller.working_dir, action="slash",
+                                    name=spec.slash, approval="user", result="error",
+                                    detail=type(exc).__name__)
+            self.chat.add_system_message(f"/{spec.slash} falló: {type(exc).__name__}: {exc}")
+            return False
+
+    def _insert_slash(self, spec) -> None:
+        self.panel_bar.show_title("Conversaciones")
+        self._restore_draft(f"/{spec.slash} ")
+
+    def _composer_suggestions(self, text: str, cursor: int) -> list[dict]:
+        before = (text or "")[:cursor]
+        registry = self._command_registry or self._refresh_command_registry()
+        import re as _re
+        slash = _re.match(r"^/([a-z0-9_-]*)$", before, _re.IGNORECASE)
+        if slash:
+            return [{"label": f"{s.icon} /{s.slash}" + (f" {s.args_hint}" if s.args_hint else ""),
+                     "detail": s.title + (" · en vivo" if s.live else "") +
+                     (f" · {s.description}" if s.description else ""),
+                     "insert": f"/{s.slash} ", "start": 0, "end": cursor}
+                    for s in registry.search(slash.group(1), limit=12)]
+        if before.startswith("!") and " " not in before:
+            return [{"label": "[>2] !shell", "detail": "bash2 con aprobación y recibo",
+                     "insert": "!", "start": 0, "end": cursor}]
+        mention = _re.search(r"(?<![\w@/])@([A-Za-z0-9_.\-/]*)$", before)
+        if mention:
+            root = str(Path(self.controller.working_dir).resolve())
+            if not self._composer_files_cache or self._composer_files_cache[0] != root:
+                self._composer_files_cache = (root, scan_workspace_files(root))
+            start = mention.start()
+            return [{"label": f"[=] @{path}", "detail": "adjuntar archivo del workspace",
+                     "insert": f"@{path} ", "start": start, "end": cursor}
+                    for path in search_files(self._composer_files_cache[1], mention.group(1))]
+        return []
+
+    def _handle_prompt_submitted(self, prompt: str, *, expanded: bool = False) -> None:
+        registry = self._refresh_command_registry() if not expanded else self._command_registry
+        parsed = parse_prompt(prompt, registry.names() if registry else ())
+        if not expanded and parsed.kind == "shell":
+            self._run_shell_command(parsed.command)
+            return
+        if not expanded and parsed.kind == "unknown_slash":
+            self._restore_draft(prompt)
+            self.chat.add_system_message(
+                f"Comando desconocido /{parsed.name} · escribe /help. No se envió al modelo.")
+            return
+        if not expanded and parsed.kind == "slash":
+            spec = registry.get(parsed.name)
+            if spec is not None:
+                self._dispatch_command(spec, parsed.args, source="slash")
+                return
+        # Prompt normal o custom expandido: @archivo adjunta de forma segura.
+        mentions = find_mentions(prompt)
+        if mentions:
+            running = self._running_worker(self.controller.working_dir, self._session_id)
+            if running is not None:
+                self._restore_draft(prompt)
+                self.chat.add_system_message("@archivo no entra como steer: espera a que termine el turno; tu texto quedó en la caja.")
+                return
+            try:
+                paths = [str(resolve_mention(self.controller.working_dir, m)) for m in mentions]
+            except ValueError as exc:
+                self._restore_draft(prompt)
+                self.chat.add_system_message(str(exc) + " · No se envió nada.")
+                return
+            pending = {str(Path(a.get("path", "")).resolve())
+                       for a in self.chat._pending_attachments if a.get("path")}
+            fresh = [p for p in paths if p not in pending]
+            if fresh:
+                self.chat.attach_files(fresh)
+            append_composer_receipt(self.controller.working_dir, action="mention",
+                                    name=",".join(mentions)[:60], approval="user",
+                                    result="attached", detail=f"{len(paths)} archivo(s)")
+        self._start_agent(prompt)
+
+    def _run_shell_command(self, command: str) -> None:
+        command = (command or "").strip()
+        if not command:
+            self.chat.add_system_message("Uso: !<comando> · corre con bash2, aprobación y recibo.")
+            return
+        if self._running_worker(self.controller.working_dir, self._session_id) is not None:
+            self._restore_draft("!" + command)
+            self.chat.add_system_message("!shell espera a que termine el turno; tu comando quedó en la caja.")
+            return
+        if self._shell_process is not None:
+            self._restore_draft("!" + command)
+            self.chat.add_system_message("Ya hay un !shell corriendo; espera a que termine.")
+            return
+        answer = QMessageBox.warning(
+            self, "¿Ejecutar !shell con bash2?",
+            f"Workspace: {self.controller.working_dir}\n\n!{command}\n\n"
+            "Corre con tus permisos normales vía bash2 --stream. La salida se te "
+            "muestra aquí y no se manda al modelo. Queda recibo hash-chain sin "
+            "guardar comando ni salida en claro. El modo auto no aprueba esto.",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.Cancel,
+            QMessageBox.StandardButton.Cancel)
+        if answer != QMessageBox.StandardButton.Yes:
+            append_composer_receipt(self.controller.working_dir, action="shell",
+                                    approval="denied", result="denied", command=command)
+            self.chat.add_system_message("[>2] !shell denegado; no se ejecutó nada.")
+            return
+        process = QProcess(self)
+        process.setWorkingDirectory(str(self.controller.working_dir))
+        process.setProcessChannelMode(QProcess.ProcessChannelMode.MergedChannels)
+        state = {"command": command, "output": bytearray(), "truncated": False}
+        self._shell_process, self._shell_state = process, state
+        timer = QTimer(self); timer.setSingleShot(True); timer.setInterval(120_000)
+        state["timer"] = timer
+        def _read():
+            chunk = bytes(process.readAllStandardOutput())
+            room = 256_000 - len(state["output"])
+            if room > 0:
+                state["output"].extend(chunk[:room])
+            if len(chunk) > room:
+                state["truncated"] = True
+        def _timeout():
+            state["timeout"] = True
+            process.kill()
+        def _finished(exit_code, _status):
+            timer.stop(); _read()
+            output = bytes(state["output"])
+            append_composer_receipt(
+                self.controller.working_dir, action="shell", approval="approved",
+                result="timeout" if state.get("timeout") else "ok" if exit_code == 0 else "error",
+                exit_code=int(exit_code), command=command, output=output,
+                detail="bash2 --stream")
+            self.chat.add_user_message("!" + command)
+            text = output.decode("utf-8", "replace")
+            shown = text[:12_000] + ("\n…[salida recortada en pantalla]" if len(text) > 12_000 or state["truncated"] else "")
+            self.chat.add_system_message(
+                f"[>2] !shell · exit {exit_code}" + (" · timeout 120s" if state.get("timeout") else "") +
+                (f"\n{shown}" if shown.strip() else "\n(sin salida)"))
+            self._shell_process = self._shell_state = None
+            process.deleteLater()
+        process.readyReadStandardOutput.connect(_read)
+        process.finished.connect(_finished)
+        timer.timeout.connect(_timeout)
+        append_composer_receipt(self.controller.working_dir, action="shell",
+                                approval="approved", result="started", command=command,
+                                detail="bash2 --stream")
+        process.start("/bin/bash", ["-lc", bash2_wrapped(command)])
+        timer.start()
+        if not process.waitForStarted(3000):
+            timer.stop(); self._shell_process = self._shell_state = None
+            append_composer_receipt(self.controller.working_dir, action="shell",
+                                    approval="approved", result="error", command=command,
+                                    detail="no arrancó")
+            self.chat.add_system_message("[>2] !shell no pudo arrancar; no se usó bash directo.")
+
     def open_quick_open(self, *, include_commands=False):
-        """Share the file scanner, labels and callbacks across Ctrl+P and Ctrl+K."""
+        """Paleta Ctrl+K/Ctrl+P: comandos del registro único + archivos."""
         from .palette import Command, QuickOpenDialog
-        commands = [
-            Command("new_session", "Nueva sesión", self._new_session, "Ctrl+N"),
-            Command("open_workspace", "Abrir workspace…", self._open_workspace, "Ctrl+O"),
-            Command("toggle_mode", "Alternar modo PLAN / CODER", self._toggle_mode, "Shift+Tab"),
-            *([Command("effort", "Cambiar el effort del modelo…", self.effort_chip.open, "Alt+. / Alt+,")]
-              if self.effort_chip.available() else []),
-            Command("providers", "Configurar conexiones y modelos…", self.open_providers, "Ctrl+Shift+P"),
-            Command("toggle_workspace", "Mostrar/Ocultar Workspace (árbol)", self._toggle_workspace, "Ctrl+B"),
-            Command("toggle_drawer", "Mostrar/Ocultar navegación", self._toggle_drawer, "Ctrl+`"),
-            Command("clear_chat", "Limpiar historial de chat", self._clear_chat),
-            Command("stop_agent", "Detener agente en ejecución", self._stop_agent, "Esc"),
-            Command("close_panels", "Cerrar ventanas de panel", self.close_all_panel_windows),
-        ]
+        registry = self._refresh_command_registry()
+        commands = []
+        for spec in registry.all():
+            def _run(_checked=False, spec=spec):
+                if spec.custom or spec.needs_args:
+                    self._insert_slash(spec)
+                else:
+                    self._dispatch_command(spec, "", source="palette")
+            commands.append(Command(
+                spec.id, f"{spec.icon} /{spec.slash} · {spec.title}", _run,
+                spec.match_text))
         for panel in self.panel_bar.panels():
             t = panel.title()
             label = self.panel_bar.display_name(t)
-            commands.append(Command(f"panel:{t}", label,
-                                    lambda title=t: self._show_destination(title), t))
             commands.append(Command(f"float:{t}", f"{label} · ventana aparte",
                                     lambda title=t: self.open_panel_window(title), t))
         dialog = QuickOpenDialog(
@@ -550,7 +950,8 @@ class MainWindow(QMainWindow):
         self.chat = ChatPanel()
         self.chat.provider_setup_requested.connect(self.open_providers)
         self.chat.change_requested.connect(self._inspect_change)
-        self.chat.prompt_submitted.connect(self._start_agent)
+        self.chat.prompt_submitted.connect(self._handle_prompt_submitted)
+        self.chat.grammar_requested.connect(self.open_command_palette)
         self.chat.message_retry_requested.connect(self._retry_from_message)
         self.chat.message_branch_requested.connect(self._branch_from_message)
         self.chat.stop_button.clicked.connect(self._stop_agent)
@@ -1980,6 +2381,8 @@ class MainWindow(QMainWindow):
         # set_current above already rebuilt the sidebar; a second refresh
         # only froze the switch (and the wipe) for another full rebuild.
         self.workspace.set_root(str(chosen))
+        self._composer_files_cache = None
+        self._refresh_command_registry()
         self.chat.bay.set_project(chosen)
         if getattr(self, "worktrees_panel", None) is not None:
             self.worktrees_panel.set_repo(str(chosen))

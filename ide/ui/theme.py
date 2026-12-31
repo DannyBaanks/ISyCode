@@ -463,6 +463,10 @@ QFrame#conversationBranchActive QPushButton#conversationBranchTitle {{ color: {T
 QPushButton#conversationPrChip {{ background: {ACCENT_DIM}; border: 1px solid {BORDER}; color: {ACCENT}; border-radius: 8px; padding: 1px 6px; font-size: {FONT_XS}px; }}
 QPushButton#conversationPrChip:disabled {{ color: {TEXT_FAINT}; background: {SURFACE_2}; }}
 QDialog#commandPalette QListWidget {{ background: {SURFACE_2}; }}
+QListWidget#composerSuggestions {{ background: {SURFACE_2}; border: 1px solid {BORDER}; border-radius: 10px; padding: 4px; outline: none; }}
+QListWidget#composerSuggestions::item {{ padding: 6px 9px; border-radius: 7px; color: {TEXT_DIM}; font-size: 13px; }}
+QListWidget#composerSuggestions::item:selected {{ background: {SURFACE_3}; color: {TEXT}; }}
+QListWidget#composerSuggestions::item:hover {{ background: {SURFACE_3}; color: {TEXT}; }}
 
 /* ChatGPT-style sidebar & vertical navigation */
 QWidget#chatgptSidebar {{
