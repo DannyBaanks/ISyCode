@@ -92,7 +92,9 @@ def compact_tool_summary(cards):
     counts = {}
     for name, arguments in cards:
         kind, icon = classify_tool(name, arguments)
-        counts[kind] = (counts.get(kind, (0, icon))[0] + 1, icon)
+        prev_count, prev_icon = counts.get(kind, (0, icon))
+        # Keep the [>2] marker when any EXECUTE in the group ran via bash2.
+        counts[kind] = (prev_count + 1, "[>2]" if "[>2]" in (prev_icon, icon) else icon)
     return " · ".join(f"{counts[k][0]} {counts[k][1]} {k}" for k in KIND_ORDER if k in counts)
 
 ERRORS = {"FILE_NOT_FOUND": "no encontrado", "PROJECT_PATH_NOT_FOUND": "no encontrada",
