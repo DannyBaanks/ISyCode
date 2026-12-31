@@ -207,7 +207,7 @@ class AgentWorker(QThread):
             mode = getattr(self, "approval_mode", "normal")
             kind = getattr(tool_call, "approval_kind", "")
             if mode == "auto":
-                if kind not in {"bash", "share_output"}:
+                if kind not in {"bash", "share_output", "browser"}:  # navegador: nunca auto
                     return True
                 # The switch of the Bash notice covers the command and what it prints.
                 if self.allow_bash_session:
@@ -308,6 +308,10 @@ class AgentWorker(QThread):
             )
             self._agent = agent
             agent.tool_execution.desktop_enabled = True
+            browser_host = getattr(self._controller, "browser_host", None)
+            if browser_host is not None and getattr(browser_host, "available", False):
+                agent.tool_execution.browser_enabled = True
+                agent.tool_execution.browser_host = browser_host
             if self.approval_mode == "ask":
                 agent.tool_execution.grants = _AskEveryTime(self._working_dir)
             agent.on_progress = self._on_progress

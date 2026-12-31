@@ -19,17 +19,18 @@ NAVIGATION = [
     ("ISyMCP", "ISyMCP", "mcp"), ("Tool calls", "Herramientas", "tools"),
     ("Tests", "Pruebas", "tests"), ("Evidence", "Evidencia", "evidence"),
     ("Status", "Sistema", "system"), ("Policy", "Políticas", "policy"),
+    ("Navegador", "Navegador", "external"),
     ("Config", "Conexiones", "provider"), ("Ajustes", "Ajustes", "settings"),
     ("Terminal", "Terminal", "terminal"),
 ]
 
 NAV_SECTIONS = (
     ("Trabajo", {"Conversaciones", "Editor", "GitHub", "Procesos", "Espacios"}),
-    ("Avanzado", {"ISyMCP", "Tool calls", "Tests", "Evidence", "Status", "Policy", "Terminal"}),
+    ("Avanzado", {"ISyMCP", "Tool calls", "Tests", "Evidence", "Status", "Policy", "Terminal", "Navegador"}),
     ("Cuenta", {"Config", "Ajustes"}),
 )
 PRIMARY_TITLES = ("Conversaciones", "Editor", "GitHub", "Procesos", "Espacios")
-ADVANCED_TITLES = ("ISyMCP", "Tool calls", "Tests", "Evidence", "Status", "Policy", "Terminal")
+ADVANCED_TITLES = ("ISyMCP", "Tool calls", "Tests", "Evidence", "Status", "Policy", "Terminal", "Navegador")
 FOOTER_TITLES = ("Config", "Ajustes")
 NAV_WIDTH = 264
 NAV_COMPACT_WIDTH = 58

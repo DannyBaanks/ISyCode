@@ -27,7 +27,12 @@ TITLES = {"project_tree": "Árbol del proyecto", "read": "Leer archivo",
           "isycode_mcp_execute": "Usar ISyMCP",
           "isycode_mkdir": "Crear carpeta",
           "isycode_move_file": "Mover archivo",
-          "isycode_delete_file": "Eliminar archivo"}
+          "isycode_delete_file": "Eliminar archivo",
+          "isycode_browser_open": "Abrir en navegador",
+          "isycode_browser_read": "Leer página (snapshot)",
+          "isycode_browser_click": "Click en navegador",
+          "isycode_browser_type": "Escribir en navegador",
+          "isycode_browser_state": "Estado del navegador"}
 ERRORS = {"FILE_NOT_FOUND": "no encontrado", "PROJECT_PATH_NOT_FOUND": "no encontrada",
           "PATH_NOT_FOUND": "no encontrada", "NOT_A_DIRECTORY": "no es una carpeta",
           "NOT_A_FILE": "no es un archivo", "PROJECT_PATH_EXCLUDED": "excluida de la vista",

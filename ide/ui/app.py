@@ -83,6 +83,7 @@ class AppController:
         self.tool_execution = ToolExecutionService(self.working_dir, self.policy_engine, self.runtime_registry)
         self.tool_settings = self.tool_execution.settings
         self.proposals = self.tool_execution.proposals
+        self.browser_host = None  # lo inyecta MainWindow si hay WebEngine
 
     # --- workspace ---------------------------------------------------
 

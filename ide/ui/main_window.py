@@ -43,6 +43,7 @@ from .panels.settings import SettingsPanel
 from .panels.modelo import ModeloPanel
 from .panels.systems import SystemsPanel
 from .panels.processes import ProcessesPanel
+from .panels.navegador import NavegadorPanel
 import os
 from core.desktop_tools import talks_to_github
 from core import pr_review
@@ -701,6 +702,13 @@ class MainWindow(QMainWindow):
         self.terminal_panel = TerminalPanel(self.controller)
         self.terminal_collapsible = self.panel_bar.add_panel(
             "Terminal", self.terminal_panel, status="")
+
+        self.navegador_panel = NavegadorPanel(self.controller)
+        self.navegador_collapsible = self.panel_bar.add_panel(
+            "Navegador", self.navegador_panel, status="")
+        # Host gráfico del navegador: solo si WebEngine está presente.
+        self.controller.browser_host = (
+            self.navegador_panel if self.navegador_panel.available else None)
 
         self.settings_panel = SettingsPanel(self.controller)
         self.settings_panel.appearance_changed.connect(self._apply_appearance)
@@ -1903,6 +1911,8 @@ class MainWindow(QMainWindow):
         chosen = Path(workspace or self.controller.working_dir).resolve()
         self.spaces_panel.bind(chosen)
         self.resident_panel.on_workspace_changed()
+        if hasattr(self, "navegador_panel"):
+            self.navegador_panel.clear_grants()  # grants no cruzan de proyecto
         if self._quick_open_dialog is not None:
             self._quick_open_dialog.reject()
         self._switch_draft(None, _payload.get("previous"))
