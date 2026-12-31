@@ -137,7 +137,7 @@ def _validate(name, arguments):
         if boton == "lock":
             return None, "", "Botón lock fuera del MVP (no bloquear el iPhone del agente)."
         if boton not in _ALLOWED_BUTTONS:
-            return None, "", "boton debe ser home|volume_up|volume_down."
+            return None, "", "botón debe ser home|volume_up|volume_down."
         return {"button": boton, "then": "none"}, f"boton={boton}", None
     if name == IPHONE_LAUNCH:
         app = str(arguments.get("app") or arguments.get("bundle") or "").strip()

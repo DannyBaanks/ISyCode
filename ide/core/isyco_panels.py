@@ -1,12 +1,12 @@
 """Lectura honesta de sistemas propios ISyCo para sus paneles de la IDE.
 
 ishyp, cases/audit, hive/isymem y GUS viven fuera del paquete de la IDE
-(la TUI en src/isycode y herramientas en ~/Development), asi que aqui solo
+(la TUI en src/isycode y herramientas en ~/Development), asi que aquí solo
 se LEEN sus estados reales: DB en modo ro, journal con cadena verificada,
 CLI isymem con argumentos exactos y settings acotados. Nada se revive, nada
 se crea: un sistema ausente/dormido/roto se muestra asi, y toda accion que
 cambiaria algo queda como accion PREPARADA (comando exacto + recibo
-hash-chain de la preparacion aprobada), nunca ejecutada desde el panel.
+hash-chain de la preparación aprobada), nunca ejecutada desde el panel.
 Sin secretos: campos en lista blanca, texto saneado y truncado.
 """
 from __future__ import annotations
@@ -60,7 +60,7 @@ def _mtime_text(path: Path, now=None) -> str:
 
 @dataclass(frozen=True)
 class PreparedAction:
-    """Accion acotada que el panel solo prepara: no se ejecuta aqui."""
+    """Accion acotada que el panel solo prepara: no se ejecuta aquí."""
     id: str
     label: str
     command: str
@@ -135,11 +135,11 @@ def read_ishyp(home=None, env=None, now=None) -> Snapshot:
     elif os.access(target, os.X_OK):
         lines.append(f"Binario: {target} (ejecutable).")
     else:
-        lines.append(f"Binario: {target} SIN permiso de ejecucion (+x); hay que lanzarlo con python3.")
+        lines.append(f"Binario: {target} SIN permiso de ejecución (+x); hay que lanzarlo con python3.")
     if not db_path.is_file():
         status = "ausente" if target is None else "dormido"
-        lines.append(f"DB: no existe {db_path}; ishyp nunca corrio aqui o su estado se movio.")
-        return Snapshot("ishyp", "ishyp", status, "Sin estado de ishyp en esta maquina", tuple(lines))
+        lines.append(f"DB: no existe {db_path}; ishyp nunca corrió aquí o su estado se movió.")
+        return Snapshot("ishyp", "ishyp", status, "Sin estado de ishyp en esta máquina", tuple(lines))
     pid = _daemon_pid(state)
     lines.append(f"Monitor: {'corriendo (pid ' + str(pid) + ')' if pid else 'apagado'}.")
     try:
@@ -158,13 +158,13 @@ def read_ishyp(home=None, env=None, now=None) -> Snapshot:
     except sqlite3.Error as exc:
         return Snapshot("ishyp", "ishyp", "roto", "La DB de ishyp no se pudo leer (solo lectura)",
                         tuple(lines + [f"Error: {clean(exc, 160)}"]))
-    lines.append(f"PRs abiertos en DB: {open_prs} (foto de la ultima sincronizacion, no GitHub en vivo).")
+    lines.append(f"PRs abiertos en DB: {open_prs} (foto de la última sincronización, no GitHub en vivo).")
     lines.append("Trabajos: " + (" · ".join(f"{k}={v}" for k, v in sorted(counts.items())) or "ninguno"))
     if last_seen:
-        lines.append(f"Ultimo worker visto: {age_text(last_seen, now)}.")
+        lines.append(f"Último worker visto: {age_text(last_seen, now)}.")
     events = state / "events.jsonl"
     if events.is_file():
-        lines.append(f"Ultimo evento registrado: {_mtime_text(events, now)}.")
+        lines.append(f"Último evento registrado: {_mtime_text(events, now)}.")
     for job in jobs:
         rows.append((f"#{job['id']}", clean(job["status"], 20),
                      clean(f"{job['repo']}#{job['number']}", 60),
@@ -178,7 +178,7 @@ def read_ishyp(home=None, env=None, now=None) -> Snapshot:
         actions.append(PreparedAction(
             "ishyp-up", "Preparar arranque del monitor", f"python3 {script} up",
             "Revive el monitor permanente de ishyp (despacho de workers). "
-            "No se ejecuta desde el panel: requiere tu aprobacion separada."))
+            "No se ejecuta desde el panel: requiere tu aprobación separada."))
     else:
         actions.append(PreparedAction(
             "ishyp-stop", "Preparar parada del monitor", f"python3 {script} stop",
@@ -187,7 +187,7 @@ def read_ishyp(home=None, env=None, now=None) -> Snapshot:
     if stale and not pid:
         ids = ", ".join(f"#{j['id']}" for j in stale)
         actions.append(PreparedAction(
-            "ishyp-stale-queue", f"Preparar revision de cola caduca ({ids})",
+            "ishyp-stale-queue", f"Preparar revisión de cola caduca ({ids})",
             f"python3 {script} status --recent 5",
             "Hay trabajos queued sin monitor que los despache. Revisar antes de "
             "arrancar: al revivir, ishyp puede despacharlos. El panel no cancela nada."))
@@ -204,7 +204,7 @@ def _case_status(case: dict) -> str:
         return clean(verdicts[-1].get("outcome") or "con veredicto", 40)
     fixes = case.get("fixes") or []
     if any(isinstance(f, dict) and f.get("merge_sha") for f in fixes):
-        return "merged (revision en main pendiente si aplica)"
+        return "merged (revisión en main pendiente si aplica)"
     if any(isinstance(f, dict) and f.get("pr_url") for f in fixes):
         return "pr_linked"
     return "fix_proposed" if fixes else "abierto"
@@ -267,17 +267,17 @@ def verify_audit_journal(path: Path, root_id: str, recent_limit=12) -> dict:
                             or body.get("sealed_sha256") != anchor[1]
                             or body.get("sealed_records") != anchor[2]
                             or body.get("workspace") != root_id):
-                        raise ValueError("ancla de segmento invalida")
+                        raise ValueError("ancla de segmento inválida")
                     previous = digest
                     continue
                 if (kind not in {"decision", "receipt"} or body.get("workspace") != root_id
                         or not isinstance(body.get("action"), str) or len(body["action"]) > 120
                         or not isinstance(body.get("request_digest"), str)
                         or len(body["request_digest"]) != 64):
-                    raise ValueError(f"identidad invalida en {file.name}:{number}")
+                    raise ValueError(f"identidad inválida en {file.name}:{number}")
                 if kind == "decision":
                     if not isinstance(body.get("authority"), bool) or body.get("sentinel") not in {"ALLOW", "DENY"}:
-                        raise ValueError("decision mal formada")
+                        raise ValueError("decisión mal formada")
                     decided.setdefault(body["request_digest"], set()).add(
                         (body["action"], body.get("owner"), body["authority"] and body["sentinel"] == "ALLOW"))
                     decisions += 1
@@ -286,7 +286,7 @@ def verify_audit_journal(path: Path, root_id: str, recent_limit=12) -> dict:
                     if (not isinstance(rid, str) or not rid or rid in receipt_ids
                             or (body["action"], body.get("owner"), True)
                             not in decided.get(body["request_digest"], set())):
-                        raise ValueError("recibo invalido, repetido o sin decision")
+                        raise ValueError("recibo inválido, repetido o sin decisión")
                     receipt_ids.add(rid)
                     receipts += 1
                 recent.append(body)
@@ -325,12 +325,12 @@ def read_cases_audit(workspace, root=None, env=None, now=None) -> Snapshot:
             store_state = "roto"
             lines.append(f"Store de casos: no se pudo leer ({clean(exc, 140)}).")
     if store_state == "ausente":
-        lines.append("Store de casos: ausente para este workspace (el codigo existe en la TUI; "
-                     "nunca se creo el store ni un caso aqui).")
+        lines.append("Store de casos: ausente para este workspace (el código existe en la TUI; "
+                     "nunca se creó el store ni un caso aquí).")
         actions.append(PreparedAction(
             "cases-create-store", "Preparar creacion del store de casos",
             "isycode (TUI) -> /cases -> crear el primer caso",
-            "Crear el store/casos requiere tu aprobacion separada; el panel no crea nada."))
+            "Crear el store/casos requiere tu aprobación separada; el panel no crea nada."))
     elif store_state == "presente":
         lines.append(f"Store de casos: presente · {len(cases)} caso(s) en este workspace.")
     for case in cases[:30]:
@@ -339,12 +339,12 @@ def read_cases_audit(workspace, root=None, env=None, now=None) -> Snapshot:
                      clean(case.get("source") or "-", 40)))
     audit = verify_audit_journal(journal, digest)
     if audit["status"] == "PASS":
-        lines.append(f"Journal de auditoria: PASS · {audit['records']} registros "
+        lines.append(f"Journal de auditoría: PASS · {audit['records']} registros "
                      f"({audit['decisions']} decisiones, {audit['receipts']} recibos), cadena integra.")
     elif audit["status"] == "NOT_VERIFIABLE":
-        lines.append("Journal de auditoria: ausente para este workspace (NOT_VERIFIABLE, no es un fallo).")
+        lines.append("Journal de auditoría: ausente para este workspace (NOT_VERIFIABLE, no es un fallo).")
     else:
-        lines.append(f"Journal de auditoria: JOURNAL_INVALID · {audit['detail']}")
+        lines.append(f"Journal de auditoría: JOURNAL_INVALID · {audit['detail']}")
     for item in reversed(audit.get("recent") or ()):
         when = age_text(item.get("time"), now) if item.get("time") else "-"
         verdict = item.get("sentinel") or item.get("outcome") or "-"
@@ -358,10 +358,10 @@ def read_cases_audit(workspace, root=None, env=None, now=None) -> Snapshot:
         status = "disponible"
     else:
         status = "presente"
-    headline = (f"{len(cases)} casos · auditoria {audit['status']}" if store_state != "ausente"
-                else f"Sin store de casos · auditoria {audit['status']}")
+    headline = (f"{len(cases)} casos · auditoría {audit['status']}" if store_state != "ausente"
+                else f"Sin store de casos · auditoría {audit['status']}")
     return Snapshot("cases", "Casos/Audit", status, headline, tuple(lines), tuple(rows),
-                    ("Tipo", "Titulo/accion", "Severidad/veredicto", "Estado/edad", "Fuente/owner"),
+                    ("Tipo", "Título/acción", "Severidad/veredicto", "Estado/edad", "Fuente/owner"),
                     tuple(actions))
 
 
@@ -387,7 +387,7 @@ def read_hive(home=None, env=None, runner=None, which=shutil.which, now=None) ->
     program = which("isymem")
     alive, verify_text, broken = [], "", False
     if not program:
-        lines.append("isymem: no esta en PATH para la IDE.")
+        lines.append("isymem: no está en PATH para la IDE.")
         broken = True
     else:
         lines.append(f"isymem: {program}.")
@@ -399,7 +399,7 @@ def read_hive(home=None, env=None, runner=None, which=shutil.which, now=None) ->
             alive = [row for row in data if isinstance(row, dict)][:64]
         except (OSError, ValueError, subprocess.TimeoutExpired) as exc:
             broken = True
-            lines.append(f"hive who: no respondio ({clean(exc, 140)}).")
+            lines.append(f"hive who: no respondió ({clean(exc, 140)}).")
         try:
             rc, out, err = runner(program, ["hive", "verify"], env, 30)
             verify_text = clean(out or err, 160)
@@ -408,7 +408,7 @@ def read_hive(home=None, env=None, runner=None, which=shutil.which, now=None) ->
                 broken = True
         except (OSError, subprocess.TimeoutExpired) as exc:
             broken = True
-            lines.append(f"hive verify: no respondio ({clean(exc, 140)}).")
+            lines.append(f"hive verify: no respondió ({clean(exc, 140)}).")
     for peer in alive:
         rows.append((clean(peer.get("nick") or peer.get("name"), 40),
                      clean(peer.get("liveness") or peer.get("state") or "alive", 20),
@@ -440,7 +440,7 @@ def read_hive(home=None, env=None, runner=None, which=shutil.which, now=None) ->
                 "corregir PATH en muse-hive-holder (incluir ~/.local/bin) y luego: "
                 "systemctl --user restart muse-hive-holder",
                 "Revive la presencia de Muse en la hive. No se ejecuta desde el "
-                "panel: requiere tu aprobacion separada."))
+                "panel: requiere tu aprobación separada."))
     if alive:
         status, headline = "disponible", f"{len(alive)} agente(s) vivo(s) en la hive"
     elif broken or holder_broken:
@@ -510,10 +510,10 @@ def read_gus(workspace, root=None, env=None, now=None) -> Snapshot:
     try:
         data = _bounded_json(gus_dir / "settings.json", 64 * 1024)
         if not isinstance(data, dict) or data.get("version") != 1:
-            raise ValueError("settings no coinciden con la version esperada")
+            raise ValueError("settings no coinciden con la versión esperada")
         settings, settings_state = data, "presente"
     except FileNotFoundError:
-        lines.append("Settings de GUS: ausentes (nunca configurado aqui).")
+        lines.append("Settings de GUS: ausentes (nunca configurado aquí).")
     except (OSError, ValueError) as exc:
         settings_state = "roto"
         lines.append(f"Settings de GUS: no se pudieron leer ({clean(exc, 140)}).")
@@ -539,10 +539,10 @@ def read_gus(workspace, root=None, env=None, now=None) -> Snapshot:
         lines.append(f"Generaciones: no se pudieron leer ({clean(exc, 140)}).")
     sealed = [g for g in generations if g.get("state") == "SEALED" and g.get("seal")]
     if sealed:
-        lines.append(f"Seal: {len(sealed)} generacion(es) sellada(s); ultimo seal "
+        lines.append(f"Seal: {len(sealed)} generación(es) sellada(s); último seal "
                      f"{clean(str(sealed[-1]['seal'])[:12], 16)}...")
     else:
-        lines.append("Seal: no disponible (sin generacion sellada; sellar exige rama gus/* y gates en la TUI).")
+        lines.append("Seal: no disponible (sin generación sellada; sellar exige rama gus/* y gates en la TUI).")
     for gen in reversed(generations):
         gates = gen.get("gates") if isinstance(gen.get("gates"), list) else []
         gate_text = " ".join(f"{clean(g.get('name'), 8)}={clean(g.get('status'), 12)}"
@@ -552,14 +552,14 @@ def read_gus(workspace, root=None, env=None, now=None) -> Snapshot:
                      age_text(gen.get("created_at"), now) if gen.get("created_at") else "-"))
     if not target:
         actions.append(PreparedAction(
-            "gus-target", "Preparar configuracion de destino GUS",
+            "gus-target", "Preparar configuración de destino GUS",
             "isycode (TUI) -> /gus -> Settings -> destino (checkout ISyCode dedicado)",
-            "Crear/elegir destino requiere tu aprobacion separada; el panel no escribe settings."))
+            "Crear/elegir destino requiere tu aprobación separada; el panel no escribe settings."))
     if not branches:
         actions.append(PreparedAction(
             "gus-branch", "Preparar rama gus/*",
             "isycode (TUI) -> /gus branch <topic>",
-            "Crear la rama requiere tu aprobacion separada; el panel no crea ramas."))
+            "Crear la rama requiere tu aprobación separada; el panel no crea ramas."))
     if settings_state == "roto":
         status = "roto"
     elif settings_state == "ausente":
@@ -570,7 +570,7 @@ def read_gus(workspace, root=None, env=None, now=None) -> Snapshot:
         status = "presente" if not sealed else "disponible"
     headline = ("Mantenedor sin destino ni rama gus/*" if not target and not branches
                 else f"Destino {'configurado' if target else 'sin configurar'} · "
-                     f"{len(branches)} rama(s) gus/* · {len(generations)} generacion(es)")
+                     f"{len(branches)} rama(s) gus/* · {len(generations)} generación(es)")
     return Snapshot("gus", "GUS", status, headline, tuple(lines), tuple(rows),
                     ("Rama", "Estado", "Gates (literal)", "Edad"), tuple(actions))
 
@@ -590,7 +590,7 @@ def _receipt_digest(record: dict) -> str:
 
 
 def append_prepared_receipt(workspace, *, panel, action_id, command) -> dict:
-    """Recibo hash-chain de una preparacion aprobada; NO prueba ejecucion."""
+    """Recibo hash-chain de una preparación aprobada; NO prueba ejecucion."""
     path = panel_receipts_path(workspace)
     raw = str(command or "")
     record = {
@@ -629,12 +629,12 @@ def verify_panel_receipts(path) -> tuple[bool, int, str]:
         try:
             record = json.loads(line)
         except ValueError:
-            return False, count, f"linea {number}: JSON invalido"
+            return False, count, f"línea {number}: JSON inválido"
         if not isinstance(record, dict) or record.get("prev_hash") != prev:
-            return False, count, f"linea {number}: prev_hash no encadena"
+            return False, count, f"línea {number}: prev_hash no encadena"
         body = {k: record[k] for k in _RECEIPT_FIELDS if k in record}
         body["prev_hash"] = record.get("prev_hash", "")
         if _receipt_digest(body) != record.get("hash"):
-            return False, count, f"linea {number}: hash no coincide"
+            return False, count, f"línea {number}: hash no coincide"
         prev, count = record["hash"], count + 1
     return True, count, ""

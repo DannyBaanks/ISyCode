@@ -9,7 +9,8 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from PySide6.QtGui import QColor, QFont, QFontDatabase, QPalette
+from PySide6.QtCore import Qt
+from PySide6.QtGui import QColor, QFont, QFontDatabase, QPainter, QPalette
 from PySide6.QtWidgets import QApplication, QTableWidget
 
 _THEME_ASSETS = (Path(__file__).parent / "assets" / "theme").as_posix()
@@ -675,10 +676,26 @@ def repolish(widget) -> None:
     widget.update()
 
 
-def data_table(rows: int, columns: int) -> QTableWidget:
+class DataTable(QTableWidget):
+    """A table that says what goes in it while it is empty, instead of a blank box."""
+
+    empty_text = ""
+
+    def paintEvent(self, event):
+        super().paintEvent(event)
+        if self.empty_text and not self.rowCount():
+            painter = QPainter(self.viewport())
+            painter.setPen(QColor(TEXT_DIM))
+            painter.drawText(self.viewport().rect().adjusted(24, 12, -24, -12),
+                             Qt.AlignmentFlag.AlignCenter | Qt.TextFlag.TextWordWrap, self.empty_text)
+            painter.end()
+
+
+def data_table(rows: int, columns: int, empty: str = "") -> QTableWidget:
     """A table without Qt's numeric row header: rows already carry their own identity."""
-    table = QTableWidget(rows, columns)
+    table = DataTable(rows, columns)
     table.verticalHeader().setVisible(False)
+    table.empty_text = empty
     return table
 
 

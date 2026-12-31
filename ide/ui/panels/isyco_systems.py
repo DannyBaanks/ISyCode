@@ -2,9 +2,9 @@
 
 Mismo patron que Sistemas/Checkpoints: lectura real en hilo aparte, estado
 honesto (disponible/presente/dormido/ausente/roto) y acciones acotadas que
-solo se PREPARAN con aprobacion explicita y recibo hash-chain. Ningun panel
+solo se PREPARAN con aprobación explicita y recibo hash-chain. Ningun panel
 revive servicios, crea stores/casos ni destino/ramas GUS: eso requiere la
-aprobacion separada de Danny fuera del panel.
+aprobación separada de Danny fuera del panel.
 """
 from __future__ import annotations
 
@@ -22,8 +22,8 @@ from ..background import ask
 _TONES = {"disponible": "ok", "presente": "warn", "dormido": "warn",
           "ausente": "neutral", "roto": "err"}
 _NOTE = ("Leer es libre. Las acciones de abajo solo se preparan: muestran el "
-         "comando exacto, piden tu aprobacion y dejan recibo hash-chain de la "
-         "preparacion; no se ejecuta nada desde aqui.")
+         "comando exacto, piden tu aprobación y dejan recibo hash-chain de la "
+         "preparación; no se ejecuta nada desde aquí.")
 
 
 class _SystemPanel(QWidget):
@@ -139,13 +139,13 @@ class _SystemPanel(QWidget):
         self.actions_row.addStretch(1)
 
     def prepare_action(self, action):
-        """Aprobacion explicita -> recibo de preparacion. Nunca ejecuta."""
+        """Aprobacion explicita -> recibo de preparación. Nunca ejecuta."""
         answer = QMessageBox.question(
             self, f"Preparar: {action.label}",
-            f"{action.why}\n\nComando exacto (NO se ejecutara desde el panel):\n"
+            f"{action.why}\n\nComando exacto (NO se ejecutará desde el panel):\n"
             f"{action.command}\n\nSi apruebas, queda un recibo hash-chain de "
-            "esta preparacion y el comando se copia al portapapeles para que "
-            "tu lo ejecutes cuando des la aprobacion separada.",
+            "esta preparación y el comando se copia al portapapeles para que "
+            "tú lo ejecutes cuando des la aprobación separada.",
             QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.Cancel,
             QMessageBox.StandardButton.Cancel)
         if answer != QMessageBox.StandardButton.Yes:
@@ -156,7 +156,7 @@ class _SystemPanel(QWidget):
                 action_id=action.id, command=action.command)
         except (OSError, ValueError) as exc:
             QMessageBox.warning(self, self.title,
-                                f"No se preparo nada: el recibo fallo ({exc}).")
+                                f"No se preparó nada: el recibo falló ({exc}).")
             return None
         clipboard = QApplication.clipboard()
         if clipboard is not None:
@@ -177,7 +177,7 @@ class IshypPanel(_SystemPanel):
 
 class CasesAuditPanel(_SystemPanel):
     key, title = "cases", "Casos/Audit"
-    subtitle = "Casos durables del workspace y journal de auditoria con cadena verificada."
+    subtitle = "Casos durables del workspace y journal de auditoría con cadena verificada."
 
     def _read(self):
         return read_cases_audit(self.controller.working_dir)

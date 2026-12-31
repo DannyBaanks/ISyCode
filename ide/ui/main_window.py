@@ -526,7 +526,7 @@ class MainWindow(QMainWindow):
     def _command_help(self, arg=""):
         registry = self._refresh_command_registry()
         rows = registry.search(arg, limit=80) if arg else registry.all()
-        lines = ["[ / ] Comandos del composer · /comando · @archivo · !shell (bash2, con aprobación)"]
+        lines = ["[ / ] Escribe /comando, @archivo para adjuntarlo o !comando para correrlo tú con bash2."]
         category = None
         for spec in rows:
             if spec.category != category:
@@ -535,7 +535,7 @@ class MainWindow(QMainWindow):
             hint = f" {spec.args_hint}" if spec.args_hint else ""
             live = " · en vivo" if spec.live else ""
             lines.append(f"{spec.icon} /{spec.slash}{hint} · {spec.title}{live}")
-        lines.append("Custom: .isycode/commands/<nombre>.md (plantilla, sin permisos extra).")
+        lines.append("Los tuyos van en .isycode/commands/<nombre>.md y no dan permisos extra.")
         self.chat.add_system_message("\n".join(lines))
 
     def _command_status(self, arg=""):
@@ -623,6 +623,22 @@ class MainWindow(QMainWindow):
             "[>>] Encolado para el siguiente turno: " + text
             + (" · se enviará solo al terminar este." if running
                else " · envíalo desde Plan y cola o espera al próximo turno."))
+
+    def _tell_plan_approved(self, title: str) -> None:
+        """Approving is worth nothing if the agent does not hear about it."""
+        text = f"Aprobé el plan «{title}». Empieza por la primera tarea pendiente y marca cada avance en el plan."
+        running = self._running_worker(self.controller.working_dir, self._session_id)
+        if running is not None and running.queue_steer(text):
+            self._sync_plan_queue_ui()
+            self.plan_cola_panel.notice.setText("[x] Aprobado. El agente lo sabrá en su siguiente paso.")
+            return
+
+        def _start():
+            self.chat.clear_composer_notice("plan_approved")
+            self._handle_prompt_submitted(text, expanded=True)
+        self.plan_cola_panel.notice.setText("[x] Aprobado. En la conversación tienes el botón para empezar.")
+        self.chat.set_composer_notice("plan_approved", f"Aprobaste el plan «{title}». El agente empieza cuando tú digas.",
+                                      "Empezar", _start)
 
     def _sync_plan_queue_ui(self):
         """Panel, aviso del composer y badge del rail leen la misma cola."""
@@ -757,15 +773,15 @@ class MainWindow(QMainWindow):
             args_hint="[buscar]", live=True)
         add("session", "Estado de la sesión", self._command_status, icon="[=]",
             category="Sesión", aliases=("status", "usage", "quota", "estado"), live=True)
-        add("steer", "Steer al siguiente paso", self._command_steer, icon="[->]",
+        add("steer", "Decirle algo al agente mientras trabaja", self._command_steer, icon="[->]",
             category="Sesión", args_hint="<texto>", needs_args=True, live=True)
-        add("queue", "Encolar prompt siguiente turno / ver cola", self._command_queue, icon="[>]",
+        add("queue", "Dejar un mensaje para el siguiente turno, o ver la cola", self._command_queue, icon="[>]",
             category="Sesión", aliases=("cola",), args_hint="[texto]", live=True)
         add("tareas", "Plan y cola", panel("Plan y cola"), icon="[=]", category="Agente",
             aliases=("tasks", "plan-cola"), live=True)
         add("stop", "Detener agente en ejecución", lambda _a="": self._stop_agent(),
             icon="[#]", category="Sesión", aliases=("detener",), live=True)
-        add("compact", "Compactar historial ahora (isycompact, con recibo)", self._command_compact,
+        add("compact", "Resumir la conversación para liberar espacio", self._command_compact,
             icon="[~]", category="Sesión", aliases=("compactar",), args_hint="[foco]")
         add("retry", "Reintentar último mensaje", lambda _a="": self._retry_last_prompt(self._last_prompt),
             icon="[>]", category="Sesión", aliases=("reintentar",))
@@ -1364,6 +1380,7 @@ class MainWindow(QMainWindow):
             self._running_worker(self.controller.working_dir, self._session_id))
         self.plan_cola_panel.dispatch_requested.connect(self._dispatch_queued_prompt)
         self.plan_cola_panel.queue_changed.connect(self._sync_plan_queue_ui)
+        self.plan_cola_panel.plan_approved.connect(self._tell_plan_approved)
         self.panel_bar.add_panel("Plan y cola", self.plan_cola_panel, status="")
 
         self.settings_panel = SettingsPanel(self.controller)

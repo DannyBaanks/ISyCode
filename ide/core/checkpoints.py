@@ -155,13 +155,13 @@ def verify_receipt_chain(workspace) -> tuple[bool, int, str]:
         try:
             record = json.loads(line)
         except ValueError:
-            return False, count, f"linea {number}: JSON invalido"
+            return False, count, f"línea {number}: JSON inválido"
         if record.get("prev_hash") != prev:
-            return False, count, f"linea {number}: prev_hash no encadena"
+            return False, count, f"línea {number}: prev_hash no encadena"
         body = {k: record[k] for k in _RECEIPT_FIELDS if k in record}
         body["prev_hash"] = record.get("prev_hash", "")
         if _digest(body) != record.get("hash"):
-            return False, count, f"linea {number}: hash no coincide (editado)"
+            return False, count, f"línea {number}: hash no coincide (editado)"
         prev, count = record["hash"], count + 1
     return True, count, ""
 
@@ -392,7 +392,7 @@ def mark_overlapped(turn) -> None:
 
 def _checkpoint_path(workspace, checkpoint_id: str) -> Path:
     if not checkpoint_id or Path(checkpoint_id).name != checkpoint_id:
-        raise CheckpointError("id de checkpoint invalido")
+        raise CheckpointError("id de checkpoint inválido")
     return store_dir(workspace) / (checkpoint_id + ".json")
 
 
@@ -412,7 +412,7 @@ def load_checkpoint(workspace, checkpoint_id: str) -> dict:
     except (OSError, ValueError) as exc:
         raise CheckpointError(f"checkpoint no legible: {checkpoint_id}") from exc
     if not isinstance(record, dict) or record.get("id") != checkpoint_id:
-        raise CheckpointError(f"checkpoint invalido: {checkpoint_id}")
+        raise CheckpointError(f"checkpoint inválido: {checkpoint_id}")
     return record
 
 
@@ -618,7 +618,7 @@ def _transition(workspace, checkpoint_id, *, action, approved):
         append_receipt(ws, action=action, checkpoint=checkpoint_id,
                        session=record.get("session", ""), result="reject",
                        files=len(record.get("files", [])),
-                       detail="sin aprobacion explicita")
+                       detail="sin aprobación explicita")
         raise CheckpointError("Hace falta tu aprobación.")
     want_state = "applied" if action == "undo" else "undone"
     expect_side = "after" if action == "undo" else "before"

@@ -50,7 +50,11 @@ TITLES = {"project_tree": "Árbol del proyecto", "read": "Leer archivo",
           "isycode_subagent_list": "Listar subagentes",
           "isycode_subagent_status": "Estado del subagente",
           "isycode_subagent_cancel": "Cancelar subagente",
-          "isycode_subagent_result": "Resultado del subagente"}
+          "isycode_subagent_result": "Resultado del subagente",
+          "isycode_plan_view": "Ver el plan", "isycode_plan_propose": "Proponer un plan",
+          "isycode_plan_update": "Avanzar el plan", "isycode_motor": "Motor guiado",
+          "isycode_attachment_inspect": "Leer adjunto", "isycode_see_image": "Ver imagen",
+          "isycode_rmdir": "Quitar carpeta"}
 # Danny's compact prefixes: ASCII only, no emoji. The kind is presentation
 # only; policy still sees the real tool name and arguments.
 TOOL_KINDS = {
@@ -72,9 +76,10 @@ TOOL_KINDS = {
     "WRITE": ("[+/-]", {"write", "edit", "isycode_mkdir", "isycode_rmdir", "isycode_move_file",
                          "isycode_delete_file", "isycode_isymem_note"}),
     "CHAIN": ("[->]", {"isycode_mcp_chain"}),
+    "PLAN": ("[#]", {"isycode_plan_view", "isycode_plan_propose", "isycode_plan_update"}),
     "MCP": ("[*]", {"isycode_mcp_execute", "isycode_motor"}),
 }
-KIND_ORDER = ("EXECUTE", "READ", "WRITE", "CHAIN", "MCP", "OTHER")
+KIND_ORDER = ("EXECUTE", "READ", "WRITE", "CHAIN", "PLAN", "MCP", "OTHER")
 
 
 def classify_tool(name, arguments=None):

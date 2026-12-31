@@ -24,6 +24,8 @@ MAX_SKILL_GUIDANCE = 12000
 _LOCK = threading.Lock()
 _SECRET = re.compile(r"(?i)(api[_-]?key|access[_-]?token|token|secret|password|passwd|authorization|cookie)\s*[:=]\s*\S+")
 _BEARER = re.compile(r"(?i)bearer\s+[A-Za-z0-9._~+/=-]{8,}")
+_KEY = re.compile(r"\b(?:sk|pk|rk)-[A-Za-z0-9_-]{16,}|\b(?:ghp|gho|ghs|ghu|github_pat|xox[abpr]|glpat|hf|nvapi|xai|AIza|AKIA)[-_A-Za-z0-9]{16,}"
+                  r"|\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]*")
 _URL_SECRET = re.compile(r"(?i)([?&](?:api[_-]?key|token|secret|password)=)[^&\s]+")
 
 
@@ -31,6 +33,7 @@ def redact(value, limit=2000) -> str:
     text = str(value or "")
     text = _SECRET.sub(r"\1=[redactado]", text)
     text = _BEARER.sub("Bearer [redactado]", text)
+    text = _KEY.sub("[redactado]", text)
     text = _URL_SECRET.sub(r"\1[redactado]", text)
     return text[:limit]
 
@@ -90,11 +93,11 @@ def verify_receipts(path) -> tuple[bool, int, str]:
         try:
             record = json.loads(line)
         except ValueError:
-            return False, count, f"linea {number}: JSON invalido"
+            return False, count, f"línea {number}: JSON inválido"
         if not isinstance(record, dict) or record.get("prev_hash") != prev:
-            return False, count, f"linea {number}: prev_hash no encadena"
+            return False, count, f"línea {number}: prev_hash no encadena"
         if _digest(record) != record.get("hash"):
-            return False, count, f"linea {number}: hash no coincide"
+            return False, count, f"línea {number}: hash no coincide"
         prev, count = record["hash"], count + 1
     return True, count, ""
 
@@ -163,7 +166,7 @@ def mcp_targets(value, depth=0) -> list[tuple[object, object]]:
 
 def set_mcp_permission(workspace, server: str, permission: str) -> dict:
     if permission not in {"ask", "deny"}:
-        raise ValueError("permiso MCP invalido")
+        raise ValueError("permiso MCP inválido")
     state = load_state(workspace)
     perms = state.get("mcp_permissions") if isinstance(state.get("mcp_permissions"), dict) else {}
     perms = {name: value for name, value in perms.items() if _server_key(name) != _server_key(server)}
@@ -233,7 +236,7 @@ def list_skills(workspace, home=None) -> list[dict]:
                 continue
             meta = _frontmatter(content)
             rows.append({"name": clean(meta.get("name") or slug, 80), "slug": slug,
-                         "origin": str(base), "desc": clean(meta.get("description") or "(sin descripcion)"),
+                         "origin": str(base), "desc": clean(meta.get("description") or "(sin descripción)"),
                          "path": str(skill_md), "content": redact(content, MAX_TEXT),
                          "active": slug in active})
     return rows
@@ -247,7 +250,7 @@ def set_skill_active(workspace, slug: str, active: bool, home=None) -> dict:
     current = [str(x) for x in (state.get("active_skills") or []) if str(x) in known]
     if active and slug not in current:
         if len(current) >= 8:
-            raise ValueError("maximo 8 skills activas")
+            raise ValueError("máximo 8 skills activas")
         current.append(slug)
     if not active:
         current = [x for x in current if x != slug]
@@ -291,7 +294,7 @@ def list_hooks(workspace, home=None) -> list[dict]:
             data = json.loads(source.read_text(encoding="utf-8"))
         except (OSError, ValueError):
             rows.append({"id": f"invalid:{source}", "event": "(invalido)", "matcher": "",
-                         "command": "", "source": str(source), "enabled": False, "error": "JSON invalido o ilegible"})
+                         "command": "", "source": str(source), "enabled": False, "error": "JSON inválido o ilegible"})
             continue
         hooks = data.get("hooks") if isinstance(data, dict) else None
         if not isinstance(hooks, dict):
@@ -336,7 +339,7 @@ def run_hook(workspace, hook_id: str, home=None, timeout=30) -> dict:
     """Ejecuta un hook solo tras aprobacion del panel; nunca automatico aqui."""
     row = next((r for r in list_hooks(workspace, home) if r["id"] == hook_id), None)
     if row is None or row.get("error"):
-        raise ValueError("hook no encontrado o invalido")
+        raise ValueError("hook no encontrado o inválido")
     if not row["enabled"]:
         raise ValueError("hook desactivado")
     env = {k: os.environ[k] for k in ("PATH", "HOME", "LANG", "LC_ALL", "TMPDIR", "USER") if k in os.environ}

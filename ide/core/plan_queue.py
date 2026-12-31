@@ -18,7 +18,7 @@ import uuid
 from pathlib import Path
 
 from core.ide_state import atomic_write, project_state, state_lock
-from core.runtime.base import ExecutionResult
+from core.runtime.base import ExecutionResult, ToolCall
 
 PLAN_VIEW = "isycode_plan_view"
 PLAN_PROPOSE = "isycode_plan_propose"
@@ -344,6 +344,21 @@ async def execute_plan(service, name, arguments, call_id, approve, mode="coder")
         if name == PLAN_VIEW:
             return ExecutionResult(True, stdout=format_plan(store.snapshot(session)))
         if name == PLAN_PROPOSE:
+            current = store.snapshot(session)["plan"]
+            left = [t for t in current.get("tasks") or [] if t.get("status") in {"pending", "in_progress", "blocked"}]
+            if current.get("status") == "approved" and left:
+                # The person approved that plan: only the person puts another in its place.
+                preview = ToolCall(name, copy.deepcopy(arguments), call_id)
+                preview.approval_kind = "plan"
+                tasks = arguments.get("tareas") if isinstance(arguments.get("tareas"), list) else []
+                preview.prepared_diff = (
+                    f"El agente quiere cambiar el plan que aprobaste, «{current.get('title') or 'sin título'}», "
+                    f"con {len(left)} tarea(s) sin terminar, por este otro:\n\n{str(arguments.get('titulo') or '')[:240]}\n"
+                    + "\n".join(f"- {str(t.get('text') if isinstance(t, dict) else t)[:300]}" for t in tasks[:MAX_TASKS])
+                    + "\n\nSi aceptas, el nuevo queda como borrador en Plan y cola.")
+                if approve is None or await approve(preview) is not True:
+                    return ExecutionResult(False, returncode=1, error_code="PLAN_KEPT",
+                                           stderr="PLAN_KEPT: la persona conserva el plan aprobado. Sigue con sus tareas.")
             plan = store.propose_plan(session, arguments.get("titulo"),
                                       arguments.get("tareas"), actor="agent")
             return ExecutionResult(True, stdout=format_plan({"plan": plan}) +

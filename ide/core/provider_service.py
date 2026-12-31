@@ -110,12 +110,14 @@ def human_provider_error(text: str) -> str:
     claves ni headers. No inventa causa: dice qué revisar.
     """
     raw = redact_error(text)
+    if " Detalle: " in raw:
+        return raw          # already explained once
     low = raw.lower()
     if "connecttimeout" in low or "connect timeout" in low:
         return ("No se pudo conectar a tiempo (ConnectTimeout): el servidor no "
                 "aceptó la conexión. Revisa que el endpoint sea correcto y que "
                 "el servicio esté arriba; tu configuración y tu selección se "
-                "conservan. Reintenta con «Probar modelo» o «Descubrir modelos».")
+                "conservan. Reintenta con «Probar este modelo» o «Descubrir modelos».")
     if "readtimeout" in low or "timeout" in low or "no contestó en" in low or "se agotó" in low:
         return (f"El proveedor no contestó a tiempo (timeout). Puede estar "
                 f"saturado o caído; reintenta en un momento. Detalle: {raw}")

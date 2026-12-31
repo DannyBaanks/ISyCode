@@ -40,7 +40,7 @@ def test_ishyp_dormido_cola_caduca_y_sin_mas_x(tmp_path):
     snap = read_ishyp(home=_ishyp_home(tmp_path), env={})
     assert snap.status == "dormido"
     assert "0 PR abiertos" in snap.headline and "1 trabajos activos" in snap.headline
-    assert any("SIN permiso de ejecucion" in line for line in snap.lines)
+    assert any("SIN permiso de ejecución" in line for line in snap.lines)
     assert snap.rows[0][0] == "#94" and snap.rows[0][1] == "queued"
     assert {a.id for a in snap.actions} == {"ishyp-up", "ishyp-stale-queue"}
     assert all(a.command.startswith("python3 ") for a in snap.actions)
@@ -85,7 +85,7 @@ def test_cases_ausente_y_audit_pass_y_roto(tmp_path):
     journal = root / "action-audit" / f"actions-{digest}.jsonl"
     _journal(journal, digest)
     snap = read_cases_audit(workspace, root=root)
-    assert snap.status == "disponible" and "auditoria PASS" in snap.headline
+    assert snap.status == "disponible" and "auditoría PASS" in snap.headline
     assert any("2 registros" in line for line in snap.lines)
     _journal(journal, digest, tamper=True)
     snap = read_cases_audit(workspace, root=root)

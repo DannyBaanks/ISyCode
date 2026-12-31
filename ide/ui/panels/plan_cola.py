@@ -28,6 +28,7 @@ _PLAN_LABELS = {"empty": "[=] sin plan", "draft": "[?] borrador sin aprobar",
 class PlanColaPanel(QWidget):
     dispatch_requested = Signal(str)   # item_id de queue: enviar ahora
     queue_changed = Signal()
+    plan_approved = Signal(str)        # title: the agent has to hear it
 
     def __init__(self, controller=None, parent=None):
         super().__init__(parent)
@@ -196,7 +197,10 @@ class PlanColaPanel(QWidget):
 
     # -- acciones plan ------------------------------------------------------
     def approve_plan(self):
-        return self._run(lambda s, st: st.approve_plan(s))
+        plan = self._run(lambda s, st: st.approve_plan(s))
+        if plan is not None:
+            self.plan_approved.emit(str(plan.get("title") or ""))
+        return plan
 
     def reject_plan(self):
         return self._run(lambda s, st: st.reject_plan(s))

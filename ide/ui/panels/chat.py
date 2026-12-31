@@ -495,7 +495,7 @@ def _diff_counts(diff: str) -> tuple[int, int]:
 
 #: Actions that do not edit a file say what they are instead of "Editar archivo +0 −0".
 _APPROVAL_TITLES = {"browser": "Navegador del agente", "iphone": "iPhone del agente", "subagent": "Subagente",
-                    "mcp": "Herramienta de ISyMCP", "memory_disclosure": "Compartir memoria"}
+                    "mcp": "Herramienta de ISyMCP", "memory_disclosure": "Compartir memoria", "plan": "Cambiar el plan"}
 
 
 class ApprovalCard(QFrame):
@@ -2593,7 +2593,9 @@ class ChatPanel(QWidget):
         self._scroll_to_bottom()
 
     def add_system_message(self, text: str) -> None:
-        label = QLabel(html.escape(text))
+        label = QLabel()
+        label.setTextFormat(Qt.TextFormat.PlainText)
+        label.setText(text)
         label.setObjectName("systemMessage")
         _shrinkable(label)
         label.setAlignment(Qt.AlignmentFlag.AlignCenter)

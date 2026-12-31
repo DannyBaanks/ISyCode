@@ -6,7 +6,7 @@ from .. import theme
 import asyncio
 import atexit
 
-from PySide6.QtCore import Qt, QThread, Signal, QSize
+from PySide6.QtCore import QTimer, Qt, QThread, Signal, QSize
 from PySide6.QtWidgets import (
     QComboBox, QFileDialog, QFormLayout, QFrame, QGridLayout, QHBoxLayout, QLabel,
     QDialog, QDialogButtonBox, QLineEdit, QListWidget, QListWidgetItem, QMessageBox,
@@ -233,7 +233,7 @@ class ConfigPanel(QWidget):
         ll.addWidget(self.refresh_button)
         split.addWidget(left)
 
-        scroll = QScrollArea()
+        self._form_scroll = scroll = QScrollArea()
         scroll.setWidgetResizable(True)
         scroll.setFrameShape(QFrame.Shape.NoFrame)
         right = QFrame()
@@ -302,14 +302,14 @@ class ConfigPanel(QWidget):
         self.inspect_button.setToolTip("Consulta el catálogo del endpoint sin enviar un prompt y sin guardar nada")
         self.inspect_button.setAccessibleName("Descubrir modelos del endpoint")
         self.inspect_button.clicked.connect(self.inspect_models)
-        self.ping_button = QPushButton("Probar modelo")
+        self.ping_button = QPushButton("Probar este modelo")
         self.ping_button.setToolTip("Envía una petición mínima de prueba al modelo seleccionado y mide la latencia")
         self.ping_button.setAccessibleName("Probar el modelo seleccionado")
         self.ping_button.clicked.connect(self.ping_selected_model)
         self.probe_all_button = QPushButton("Probar todos")
         self.probe_all_button.setProperty("variant", "accent")
         self.probe_all_button.setToolTip(
-            "Prueba todas tus conexiones guardadas (su modelo configurado) "
+            "Prueba de una vez todas tus conexiones guardadas (su modelo configurado) "
             "en paralelo: máximo 8 llamadas a la vez y 2 por proveedor/host. "
             "Sin reintentos; si un proveedor devuelve 429 se omiten sus demás pruebas.")
         self.probe_all_button.setAccessibleName("Probar todas las conexiones guardadas en paralelo")
@@ -596,7 +596,6 @@ class ConfigPanel(QWidget):
             # Auto-discover models in background when credentials exist or auth is none
             has_auth = config.get("auth") == "none" or self.controller.secret_broker.has_key(name)
             if has_auth and self._worker is None:
-                from PySide6.QtCore import QTimer
                 QTimer.singleShot(50, self.inspect_models)
 
     def _on_provider_type_changed(self, kind):
@@ -613,7 +612,7 @@ class ConfigPanel(QWidget):
             if hasattr(self, "connections_pill"):
                 count = len(providers)
                 self.connections_pill.setText(
-                    f"● {count} conexión{'es' if count != 1 else ''} guardada{'s' if count != 1 else ''}"
+                    f"● {count} {'conexiones guardadas' if count != 1 else 'conexión guardada'}"
                     if count else "○ Sin conexiones guardadas")
                 theme.set_role(self.connections_pill, "pill", "ok" if count else "idle")
             for provider, config in providers.items():
@@ -840,6 +839,7 @@ class ConfigPanel(QWidget):
         self._set_status(f"Probando {scope} en paralelo (máx. 8 a la vez)… "
                          "Puedes cancelar; tus datos y tu selección se conservan.",
                          state="info", title="◌ Probando en paralelo")
+        QTimer.singleShot(0, self._show_probe)
         worker = _ProbeAllWorker(self.service, targets)
         self._probe_worker = worker
         _INSPECTIONS.add(worker)
@@ -848,6 +848,11 @@ class ConfigPanel(QWidget):
         worker.finished.connect(lambda w=worker: _INSPECTIONS.discard(w))
         worker.finished.connect(worker.deleteLater)
         worker.start()
+
+    def _show_probe(self):
+        """The results sit under the form: bring them into view instead of leaving them below."""
+        self._form_scroll.widget().layout().activate()
+        self._form_scroll.ensureWidgetVisible(self.probe_card, 0, 16)
 
     def _probe_progress(self, done, total, running, outcome):
         self.probe_progress.setRange(0, total)
@@ -866,6 +871,18 @@ class ConfigPanel(QWidget):
                          (outcome.provider, outcome.model))
             item.setToolTip(detail)
             self.probe_results.addItem(item)
+            self._note_probe(outcome)
+
+    def _note_probe(self, outcome):
+        """The list of connections says the same as the result: a tested one is no longer 'unchecked'."""
+        config = self.controller.providers().get(outcome.provider, {})
+        if outcome.model != str(config.get("model", "")) or outcome.state in {"cancelled", "skipped_rate_limit"}:
+            return
+        from datetime import datetime
+        stamp = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+        self._last_checks[outcome.provider] = (
+            f"Respondió en {outcome.latency_ms} ms · comprobado {stamp}" if outcome.ok
+            else f"Error al probar · {outcome.error} · comprobado {stamp}")
 
     def _probe_finished(self, outcomes):
         self._probe_worker = None
@@ -892,6 +909,7 @@ class ConfigPanel(QWidget):
                          else "⚠ Pruebas con fallos")
         self.refresh()
         self.refresh_ping_badges()
+        QTimer.singleShot(0, self._show_probe)
 
     def _cancel_probe(self):
         if self._probe_worker is not None:
