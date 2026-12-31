@@ -102,11 +102,16 @@ async def _approve(service, name, arguments, call_id, approve, preview_text,
 
 
 def _snapshots(service) -> dict:
-    cache = getattr(service, "_browser_snapshots", None)
+    """Lo último que leyó esta conversación, por pestaña.
+
+    Vive en el navegador y no en el turno: un ref leído antes de un mensaje tuyo
+    sigue sirviendo si la página no cambió (la generation lo comprueba).
+    """
+    owner = service.browser_host if hasattr(service.browser_host, "agent_snapshots") else service
+    cache = getattr(owner, "agent_snapshots", None)
     if not isinstance(cache, dict):
-        cache = {}
-        service._browser_snapshots = cache
-    return cache
+        cache = owner.agent_snapshots = {}
+    return cache.setdefault(service.conversation or "sesion", {})
 
 
 def _tabs(state) -> list[dict]:
@@ -509,6 +514,10 @@ async def execute_browser(service, name, arguments, call_id, approve):
              approval="approved", detail=detail)
     note = ("La página navegó: lee de nuevo para refs nuevos."
             if navigated else "Sin navegación; el snapshot sigue válido.")
+    blocked = str(result.get("blocked") or "")
+    if blocked:
+        note = (f"El clic quería ir a {blocked} y la IDE lo detuvo: ese sitio no está aprobado en {tab_id}. "
+                "La página sigue igual. Si hace falta ir, usa navegador(abrir) con esa dirección y espera la aprobación.")
     if after_origin and after_origin != current_origin and \
             not host.has_grant(conversation, tab_id, after_origin):
         note += (f" Ojo: ahora {tab_id} está en {after_origin}, sin grant en "
@@ -516,5 +525,6 @@ async def execute_browser(service, name, arguments, call_id, approve):
                  "con aprobación.")
     return ExecutionResult(True, stdout=json.dumps(
         {"ok": True, "tab": tab_id, "ref": f"{ref}@g{generation}", "role": role,
-         "name": el_name, "url": safe_url(after_url), "nota": note},
+         "name": el_name, "url": safe_url(after_url), "nota": note,
+         **({"blocked": blocked} if blocked else {})},
         ensure_ascii=False))

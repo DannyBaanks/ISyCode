@@ -73,6 +73,7 @@ class NavegadorPanel(QWidget):
         self.available = WEBENGINE_AVAILABLE
         self.console_buffer = deque(maxlen=50)
         # (conversación, pestaña) -> orígenes concedidos
+        self.agent_snapshots = {}   # conversation -> tab -> last read; see core/browser_gate.py
         self._grants: dict[tuple[str, str], set[str]] = {}
         self._tabs: dict[str, dict] = {}
         self._next_tab = 1
@@ -193,7 +194,7 @@ class NavegadorPanel(QWidget):
         tab = {"id": tab_id, "view": view, "generation": 1, "takeover": False,
                "waiting": False, "loading": False, "manual_nav": False,
                "agent_until": 0.0, "agent_allowed": set(),
-               "popup_pending": popup}
+               "popup_pending": popup, "blocked": ""}
         self._tabs[tab_id] = tab
         view.loadStarted.connect(lambda tid=tab_id: self._on_load_started(tid))
         view.loadFinished.connect(lambda ok, tid=tab_id: self._on_load_finished(tid, ok))
@@ -438,6 +439,7 @@ class NavegadorPanel(QWidget):
         if time.monotonic() < tab["agent_until"]:
             origin = origin_of(url.toString())
             if origin not in tab["agent_allowed"]:
+                tab["blocked"] = origin or ""
                 self._notice(f"Redirect/navegación del agente a {origin} bloqueada "
                              f"en {tab_id}: origen sin grant en esa pestaña.")
                 return False
@@ -635,6 +637,7 @@ class NavegadorPanel(QWidget):
             QTimer.singleShot(10000, lambda: self._timeout(request))
         elif op == "act":
             tab["agent_until"] = time.monotonic() + 20
+            tab["blocked"] = ""
             script = act_js(request["action"], request["ref"],
                             request.get("text", ""))
             def done(raw):
@@ -666,8 +669,8 @@ class NavegadorPanel(QWidget):
             QTimer.singleShot(10000, lambda: self._complete(
                 request, result={"tab": tab["id"], "url": view.url().toString()}))
         else:
-            self._complete(request, result={"tab": tab["id"],
-                                            "url": view.url().toString()})
+            self._complete(request, result={"tab": tab["id"], "url": view.url().toString(),
+                                            "blocked": tab.get("blocked", "")})
 
     def _screenshot(self, request, tab):
         view = tab["view"]
@@ -676,11 +679,34 @@ class NavegadorPanel(QWidget):
         switched = index >= 0 and index != previous
         if switched:
             self.tabs_widget.setCurrentIndex(index)
-        if view.width() < 50 or view.height() < 50:
-            view.resize(1280, 800)
+        # A page paints only where it is shown. The approval card lives in the conversation, so
+        # this panel is usually behind it: the page paints in a window that never appears.
+        stage = None
+        if index >= 0 and not view.isVisible():
+            label = self.tabs_widget.tabText(index)
+            stage = QWidget()
+            stage.setAttribute(Qt.WidgetAttribute.WA_DontShowOnScreen)
+            stage.resize(1280, 800)
+            box = QVBoxLayout(stage)
+            box.setContentsMargins(0, 0, 0, 0)
+            self.tabs_widget.removeTab(index)
+            box.addWidget(view)
+            view.show()
+            stage.show()
 
         def restore_selection():
-            if switched and 0 <= previous < self.tabs_widget.count():
+            nonlocal stage
+            if stage is not None and tab["id"] not in self._tabs:
+                stage.deleteLater()     # closed while it was being painted
+                stage = None
+            elif stage is not None:
+                stage.layout().removeWidget(view)
+                self.tabs_widget.insertTab(min(index, self.tabs_widget.count()), view, label)
+                stage.hide()
+                stage.deleteLater()
+                stage = None
+                self.tabs_widget.setCurrentIndex(previous)
+            elif switched and 0 <= previous < self.tabs_widget.count():
                 self.tabs_widget.setCurrentIndex(previous)
 
         def fail(code, message):
@@ -703,6 +729,9 @@ class NavegadorPanel(QWidget):
             count = int(data.get("masked") or 0)
 
             def grab():
+                if tab["id"] not in self._tabs:
+                    restore_selection()
+                    return
                 if request.get("done"):
                     view.page().runJavaScript(UNMASK_SENSITIVE_JS, _WORLD, lambda _r: None)
                     restore_selection()
@@ -748,8 +777,10 @@ class NavegadorPanel(QWidget):
                 view.page().runJavaScript(UNMASK_SENSITIVE_JS, _WORLD, unmasked)
                 QTimer.singleShot(3000, lambda: unmasked(None))
             QTimer.singleShot(150, grab)
+        # Pase lo que pase, la página vuelve a su pestaña.
+        QTimer.singleShot(19000, lambda: restore_selection() if stage is not None else None)
         # Espera breve a pintar si hubo cambio de pestaña.
-        QTimer.singleShot(350 if switched else 0, lambda: view.page().runJavaScript(
+        QTimer.singleShot(700 if stage else 350 if switched else 0, lambda: view.page().runJavaScript(
             MASK_SENSITIVE_JS, _WORLD, masked))
 
     def _timeout(self, request):
