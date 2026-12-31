@@ -634,10 +634,10 @@ class Agent:
         self.tool_execution = ToolExecutionService(context.working_dir, policy_engine, runtime_registry)
     
     def _plan_queue(self):
-        """Cola persistente de esta conversación, o None sin sesión guardada."""
-        if not self.ctx.session_id:
-            return None
+        """Cola persistente de esta conversación, o None sin sesión guardada (un subagente no tiene)."""
         from ..plan_queue import PlanQueueStore
+        if not PlanQueueStore.accepts(self.ctx.session_id):
+            return None
         return PlanQueueStore(self.ctx.working_dir)
 
     def queue_steer(self, text: str) -> bool:

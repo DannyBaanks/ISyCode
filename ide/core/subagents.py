@@ -9,6 +9,7 @@ lanzamiento manual desde el panel, toda aprobación se deniega.
 from __future__ import annotations
 
 import asyncio
+import concurrent.futures
 import copy
 import json
 import threading
@@ -270,8 +271,65 @@ class SubagentManager:
             self._receipt(record, "fin", record.status, detail=record.error)
         return record
 
-    def start(self, record: ChildRecord, runner) -> asyncio.Task:
-        return asyncio.create_task(self.run(record, runner))
+    def start(self, record: ChildRecord, runner) -> "_Started":
+        """Corre al hijo en su propio hilo y su propio loop.
+
+        El loop de quien lo lanza se cierra al terminar su turno. Un hijo que viviera ahí se
+        quedaría "corriendo" para siempre y ocuparía su lugar.
+        """
+        future = concurrent.futures.Future()
+
+        def work():
+            try:
+                asyncio.run(self.run(record, runner))
+            except BaseException as exc:  # el estado y el recibo ya quedaron en run()
+                future.set_exception(exc)
+            else:
+                future.set_result(record)
+
+        threading.Thread(target=work, name=f"subagente-{record.id}", daemon=True).start()
+        return _Started(future)
+
+
+class _Started:
+    """Un hijo lanzado: se puede esperar con await desde cualquier loop, o ignorar."""
+
+    def __init__(self, future):
+        self.future = future
+
+    def __await__(self):
+        return asyncio.wrap_future(self.future).__await__()
+
+
+def approval_channel(approve):
+    """Lleva la pregunta del hijo al loop del padre, que es el que sabe mostrar la tarjeta.
+
+    Si el turno del padre ya terminó, o termina mientras espera, la respuesta es no.
+    """
+    home = asyncio.get_running_loop()
+
+    async def ask(tool_call):
+        if home.is_closed():
+            return False
+        question = approve(tool_call)
+        try:
+            asked = asyncio.run_coroutine_threadsafe(question, home)
+        except RuntimeError:
+            question.close()
+            return False
+        try:
+            while not asked.done():
+                if home.is_closed():
+                    return False
+                await asyncio.sleep(0.05)
+        except asyncio.CancelledError:
+            asked.cancel()
+            raise
+        try:
+            return asked.result()
+        except (concurrent.futures.CancelledError, Exception):
+            return False
+    return ask
 
 
 @dataclass
@@ -380,8 +438,8 @@ async def execute_subagent(service, name, arguments, call_id, approve, mode="cod
         f"Límites: pasos<={max_steps} · timeout {timeout_s} s · "
         f"tokens<={token_budget}" + (f" · USD<={usd_budget}" if usd_budget else "") +
         f" · máx {manager.max_concurrent} concurrentes\n"
-        "Sin heredar grants de navegador/iPhone; sin sub-subagentes; "
-        "sus acciones sensibles piden tarjeta otra vez.")
+        "No hereda permisos de navegador ni iPhone y no lanza otros. Lo que pida "
+        "permiso te sale en otra tarjeta; si este turno ya terminó, se niega.")
     if await approve(preview) is not True:
         try:
             record = manager.prepare(parent=host.parent, provider=provider,
@@ -401,7 +459,7 @@ async def execute_subagent(service, name, arguments, call_id, approve, mode="cod
     except ValueError as exc:
         return _deny("SUBAGENT_LIMIT", str(exc))
     manager._receipt(record, "lanzar", "aprobado", approval="aprobada")
-    runner = host.runner_factory(record, approve)
+    runner = host.runner_factory(record, approval_channel(approve))
     manager.start(record, runner)
     return ExecutionResult(True, stdout=json.dumps(
         {"lanzado": record.public(),

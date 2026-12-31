@@ -8,9 +8,7 @@ Sin heredar grants de navegador/iPhone; sin sub-subagentes.
 """
 from __future__ import annotations
 
-import asyncio
-
-from PySide6.QtCore import QSize, Qt, QThread, QTimer, Signal
+from PySide6.QtCore import QSize, Qt, QTimer
 from PySide6.QtWidgets import (QComboBox, QFrame, QHBoxLayout, QLabel,
                                QListWidget, QListWidgetItem, QPlainTextEdit,
                                QPushButton, QScrollArea, QSpinBox, QSplitter,
@@ -33,29 +31,11 @@ _STATUS = {
 }
 
 
-class _ChildWorker(QThread):
-    finished_child = Signal(str)
-
-    def __init__(self, controller, record, parent=None):
-        super().__init__(parent)
-        self._controller, self._record = controller, record
-
-    def run(self):
-        manager = self._controller.subagent_manager
-        runner = make_runner(self._controller, deny_approval)(self._record, None)
-        try:
-            asyncio.run(manager.run(self._record, runner))
-        except Exception:
-            pass  # el estado/recibo ya quedó en el manager
-        self.finished_child.emit(self._record.id)
-
-
 class SubagentesPanel(QWidget):
     def __init__(self, controller=None, parent=None):
         super().__init__(parent)
         self.controller = controller
         self.available = controller is not None
-        self._workers: list[_ChildWorker] = []
         self._signature = None
         self._expanded: set[str] = set()
         layout = QVBoxLayout(self)
@@ -211,10 +191,7 @@ class SubagentesPanel(QWidget):
             self.notice.setText(str(exc))
             return None
         manager._receipt(record, "lanzar", "manual", approval="humano-panel")
-        worker = _ChildWorker(self.controller, record, self)
-        worker.finished_child.connect(lambda _id: self.refresh_cards(force=True))
-        self._workers.append(worker)
-        worker.start()
+        manager.start(record, make_runner(self.controller, deny_approval)(record, None))
         self.notice.setText(f"Lanzado {record.id} · {provider} · {model}")
         self.refresh_cards(force=True)
         return record

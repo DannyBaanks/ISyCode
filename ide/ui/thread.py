@@ -168,6 +168,9 @@ class AgentWorker(QThread):
             if self._cancelled:
                 return
             self._cancelled = True
+            manager = getattr(self._controller, "subagent_manager", None)
+            if manager is not None and self._session_id:
+                manager.cancel_all(parent=self._session_id)     # stopping the turn also stops what it launched
             loop = self._loop
             task = self._task
             pending = list(self._pending_approvals.values())

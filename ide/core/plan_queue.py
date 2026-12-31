@@ -77,6 +77,11 @@ class PlanQueueStore:
         atomic_write(self.path, json.dumps(data, ensure_ascii=False, indent=1) + "\n")
 
     @staticmethod
+    def accepts(session) -> bool:
+        """True for a saved conversation. A subagent has its own id and no queue of its own."""
+        return bool(_SESSION_RE.match(str(session or "").strip()))
+
+    @staticmethod
     def _check_session(session) -> str:
         session = str(session or "").strip()
         if not _SESSION_RE.match(session):
