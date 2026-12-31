@@ -66,7 +66,7 @@ def test_manual_conflict_touches_nothing(tmp_path):
 
 def test_undo_requires_approval_and_state(tmp_path):
     record = _turn(tmp_path, lambda: (tmp_path / "a.txt").write_text("x"))
-    with pytest.raises(ck.CheckpointError, match="aprobacion"):
+    with pytest.raises(ck.CheckpointError, match="aprobación"):
         ck.undo(tmp_path, record["id"], approved=False)
     with pytest.raises(ck.CheckpointError):
         ck.redo(tmp_path, record["id"], approved=True)  # aun applied
@@ -105,7 +105,7 @@ def test_symlink_and_large_change_make_partial(tmp_path):
     assert record["completeness"] == "partial"
     assert any(r.startswith("excluded-changed:link.txt")
                for r in record["reasons"])
-    with pytest.raises(ck.CheckpointError, match="PARTIAL"):
+    with pytest.raises(ck.CheckpointError, match="incompleto"):
         ck.undo(tmp_path, record["id"], approved=True)
     assert (tmp_path / "a.txt").exists()
 

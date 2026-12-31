@@ -795,13 +795,13 @@ class MainWindow(QMainWindow):
             "Expande esta idea con opciones y riesgos: " + a) if a.strip() else
             self.chat.add_system_message("Uso: /idea <idea>"),
             icon="[*]", category="Agente", args_hint="<idea>", needs_args=True)
-        add("checkpoints", "Checkpoints: timeline undo/redo por turno",
+        add("checkpoints", "Checkpoints: deshacer o rehacer un turno",
             lambda _a="": self._command_checkpoints(), icon="[<<]",
             category="Workspace", aliases=("checkpoint",), live=True)
-        add("undo", "Undo del ultimo turno (abre Checkpoints, no a ciegas)",
+        add("undo", "Deshacer el último turno (primero te enseña los cambios)",
             lambda _a="": self._command_checkpoints("undo"), icon="[<<]",
             category="Workspace", aliases=("deshacer",), live=True)
-        add("redo", "Redo del ultimo undo (abre Checkpoints, no a ciegas)",
+        add("redo", "Rehacer el último turno deshecho",
             lambda _a="": self._command_checkpoints("redo"), icon="[>>]",
             category="Workspace", aliases=("rehacer",), live=True)
         for slash, title, tab in (("skills", "Skills", "skills"), ("hooks", "Hooks", "hooks"),
@@ -883,12 +883,17 @@ class MainWindow(QMainWindow):
             record = self.checkpoints_panel.select_latest()
         if action and record is None:
             self.chat.add_system_message(
-                f"[<<] No hay checkpoint para {action} en este workspace.")
+                "[<<] No hay ningún turno que " + ("deshacer" if action == "undo" else "rehacer") + " en este proyecto.")
         elif action:
             self.chat.add_system_message(
-                f"[<<] /{action} no ejecuta a ciegas: revisa el diff en "
-                "Checkpoints y aprueba ahi. Solo archivos capturados del "
-                "workspace; no deshace red/GitHub/DB/procesos ni excluidos.")
+                "[<<] Ya está elegido en Checkpoints: revisa los cambios y pulsa "
+                + ("Deshacer." if action == "undo" else "Rehacer.")
+                + " Solo regresan archivos del proyecto; lo que ya salió a internet o a GitHub, no.")
+
+    def _note_person_edit(self, path: str) -> None:
+        """What the person saves while an agent works is theirs: undoing the turn leaves it."""
+        for worker in list(self._workers.values()):
+            checkpoint_core.note_person_edit(getattr(worker, "checkpoint_turn", None), path)
 
     def _finish_checkpoint(self, worker) -> None:
         """Cierra el checkpoint del turno (tambien error/cancelado)."""
@@ -902,20 +907,18 @@ class MainWindow(QMainWindow):
             record = None
             if self._is_current_worker(worker):
                 self.chat.add_system_message(
-                    f"[<<] Checkpoint no disponible ({type(exc).__name__}); "
-                    "el turno no se bloqueo.")
+                    f"[<<] No se pudo guardar el checkpoint de este turno ({type(exc).__name__}). "
+                    "Los cambios quedaron hechos, pero no se podrán deshacer desde aquí.")
         if hasattr(self, "checkpoints_panel"):
             self.checkpoints_panel.refresh()
         if record is not None and self._is_current_worker(worker):
             if record.get("completeness") != "complete":
                 self.chat.add_system_message(
-                    "[<<] Checkpoint PARTIAL/UNAVAILABLE (undo denegado): "
-                    + "; ".join(record.get("reasons") or ["incompleto"])
-                    + " · revisa /checkpoints")
+                    "[<<] Este turno no se podrá deshacer: "
+                    + checkpoint_core.explain(record.get("reasons")) + ".")
             else:
                 self.chat.add_system_message(
-                    f"[<<] Checkpoint del turno: {len(record.get('files', []))} "
-                    "archivo(s) · /checkpoints para undo/redo con aprobacion.")
+                    f"[<<] Cambiaron {len(record.get('files', []))} archivo(s). Con /undo puedes deshacer este turno.")
 
     def _restore_draft(self, text: str) -> None:
         self.chat.input.setPlainText(text)
@@ -1254,6 +1257,7 @@ class MainWindow(QMainWindow):
         # Editor panel
         self.editor_panel = EditorPanel(self.controller)
         self.editor_panel.content_changed.connect(self._refresh_diff)
+        self.editor_panel.saved.connect(self._note_person_edit)
         self.editor_collapsible = self.panel_bar.add_panel(
             "Editor", self.editor_panel, status="")
         self.editor_collapsible.toggled.connect(
@@ -2951,14 +2955,13 @@ class MainWindow(QMainWindow):
                 overlapped=bool(same_folder))
             if not worker.checkpoint_turn.complete:
                 self.chat.add_system_message(
-                    "[<<] Checkpoint de este turno sera PARTIAL (undo "
-                    "denegado): " + "; ".join(worker.checkpoint_turn.reasons[:5])
-                    + " · el turno sigue igual.")
+                    "[<<] Este turno no se podrá deshacer: "
+                    + checkpoint_core.explain(worker.checkpoint_turn.reasons) + ". El turno sigue igual.")
         except Exception as exc:  # captura fail-closed, turno no bloqueado
             worker.checkpoint_turn = None
             self.chat.add_system_message(
-                f"[<<] Checkpoint no disponible ({type(exc).__name__}); "
-                "el turno sigue sin undo de archivos.")
+                f"[<<] No se pudo guardar el estado inicial ({type(exc).__name__}): "
+                "este turno no se podrá deshacer. El turno sigue igual.")
         worker.start()
         self.conversations_panel.set_current(self._session_id, str(self.controller.working_dir.resolve()),
                                              reveal=creating)

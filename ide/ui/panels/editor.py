@@ -297,6 +297,7 @@ class EditorPanel(QWidget):
             self.save_button.setVisible(self._current_path is not None)
 
     content_changed = Signal()
+    saved = Signal(str)     # the person saved this file
 
     def __init__(self, controller, parent=None):
         super().__init__(parent)
@@ -859,6 +860,7 @@ class EditorPanel(QWidget):
             self.reload_banner.hide()
             self._watch_current_file()
             self.message_label.setText(f"guardado: {rel}")
+            self.saved.emit(key)
             return True
         self.message_label.setText(result.stderr)
         return False
