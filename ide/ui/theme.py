@@ -569,6 +569,59 @@ QLabel#statusCardValue {{
     font-weight: 600;
     color: {TEXT};
 }}
+
+/* Proveedores y modelos: tarjetas, banner de estado y pruebas en paralelo */
+QPushButton[variant="accent"] {{
+    border: 1px solid {ACCENT}; color: {ACCENT}; background: {ACCENT_DIM};
+    font-weight: 600;
+}}
+QPushButton[variant="accent"]:hover {{ background: {SURFACE_3}; color: {TEXT}; }}
+QPushButton[variant="accent"]:disabled {{
+    color: {TEXT_FAINT}; background: {SURFACE}; border-color: {BORDER_SOFT};
+}}
+QFrame#providerSideCard, QFrame#providerMainCard {{
+    background: {SURFACE}; border: 1px solid {BORDER_SOFT}; border-radius: 14px;
+}}
+QListWidget#providerCatalog, QListWidget#providerProfiles,
+QListWidget#providerProbeResults, QListWidget#modelBrowser {{
+    background: {SURFACE_2}; border: 1px solid {BORDER_SOFT};
+    border-radius: 10px; padding: 4px;
+}}
+QListWidget#providerCatalog::item, QListWidget#providerProfiles::item,
+QListWidget#providerProbeResults::item, QListWidget#modelBrowser::item {{
+    padding: 6px 8px; border-radius: 8px; color: {TEXT_DIM};
+}}
+QListWidget#providerCatalog::item:selected, QListWidget#providerProfiles::item:selected,
+QListWidget#providerProbeResults::item:selected, QListWidget#modelBrowser::item:selected {{
+    background: {SURFACE_3}; color: {TEXT};
+    border-left: 3px solid {ACCENT};
+}}
+QFrame#providerStatusBanner {{
+    background: {SURFACE_2}; border: 1px solid {BORDER_SOFT};
+    border-left: 4px solid {TEXT_FAINT}; border-radius: 12px;
+}}
+QFrame#providerStatusBanner[state="ok"] {{
+    background: {DIFF_ADD_BG}; border-color: #2c4a36; border-left-color: {OK};
+}}
+QFrame#providerStatusBanner[state="error"] {{
+    background: {DIFF_DEL_BG}; border-color: #4d2c2c; border-left-color: {ERR};
+}}
+QFrame#providerStatusBanner[state="warn"] {{
+    background: #2a2416; border-color: #5c4a1e; border-left-color: {WARN};
+}}
+QFrame#providerStatusBanner[state="info"] {{
+    background: {ACCENT_DIM}; border-color: {BORDER}; border-left-color: {ACCENT};
+}}
+QLabel#providerStatusTitle {{ font-size: 14px; font-weight: 600; color: {TEXT}; }}
+QLabel#providerConnectionStatus {{ color: {TEXT_DIM}; font-size: 13px; }}
+QFrame#providerProbeCard {{
+    background: {SURFACE_2}; border: 1px solid {BORDER_SOFT}; border-radius: 12px;
+}}
+QProgressBar {{
+    background: {SURFACE}; border: 1px solid {BORDER_SOFT}; border-radius: 8px;
+    text-align: center; color: {TEXT}; font-size: 12px; min-height: 18px;
+}}
+QProgressBar::chunk {{ background: {ACCENT}; border-radius: 7px; }}
 """
 
 # Inline CSS for rich-text documents (QTextBrowser does not read QSS).

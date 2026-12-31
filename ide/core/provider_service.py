@@ -11,6 +11,7 @@ from contextlib import aclosing
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 import json
+import re
 import time
 
 import httpx
@@ -87,6 +88,54 @@ class PingResult:
     reply: str = ""
     error: str = ""
     checked_at: str = ""
+
+
+_SECRET_RE = re.compile(
+    r'(?i)(bearer\s+)[A-Za-z0-9._~+/=-]+|'
+    r'\b(sk-[A-Za-z0-9_-]{8,}|xai-[A-Za-z0-9_-]{8,}|AIza[A-Za-z0-9_-]{8,})\b|'
+    r'((?:api[_-]?key|x-api-key|authorization)[\s:=]+)[^\s,]+')
+
+
+def redact_error(text: str) -> str:
+    """Error sin claves ni headers: lo que se muestra/guarda nunca lleva secreto."""
+    clean = " ".join(str(text or "").split())
+    clean = _SECRET_RE.sub(lambda m: (m.group(1) or m.group(3) or "") + "***", clean)
+    return clean[:300]
+
+
+def human_provider_error(text: str) -> str:
+    """Traduce el error crudo (ConnectTimeout, HTTP 429…) a humano accionable.
+
+    Conserva el código técnico entre paréntesis para poder buscarlo, sin
+    claves ni headers. No inventa causa: dice qué revisar.
+    """
+    raw = redact_error(text)
+    low = raw.lower()
+    if "connecttimeout" in low or "connect timeout" in low:
+        return ("No se pudo conectar a tiempo (ConnectTimeout): el servidor no "
+                "aceptó la conexión. Revisa que el endpoint sea correcto y que "
+                "el servicio esté arriba; tu configuración y tu selección se "
+                "conservan. Reintenta con «Probar modelo» o «Descubrir modelos».")
+    if "readtimeout" in low or "timeout" in low or "no contestó en" in low or "se agotó" in low:
+        return (f"El proveedor no contestó a tiempo (timeout). Puede estar "
+                f"saturado o caído; reintenta en un momento. Detalle: {raw}")
+    if "429" in low or "rate limit" in low or "rate_limit" in low or "too many" in low:
+        return ("Límite de uso alcanzado (HTTP 429): el proveedor pidió bajar "
+                "el ritmo. Espera un poco antes de reintentar; no se reintenta "
+                "en tormenta.")
+    if "401" in low or "403" in low or "unauthorized" in low or "forbidden" in low or "invalid api key" in low:
+        return ("El proveedor rechazó la clave o los permisos (HTTP 401/403). "
+                "Revisa que la clave guardada sea de este servicio y siga vigente.")
+    if "404" in low or "model not found" in low or "no such model" in low:
+        return (f"No se encontró el modelo o la ruta (HTTP 404). Descubre los "
+                f"modelos o revisa el ID y el endpoint. Detalle: {raw}")
+    if "connecterror" in low or "connection refused" in low or "name or service not known" in low or "nodename" in low or "getaddrinfo" in low:
+        return ("No se pudo conectar con el servidor. Revisa el endpoint, tu "
+                "red o que el servidor local esté corriendo. "
+                f"Detalle: {raw}")
+    if any(code in low for code in ("500", "502", "503", "504")):
+        return f"El proveedor falló por su lado (HTTP 5xx). Reintenta más tarde. Detalle: {raw}"
+    return raw or "Error desconocido al contactar el proveedor."
 
 
 class ModelPingStore:
@@ -201,7 +250,7 @@ class ProviderService:
                     if response.status_code in {404, 405}:
                         return ConnectionReport(name, "unsupported_listing", "Este endpoint no ofrece catálogo. Puedes introducir un modelo manualmente.")
                     if response.status_code == 429:
-                        return ConnectionReport(name, "rate_limited", "El endpoint ha limitado las consultas. Inténtalo más tarde.")
+                        return ConnectionReport(name, "rate_limited", human_provider_error("HTTP 429"))
                     if response.status_code >= 300:
                         return ConnectionReport(name, "http_error", f"No se pudo consultar el catálogo (HTTP {response.status_code}).")
                     body = bytearray()
@@ -237,9 +286,9 @@ class ProviderService:
                     await self._lmstudio_efforts(config, key)
             return ConnectionReport(name, "catalog_available", "Catálogo consultado. La generación y las herramientas aún no se han comprobado.", tuple(sorted(ids)))
         except httpx.TimeoutException:
-            return ConnectionReport(name, "timeout", "Se agotó el tiempo de conexión. Revisa el endpoint y el servicio.")
+            return ConnectionReport(name, "timeout", human_provider_error("ConnectTimeout"))
         except httpx.RequestError:
-            return ConnectionReport(name, "network_error", "No se pudo conectar. Revisa el endpoint, la red o el servidor local.")
+            return ConnectionReport(name, "network_error", human_provider_error("ConnectError"))
         except (ValueError, TypeError):
             return ConnectionReport(name, "invalid_response", "El endpoint no devolvió un catálogo válido.")
 
@@ -405,8 +454,10 @@ class ProviderService:
             )
         except Exception as exc:
             elapsed_ms = max(1, int((time.perf_counter() - t0) * 1000))
-            err_text = (f"No contestó en {PING_SECONDS} s." if isinstance(exc, TimeoutError)
-                        else getattr(exc, "public_message", "") or str(exc).strip() or type(exc).__name__)
+            err_text = human_provider_error(
+                f"No contestó en {PING_SECONDS} s (timeout)." if isinstance(exc, TimeoutError)
+                else getattr(exc, "public_message", "") or str(exc).strip()
+                or type(exc).__name__)
             result = PingResult(
                 provider=name,
                 model=model,
@@ -427,3 +478,163 @@ class ProviderService:
         except OSError:
             pass
         return result
+
+
+# --- Probar todos: dataflow con workers acotados ---------------------------
+# Grafo: fuente (targets) -> gate por proveedor/host (máx. 2 en vuelo) ->
+# gate global (máx. 8 workers) -> ping existente (ping_model, una sola
+# ruta de red) -> sink de progreso/resultados. Sin reintentos: un 429 marca
+# su grupo y los encolados de ese grupo se omiten, no se reintenta en
+# tormenta. Cancelar detiene encolados y cancela en vuelo.
+PROBE_MAX_WORKERS = 8
+PROBE_PER_PROVIDER = 2
+PROBE_TIMEOUT_SECONDS = PING_SECONDS + 5
+
+
+@dataclass(frozen=True)
+class ProbeTarget:
+    provider: str
+    model: str
+    group: str = ""  # host/proveedor para el límite menor; vacío = provider
+
+
+@dataclass(frozen=True)
+class ProbeOutcome:
+    provider: str
+    model: str
+    ok: bool
+    latency_ms: int = 0
+    error: str = ""
+    state: str = "error"  # ok | error | timeout | cancelled | skipped_rate_limit
+
+
+async def probe_many(targets, ping, *, max_workers=PROBE_MAX_WORKERS,
+                     per_provider=PROBE_PER_PROVIDER,
+                     timeout=PROBE_TIMEOUT_SECONDS,
+                     on_progress=None, cancel_event=None):
+    """Prueba targets en paralelo acotado reusando `ping(provider, model)`.
+
+    `ping` devuelve un PingResult (o compatible con ok/latency_ms/error).
+    `on_progress(done, total, running, outcome|None)` se llama al arrancar
+    y al terminar cada target. Devuelve outcomes en el orden de entrada;
+    un error por modelo no tumba el resto.
+    """
+    targets = list(targets)
+    total = len(targets)
+    outcomes: list[ProbeOutcome | None] = [None] * total
+    if not total:
+        return []
+    max_workers = max(1, min(int(max_workers), PROBE_MAX_WORKERS))
+    per_provider = max(1, min(int(per_provider), max_workers))
+    global_gate = asyncio.Semaphore(max_workers)
+    group_gates: dict[str, asyncio.Semaphore] = {}
+    rate_limited: set[str] = set()
+    done = running = 0
+
+    def progress(outcome=None):
+        if on_progress is not None:
+            try:
+                on_progress(done, total, running, outcome)
+            except Exception:
+                pass  # el progreso nunca tumba las pruebas
+
+    def cancelled() -> bool:
+        return cancel_event is not None and cancel_event.is_set()
+
+    async def run_one(index, target):
+        nonlocal done, running
+        group = target.group or target.provider
+        gate = group_gates.setdefault(group, asyncio.Semaphore(per_provider))
+        outcome = None
+        # Gate por proveedor primero: solo `per_provider` de cada grupo
+        # compiten por los 8 workers globales (sin inanición de otros grupos).
+        async with gate:
+            if cancelled():
+                outcome = ProbeOutcome(target.provider, target.model, False,
+                                       error="Cancelado antes de probar.",
+                                       state="cancelled")
+            elif group in rate_limited:
+                outcome = ProbeOutcome(
+                    target.provider, target.model, False,
+                    error="Omitido: este proveedor ya devolvió HTTP 429; "
+                          "no se sigue golpeando.",
+                    state="skipped_rate_limit")
+            else:
+                async with global_gate:
+                    if cancelled():
+                        outcome = ProbeOutcome(target.provider, target.model, False,
+                                               error="Cancelado antes de probar.",
+                                               state="cancelled")
+                    elif group in rate_limited:
+                        outcome = ProbeOutcome(
+                            target.provider, target.model, False,
+                            error="Omitido: este proveedor ya devolvió HTTP 429; "
+                                  "no se sigue golpeando.",
+                            state="skipped_rate_limit")
+                    else:
+                        running += 1
+                        progress()
+                        started = time.perf_counter()
+                        try:
+                            ping_task = asyncio.ensure_future(
+                                ping(target.provider, target.model))
+                            waiters = {ping_task}
+                            cancel_task = None
+                            if cancel_event is not None:
+                                cancel_task = asyncio.ensure_future(cancel_event.wait())
+                                waiters.add(cancel_task)
+                            finished, _pending = await asyncio.wait(
+                                waiters, timeout=timeout,
+                                return_when=asyncio.FIRST_COMPLETED)
+                            if cancel_task is not None and cancel_task in finished \
+                                    and ping_task not in finished:
+                                ping_task.cancel()
+                                outcome = ProbeOutcome(
+                                    target.provider, target.model, False,
+                                    latency_ms=max(1, int((time.perf_counter() - started) * 1000)),
+                                    error="Cancelado en vuelo.", state="cancelled")
+                            elif ping_task not in finished:
+                                ping_task.cancel()
+                                outcome = ProbeOutcome(
+                                    target.provider, target.model, False,
+                                    latency_ms=max(1, int((time.perf_counter() - started) * 1000)),
+                                    error=human_provider_error(
+                                        f"timeout tras {timeout:g} s"),
+                                    state="timeout")
+                            else:
+                                result = ping_task.result()
+                                error = "" if result.ok else human_provider_error(
+                                    getattr(result, "error", "") or "Error al probar.")
+                                outcome = ProbeOutcome(
+                                    target.provider, target.model, bool(result.ok),
+                                    latency_ms=int(getattr(result, "latency_ms", 0) or 0),
+                                    error=error,
+                                    state="ok" if result.ok else "error")
+                                if not result.ok and "429" in error:
+                                    rate_limited.add(group)
+                            if cancel_task is not None:
+                                cancel_task.cancel()
+                        except asyncio.CancelledError:
+                            outcome = ProbeOutcome(target.provider, target.model, False,
+                                                   error="Cancelado en vuelo.",
+                                                   state="cancelled")
+                        except Exception as exc:  # un modelo no tumba el resto
+                            error = human_provider_error(
+                                getattr(exc, "public_message", "") or str(exc)
+                                or type(exc).__name__)
+                            outcome = ProbeOutcome(
+                                target.provider, target.model, False,
+                                latency_ms=max(1, int((time.perf_counter() - started) * 1000)),
+                                error=error, state="error")
+                            if "429" in error:
+                                rate_limited.add(group)
+                        finally:
+                            running -= 1
+        outcomes[index] = outcome
+        done += 1
+        progress(outcome)
+        return outcome
+
+    progress()
+    await asyncio.gather(*(run_one(i, t) for i, t in enumerate(targets)))
+    return outcomes
