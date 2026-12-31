@@ -168,8 +168,9 @@ class AgentWorker(QThread):
             if self._cancelled:
                 return
             self._cancelled = True
-            manager = getattr(self._controller, "subagent_manager", None)
-            if manager is not None and self._session_id:
+            # HostToolWorker shares cancellation but owns no chat session.
+            manager = getattr(self._controller, "subagent_manager", None) if self._session_id else None
+            if manager is not None:
                 manager.cancel_all(parent=self._session_id)     # stopping the turn also stops what it launched
             loop = self._loop
             task = self._task
@@ -225,7 +226,7 @@ class AgentWorker(QThread):
                 if kind not in {"bash", "share_output", "browser", "iphone", "subagent"}:  # navegador/iPhone/subagentes: nunca auto
                     return True
                 # The switch of the Bash notice covers the command and what it prints.
-                if self.allow_bash_session:
+                if kind in {"bash", "share_output"} and self.allow_bash_session:
                     return "conversation" if kind == "bash" else True
             if mode == "discover" and (
                 tool_call.name == "isycode_mcp_discover" or (
@@ -394,6 +395,7 @@ class HostToolWorker(QThread):
 
     def __init__(self, operation, parent=None):
         super().__init__(parent)
+        self._session_id = ""
         self.operation = operation
         self._cancelled = False
         self._loop = self._task = None

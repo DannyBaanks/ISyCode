@@ -48,6 +48,11 @@ def test_only_auto_with_its_switch_skips_the_windows(mode, switch, kind):
     assert answer == (("conversation" if kind == "bash" else True) if free else False)
 
 
+@pytest.mark.parametrize("kind", ["browser", "iphone", "subagent"])
+def test_bash_session_does_not_authorize_other_actions(kind):
+    assert ask("auto", True, kind) == (False, True)
+
+
 @posix
 def test_the_evidence_says_what_happened_with_the_output(tmp_path):
     async def run(bash_answer, share_answer):
