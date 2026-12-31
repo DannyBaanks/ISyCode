@@ -379,6 +379,40 @@ class ConversationStore:
         with self._connection() as db:
             return [dict(row) for row in db.execute("SELECT * FROM messages WHERE session=? ORDER BY seq", (session,))]
 
+    def search_transcripts(self, query: str, *, limit: int = 80) -> list[dict]:
+        """Search saved user/assistant text; return one best snippet per session."""
+        needle = " ".join(str(query or "").split())
+        if len(needle) < 2 or not self.path.exists():
+            return []
+        escaped = needle.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+        with self._connection() as db:
+            rows = db.execute(
+                """SELECT m.session, m.role, m.content, m.created, s.title
+                   FROM messages m JOIN sessions s ON s.id=m.session
+                   WHERE m.role IN ('user','assistant')
+                     AND m.content LIKE ? ESCAPE '\\' COLLATE NOCASE
+                   ORDER BY m.seq DESC LIMIT ?""",
+                (f"%{escaped}%", max(1, min(int(limit), 300))),
+            ).fetchall()
+        hits, seen = [], set()
+        folded = needle.casefold()
+        for row in rows:
+            if row["session"] in seen:
+                continue
+            seen.add(row["session"])
+            content = " ".join(str(row["content"] or "").split())
+            at = content.casefold().find(folded)
+            start = max(0, at - 56) if at >= 0 else 0
+            snippet = content[start:start + 180]
+            if start:
+                snippet = "…" + snippet
+            if start + 180 < len(content):
+                snippet += "…"
+            hits.append({"session": row["session"], "role": row["role"],
+                         "created": row["created"], "title": row["title"],
+                         "snippet": snippet})
+        return hits
+
 
     @staticmethod
     def _clean_wire(history, family=OPENAI_WIRE):

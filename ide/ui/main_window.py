@@ -34,6 +34,7 @@ from .panels.changes import ChangesPanel
 from .panels.isymcp import ISyMCPControlPanel
 from .panels.workspace import WorkspacePanel
 from .shell import DesktopShell
+from .shortcuts_dialog import ShortcutsDialog
 from .effects import BeamWipe, LandingLines
 from .effort import EffortChip
 from .widgets import NameCombo
@@ -2011,6 +2012,8 @@ class MainWindow(QMainWindow):
             sc.activated.connect(callback)
             self._shortcuts.append(sc)
 
+        add_sc("F1", self.open_shortcuts)
+        add_sc("Ctrl+Shift+F", self.focus_transcript_search)
         add_sc("Ctrl+K", self.open_command_palette)
         add_sc("Ctrl+B", self._toggle_workspace)
         add_sc("Ctrl+P", self.open_quick_open)
@@ -2024,6 +2027,16 @@ class MainWindow(QMainWindow):
         add_sc("Ctrl+N", self._new_session)
         add_sc("Ctrl+1", lambda: self.panel_bar.set_view("conversation"))
         add_sc("Ctrl+2", lambda: self.panel_bar.set_view("code"))
+
+    def open_shortcuts(self):
+        dialog = ShortcutsDialog(self)
+        dialog.exec()
+        return dialog
+
+    def focus_transcript_search(self):
+        self.panel_bar.show_title("Conversaciones")
+        self.conversations_panel.search.setFocus()
+        self.conversations_panel.search.selectAll()
 
     def _toggle_workspace(self) -> None:
         shell = self.panel_bar

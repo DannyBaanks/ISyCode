@@ -96,6 +96,10 @@ class ConversationsPanel(QWidget):
         self._draft = False
         self._snapshot = []
         self._boxes = {}
+        self._search_timer = QTimer(self)
+        self._search_timer.setSingleShot(True)
+        self._search_timer.setInterval(180)
+        self._search_timer.timeout.connect(lambda: self._render(reset=True))
         self._restore = QTimer(self)
         self._restore.setSingleShot(True)
         self._restore.timeout.connect(self._restore_position)
@@ -128,8 +132,8 @@ class ConversationsPanel(QWidget):
         title_row.setSpacing(4)
         self.search = QLineEdit()
         self.search.setObjectName("conversationFilter")
-        self.search.setPlaceholderText("Filtrar conversaciones")
-        self.search.setAccessibleName("Filtrar por proyecto, conversación, rama o PR")
+        self.search.setPlaceholderText("Buscar título o transcript · Ctrl+Shift+F")
+        self.search.setAccessibleName("Buscar por proyecto, conversación, rama, PR o texto del transcript")
         self.search.addAction(icon("search"), QLineEdit.ActionPosition.LeadingPosition)
         self.search.setClearButtonEnabled(True)
         self.search.textChanged.connect(self._filter_changed)
@@ -193,9 +197,17 @@ class ConversationsPanel(QWidget):
         self._render(reveal=reveal)
 
     def _filter_changed(self):
-        # Search the visible metadata locally, without opening any databases.
         self._filtered_collapsed.clear()
-        self._render(reset=True)
+        self._search_timer.start()
+
+    def _transcript_hits(self, folder, query):
+        if len(query) < 2:
+            return {}
+        try:
+            from core.conversations import ConversationStore
+            return {hit["session"]: hit for hit in ConversationStore(folder).search_transcripts(query)}
+        except Exception:
+            return {}
 
     @staticmethod
     def _pr_label(session):
@@ -214,9 +226,20 @@ class ConversationsPanel(QWidget):
             sessions = list(group.get("sessions") or [])
             if current and self._draft:
                 sessions.append({"id": None, "title": "Nueva conversación"})
-            if query and query not in str(group.get("label", "")).casefold():
-                sessions = [s for s in sessions if query in
-                            f"{_one_line(s.get('title'))} {s.get('branch', '')} {self._pr_label(s)}".casefold()]
+            if query:
+                hits = self._transcript_hits(folder, query)
+                group_match = query in str(group.get("label", "")).casefold()
+                filtered = []
+                for session in sessions:
+                    metadata = query in f"{_one_line(session.get('title'))} {session.get('branch', '')} {self._pr_label(session)}".casefold()
+                    hit = hits.get(session.get("id"))
+                    if group_match or metadata or hit:
+                        item = dict(session)
+                        if hit:
+                            item["_transcript_snippet"] = hit["snippet"]
+                            item["_transcript_role"] = hit["role"]
+                        filtered.append(item)
+                sessions = filtered
                 if not sessions:
                     continue
             collapsed = folder in (self._filtered_collapsed if query else self._collapsed)
@@ -320,7 +343,18 @@ class ConversationsPanel(QWidget):
         title = _one_line(session.get("title")) or "Sin título"
         button = _ListButton(title)
         button.setObjectName("conversationBranchTitle")
-        layout.addWidget(button, 1)
+        text_box = QVBoxLayout(); text_box.setContentsMargins(0,0,0,0); text_box.setSpacing(0)
+        text_box.addWidget(button)
+        snippet = _one_line(session.get("_transcript_snippet"))
+        if snippet:
+            role = "Tú" if session.get("_transcript_role") == "user" else "Agente"
+            label = QLabel(f"{role}: {snippet}")
+            label.setObjectName("conversationTranscriptSnippet")
+            label.setWordWrap(True)
+            label.setStyleSheet(f"color:{theme.TEXT_FAINT};font-size:{theme.FONT_SM}px;padding:0 4px 4px 4px;")
+            label.setAccessibleName(f"Coincidencia en transcript: {snippet}")
+            text_box.addWidget(label)
+        layout.addLayout(text_box, 1)
         if session["id"] is None:
             button.setToolTip("Borrador · se guarda al enviar")
             button.clicked.connect(lambda: self.new_in_folder.emit(folder))
