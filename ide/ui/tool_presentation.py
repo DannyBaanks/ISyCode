@@ -43,7 +43,12 @@ TITLES = {"project_tree": "Árbol del proyecto", "read": "Leer archivo",
           "isycode_iphone_swipe": "Swipe en el iPhone",
           "isycode_iphone_type": "Escribir en el iPhone",
           "isycode_iphone_button": "Botón del iPhone",
-          "isycode_iphone_launch": "Abrir app en el iPhone"}
+          "isycode_iphone_launch": "Abrir app en el iPhone",
+          "isycode_subagent_launch": "Lanzar subagente",
+          "isycode_subagent_list": "Listar subagentes",
+          "isycode_subagent_status": "Estado del subagente",
+          "isycode_subagent_cancel": "Cancelar subagente",
+          "isycode_subagent_result": "Resultado del subagente"}
 # Danny's compact prefixes: ASCII only, no emoji. The kind is presentation
 # only; policy still sees the real tool name and arguments.
 TOOL_KINDS = {
@@ -51,14 +56,17 @@ TOOL_KINDS = {
                      "isycode_browser_open", "isycode_browser_click", "isycode_browser_type",
                      "isycode_browser_close", "isycode_iphone_tap", "isycode_iphone_tap_element",
                      "isycode_iphone_swipe", "isycode_iphone_type", "isycode_iphone_button",
-                     "isycode_iphone_launch"}),
+                     "isycode_iphone_launch", "isycode_subagent_launch",
+                     "isycode_subagent_cancel"}),
     "READ": ("[=]", {"read", "project_tree", "glob", "grep", "resident_query", "resident_scan",
                      "isycode_git_status", "isycode_git_diff", "isycode_git_log", "isycode_worktrees",
                      "isycode_isymem_recall", "isycode_mcp_servers", "isycode_mcp_discover",
                      "isycode_mcp_describe", "isycode_attachment_inspect", "isycode_see_image",
                      "isycode_github_ci", "isycode_browser_read", "isycode_browser_state",
                      "isycode_browser_screenshot", "isycode_iphone_status",
-                     "isycode_iphone_elements", "isycode_iphone_screenshot"}),
+                     "isycode_iphone_elements", "isycode_iphone_screenshot",
+                     "isycode_subagent_list", "isycode_subagent_status",
+                     "isycode_subagent_result"}),
     "WRITE": ("[+/-]", {"write", "edit", "isycode_mkdir", "isycode_rmdir", "isycode_move_file",
                          "isycode_delete_file", "isycode_isymem_note"}),
     "CHAIN": ("[->]", {"isycode_mcp_chain"}),

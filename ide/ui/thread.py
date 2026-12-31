@@ -205,9 +205,11 @@ class AgentWorker(QThread):
             if self._cancelled or self._loop is None or self._loop.is_closed():
                 return False
             mode = getattr(self, "approval_mode", "normal")
+            if getattr(tool_call, "force_ask", False):
+                mode = "normal"  # subagente: tarjeta siempre, ni auto ni sesión bash
             kind = getattr(tool_call, "approval_kind", "")
             if mode == "auto":
-                if kind not in {"bash", "share_output", "browser", "iphone"}:  # navegador/iPhone: nunca auto
+                if kind not in {"bash", "share_output", "browser", "iphone", "subagent"}:  # navegador/iPhone/subagentes: nunca auto
                     return True
                 # The switch of the Bash notice covers the command and what it prints.
                 if self.allow_bash_session:
@@ -316,6 +318,17 @@ class AgentWorker(QThread):
             if iphone_host is not None and getattr(iphone_host, "available", False):
                 agent.tool_execution.iphone_enabled = True
                 agent.tool_execution.iphone_host = iphone_host
+            manager = getattr(self._controller, "subagent_manager", None)
+            if manager is not None:
+                from core.subagents import SubagentHost
+                from .subagent_runner import deny_approval, make_runner
+                agent.tool_execution.subagents_enabled = True
+                agent.tool_execution.subagent_host = SubagentHost(
+                    manager=manager,
+                    parent=self._session_id or agent.session_id,
+                    parent_provider=self.provider, parent_model=self.model,
+                    parent_mode=self._mode,
+                    runner_factory=make_runner(self._controller, deny_approval))
             if self.approval_mode == "ask":
                 agent.tool_execution.grants = _AskEveryTime(self._working_dir)
             agent.on_progress = self._on_progress

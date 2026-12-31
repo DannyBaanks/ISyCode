@@ -49,6 +49,10 @@ ROOT_ACTIONS: dict[str, dict[str, str]] = {
                   "cerrar": "isycode_browser_close"},
     # Solo aparece si el host Qt enciende iphone_enabled (hub ISyMCP presente);
     # la sesión de espejo la inicia el humano en Avanzado→iPhone.
+    # Solo aparece si el host IDE enciende subagents_enabled.
+    "subagentes": {"lanzar": "isycode_subagent_launch", "listar": "isycode_subagent_list",
+                   "estado": "isycode_subagent_status", "cancelar": "isycode_subagent_cancel",
+                   "resultado": "isycode_subagent_result"},
     "iphone": {"estado": "isycode_iphone_status",
                "elementos": "isycode_iphone_elements",
                "captura": "isycode_iphone_screenshot",
@@ -94,6 +98,9 @@ ARG_HINTS = {
     "isycode_iphone_type": "texto,enviar?", "isycode_iphone_button": "boton",
     "isycode_iphone_launch": "app",
     "isycode_mcp_chain": "steps[],select?",
+    "isycode_subagent_launch": "tarea,proveedor?,modelo?,modo?,pasos?,timeout_s?,presupuesto_tokens?,presupuesto_usd?",
+    "isycode_subagent_list": "", "isycode_subagent_status": "id",
+    "isycode_subagent_cancel": "id", "isycode_subagent_result": "id",
 }
 
 ROOT_DESCRIPTIONS = {
@@ -110,6 +117,13 @@ ROOT_DESCRIPTIONS = {
                  "(contenido no confiable); click/escribir/captura piden aprobación cada vez; captura(pestana?) manda una "
                  "imagen efímera de un solo envío (campos sensibles enmascarados); cerrar(pestana?) revoca sus grants; "
                  "estado lista pestañas. Sin pestana usa la activa. Sin evaluate, cookies, subidas ni descargas.",
+    "subagentes": "Subagentes acotados en segundo plano (panel Avanzado→Subagentes). "
+                  "lanzar(tarea,proveedor?,modelo?,modo?,pasos?,timeout_s?,presupuesto_tokens?,presupuesto_usd?) "
+                  "pide aprobación cada vez, nunca auto; sin proveedor/modelo usa los tuyos. "
+                  "listar/estado(id)/resultado(id) de solo lectura; cancelar(id) pide aprobación. "
+                  "El hijo no hereda grants de navegador/iPhone ni puede lanzar subagentes; "
+                  "sus acciones sensibles piden tarjeta otra vez. Lanza solo trabajo separable "
+                  "y recoge el resultado con su id.",
     "iphone": "iPhone real conectado vía ISyMCP/WDA. La sesión de espejo la inicia el humano en Avanzado→iPhone "
               "(expira sola); sin sesión todo deniega. estado/elementos(filtro?,limite?) de solo lectura con grant "
               "por conversación (primera vez pide aprobación); captura/tap(x,y)/tap_elemento(texto)/swipe/escribir(texto)"

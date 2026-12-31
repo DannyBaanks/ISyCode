@@ -45,6 +45,9 @@ READONLY_ISYCODE_TOOLS = {
     "isycode_browser_state",
     "isycode_iphone_status",
     "isycode_iphone_elements",
+    "isycode_subagent_list",
+    "isycode_subagent_status",
+    "isycode_subagent_result",
 }
 
 MUTATING_ISYCODE_TOOLS = {
@@ -66,6 +69,8 @@ MUTATING_ISYCODE_TOOLS = {
     "isycode_iphone_type",
     "isycode_iphone_button",
     "isycode_iphone_launch",
+    "isycode_subagent_launch",
+    "isycode_subagent_cancel",
 }
 
 ALL_ISYCODE_TOOLS = READONLY_ISYCODE_TOOLS | MUTATING_ISYCODE_TOOLS

@@ -74,6 +74,11 @@ TOOL_SUMMARIES_ES = {
     "isycode_iphone_type": "Escribe en el campo enfocado del iPhone (te pide aprobación; secretos denegados).",
     "isycode_iphone_button": "Botón Home/volumen del iPhone (te pide aprobación; lock fuera del MVP).",
     "isycode_iphone_launch": "Abre una app en el iPhone (te pide aprobación; Gmail/banca/ajustes denegados).",
+    "isycode_subagent_launch": "Lanza un subagente acotado en segundo plano (te pide aprobación cada vez, nunca auto; sin heredar navegador/iPhone).",
+    "isycode_subagent_list": "Lista los subagentes de esta conversación con estado y uso.",
+    "isycode_subagent_status": "Estado de un subagente por id.",
+    "isycode_subagent_cancel": "Cancela un subagente (te pide aprobación).",
+    "isycode_subagent_result": "Resultado final de un subagente terminado.",
 }
 
 

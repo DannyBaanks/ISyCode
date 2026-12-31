@@ -12,6 +12,7 @@ from core import desktop_tools as desktop
 from core import isycompact
 from core.browser_snapshot import BROWSER_TOOLS
 from core.iphone_gate import IPHONE_TOOLS
+from core.subagents import SUBAGENT_TOOLS
 from core.policy import PolicyDecision, RuntimeLayer
 from core.proposals import ProposalError, ProposalService
 from core.resident import ResidentReader, SelfScanner
@@ -53,6 +54,10 @@ class ToolExecutionService:
         # (core nunca importa Qt); la sesión la inicia el humano.
         self.iphone_enabled = False
         self.iphone_host = None
+        # Subagentes: solo el host IDE lo enciende e inyecta manager+runner;
+        # el hijo nace con esto apagado (profundidad 1).
+        self.subagents_enabled = False
+        self.subagent_host = None
         self.settings = ToolSettings(self.workspace)
         self.proposals = ProposalService(self.workspace)
         self.on_event = None
@@ -238,6 +243,21 @@ class ToolExecutionService:
             # por conversación + aprobación por acción (core/iphone_gate.py).
             return PolicyDecision(True, RuntimeLayer.LAYER_A,
                                   "iPhone: sesión humana + grant + aprobación por acción")
+        if name in SUBAGENT_TOOLS:
+            if not self.subagents_enabled or self.subagent_host is None or actor != "AGENT":
+                return self._deny("UNAVAILABLE_TOOL",
+                                  "Subagentes disponibles solo en la IDE.")
+            if mode not in {"plan", "coder"}:
+                return self._deny("INVALID_MODE", "El modo del agente no es válido.")
+            from core.isycode_tools import MUTATING_ISYCODE_TOOLS as _MUT_SUB
+            if mode == "plan" and name == "isycode_subagent_cancel":
+                return self._deny("PLAN_MODE_WRITE_DENIED",
+                                  "PLAN no cancela subagentes; lanzar solo en modo plan.")
+            if not self.settings.enabled(name):
+                return self._deny("TOOL_DISABLED",
+                                  "La herramienta está desactivada en este proyecto.")
+            return PolicyDecision(True, RuntimeLayer.LAYER_A,
+                                  "Subagentes: aprobación por lanzamiento + límites + recibos")
         if name == "isycode_mcp_execute" and (
                 str(arguments.get("server", "")).strip().lower() == "iphone"
                 or str(arguments.get("tool", "")).strip().lower().startswith("iphone_")):
@@ -481,6 +501,9 @@ class ToolExecutionService:
             elif name in IPHONE_TOOLS:
                 from core.iphone_gate import execute_iphone
                 result = await execute_iphone(self, name, arguments, call_id, approve, mode=mode)
+            elif name in SUBAGENT_TOOLS:
+                from core.subagents import execute_subagent
+                result = await execute_subagent(self, name, arguments, call_id, approve, mode=mode)
             elif name in READONLY_ISYCODE_TOOLS:
                 memory_access = None
                 if self._requests_shared_memory(name, arguments):

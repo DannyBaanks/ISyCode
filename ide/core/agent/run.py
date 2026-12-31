@@ -486,6 +486,21 @@ AVAILABLE_TOOLS = [
     {"type": "function", "function": {"name": "isycode_browser_close",
         "description": "Close a browser tab and revoke its grants. Without pestana closes the active tab.",
         "parameters": {"type": "object", "properties": {"pestana": {"type": "string"}}, "additionalProperties": False}}},
+    {"type": "function", "function": {"name": "isycode_subagent_launch",
+        "description": "Launch a bounded background subagent (own conversation, no browser/iPhone grants inherited, no sub-subagents). Operator approval every time, never auto. Defaults to your provider/model/mode; PLAN parent only launches plan children.",
+        "parameters": {"type": "object", "properties": {"tarea": {"type": "string"}, "proveedor": {"type": "string"}, "modelo": {"type": "string"}, "modo": {"type": "string", "enum": ["plan", "coder"]}, "pasos": {"type": "integer", "minimum": 1, "maximum": 50}, "timeout_s": {"type": "integer", "minimum": 10, "maximum": 1800}, "presupuesto_tokens": {"type": "integer", "minimum": 1000, "maximum": 1000000}, "presupuesto_usd": {"type": "number", "minimum": 0, "maximum": 100}}, "required": ["tarea"], "additionalProperties": False}}},
+    {"type": "function", "function": {"name": "isycode_subagent_list",
+        "description": "List this conversation's subagents with status, provider/model, elapsed, usage and last event.",
+        "parameters": {"type": "object", "properties": {}, "additionalProperties": False}}},
+    {"type": "function", "function": {"name": "isycode_subagent_status",
+        "description": "Status of one subagent by id.",
+        "parameters": {"type": "object", "properties": {"id": {"type": "string"}}, "required": ["id"], "additionalProperties": False}}},
+    {"type": "function", "function": {"name": "isycode_subagent_cancel",
+        "description": "Cancel one running subagent by id. Operator approval required.",
+        "parameters": {"type": "object", "properties": {"id": {"type": "string"}}, "required": ["id"], "additionalProperties": False}}},
+    {"type": "function", "function": {"name": "isycode_subagent_result",
+        "description": "Final result of a finished subagent by id (error while still running).",
+        "parameters": {"type": "object", "properties": {"id": {"type": "string"}}, "required": ["id"], "additionalProperties": False}}},
     {"type": "function", "function": {"name": "isycode_iphone_status",
         "description": "Real iPhone state via ISyMCP/WDA (WDA ready, locked, foreground bundle, screen points, session/grant). Needs a human-started mirror session in Avanzado>iPhone; first use per conversation asks operator approval for the device grant. Takeover returns a blind minimal state.",
         "parameters": {"type": "object", "properties": {}, "additionalProperties": False}}},
@@ -518,7 +533,7 @@ AVAILABLE_TOOLS = [
 
 DEFAULT_SYSTEM_PROMPT = """You are the ISyCode IDE agent.
 
-You see only root commands (buscar, leer, editar, ejecutar, git, isymem, isymcp, sistemas, navegador/iphone when the IDE enables them; iphone needs a human-started mirror session and per-action approval), each with an accion and args. MANDATORY: shell work ALWAYS uses ejecutar(accion="bash2", args={"command":"step1 && step2"}) in ONE call per task, including scripts/tests; never plain bash and never one shell call per step. MCP reads: two or more, dependent or parallel, ALWAYS use isymcp(accion="cadena", args={"steps":[...],"select":{...}}) (ExecuteChain; refs are objects like {"$ref":"top.processes.0.identity.pid"}, never "$ref:..." strings; select values are also {"$ref":"detalle.found"}); isymcp(accion="usar") is only for one mutating/non-chainable call. Everything else is discovered progressively: isymcp(accion="buscar", args={"query": "..."}) finds hub tools, isymcp(accion="ver") fetches one exact schema. Tool results arrive compacted with an omission marker; repeat narrower to see the rest.
+You see only root commands (buscar, leer, editar, ejecutar, git, isymem, isymcp, sistemas, navegador/iphone/subagentes when the IDE enables them; iphone needs a human-started mirror session and per-action approval), each with an accion and args. MANDATORY: shell work ALWAYS uses ejecutar(accion="bash2", args={"command":"step1 && step2"}) in ONE call per task, including scripts/tests; never plain bash and never one shell call per step. MCP reads: two or more, dependent or parallel, ALWAYS use isymcp(accion="cadena", args={"steps":[...],"select":{...}}) (ExecuteChain; refs are objects like {"$ref":"top.processes.0.identity.pid"}, never "$ref:..." strings; select values are also {"$ref":"detalle.found"}); isymcp(accion="usar") is only for one mutating/non-chainable call. Everything else is discovered progressively: isymcp(accion="buscar", args={"query": "..."}) finds hub tools, isymcp(accion="ver") fetches one exact schema. Tool results arrive compacted with an omission marker; repeat narrower to see the rest.
 You have access to a sandboxed environment + ISyMCP Hub + OpenISy-style guided motors:
 - File operations (project_tree, read, write, edit, glob, grep)
 - Guided composite motors (isycode_motor) that run multi-step work for you in 1 call:
@@ -701,6 +716,12 @@ class Agent:
             # Sin host Qt + WebEngine la raiz navegador ni se ofrece (TUI incluido).
             from ..browser_snapshot import BROWSER_TOOLS
             denied = denied | BROWSER_TOOLS
+        if not getattr(self.tool_execution, "subagents_enabled", False):
+            from ..subagents import SUBAGENT_TOOLS
+            denied = denied | SUBAGENT_TOOLS
+        elif self.ctx.mode == "plan":
+            # PLAN sí lanza hijos, pero solo en plan (gate lo exige).
+            denied.discard("isycode_subagent_launch")
         if not getattr(self.tool_execution, "iphone_enabled", False):
             # Sin panel iPhone en la IDE la raiz iphone ni se ofrece.
             from ..iphone_gate import IPHONE_TOOLS

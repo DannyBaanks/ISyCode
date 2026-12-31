@@ -45,6 +45,7 @@ from .panels.systems import SystemsPanel
 from .panels.processes import ProcessesPanel
 from .panels.navegador import NavegadorPanel
 from .panels.iphone import IPhonePanel
+from .panels.subagentes import SubagentesPanel
 import os
 from core.desktop_tools import talks_to_github
 from core import pr_review
@@ -718,6 +719,12 @@ class MainWindow(QMainWindow):
         # de espejo la inicia el humano en el panel (Avanzado→iPhone).
         self.controller.iphone_host = (
             self.iphone_panel.host if self.iphone_panel.available else None)
+
+        self.subagentes_panel = SubagentesPanel(self.controller)
+        self.subagentes_collapsible = self.panel_bar.add_panel(
+            "Subagentes", self.subagentes_panel, status="")
+        self.config_panel.providers_changed.connect(
+            self.subagentes_panel.refresh_providers)
 
         self.settings_panel = SettingsPanel(self.controller)
         self.settings_panel.appearance_changed.connect(self._apply_appearance)
@@ -1931,6 +1938,8 @@ class MainWindow(QMainWindow):
             self.navegador_panel.clear_grants()  # grants no cruzan de proyecto
         if hasattr(self, "iphone_panel"):
             self.iphone_panel.bind_workspace(chosen)  # idem iPhone
+        if hasattr(self, "subagentes_panel"):
+            self.subagentes_panel.bind_workspace(chosen)
         if self._quick_open_dialog is not None:
             self._quick_open_dialog.reject()
         self._switch_draft(None, _payload.get("previous"))
