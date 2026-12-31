@@ -40,6 +40,22 @@ from core.isycode_tools import (
 _MEMORY_GRANTS: set[tuple[str, str, str]] = set()
 
 
+def describe_chain(arguments) -> str:
+    """What an ExecuteChain will read, step by step, for the approval card."""
+    steps = arguments.get("steps") if isinstance(arguments.get("steps"), list) else []
+    lines, number = [], 0
+    for group in steps:
+        parallel = isinstance(group, list)
+        for step in group if parallel else [group]:
+            number += 1
+            step = step if isinstance(step, dict) else {}
+            values = json.dumps(step.get("arguments") or {}, ensure_ascii=False)
+            lines.append(f"{number}. {step.get('server', '?')} · {step.get('tool', '?')}{'  (en paralelo)' if parallel else ''}")
+            if values != "{}":
+                lines.append("   " + (values if len(values) <= 300 else values[:300] + "…"))
+    return f"Cadena de {number} lectura{'s' if number != 1 else ''} por ISyMCP:\n" + "\n".join(lines)
+
+
 class ToolExecutionService:
     def __init__(self, workspace, policy, runtimes):
         self.workspace = Path(workspace).resolve()
@@ -275,23 +291,24 @@ class ToolExecutionService:
             # fuera del panel; la aprobación vive en Plan y cola.
             return PolicyDecision(True, RuntimeLayer.LAYER_A,
                                   "Plan visible: borrador del agente, aprobación humana")
-        if name in {"isycode_mcp_execute", "isycode_mcp_chain"}:
-            from core.managers import mcp_denied
-            servers = [str(arguments.get("server") or "")]
-            if name == "isycode_mcp_chain":
-                steps = arguments.get("steps") if isinstance(arguments.get("steps"), list) else []
-                servers += [str(step.get("server") or "") for step in steps if isinstance(step, dict)]
-            denied = next((server for server in servers if mcp_denied(self.workspace, server)), "")
-            if denied:
-                return self._deny("MCP_PERMISSION_DENIED", f"El servidor MCP '{denied}' está en deny en Managers para este workspace.")
-        if name == "isycode_mcp_execute" and (
-                str(arguments.get("server", "")).strip().lower() == "iphone"
-                or str(arguments.get("tool", "")).strip().lower().startswith("iphone_")):
-            # Sin bypass: el iPhone solo por su raíz con sesión+grant+aprobación
-            # kind=iphone; isymcp(usar) directo saltaría el gate y el auto.
-            return self._deny("IPHONE_GATE_REQUIRED",
-                              "El iPhone solo se usa con la raíz iphone "
-                              "(sesión humana, grant y aprobación por acción).")
+        if name in {"isycode_mcp_execute", "isycode_mcp_chain", "isycode_mcp_discover", "isycode_mcp_describe"}:
+            from core.managers import mcp_denied, mcp_targets
+            # One rule for the server of the call and for each step it carries, at any depth.
+            for server, tool in mcp_targets(arguments):
+                if any(part is not None and not isinstance(part, str) for part in (server, tool)):
+                    return self._deny("MCP_TARGET_INVALID", "server y tool deben ir escritos en cada paso, no como referencia.")
+                if mcp_denied(self.workspace, server or ""):
+                    return self._deny("MCP_PERMISSION_DENIED",
+                                      f"El servidor MCP '{server}' está bloqueado en este proyecto (ISyMCP → Servidores MCP).")
+                if name in {"isycode_mcp_execute", "isycode_mcp_chain"} and (
+                        str(server or "").strip().casefold() == "iphone"
+                        or str(tool or "").strip().casefold().startswith("iphone_")):
+                    # The hub would skip the session, the grant and the list of private apps.
+                    return self._deny("IPHONE_GATE_REQUIRED",
+                                      "El iPhone solo se usa con la raíz iphone "
+                                      "(sesión humana, grant y aprobación por acción).")
+            if name == "isycode_mcp_execute" and str(arguments.get("tool") or "").strip().casefold() == "executechain":
+                return self._deny("CHAIN_REQUIRED", "Para encadenar usa isymcp(accion='cadena', args={'steps':[...],'select':{...}}).")
         if name in {desktop.CI, desktop.BASH} or name.startswith("local_"):
             if not self.desktop_enabled or actor != "AGENT" or mode not in {"plan", "coder"}:
                 return self._deny("UNAVAILABLE_TOOL", "Disponible solo en el IDE.")
@@ -559,9 +576,10 @@ class ToolExecutionService:
                             "Descubrir herramientas en ISyMCP Hub consume tokens y requiere aprobación del operador.",
                         )
                     preview = ToolCall(name, copy.deepcopy(arguments), call_id)
+                    preview.approval_kind = "mcp"
                     q = arguments.get("query") or "(todos los servidores)"
                     srv = arguments.get("server") or "(sin filtro de servidor)"
-                    preview.prepared_diff = (
+                    preview.prepared_diff = describe_chain(arguments) if name == "isycode_mcp_chain" else (
                         f"Consulta de catálogo en ISyMCP Hub (consume tokens de contexto):\n"
                         f"  tool:   {name}\n"
                         f"  server: {srv}\n"
@@ -571,6 +589,9 @@ class ToolExecutionService:
                     answer = await approve(preview)
                     if answer is not True:
                         return self._deny("USER_REJECTED", "El operador rechazó la llamada a ISyMCP Hub.")
+                    decision = self._gate(name, arguments, mode, actor, plan)
+                    if isinstance(decision, ExecutionResult):
+                        return decision
                 execution_arguments = copy.deepcopy(arguments)
                 if memory_access is not None:
                     execution_arguments["_isymem_access"] = memory_access
@@ -588,6 +609,8 @@ class ToolExecutionService:
                     if approve is None:
                         return self._deny("APPROVAL_REQUIRED", "Esta operación de archivo requiere aprobación del operador.")
                     preview = ToolCall(name, copy.deepcopy(arguments), call_id)
+                    if name == "isycode_mcp_execute":
+                        preview.approval_kind = "mcp"
                     preview.prepared_diff = prepared.diff
                     if prepared.before_sha256:
                         preview.before_sha256 = prepared.before_sha256

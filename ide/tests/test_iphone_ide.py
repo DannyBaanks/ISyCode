@@ -44,6 +44,27 @@ def test_parse_status_y_denylist():
         assert is_sensitive_app(bundle), bundle
     assert not is_sensitive_app("com.apple.springboard")
     assert not is_sensitive_app("com.apple.mobilesafari")
+    for bundle in ("com.nu.production", "Nu", "mx.klar.app", "com.stori.card", "com.mercadopago.wallet", "Mercado Pago",
+                   "com.bitso.app", "mx.hey.banco", "com.apple.mobilemail", "com.microsoft.Office.Outlook",
+                   "com.apple.MobileSMS", "Mensajes", "net.whatsapp.WhatsApp", "ph.telegra.Telegraph",
+                   "com.authy", "com.google.Authenticator"):
+        assert is_sensitive_app(bundle), bundle
+    for bundle in ("com.apple.camera", "com.spotify.client", "Menu", "com.x.history", "com.apple.Maps"):
+        assert not is_sensitive_app(bundle), bundle
+
+
+def test_sin_saber_la_app_no_lee_ni_actua(tmp_path):
+    hub = FakeHub()
+    service, _host = make_service(tmp_path, hub)
+    assert run(service, "isycode_iphone_status", {}, approve=approver([])).success
+    for unknown in ("", "unknown"):
+        hub.foreground = unknown
+        hub.calls.clear()
+        for name, args in (("isycode_iphone_elements", {}), ("isycode_iphone_screenshot", {}),
+                           ("isycode_iphone_tap", {"x": 1, "y": 1})):
+            assert run(service, name, args, approve=approver([])).error_code == "IPHONE_APP_UNKNOWN"
+        assert {tool for tool, _args in hub.calls} == {"iphone_status"}
+        assert run(service, "isycode_iphone_button", {"boton": "home"}, approve=approver([])).success
 
 
 def test_coordenadas_letterbox():

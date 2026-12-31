@@ -128,9 +128,37 @@ def append_receipt(workspace, *, manager, action, target, result="approved", det
 
 
 # ------------------------------------------------------------------- MCP
+def _server_key(server) -> str:
+    """"GitHub", "github" y " github " son el mismo servidor."""
+    return str(server or "").strip().casefold()
+
+
 def mcp_permission(workspace, server: str) -> str:
-    value = (load_state(workspace).get("mcp_permissions") or {}).get(str(server))
-    return value if value in {"ask", "deny"} else "ask"
+    perms = load_state(workspace).get("mcp_permissions")
+    values = {value for name, value in (perms if isinstance(perms, dict) else {}).items()
+              if _server_key(name) == _server_key(server)}
+    return "deny" if "deny" in values else "ask"
+
+
+def mcp_targets(value, depth=0) -> list[tuple[object, object]]:
+    """Every (server, tool) a call can reach, however deep it is nested.
+
+    A chain accepts parallel groups, and a hub tool can carry another chain in its arguments,
+    also as JSON text. Whatever names a server has to pass the same permission.
+    """
+    if depth > 12:
+        return [(None, None)]
+    if isinstance(value, str) and value.lstrip()[:1] in {"{", "["}:
+        try:
+            value = json.loads(value)
+        except ValueError:
+            return []
+    if isinstance(value, dict):
+        found = [(value.get("server"), value.get("tool"))] if "server" in value or "tool" in value else []
+        return found + [target for item in value.values() for target in mcp_targets(item, depth + 1)]
+    if isinstance(value, list):
+        return [target for item in value for target in mcp_targets(item, depth + 1)]
+    return []
 
 
 def set_mcp_permission(workspace, server: str, permission: str) -> dict:
@@ -138,6 +166,7 @@ def set_mcp_permission(workspace, server: str, permission: str) -> dict:
         raise ValueError("permiso MCP invalido")
     state = load_state(workspace)
     perms = state.get("mcp_permissions") if isinstance(state.get("mcp_permissions"), dict) else {}
+    perms = {name: value for name, value in perms.items() if _server_key(name) != _server_key(server)}
     perms[str(server)] = permission
     state["mcp_permissions"] = perms
     save_state(workspace, state)

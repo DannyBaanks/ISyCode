@@ -493,6 +493,11 @@ def _diff_counts(diff: str) -> tuple[int, int]:
     return added, removed
 
 
+#: Actions that do not edit a file say what they are instead of "Editar archivo +0 −0".
+_APPROVAL_TITLES = {"browser": "Navegador del agente", "iphone": "iPhone del agente", "subagent": "Subagente",
+                    "mcp": "Herramienta de ISyMCP", "memory_disclosure": "Compartir memoria"}
+
+
 class ApprovalCard(QFrame):
     """Card shown when an agent action needs operator permission."""
 
@@ -527,7 +532,7 @@ class ApprovalCard(QFrame):
         layout.setSpacing(0)
         self._layout = layout
         command = self.arguments.get("approval_kind") == "command"
-        browser = self.arguments.get("approval_kind") in {"browser", "iphone"}
+        action = _APPROVAL_TITLES.get(self.arguments.get("approval_kind"))
         self._approval_shortcuts = [QShortcut(QKeySequence(key), self) for key in ("Y", "N", "Esc")]
         for shortcut in self._approval_shortcuts:
             shortcut.setContext(Qt.ShortcutContext.WidgetWithChildrenShortcut)
@@ -545,10 +550,9 @@ class ApprovalCard(QFrame):
         header.setContentsMargins(14, 10, 10, 10)
         header.setSpacing(8)
         self._header_row = header
-        title = _NameLabel("Ejecutar comando" if command else "iPhone del agente" if self.arguments.get("approval_kind") == "iphone" else "Navegador del agente" if browser
-                           else f"Editar {Path(file_target).name if not paths else file_target}")
+        title = _NameLabel("Ejecutar comando" if command else action if action else f"Editar {Path(file_target).name if not paths else file_target}")
         title.setObjectName("approvalTitle")
-        title.setToolTip(cwd if command else file_target)
+        title.setToolTip(cwd if command else action or file_target)
         self._title_label = title
         header.addWidget(title)
         added, removed = _diff_counts(self.diff) if not command else (0, 0)
@@ -558,7 +562,7 @@ class ApprovalCard(QFrame):
             f"<span style='color:{theme.OK}'>+{added}</span>&nbsp;&nbsp;<span style='color:{theme.ERR}'>−{removed}</span>", head)
         self.stats_label.setObjectName("approvalStats")
         self.stats_label.setTextFormat(Qt.TextFormat.RichText)
-        self.stats_label.setVisible(not command and not browser and bool(self.diff))
+        self.stats_label.setVisible(not command and not action and bool(self.diff))
         header.addWidget(self.stats_label)
         where = "en la carpeta del proyecto" if cwd in {".", ""} else f"en {cwd}"
         self._target_text = where if command else ""
@@ -585,7 +589,7 @@ class ApprovalCard(QFrame):
         if not command:
             self.review_button = QPushButton("Ver completo")
             self.review_button.setProperty("variant", "ghost")
-            self.review_button.setToolTip("Abrir el diff completo en una ventana de lectura")
+            self.review_button.setToolTip("Abrir el texto completo en una ventana de lectura")
             self.review_button.clicked.connect(self._review_diff)
             row.addWidget(self.review_button)
         self.reject_button = QPushButton("Rechazar")
@@ -601,7 +605,7 @@ class ApprovalCard(QFrame):
             self.always_button.clicked.connect(lambda: self._choose("always"))
         self.approve_button = QPushButton("Permitir" if command else "Aprobar")
         self.approve_button.setProperty("variant", "primary")
-        self.approve_button.setToolTip(("Permitir una vez" if command else "Aprobar este cambio") + " · Y")
+        self.approve_button.setToolTip(("Permitir una vez" if command else "Aprobar esta acción" if action else "Aprobar este cambio") + " · Y")
         self.approve_button.clicked.connect(lambda: self._choose(True))
         row.addWidget(self.reject_button)
         if self.always_button is not None:
@@ -639,7 +643,7 @@ class ApprovalCard(QFrame):
         technical = QWidget(self)
         technical_layout = QVBoxLayout(technical)
         technical_layout.setContentsMargins(14, 0, 14, 8)
-        path_label = QLabel(("Carpeta: " + cwd) if command else "Navegador embebido efímero" if browser
+        path_label = QLabel(("Carpeta: " + cwd) if command else f"Herramienta: {self.tool_name}" if action
                             else ("Archivo: " + file_target))
         path_label.setTextFormat(Qt.TextFormat.PlainText)
         _shrinkable(path_label)
@@ -649,6 +653,7 @@ class ApprovalCard(QFrame):
         base_label = QLineEdit(f"SHA-256 {'del ejecutable' if command else 'de la base'}: {base or ('varias bases en el diff' if paths else 'archivo nuevo')}")
         base_label.setReadOnly(True)
         theme.set_role(base_label, "mono")
+        base_label.setVisible(not action)
         technical_layout.addWidget(base_label)
         if command:
             argv_label = QLabel("Argumentos: " + (json.dumps(argv, ensure_ascii=False) if isinstance(argv, (list, dict)) else str(argv)))

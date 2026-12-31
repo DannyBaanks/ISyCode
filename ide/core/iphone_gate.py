@@ -29,7 +29,7 @@ import re
 
 from core.iphone_host import (SCREENSHOT_MAX_BYTES, IPhoneHostError,
                               hub_image, hub_text, image_dimensions,
-                              is_sensitive_app)
+                              is_sensitive_app, is_unknown_app)
 from core.iphone_receipts import append_receipt
 from core.runtime.base import ExecutionResult, ToolCall
 
@@ -244,6 +244,10 @@ async def execute_iphone(service, name, arguments, call_id, approve,
                          f"({status['screen_width']}x{status['screen_height']} puntos).",
                          **receipt_kw)
         is_home = name == IPHONE_BUTTON and hub_args.get("button") == "home"
+        if is_unknown_app(foreground) and name not in {IPHONE_STATUS, IPHONE_LAUNCH} and not is_home:
+            return _deny(service, name, "IPHONE_APP_UNKNOWN",
+                         "El iPhone no dijo qué app está abierta, y podría ser una privada: "
+                         "el agente solo puede ir a inicio (boton home) o abrir otra app.", **receipt_kw)
         if status["sensitive"] and name != IPHONE_STATUS and not is_home:
             return _deny(service, name, "IPHONE_SENSITIVE_APP",
                          f"App sensible en primer plano ({foreground}): el agente "

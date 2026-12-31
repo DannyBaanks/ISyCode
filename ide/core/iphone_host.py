@@ -41,7 +41,21 @@ _DENIED_TOKENS = (
     "keychain", "password", "contrasena", "bank", "banca", "banco",
     "bbva", "santander", "banorte", "banamex", "citibanamex", "hsbc",
     "scotiabank", "inbursa", "azteca", "paypal", "spinbyoxxo",
+    "mercadopago", "bitso", "protonmail", "yahoomail", "authenticator", "bitwarden",
 )
+# Nombres cortos: solo como palabra completa ("nu" no debe tocar "menu").
+_DENIED_WORDS = {
+    "nu", "klar", "stori", "storicard", "uala", "dimo",                         # dinero
+    "mail", "correo", "mobilemail", "outlook",                                  # correo
+    "mensajes", "messages", "mobilesms", "whatsapp", "telegram", "telegraph", "signal",  # traen codigos
+    "authy", "1password", "2fas",                                               # llaves
+}
+#: Lo que contesta el telefono cuando no sabe que app esta abierta.
+_UNKNOWN_APPS = {"", "unknown", "none", "null", "?", "desconocida"}
+
+
+def is_unknown_app(bundle_or_name) -> bool:
+    return str(bundle_or_name or "").strip().lower() in _UNKNOWN_APPS
 
 
 def is_sensitive_app(bundle_or_name) -> bool:
@@ -51,7 +65,7 @@ def is_sensitive_app(bundle_or_name) -> bool:
     if text in DENIED_BUNDLES:
         return True
     compact = re.sub(r"[^a-z0-9]", "", text)
-    return any(token in compact for token in _DENIED_TOKENS)
+    return bool(_DENIED_WORDS & set(re.split(r"[^a-z0-9]+", text))) or any(token in compact for token in _DENIED_TOKENS)
 
 
 _STATUS_SCREEN = re.compile(r"Screen:\s*(\d+)x(\d+)\s*points", re.I)
