@@ -1817,15 +1817,18 @@ class MainWindow(QMainWindow):
         self.chat.add_system_message("Conversación ramificada desde ese mensaje; la original quedó intacta.")
 
     def _retry_from_message(self, index: int) -> None:
-        """Reintentar regenerando en una rama nueva; el historial no se pierde."""
+        """Reenviar el mensaje en ESTA conversación, debajo del fallo.
+
+        Danny's rule: Reintentar never creates a conversation/branch and
+        never duplicates the user bubble; Ramificar is the separate action
+        for a new chat. Provider/model of this conversation are restored.
+        """
         if self._running_worker(self.controller.working_dir, self._session_id):
             self.chat.add_system_message("Detén el turno de esta conversación antes de reintentar.")
             return
         records = self.chat.message_records()
         if not 0 <= index < len(records):
             return
-        # The prompt to regenerate: the message itself if it is the user's,
-        # otherwise the user prompt that produced this answer.
         prompt_index = index
         while prompt_index >= 0 and records[prompt_index]["role"] != "user":
             prompt_index -= 1
@@ -1833,14 +1836,18 @@ class MainWindow(QMainWindow):
             self.chat.add_system_message("No hay un mensaje tuyo desde el que reintentar.")
             return
         prompt = records[prompt_index]["content"]
-        try:
-            forked = self._fork_conversation(prompt_index)
-        except ValueError as exc:
-            self.chat.add_system_message(str(exc))
-            return
-        self._resume_session(forked, reveal=True)
-        self.chat.add_system_message("Reintentando en una rama nueva; la conversación original quedó intacta.")
-        self._start_agent(prompt)
+        if self._session_id is not None:
+            selected = next((item for item in self.controller.conversations.list()
+                             if item["id"] == self._session_id), None)
+            if selected:
+                provider_index = self.provider_combo.findData(selected["provider"])
+                if provider_index >= 0:
+                    self.provider_combo.setCurrentIndex(provider_index)
+                if selected["model"]:
+                    if self.model_combo.findText(selected["model"]) < 0:
+                        self.model_combo.addItem(model_icon(selected["model"]), selected["model"])
+                    self.model_combo.setCurrentText(selected["model"])
+        self._start_agent(prompt, resent=True)
 
     #: Resuming sends this instead of the original prompt: the failed turn's
     #: wire (tools already done included) is already in the conversation, so
@@ -2089,7 +2096,7 @@ class MainWindow(QMainWindow):
             self.model_ping_button.setVisible(not compact_text and not self.chat._compact)
             self.model_ping_badge.setVisible(not compact_menu and getattr(self, "_ping_badge_requested", False))
 
-    def _start_agent(self, prompt: str, *, compact_first: bool = False) -> None:
+    def _start_agent(self, prompt: str, *, compact_first: bool = False, resent: bool = False) -> None:
         if self.controller.working_dir.resolve() in {Path.home().resolve(), Path("/")}:
             self.chat.input.setPlainText(prompt)
             self.chat.add_system_message("Abre una carpeta concreta como proyecto (Ctrl+O) antes de enviar. La carpeta personal y la raíz del sistema no se exponen al modelo como proyecto.")
@@ -2182,7 +2189,12 @@ class MainWindow(QMainWindow):
                     continue
         self._total_tokens_estimated += max(1, len(prompt) // 4)
         self._update_context_meter(self._total_tokens_estimated)
-        self.chat.add_user_message(prompt, attachments=staged_attachments or None)
+        if resent:
+            # Below the failure, in the same conversation, without duplicating
+            # the original user bubble. The saved turn still records the prompt.
+            self.chat.add_system_message("Reintentando el mensaje anterior en esta conversación…")
+        else:
+            self.chat.add_user_message(prompt, attachments=staged_attachments or None)
         try:
             configured_turns = int(UiPreferences().load().get("max_turns", 0) or 0)
         except (OSError, ValueError):

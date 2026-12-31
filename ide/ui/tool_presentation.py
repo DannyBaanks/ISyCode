@@ -24,7 +24,7 @@ TITLES = {"project_tree": "Árbol del proyecto", "read": "Leer archivo",
           "isycode_mcp_servers": "Servidores de ISyMCP",
           "isycode_mcp_discover": "Buscar en ISyMCP",
           "isycode_mcp_describe": "Ver herramienta de ISyMCP",
-          "isycode_mcp_execute": "Usar ISyMCP",
+          "isycode_mcp_execute": "Usar ISyMCP", "isycode_mcp_chain": "Cadena ISyMCP",
           "isycode_mkdir": "Crear carpeta",
           "isycode_move_file": "Mover archivo",
           "isycode_delete_file": "Eliminar archivo",
@@ -44,6 +44,57 @@ TITLES = {"project_tree": "Árbol del proyecto", "read": "Leer archivo",
           "isycode_iphone_type": "Escribir en el iPhone",
           "isycode_iphone_button": "Botón del iPhone",
           "isycode_iphone_launch": "Abrir app en el iPhone"}
+# Danny's compact prefixes: ASCII only, no emoji. The kind is presentation
+# only; policy still sees the real tool name and arguments.
+TOOL_KINDS = {
+    "EXECUTE": ("[>]", {"bash", "host_bash", "run_command", "verify", "python",
+                     "isycode_browser_open", "isycode_browser_click", "isycode_browser_type",
+                     "isycode_browser_close", "isycode_iphone_tap", "isycode_iphone_tap_element",
+                     "isycode_iphone_swipe", "isycode_iphone_type", "isycode_iphone_button",
+                     "isycode_iphone_launch"}),
+    "READ": ("[=]", {"read", "project_tree", "glob", "grep", "resident_query", "resident_scan",
+                     "isycode_git_status", "isycode_git_diff", "isycode_git_log", "isycode_worktrees",
+                     "isycode_isymem_recall", "isycode_mcp_servers", "isycode_mcp_discover",
+                     "isycode_mcp_describe", "isycode_attachment_inspect", "isycode_see_image",
+                     "isycode_github_ci", "isycode_browser_read", "isycode_browser_state",
+                     "isycode_browser_screenshot", "isycode_iphone_status",
+                     "isycode_iphone_elements", "isycode_iphone_screenshot"}),
+    "WRITE": ("[+/-]", {"write", "edit", "isycode_mkdir", "isycode_rmdir", "isycode_move_file",
+                         "isycode_delete_file", "isycode_isymem_note"}),
+    "CHAIN": ("[->]", {"isycode_mcp_chain"}),
+    "MCP": ("[*]", {"isycode_mcp_execute", "isycode_motor"}),
+}
+KIND_ORDER = ("EXECUTE", "READ", "WRITE", "CHAIN", "MCP", "OTHER")
+
+
+def classify_tool(name, arguments=None):
+    """Return (kind, ascii_icon) for the compact summary/filter row."""
+    args = arguments if isinstance(arguments, dict) else {}
+    command = str(args.get("command") or "")
+    if name in {"bash", "host_bash"} and "bash2" in command:
+        return "EXECUTE", "[>2]"
+    if name == "isycode_mcp_execute" and str(args.get("tool") or "") == "executechain":
+        return "CHAIN", "[->]"
+    for kind in KIND_ORDER[:-1]:
+        icon, names = TOOL_KINDS[kind]
+        if name in names or (kind == "EXECUTE" and str(name).startswith("local_")):
+            return kind, icon
+    return "OTHER", "[?]"
+
+
+def tool_prefix(name, arguments=None):
+    kind, icon = classify_tool(name, arguments)
+    return f"{icon} {kind}"
+
+
+def compact_tool_summary(cards):
+    """One line: '1 [>] EXECUTE · 2 [=] READ · 3 [+/-] WRITE'."""
+    counts = {}
+    for name, arguments in cards:
+        kind, icon = classify_tool(name, arguments)
+        counts[kind] = (counts.get(kind, (0, icon))[0] + 1, icon)
+    return " · ".join(f"{counts[k][0]} {counts[k][1]} {k}" for k in KIND_ORDER if k in counts)
+
 ERRORS = {"FILE_NOT_FOUND": "no encontrado", "PROJECT_PATH_NOT_FOUND": "no encontrada",
           "PATH_NOT_FOUND": "no encontrada", "NOT_A_DIRECTORY": "no es una carpeta",
           "NOT_A_FILE": "no es un archivo", "PROJECT_PATH_EXCLUDED": "excluida de la vista",
@@ -81,6 +132,7 @@ def present_tool(name, arguments, result=None):
     args = arguments if isinstance(arguments, dict) else {}
     directory = name == "project_tree" or (name == "glob" and isinstance(args.get("pattern"), str) and args["pattern"] in BROAD_GLOBS)
     title = "Árbol del proyecto" if directory else TITLES.get(name, compact(name, 60))
+    title = tool_prefix(name, args) + " · " + title
     path = compact(args.get("path", "."))
     if directory:
         subject = "Carpeta: " + ("raíz del proyecto" if path in {".", ""} else path)
@@ -99,7 +151,14 @@ def present_tool(name, arguments, result=None):
         command = shlex.join(argv) if isinstance(argv, list) and all(isinstance(x, str) for x in argv) else "argumentos recibidos en formato no válido"
         subject = "Comando: " + compact(command)
     elif name in {"bash", "host_bash"}:
-        subject = "$ " + compact(args.get("command", ""), 300)
+        command = str(args.get("command", ""))
+        marker = "--stream "
+        if "bash2" in command and marker in command:
+            try:
+                command = shlex.split(command.rsplit(marker, 1)[1])[0]
+            except (ValueError, IndexError):
+                pass
+        subject = "$ " + compact(command, 300)
     else:
         subject = title + (" · " + compact(args.get("target")) if args.get("target") else "")
     if result is None:

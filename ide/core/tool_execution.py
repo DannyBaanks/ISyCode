@@ -496,7 +496,7 @@ class ToolExecutionService:
                 needs_discover_approval = (
                     actor == "AGENT"
                     and (
-                        name == "isycode_mcp_discover"
+                        name in {"isycode_mcp_discover", "isycode_mcp_chain"}
                         or (name == "isycode_motor" and str(arguments.get("motor", "")).strip().lower() == "hub_route")
                     )
                 )
@@ -518,7 +518,7 @@ class ToolExecutionService:
                     )
                     answer = await approve(preview)
                     if answer is not True:
-                        return self._deny("USER_REJECTED", "El operador rechazó ejecutar discover en ISyMCP Hub.")
+                        return self._deny("USER_REJECTED", "El operador rechazó la llamada a ISyMCP Hub.")
                 execution_arguments = copy.deepcopy(arguments)
                 if memory_access is not None:
                     execution_arguments["_isymem_access"] = memory_access
@@ -526,6 +526,10 @@ class ToolExecutionService:
                     self.workspace, name, execution_arguments,
                 )
             elif name in MUTATING_ISYCODE_TOOLS:
+                if name == "isycode_mcp_execute" and actor == "AGENT":
+                    from core.isycode_tools import mcp_chain_required
+                    if await mcp_chain_required(str(arguments.get("server") or ""), str(arguments.get("tool") or "")):
+                        return self._deny("CHAIN_REQUIRED", "CHAIN_REQUIRED: esta herramienta MCP es de solo lectura; usa isymcp(accion='cadena', args={'steps':[{'id':'a','server':'...','tool':'...','arguments':{}}],'select':{...}}) en una sola llamada ExecuteChain, no accion='usar'.")
                 from core.isycode_tools import prepare_isycode_mutating_tool
                 prepared = prepare_isycode_mutating_tool(self.workspace, name, arguments)
                 if actor == "AGENT":

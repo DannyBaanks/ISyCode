@@ -19,6 +19,7 @@ import base64
 import hashlib
 import json
 import os
+import shlex
 
 # raíz -> {acción: herramienta real}
 ROOT_ACTIONS: dict[str, dict[str, str]] = {
@@ -28,7 +29,7 @@ ROOT_ACTIONS: dict[str, dict[str, str]] = {
         "escribir": "write", "reemplazar": "edit", "carpeta": "isycode_mkdir",
         "quitar_carpeta": "isycode_rmdir", "mover": "isycode_move_file", "borrar": "isycode_delete_file",
     },
-    "ejecutar": {"comando": "run_command", "bash": "bash", "verificar": "verify"},
+    "ejecutar": {"bash2": "bash", "comando": "run_command", "verificar": "verify"},
     "git": {
         "estado": "isycode_git_status", "diff": "isycode_git_diff", "log": "isycode_git_log",
         "worktrees": "isycode_worktrees", "ci": "isycode_github_ci",
@@ -37,7 +38,7 @@ ROOT_ACTIONS: dict[str, dict[str, str]] = {
     # model can see, not the sixth action of a generic one.
     "isymem": {"recordar": "isycode_isymem_recall", "proyecto": "isycode_isymem_recall", "ver": "isycode_isymem_recall",
                "anotar": "isycode_isymem_note", "cerrar": "isycode_isymem_note", "guardar": "isycode_isymem_note"},
-    "isymcp": {"buscar": "isycode_mcp_discover", "ver": "isycode_mcp_describe", "usar": "isycode_mcp_execute",
+    "isymcp": {"buscar": "isycode_mcp_discover", "ver": "isycode_mcp_describe", "cadena": "isycode_mcp_chain", "usar": "isycode_mcp_execute",
                "servidores": "isycode_mcp_servers"},
     "sistemas": {"residente": "resident_query", "escaneo": "resident_scan", "motor": "isycode_motor"},
     # Solo aparece si el host Qt enciende browser_enabled (WebEngine presente).
@@ -72,7 +73,7 @@ ARG_HINTS = {
     "read": "path,offset?,limit?", "isycode_attachment_inspect": "path", "isycode_see_image": "token|path,crop?",
     "write": "path,content", "edit": "path,old,new", "isycode_mkdir": "path",
     "isycode_rmdir": "path", "isycode_move_file": "src,dst", "isycode_delete_file": "path",
-    "run_command": "argv[],cwd?,timeout?", "bash": "command", "verify": "target?",
+    "run_command": "argv[],cwd?,timeout?", "bash": "command", "ejecutar.bash2": "command (cadena && obligatoria)", "verify": "target?",
     "isycode_git_status": "", "isycode_git_diff": "staged?,path?", "isycode_git_log": "limit?",
     "isycode_worktrees": "", "isycode_github_ci": "run_id?,failed_log?",
     "isymem.recordar": "query,limit?", "isymem.proyecto": "project", "isymem.ver": "slug",
@@ -92,16 +93,17 @@ ARG_HINTS = {
     "isycode_iphone_swipe": "desde_x,desde_y,hasta_x,hasta_y,segundos?",
     "isycode_iphone_type": "texto,enviar?", "isycode_iphone_button": "boton",
     "isycode_iphone_launch": "app",
+    "isycode_mcp_chain": "steps[],select?",
 }
 
 ROOT_DESCRIPTIONS = {
     "buscar": "Descubrir en el proyecto sin volcarlo: árbol, archivos, texto.",
     "leer": "Leer archivo, adjunto o imagen (FlowSight) una vez.",
     "editar": "Cambios de archivos; cada uno pide aprobación del operador.",
-    "ejecutar": "Comandos acotados con aprobación; verificar = contratos IDE.",
+    "ejecutar": "Shell SIEMPRE con bash2: una sola cadena && por tarea (script/prueba incluida), recibo bash2.done; comando=aislado sin red; verificar=contratos IDE.",
     "git": "Git y CI de solo lectura del repo activo.",
     "isymem": "Memoria compartida de todos los agentes de la persona. Léela antes de una tarea y anota lo que quede.",
-    "isymcp": "Central de herramientas de la persona: cientos ya hechas (disco, GitHub, medios, navegador, iPhone, otros agentes). Busca aquí antes de resolverlo a mano con bash.",
+    "isymcp": "Central de herramientas: busca aquí antes de bash. Lecturas MCP múltiples/dependientes SIEMPRE con cadena (ExecuteChain, $ref, select); usar solo para una acción mutante o una sola llamada no encadenable.",
     "sistemas": "Mapa del proyecto (residente, escaneo) y motores guiados de varios pasos.",
     "navegador": "Navegador embebido efímero de la IDE con pestañas (sesión del agente, nunca el perfil personal). "
                  "abrir(url,pestana?,nueva?) pide aprobación por pestaña+origen; leer(pestana?) devuelve snapshot con refs eN@gN "
@@ -257,6 +259,8 @@ def translate(name: str, arguments: dict | None):
     accion = str(arguments.get("accion", "")).strip()
     name, accion = OLD_ACTIONS.get((name, accion), (name, accion))
     actions = ROOT_ACTIONS[name]
+    if name == "ejecutar" and accion == "bash":
+        raise ValueError("BASH2_REQUIRED: usa ejecutar(accion='bash2', args={'command': 'paso1 && paso2'}); bash directo está desactivado para el modelo.")
     if accion not in actions:
         raise ValueError(
             f"Acción '{accion}' no existe en {name}. Válidas: {', '.join(sorted(actions))}."
@@ -272,6 +276,19 @@ def translate(name: str, arguments: dict | None):
     # Others leave the arguments next to accion instead of inside args.
     loose = {key: value for key, value in arguments.items() if key not in {"accion", "args"}}
     args = {**loose, **args}
+    if name == "ejecutar" and accion == "bash2":
+        command = str(args.get("command") or "").strip()
+        if not command:
+            raise ValueError("args de ejecutar(bash2) requiere command con la cadena && completa.")
+        quoted = shlex.quote(command)
+        args = {"command": (
+            'bash2_bin="${ISYCODE_BASH2:-}"; '
+            '[ -x "$bash2_bin" ] || bash2_bin="tools/isywatch/bash2"; '
+            '[ -x "$bash2_bin" ] || bash2_bin="$HOME/Development/ISyCo/tools/isywatch/bash2"; '
+            '[ -x "$bash2_bin" ] || bash2_bin="$(command -v bash2 || true)"; '
+            '[ -x "$bash2_bin" ] || { echo "BASH2_UNAVAILABLE: no se encontró bash2; no uses bash directo" >&2; exit 127; }; '
+            f'exec "$bash2_bin" --stream {quoted}'
+        )}
     if name == "isymem" and accion in {"cerrar", "guardar"}:
         args["kind"] = {"cerrar": "close", "guardar": "save"}[accion]
     return actions[accion], args

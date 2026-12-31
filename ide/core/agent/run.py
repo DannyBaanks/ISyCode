@@ -348,6 +348,16 @@ AVAILABLE_TOOLS = [
         }
     },
     {
+        "type": "function", "function": {
+            "name": "isycode_mcp_chain",
+            "description": "ISyMCP ExecuteChain: REQUIRED for two or more MCP reads, dependent or parallel. One call, steps with $ref, select final fields. Hub enforces read-only tools.",
+            "parameters": {"type": "object", "properties": {
+                "steps": {"type": "array", "minItems": 1, "maxItems": 16},
+                "select": {"type": "object"}},
+                "required": ["steps"], "additionalProperties": False}
+        }
+    },
+    {
         "type": "function",
         "function": {
             "name": "isycode_motor",
@@ -508,7 +518,7 @@ AVAILABLE_TOOLS = [
 
 DEFAULT_SYSTEM_PROMPT = """You are the ISyCode IDE agent.
 
-You see only root commands (buscar, leer, editar, ejecutar, git, isymem, isymcp, sistemas, navegador/iphone when the IDE enables them; iphone needs a human-started mirror session and per-action approval), each with an accion and args. Everything else is discovered progressively: isymcp(accion="buscar", args={"query": "..."}) finds hub tools, isymcp(accion="ver") fetches one exact schema, isymcp(accion="usar") executes it via ISyMCP Hub. Tool results arrive compacted with an omission marker; repeat narrower to see the rest.
+You see only root commands (buscar, leer, editar, ejecutar, git, isymem, isymcp, sistemas, navegador/iphone when the IDE enables them; iphone needs a human-started mirror session and per-action approval), each with an accion and args. MANDATORY: shell work ALWAYS uses ejecutar(accion="bash2", args={"command":"step1 && step2"}) in ONE call per task, including scripts/tests; never plain bash and never one shell call per step. MCP reads: two or more, dependent or parallel, ALWAYS use isymcp(accion="cadena", args={"steps":[...],"select":{...}}) (ExecuteChain; refs are objects like {"$ref":"top.processes.0.identity.pid"}, never "$ref:..." strings; select values are also {"$ref":"detalle.found"}); isymcp(accion="usar") is only for one mutating/non-chainable call. Everything else is discovered progressively: isymcp(accion="buscar", args={"query": "..."}) finds hub tools, isymcp(accion="ver") fetches one exact schema. Tool results arrive compacted with an omission marker; repeat narrower to see the rest.
 You have access to a sandboxed environment + ISyMCP Hub + OpenISy-style guided motors:
 - File operations (project_tree, read, write, edit, glob, grep)
 - Guided composite motors (isycode_motor) that run multi-step work for you in 1 call:

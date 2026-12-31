@@ -50,7 +50,7 @@ from ..icons import icon, model_icon
 from ..motion import motion
 from ..scenery import FaroCover, ProjectBay
 from ..tool_details import command_line, console_html, details_html
-from ..tool_presentation import present_tool
+from ..tool_presentation import KIND_ORDER, classify_tool, compact_tool_summary, present_tool
 
 
 _CODE_BLOCK = re.compile(r"<pre><code[^>]*>(.*?)</code></pre>", re.DOTALL)
@@ -760,6 +760,7 @@ class ToolCard(QFrame):
         self._arguments = arguments
         self._result: str | None = None
         self._success = True
+        self.kind, self.kind_icon = classify_tool(tool_name, arguments)
         # The card takes the reading column's width, never the longest line's.
         self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred)
         self._build()
@@ -793,7 +794,7 @@ class ToolCard(QFrame):
         # At most 22 characters: it keeps its full width and the title gives way.
         self.status_label.setSizePolicy(QSizePolicy.Policy.Minimum, QSizePolicy.Policy.Preferred)
         top.addWidget(self.status_label)
-        self.expand_button = QPushButton("Detalles ▸")
+        self.expand_button = QPushButton("Ver diff ▸" if self.kind == "WRITE" else "Detalles ▸")
         self.expand_button.setProperty("variant", "ghost")
         self.expand_button.setCursor(Qt.CursorShape.PointingHandCursor)
         self.expand_button.clicked.connect(self._toggle_expand)
@@ -877,7 +878,7 @@ class ToolCard(QFrame):
         self._expanded = not self._expanded
         self.details.setVisible(self._expanded)
         self.console.setVisible(bool(self.console.text()) and not self._expanded)
-        self.expand_button.setText("Ocultar ▾" if self._expanded else "Detalles ▸")
+        self.expand_button.setText("Ocultar ▾" if self._expanded else "Ver diff ▸" if self.kind == "WRITE" else "Detalles ▸")
 
     def set_result(self, success: bool, stdout: str = "", stderr: str = "", evidence: dict | None = None, *, cancelled: bool = False, error_code: str = "", returncode=None, presentation: dict | None = None, stdout_truncated=False, stderr_truncated=False) -> None:
         self._success = success
@@ -934,7 +935,7 @@ class MessageActionsBar(QWidget):
         for key, label, tip in (
             ("copy", "Copiar", "Copiar el mensaje en Markdown"),
             ("share", "Compartir", "Copiar el mensaje listo para pegar en otro lado"),
-            ("retry", "Reintentar", "Regenerar desde este punto en una rama nueva, sin tocar esta conversación"),
+            ("retry", "Reintentar", "Reenviar este mensaje en esta misma conversación, debajo del fallo"),
             ("branch", "Ramificar", "Seguir desde aquí en una conversación nueva"),
         ):
             btn = QPushButton(label)
@@ -1211,6 +1212,8 @@ class StreamingAssistantBubble(QFrame):
         self.finished = False
         self._reasoning_buffer = ""
         self._tool_cards: list[ToolCard] = []
+        self._tool_filter: str | None = None
+        self._tools_user_opened = False
         self._build()
         self._render_timer = QTimer(self)
         self._render_timer.setSingleShot(True)
@@ -1282,13 +1285,31 @@ class StreamingAssistantBubble(QFrame):
         inner.addWidget(self.actions)
         self.main_layout.addWidget(bubble)
 
-        self.tools_toggle = QPushButton("▾ Herramientas")
+        self.tools_row = QWidget(self)
+        tools_row_layout = QHBoxLayout(self.tools_row)
+        tools_row_layout.setContentsMargins(0, 0, 0, 0)
+        tools_row_layout.setSpacing(4)
+        self.tools_toggle = QPushButton("▸ Herramientas")
         self.tools_toggle.setCheckable(True)
-        self.tools_toggle.setChecked(True)
+        self.tools_toggle.setChecked(False)
         self.tools_toggle.setProperty("variant", "ghost")
         theme.set_role(self.tools_toggle, "disclosure")
-        self.tools_toggle.setVisible(False)
-        self.main_layout.addWidget(self.tools_toggle)
+        self.tools_toggle.setToolTip("Mostrar u ocultar todas las llamadas")
+        tools_row_layout.addWidget(self.tools_toggle)
+        self.tool_filter_buttons: dict[str, QPushButton] = {}
+        for kind in KIND_ORDER:
+            button = QPushButton(kind)
+            button.setCheckable(True)
+            button.setProperty("variant", "ghost")
+            button.setCursor(Qt.CursorShape.PointingHandCursor)
+            button.setToolTip(f"Mostrar solo llamadas {kind}; clic otra vez para compactar")
+            button.clicked.connect(lambda _checked=False, k=kind: self._filter_tools(k))
+            button.setVisible(False)
+            self.tool_filter_buttons[kind] = button
+            tools_row_layout.addWidget(button)
+        tools_row_layout.addStretch(1)
+        self.tools_row.setVisible(False)
+        self.main_layout.addWidget(self.tools_row)
 
         self.tools_box = QWidget(self)
         self.tools_container = QVBoxLayout(self.tools_box)
@@ -1296,6 +1317,7 @@ class StreamingAssistantBubble(QFrame):
         self.tools_container.setContentsMargins(0, 0, 0, 0)
         self.tools_container.setSpacing(4)
         self.tools_toggle.toggled.connect(self._on_tools_toggled)
+        self.tools_box.setVisible(False)
         self.main_layout.addWidget(self.tools_box)
 
     def enterEvent(self, event) -> None:  # noqa: N802 (Qt API)
@@ -1311,8 +1333,28 @@ class StreamingAssistantBubble(QFrame):
         self.actions.setVisible(False)
 
     def _on_tools_toggled(self, expanded: bool) -> None:
-        self.tools_box.setVisible(expanded)
+        self._tools_user_opened = expanded
+        self._tool_filter = None
+        self._apply_tool_filter()
         self._refresh_tools_toggle_label()
+
+    def _filter_tools(self, kind: str) -> None:
+        # Click WRITE -> only WRITE cards; click it again -> back to one line.
+        self._tool_filter = None if self._tool_filter == kind else kind
+        self._tools_user_opened = self._tool_filter is not None
+        self.tools_toggle.blockSignals(True)
+        self.tools_toggle.setChecked(self._tools_user_opened)
+        self.tools_toggle.blockSignals(False)
+        self._apply_tool_filter()
+        self._refresh_tools_toggle_label()
+
+    def _apply_tool_filter(self) -> None:
+        show = self._tools_user_opened or len(self._tool_cards) < 2
+        self.tools_box.setVisible(show)
+        for card in self._tool_cards:
+            card.setVisible(self._tool_filter is None or card.kind == self._tool_filter)
+        for kind, button in self.tool_filter_buttons.items():
+            button.setChecked(kind == self._tool_filter)
 
     def _refresh_tools_toggle_label(self) -> None:
         n = len(self._tool_cards)
@@ -1321,7 +1363,8 @@ class StreamingAssistantBubble(QFrame):
             return
         ok = sum(1 for c in self._tool_cards if c._success and c._result is not None)
         fail = sum(1 for c in self._tool_cards if not c._success and c._result is not None)
-        arrow = "▾" if self.tools_toggle.isChecked() else "▸"
+        arrow = "▾" if self.tools_box.isVisible() else "▸"
+        compact = compact_tool_summary([(c._tool_name, c._arguments) for c in self._tool_cards])
         summary = f"{arrow} {n} paso{'s' if n != 1 else ''} de herramientas"
         if ok or fail:
             parts = []
@@ -1331,11 +1374,25 @@ class StreamingAssistantBubble(QFrame):
                 parts.append(f"{fail} falló" if fail == 1 else f"{fail} fallaron")
             summary += " (" + " · ".join(parts) + ")"
         self.tools_toggle.setText(summary)
-        self.tools_toggle.setVisible(n >= 2)
+        self.tools_toggle.setToolTip(compact)
+        self.tools_row.setVisible(n >= 2)
+        counts = {}
+        for card in self._tool_cards:
+            counts[card.kind] = counts.get(card.kind, 0) + 1
+        for kind, button in self.tool_filter_buttons.items():
+            button.setVisible(kind in counts)
+            if kind in counts:
+                icon = next(c.kind_icon for c in self._tool_cards if c.kind == kind)
+                button.setText(f"{counts[kind]} {icon} {kind}")
 
     def collapse_tools(self) -> None:
         if len(self._tool_cards) >= 2:
+            self._tool_filter = None
+            self._tools_user_opened = False
+            self.tools_toggle.blockSignals(True)
             self.tools_toggle.setChecked(False)
+            self.tools_toggle.blockSignals(False)
+            self._apply_tool_filter()
             self._refresh_tools_toggle_label()
 
     def append_chunk(self, chunk: str) -> None:
@@ -1384,6 +1441,7 @@ class StreamingAssistantBubble(QFrame):
         card = ToolCard(tool_name, arguments, self)
         self.tools_container.addWidget(card)
         self._tool_cards.append(card)
+        self._apply_tool_filter()
         self._refresh_tools_toggle_label()
         return card
 
@@ -1576,7 +1634,7 @@ class ChatPanel(QWidget):
     provider_setup_requested = Signal()
     open_project_requested = Signal()
     change_requested = Signal(str)
-    # Index into message_records(): retry regenerates from that message in a
+    # Index into message_records(): retry resends in this conversation; branch
     # new branch; branch forks the conversation up to and including it.
     message_retry_requested = Signal(int)
     message_branch_requested = Signal(int)
