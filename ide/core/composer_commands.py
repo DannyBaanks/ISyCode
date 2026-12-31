@@ -138,13 +138,17 @@ def parse_prompt(text: str, known: Iterable[str] = ()) -> ParsedPrompt:
     return ParsedPrompt("prompt", text=raw)
 
 
-def find_mentions(text: str) -> list[str]:
+class MentionNotAFile(ValueError):
+    """An @word that names no file of the project: ordinary text, not a mistake."""
+
+
+def find_mentions(text: str, limit: int = MAX_MENTIONS) -> list[str]:
     found: list[str] = []
     for match in MENTION_RE.finditer(text or ""):
         path = match.group(1).rstrip(".,;:)!?").removeprefix("./")
         if path and path not in found:
             found.append(path)
-        if len(found) >= MAX_MENTIONS:
+        if len(found) >= limit:
             break
     return found
 
@@ -155,8 +159,6 @@ def resolve_mention(root: str | Path, mention: str) -> Path:
     rel = Path(mention)
     if rel.is_absolute() or ".." in rel.parts:
         raise ValueError(f"@{mention}: fuera del workspace")
-    if has_sensitive_path_part(rel):
-        raise ValueError(f"@{mention}: ruta sensible denegada")
     candidate = root / rel
     # Sin seguir symlinks en ningún tramo: un enlace no saca del workspace.
     cursor = root
@@ -165,11 +167,13 @@ def resolve_mention(root: str | Path, mention: str) -> Path:
         try:
             info = cursor.lstat()
         except OSError:
-            raise ValueError(f"@{mention}: no existe en el workspace") from None
+            raise MentionNotAFile(f"@{mention}: no es un archivo de este proyecto") from None
         if stat.S_ISLNK(info.st_mode):
             raise ValueError(f"@{mention}: symlink denegado")
+    if has_sensitive_path_part(rel):
+        raise ValueError(f"@{mention}: puede tener claves y no se adjunta")
     if not stat.S_ISREG(info.st_mode):
-        raise ValueError(f"@{mention}: no es un archivo regular")
+        raise MentionNotAFile(f"@{mention}: no es un archivo")
     resolved = candidate.resolve()
     if root not in resolved.parents:
         raise ValueError(f"@{mention}: fuera del workspace")

@@ -57,7 +57,7 @@ from core import pr_review
 from core.provider_service import ModelPingStore, PingResult, ProviderService
 from core.ui_preferences import UiPreferences
 from core.composer_commands import (
-    CommandRegistry, append_receipt as append_composer_receipt,
+    MAX_MENTIONS, CommandRegistry, MentionNotAFile, append_receipt as append_composer_receipt,
     bash2_wrapped, find_mentions, load_custom_commands, parse_prompt,
     render_custom, resolve_mention, scan_workspace_files, search_files)
 from .diff import render_diff
@@ -922,6 +922,16 @@ class MainWindow(QMainWindow):
         self.chat.input.moveCursor(self.chat.input.textCursor().MoveOperation.End)
         self.chat.input.setFocus()
 
+    def _keep_unsent(self, prompt: str, reason: str, *, send_anyway: bool = False) -> None:
+        """Nothing was sent: the text stays in the box and the reason right above it."""
+        self._restore_draft(prompt)
+
+        def _send():
+            self.chat.input.clear()
+            self._handle_prompt_submitted(prompt, expanded=True)
+        self.chat.set_composer_notice("unsent", reason, "Enviar como mensaje" if send_anyway else None,
+                                      _send if send_anyway else None)
+
     def _dispatch_command(self, spec, args="", *, source="slash") -> bool:
         running = self._running_worker(self.controller.working_dir, self._session_id)
         if running is not None and not spec.live:
@@ -985,9 +995,11 @@ class MainWindow(QMainWindow):
             self._run_shell_command(parsed.command)
             return
         if not expanded and parsed.kind == "unknown_slash":
-            self._restore_draft(prompt)
-            self.chat.add_system_message(
-                f"Comando desconocido /{parsed.name} · escribe /help. No se envió al modelo.")
+            from difflib import get_close_matches
+            near = get_close_matches(parsed.name, sorted(registry.names()), n=1, cutoff=0.6)
+            self._keep_unsent(prompt, f"/{parsed.name} no es un comando"
+                              + (f"; ¿querías /{near[0]}?" if near else " (con /help los ves todos)."),
+                              send_anyway=True)
             return
         if not expanded and parsed.kind == "slash":
             spec = registry.get(parsed.name)
@@ -995,18 +1007,27 @@ class MainWindow(QMainWindow):
                 self._dispatch_command(spec, parsed.args, source="slash")
                 return
         # Prompt normal o custom expandido: @archivo adjunta de forma segura.
-        mentions = find_mentions(prompt)
+        # Un @nombre que no es archivo (@pytest.fixture, @alguien) es texto normal.
+        mentions, paths = [], []
+        try:
+            for mention in find_mentions(prompt, limit=200):
+                try:
+                    paths.append(str(resolve_mention(self.controller.working_dir, mention)))
+                except MentionNotAFile:
+                    continue
+                mentions.append(mention)
+        except ValueError as exc:
+            self._keep_unsent(prompt, f"{exc}. No se envió nada.")
+            return
+        if len(mentions) > MAX_MENTIONS:
+            self._keep_unsent(prompt, f"Son {len(mentions)} archivos con @ y caben {MAX_MENTIONS} por mensaje. "
+                              "Quita algunos o mándalos en dos mensajes.")
+            return
         if mentions:
             running = self._running_worker(self.controller.working_dir, self._session_id)
             if running is not None:
-                self._restore_draft(prompt)
-                self.chat.add_system_message("@archivo no entra como steer: espera a que termine el turno; tu texto quedó en la caja.")
-                return
-            try:
-                paths = [str(resolve_mention(self.controller.working_dir, m)) for m in mentions]
-            except ValueError as exc:
-                self._restore_draft(prompt)
-                self.chat.add_system_message(str(exc) + " · No se envió nada.")
+                self._keep_unsent(prompt, "Con el agente trabajando no se pueden adjuntar archivos con @. "
+                                  "Tu texto sigue aquí: mándalo cuando termine.")
                 return
             pending = {str(Path(a.get("path", "")).resolve())
                        for a in self.chat._pending_attachments if a.get("path")}
@@ -1042,7 +1063,7 @@ class MainWindow(QMainWindow):
         if answer != QMessageBox.StandardButton.Yes:
             append_composer_receipt(self.controller.working_dir, action="shell",
                                     approval="denied", result="denied", command=command)
-            self.chat.add_system_message("[>2] !shell denegado; no se ejecutó nada.")
+            self._restore_draft("!" + command)      # it may have been a message, not a command
             return
         process = QProcess(self)
         process.setWorkingDirectory(str(self.controller.working_dir))
@@ -1097,20 +1118,27 @@ class MainWindow(QMainWindow):
         from .palette import Command, QuickOpenDialog
         registry = self._refresh_command_registry()
         commands = []
+        for panel in self.panel_bar.panels():
+            t = panel.title()
+            label = self.panel_bar.display_name(t)
+            commands.append(Command(f"panel:{t}", label,
+                                    lambda title=t: self._show_destination(title), t, (label, t)))
         for spec in registry.all():
+            if spec.category == "Paneles":
+                continue            # the page itself is already in the list
             def _run(_checked=False, spec=spec):
                 if spec.custom or spec.needs_args:
                     self._insert_slash(spec)
                 else:
                     self._dispatch_command(spec, "", source="palette")
             commands.append(Command(
-                spec.id, f"{spec.icon} /{spec.slash} · {spec.title}", _run,
-                spec.match_text))
+                spec.id, f"{spec.title}  /{spec.slash}", _run,
+                spec.match_text, (spec.slash, *spec.aliases, spec.title)))
         for panel in self.panel_bar.panels():
             t = panel.title()
             label = self.panel_bar.display_name(t)
             commands.append(Command(f"float:{t}", f"{label} · ventana aparte",
-                                    lambda title=t: self.open_panel_window(title), t))
+                                    lambda title=t: self.open_panel_window(title), t, (label, t)))
         dialog = QuickOpenDialog(
             self.controller.working_dir,
             on_open_file=self._open_file,
@@ -1130,6 +1158,7 @@ class MainWindow(QMainWindow):
         self.chat.provider_setup_requested.connect(self.open_providers)
         self.chat.change_requested.connect(self._inspect_change)
         self.chat.prompt_submitted.connect(self._handle_prompt_submitted)
+        self.chat.input.textChanged.connect(lambda: self.chat.clear_composer_notice("unsent"))
         self.chat.grammar_requested.connect(self.open_command_palette)
         self.chat.message_retry_requested.connect(self._retry_from_message)
         self.chat.message_branch_requested.connect(self._branch_from_message)

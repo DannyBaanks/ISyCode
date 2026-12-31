@@ -24,7 +24,7 @@ from PySide6.QtGui import QKeyEvent, QKeySequence, QShortcut
 from PySide6.QtWidgets import (QDialog, QHBoxLayout, QLabel, QLineEdit, QListWidget, QListWidgetItem,
                                 QPushButton, QVBoxLayout, QWidget)
 
-from core.fuzzy import matched_ranges, rank_candidates
+from core.fuzzy import matched_ranges, normalize, rank_candidates
 from ui.icons import file_icon, icon
 
 MAX_ENTRIES = 15_000
@@ -42,10 +42,27 @@ class Command:
     title: str
     run: Callable[[], None]
     keywords: str = ""
+    names: tuple[str, ...] = ()     # what a person would call it, exactly
 
     @property
     def match_text(self) -> str:
         return f"{self.title} {self.keywords}".strip()
+
+
+def rank_commands(query: str, commands: Iterable[Command]) -> list[Command]:
+    """What is called like the query goes first, then what starts with it, then the rest.
+
+    A page wins over an action with the same name, and its extra window comes last.
+    """
+    wanted = normalize(query.strip().lstrip("/"))
+    ranked = rank_candidates(query.strip(), commands, key=lambda c: c.match_text)
+
+    def closeness(command: Command) -> tuple[int, int]:
+        names = [normalize(name) for name in (*command.names, command.title)]
+        near = 0 if wanted in names else 1 if any(name.startswith(wanted) for name in names) else 2
+        return near, 0 if command.id.startswith("panel:") else 2 if command.id.startswith("float:") else 1
+
+    return sorted(ranked, key=closeness) if wanted else ranked
 
 
 def _highlight(item: QListWidgetItem, text: str, ranges: list[tuple[int, int]]) -> None:
@@ -229,12 +246,7 @@ class QuickOpenDialog(QDialog):
         self.results.clear()
         self._current_results = []
         if self._mode == "commands" or self.include_commands:
-            ranked = rank_candidates(query, self._commands, key=lambda c: c.match_text)
-            # Prefer the panel over its secondary window and fuzzy matches.
-            ranked = sorted(ranked, key=lambda c: (
-                query.casefold() not in (c.title.casefold(), c.keywords.casefold()),
-                c.id.startswith("float:"),
-            ))
+            ranked = rank_commands(query, self._commands)
             for command in ranked[:RESULT_LIMIT]:
                 item = QListWidgetItem(icon("code", size=20), command.title)
                 item.setData(Qt.ItemDataRole.UserRole, command.id)
