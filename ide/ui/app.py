@@ -84,6 +84,7 @@ class AppController:
         self.tool_settings = self.tool_execution.settings
         self.proposals = self.tool_execution.proposals
         self.browser_host = None  # lo inyecta MainWindow si hay WebEngine
+        self.iphone_host = None  # lo inyecta MainWindow (panel iPhone)
 
     # --- workspace ---------------------------------------------------
 

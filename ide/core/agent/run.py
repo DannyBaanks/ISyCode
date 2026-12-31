@@ -476,12 +476,39 @@ AVAILABLE_TOOLS = [
     {"type": "function", "function": {"name": "isycode_browser_close",
         "description": "Close a browser tab and revoke its grants. Without pestana closes the active tab.",
         "parameters": {"type": "object", "properties": {"pestana": {"type": "string"}}, "additionalProperties": False}}},
+    {"type": "function", "function": {"name": "isycode_iphone_status",
+        "description": "Real iPhone state via ISyMCP/WDA (WDA ready, locked, foreground bundle, screen points, session/grant). Needs a human-started mirror session in Avanzado>iPhone; first use per conversation asks operator approval for the device grant. Takeover returns a blind minimal state.",
+        "parameters": {"type": "object", "properties": {}, "additionalProperties": False}}},
+    {"type": "function", "function": {"name": "isycode_iphone_elements",
+        "description": "UI elements with text on the iPhone screen (untrusted content, delimited). Read-only with device grant; blocked in sensitive apps (Gmail/banking/settings) and takeover.",
+        "parameters": {"type": "object", "properties": {"filtro": {"type": "string"}, "limite": {"type": "integer"}}, "additionalProperties": False}}},
+    {"type": "function", "function": {"name": "isycode_iphone_screenshot",
+        "description": "iPhone screenshot as ONE ephemeral image to the model (pixels = tap points). Operator approval every time, never auto; denied in PLAN, takeover, stopped or sensitive app. No vision: say so, use elementos.",
+        "parameters": {"type": "object", "properties": {}, "additionalProperties": False}}},
+    {"type": "function", "function": {"name": "isycode_iphone_tap",
+        "description": "Tap a point (points) on the real iPhone. Operator approval every time.",
+        "parameters": {"type": "object", "properties": {"x": {"type": "number"}, "y": {"type": "number"}}, "required": ["x", "y"], "additionalProperties": False}}},
+    {"type": "function", "function": {"name": "isycode_iphone_tap_element",
+        "description": "Tap a UI element by its text on the real iPhone. Operator approval every time.",
+        "parameters": {"type": "object", "properties": {"texto": {"type": "string"}, "indice": {"type": "integer"}}, "required": ["texto"], "additionalProperties": False}}},
+    {"type": "function", "function": {"name": "isycode_iphone_swipe",
+        "description": "Swipe on the real iPhone (points). Operator approval every time.",
+        "parameters": {"type": "object", "properties": {"desde_x": {"type": "number"}, "desde_y": {"type": "number"}, "hasta_x": {"type": "number"}, "hasta_y": {"type": "number"}, "segundos": {"type": "number"}}, "required": ["desde_x", "desde_y", "hasta_x", "hasta_y"], "additionalProperties": False}}},
+    {"type": "function", "function": {"name": "isycode_iphone_type",
+        "description": "Type text into the focused iPhone field (never secrets). Operator approval every time; enviar=true presses Return and may send/submit.",
+        "parameters": {"type": "object", "properties": {"texto": {"type": "string"}, "enviar": {"type": "boolean"}}, "required": ["texto"], "additionalProperties": False}}},
+    {"type": "function", "function": {"name": "isycode_iphone_button",
+        "description": "Press home/volume_up/volume_down on the real iPhone (lock is not in the MVP). Operator approval every time; home also escapes a sensitive app.",
+        "parameters": {"type": "object", "properties": {"boton": {"type": "string", "enum": ["home", "volume_up", "volume_down"]}}, "required": ["boton"], "additionalProperties": False}}},
+    {"type": "function", "function": {"name": "isycode_iphone_launch",
+        "description": "Launch an app by name or bundle on the real iPhone. Sensitive apps (Gmail/banking/settings) denied. Operator approval every time.",
+        "parameters": {"type": "object", "properties": {"app": {"type": "string"}}, "required": ["app"], "additionalProperties": False}}},
 ]
 
 
 DEFAULT_SYSTEM_PROMPT = """You are the ISyCode IDE agent.
 
-You see only nine root commands (buscar, leer, editar, ejecutar, git, isymem, isymcp, sistemas, navegador when the IDE enables it), each with an accion and args. Everything else is discovered progressively: isymcp(accion="buscar", args={"query": "..."}) finds hub tools, isymcp(accion="ver") fetches one exact schema, isymcp(accion="usar") executes it via ISyMCP Hub. Tool results arrive compacted with an omission marker; repeat narrower to see the rest.
+You see only root commands (buscar, leer, editar, ejecutar, git, isymem, isymcp, sistemas, navegador/iphone when the IDE enables them; iphone needs a human-started mirror session and per-action approval), each with an accion and args. Everything else is discovered progressively: isymcp(accion="buscar", args={"query": "..."}) finds hub tools, isymcp(accion="ver") fetches one exact schema, isymcp(accion="usar") executes it via ISyMCP Hub. Tool results arrive compacted with an omission marker; repeat narrower to see the rest.
 You have access to a sandboxed environment + ISyMCP Hub + OpenISy-style guided motors:
 - File operations (project_tree, read, write, edit, glob, grep)
 - Guided composite motors (isycode_motor) that run multi-step work for you in 1 call:
@@ -664,6 +691,10 @@ class Agent:
             # Sin host Qt + WebEngine la raiz navegador ni se ofrece (TUI incluido).
             from ..browser_snapshot import BROWSER_TOOLS
             denied = denied | BROWSER_TOOLS
+        if not getattr(self.tool_execution, "iphone_enabled", False):
+            # Sin panel iPhone en la IDE la raiz iphone ni se ofrece.
+            from ..iphone_gate import IPHONE_TOOLS
+            denied = denied | IPHONE_TOOLS
         allowed = {tool["function"]["name"] for tool in tools
                    if tool["function"]["name"] not in denied
                    and self.tool_execution.settings.enabled(tool["function"]["name"])}

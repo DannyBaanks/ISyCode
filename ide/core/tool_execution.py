@@ -11,6 +11,7 @@ from pathlib import Path
 from core import desktop_tools as desktop
 from core import isycompact
 from core.browser_snapshot import BROWSER_TOOLS
+from core.iphone_gate import IPHONE_TOOLS
 from core.policy import PolicyDecision, RuntimeLayer
 from core.proposals import ProposalError, ProposalService
 from core.resident import ResidentReader, SelfScanner
@@ -48,6 +49,10 @@ class ToolExecutionService:
         self.browser_enabled = False
         self.browser_host = None
         self._browser_snapshots = {}  # por pestaña: refs/generation no se mezclan
+        # iPhone real: solo el host Qt lo enciende e inyecta el panel/host
+        # (core nunca importa Qt); la sesión la inicia el humano.
+        self.iphone_enabled = False
+        self.iphone_host = None
         self.settings = ToolSettings(self.workspace)
         self.proposals = ProposalService(self.workspace)
         self.on_event = None
@@ -215,6 +220,32 @@ class ToolExecutionService:
             # aprobación por acción (core/browser_gate.py) y recibos.
             return PolicyDecision(True, RuntimeLayer.LAYER_A,
                                   "Navegador embebido: origen concedido + aprobación por acción")
+        if name in IPHONE_TOOLS:
+            if not self.iphone_enabled or self.iphone_host is None or actor != "AGENT":
+                return self._deny("UNAVAILABLE_TOOL",
+                                  "iPhone disponible solo en la IDE con panel iPhone.")
+            if mode not in {"plan", "coder"}:
+                return self._deny("INVALID_MODE", "El modo del agente no es válido.")
+            from core.isycode_tools import MUTATING_ISYCODE_TOOLS as _MUT_IPHONE
+            if mode == "plan" and name in _MUT_IPHONE:
+                return self._deny("PLAN_MODE_WRITE_DENIED",
+                                  "PLAN no captura ni actúa en el iPhone; "
+                                  "estado/elementos solo con grant ya concedido.")
+            if not self.settings.enabled(name):
+                return self._deny("TOOL_DISABLED",
+                                  "La herramienta está desactivada en este proyecto.")
+            # Salida acotada al iPhone vía hub ISyMCP: sesión humana + grant
+            # por conversación + aprobación por acción (core/iphone_gate.py).
+            return PolicyDecision(True, RuntimeLayer.LAYER_A,
+                                  "iPhone: sesión humana + grant + aprobación por acción")
+        if name == "isycode_mcp_execute" and (
+                str(arguments.get("server", "")).strip().lower() == "iphone"
+                or str(arguments.get("tool", "")).strip().lower().startswith("iphone_")):
+            # Sin bypass: el iPhone solo por su raíz con sesión+grant+aprobación
+            # kind=iphone; isymcp(usar) directo saltaría el gate y el auto.
+            return self._deny("IPHONE_GATE_REQUIRED",
+                              "El iPhone solo se usa con la raíz iphone "
+                              "(sesión humana, grant y aprobación por acción).")
         if name in {desktop.CI, desktop.BASH} or name.startswith("local_"):
             if not self.desktop_enabled or actor != "AGENT" or mode not in {"plan", "coder"}:
                 return self._deny("UNAVAILABLE_TOOL", "Disponible solo en el IDE.")
@@ -447,6 +478,9 @@ class ToolExecutionService:
             elif name in BROWSER_TOOLS:
                 from core.browser_gate import execute_browser
                 result = await execute_browser(self, name, arguments, call_id, approve)
+            elif name in IPHONE_TOOLS:
+                from core.iphone_gate import execute_iphone
+                result = await execute_iphone(self, name, arguments, call_id, approve, mode=mode)
             elif name in READONLY_ISYCODE_TOOLS:
                 memory_access = None
                 if self._requests_shared_memory(name, arguments):

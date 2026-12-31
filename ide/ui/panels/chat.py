@@ -429,7 +429,7 @@ class ApprovalCard(QFrame):
         layout.setSpacing(0)
         self._layout = layout
         command = self.arguments.get("approval_kind") == "command"
-        browser = self.arguments.get("approval_kind") == "browser"
+        browser = self.arguments.get("approval_kind") in {"browser", "iphone"}
         self._approval_shortcuts = [QShortcut(QKeySequence(key), self) for key in ("Y", "N", "Esc")]
         for shortcut in self._approval_shortcuts:
             shortcut.setContext(Qt.ShortcutContext.WidgetWithChildrenShortcut)
@@ -447,7 +447,7 @@ class ApprovalCard(QFrame):
         header.setContentsMargins(14, 10, 10, 10)
         header.setSpacing(8)
         self._header_row = header
-        title = _NameLabel("Ejecutar comando" if command else "Navegador del agente" if browser
+        title = _NameLabel("Ejecutar comando" if command else "iPhone del agente" if self.arguments.get("approval_kind") == "iphone" else "Navegador del agente" if browser
                            else f"Editar {Path(file_target).name if not paths else file_target}")
         title.setObjectName("approvalTitle")
         title.setToolTip(cwd if command else file_target)

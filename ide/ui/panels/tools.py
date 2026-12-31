@@ -65,6 +65,15 @@ TOOL_SUMMARIES_ES = {
     "isycode_browser_state": "Lista pestañas, control y grants del navegador embebido.",
     "isycode_browser_screenshot": "Captura una pestaña aprobada como imagen efímera para el modelo (te pide aprobación cada vez; campos sensibles enmascarados).",
     "isycode_browser_close": "Cierra una pestaña del navegador y revoca sus grants (te pide aprobación).",
+    "isycode_iphone_status": "Estado del iPhone real (WDA/foreground/pantalla); sesión de espejo iniciada por ti y grant por conversación.",
+    "isycode_iphone_elements": "Elementos con texto en pantalla del iPhone (solo lectura con grant; apps sensibles bloqueadas).",
+    "isycode_iphone_screenshot": "Captura del iPhone como imagen efímera para el modelo (te pide aprobación cada vez, nunca auto).",
+    "isycode_iphone_tap": "Tap en un punto del iPhone real (te pide aprobación cada vez).",
+    "isycode_iphone_tap_element": "Tap a un elemento por su texto en el iPhone (te pide aprobación cada vez).",
+    "isycode_iphone_swipe": "Swipe en el iPhone real (te pide aprobación cada vez).",
+    "isycode_iphone_type": "Escribe en el campo enfocado del iPhone (te pide aprobación; secretos denegados).",
+    "isycode_iphone_button": "Botón Home/volumen del iPhone (te pide aprobación; lock fuera del MVP).",
+    "isycode_iphone_launch": "Abre una app en el iPhone (te pide aprobación; Gmail/banca/ajustes denegados).",
 }
 
 

@@ -41,6 +41,8 @@ READONLY_ISYCODE_TOOLS = {
     "isycode_see_image",
     "isycode_browser_read",
     "isycode_browser_state",
+    "isycode_iphone_status",
+    "isycode_iphone_elements",
 }
 
 MUTATING_ISYCODE_TOOLS = {
@@ -55,6 +57,13 @@ MUTATING_ISYCODE_TOOLS = {
     "isycode_browser_type",
     "isycode_browser_screenshot",
     "isycode_browser_close",
+    "isycode_iphone_screenshot",
+    "isycode_iphone_tap",
+    "isycode_iphone_tap_element",
+    "isycode_iphone_swipe",
+    "isycode_iphone_type",
+    "isycode_iphone_button",
+    "isycode_iphone_launch",
 }
 
 ALL_ISYCODE_TOOLS = READONLY_ISYCODE_TOOLS | MUTATING_ISYCODE_TOOLS
