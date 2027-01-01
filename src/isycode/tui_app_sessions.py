@@ -36,7 +36,9 @@ from isycode.harness_graph import (
 from isycode.hive import HiveMessage
 from isycode.harness_probe import (
     probe_catalog,
+    probe_catalog_entry,
     unlock_dotfolder,
+    verify_probe,
 )
 from isycode.harness_readers import read_harness_root
 from isycode.harness_readers.transcript import (
@@ -1165,6 +1167,7 @@ class SessionMixin:
                 "automatic": automatic_roots.get(harness_id, True),
                 "root": str(roots[harness_id]) if harness_id in roots else "",
                 "version_line": probe.version_line,
+                "executable": str(probe.executable) if probe.executable is not None else "",
                 "settings": rendered,
                 "skipped_count": len(skipped),
                 "transcript_sources": transcript_results.get(harness_id, []),
@@ -1219,6 +1222,23 @@ class SessionMixin:
                     await self._launch_repair_conversation(brief)
                 elif action == "hive":
                     await self._launch_hive_agent(brief)
+                continue
+            if selected.startswith("verify:"):
+                harness_id = selected.removeprefix("verify:")
+                if harness_id in CATALOG_IDS:
+                    # Explicit user action: run the `--version` probe for this
+                    # harness's resolved executable, then refresh the screen.
+                    result = await asyncio.to_thread(
+                        probe_catalog_entry, harness_id, timeout=3.0)
+                    if result.executable is not None:
+                        verified = await asyncio.to_thread(verify_probe, result, timeout=3.0)
+                        self._set_activity(tr(
+                            "{harness} version · {line}",
+                            harness=harness_id,
+                            line=verified.version_line or tr("no version answer")), GREEN)
+                    else:
+                        self._set_activity(
+                            tr("{harness} · executable not found on PATH", harness=harness_id), YELLOW)
                 continue
             if selected.startswith("copy:"):
                 harness_id = selected.removeprefix("copy:")
