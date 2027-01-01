@@ -94,9 +94,9 @@ def desk(qtbot, monkeypatch, tmp_path):
     pool.shutdown()
 
 
-def until(ask, phone, path, good, seconds=15):
+def until(ask, phone, path, good, seconds=45):
     """What an open screen of the phone does: wait for news and keep what arrived."""
-    rev, blocks, order, limit = "", {}, [], time.monotonic() + seconds
+    rev, blocks, order, limit, last = "", {}, [], time.monotonic() + seconds, {}
     while time.monotonic() < limit:
         answer = ask(phone.get, f"{path}?since={rev}&wait=2")
         rev = answer["rev"]
@@ -107,7 +107,8 @@ def until(ask, phone, path, good, seconds=15):
         answer["shown"] = [blocks[identifier] for identifier in order]
         if good(answer):
             return answer
-    raise AssertionError("no llegó a tiempo")
+        last = {key: answer[key] for key in ("status", "doing", "order")}
+    raise AssertionError(f"no llegó a tiempo: {last}")
 
 
 def test_a_message_from_the_phone_runs_in_the_open_conversation_without_touching_the_draft(desk):

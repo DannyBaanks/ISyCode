@@ -336,8 +336,9 @@ class MobileDesk(QObject):
         except (OSError, ValueError):
             steps = 0
         kept = [str(stage_attachment(folder, raw_bytes=raw, filename=name)) for name, raw in files]
-        window._launch_worker(AgentWorker(controller, text, provider, model, max_turns=steps or None, session_id=session,
-                                          attachments=kept or None))
+        worker = AgentWorker(controller, text, provider, model, max_turns=steps or None, session_id=session,
+            attachments=kept or None)
+        window._launch_worker(worker, text, provider, model)
         window.conversations_panel.refresh()
         return session
 

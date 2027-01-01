@@ -3004,11 +3004,11 @@ class MainWindow(QMainWindow):
             session_key in self._bash_allow_sessions
             or self._bash_allow_session == session_key)
         self.permissions.setEnabled(False)
-        self._launch_worker(self._worker)
+        self._launch_worker(self._worker, prompt, provider, model)
         self.conversations_panel.set_current(self._session_id, str(self.controller.working_dir.resolve()),
                                              reveal=creating)
 
-    def _launch_worker(self, worker) -> None:
+    def _launch_worker(self, worker, prompt: str, provider: str, model: str) -> None:
         """One turn of any conversation, on screen or not: who listens to it, its checkpoint, and go."""
         others = [w for w in self._workers.values() if w.isRunning()]
         worker.trail = TurnTrail().follow(worker)
@@ -3036,7 +3036,7 @@ class MainWindow(QMainWindow):
         try:
             worker.checkpoint_turn = checkpoint_core.begin_turn(
                 worker.working_dir, session=worker.session_id or "",
-                prompt=worker.prompt, provider=str(worker.provider), model=str(worker.model),
+                prompt=prompt, provider=str(provider), model=str(model),
                 overlapped=bool(same_folder))
             if not worker.checkpoint_turn.complete and self._is_current_worker(worker):
                 self.chat.add_system_message(

@@ -17,6 +17,7 @@ import re
 import secrets
 import threading
 import time
+import traceback
 from collections import OrderedDict
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, unquote, urlsplit
@@ -321,6 +322,7 @@ class _Handler(BaseHTTPRequestHandler):
             except (ValueError, RecursionError):
                 status, payload = 422, {"error": "La app mandó algo que el IDE no entiende."}
             except Exception:
+                traceback.print_exc()    # the phone is told to look at the PC: there must be something there to see
                 status, payload = 500, {"error": "El IDE no pudo completar eso. Revisa la PC."}
             finally:
                 link._slots.release()
