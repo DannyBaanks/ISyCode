@@ -18,6 +18,7 @@ from __future__ import annotations
 import asyncio
 import json
 import time
+from threading import RLock
 from collections import deque
 
 from PySide6.QtCore import QBuffer, QByteArray, QIODevice, QPointF, Qt, QTimer, QUrl, Signal
@@ -89,6 +90,8 @@ class NavegadorPanel(QWidget):
         self.console_buffer = deque(maxlen=50)
         # (conversación, pestaña) -> orígenes concedidos
         self.agent_snapshots = {}   # conversation -> tab -> last read; see core/browser_gate.py
+        self.grant_epoch = 0
+        self._grant_lock = RLock()
         self._grants: dict[tuple[str, str], set[str]] = {}
         # (conversación, pestaña) -> vencimiento monotónico de AGENTE LIBRE
         self._free: dict[tuple[str, str], float] = {}
@@ -517,8 +520,7 @@ class NavegadorPanel(QWidget):
             self._refresh_status()
             return
         self._stopped = True
-        self._grants.clear()
-        self._clear_free()  # Detener apaga AGENTE LIBRE en todas
+        self._invalidate_grants()
         for tab in self._tabs.values():
             tab["view"].stop()
             tab["driver"].hide()
@@ -529,9 +531,17 @@ class NavegadorPanel(QWidget):
         self._notice("DETENIDO (global): acciones canceladas y permisos revocados.")
         self._refresh_status()
 
+    def _invalidate_grants(self):
+        with self._grant_lock:
+            self.grant_epoch += 1
+            self._grants.clear()
+            self._clear_free()
+
     def clear_grants(self):
-        self._grants.clear()
-        self._clear_free()  # Revocar apaga AGENTE LIBRE al instante
+        self._invalidate_grants()
+        for request in list(self._pending):
+            self._complete(request, error=BrowserHostError(
+                "BROWSER_REVOKED", "Permisos revocados durante la acción."))
         self._notice("Permisos revocados en todas las pestañas; AGENTE LIBRE apagado.")
         self._refresh_status()
 
@@ -662,6 +672,15 @@ class NavegadorPanel(QWidget):
     def has_grant(self, conversation, tab, origin):
         return bool(origin) and origin in self._grants.get((conversation, tab), set())
 
+    def grant_if_current(self, epoch, conversation, tab, origin, free):
+        with self._grant_lock:
+            target = self._tabs.get(tab)
+            if (epoch != self.grant_epoch or not target or self._stopped
+                    or target["takeover"] or (free and not self.has_free(conversation, tab))):
+                return False
+            self.add_grant(conversation, tab, origin)
+            return True
+
     def add_grant(self, conversation, tab, origin):
         if origin and tab:
             self._grants.setdefault((conversation, tab), set()).add(origin)
@@ -693,6 +712,7 @@ class NavegadorPanel(QWidget):
             raise BrowserHostError("BROWSER_UNAVAILABLE",
                                    "QtWebEngine no está instalado.")
         loop = asyncio.get_running_loop()
+        request["epoch"] = self.grant_epoch
         request["loop"] = loop
         request["future"] = loop.create_future()
         request["done"] = False
@@ -738,6 +758,9 @@ class NavegadorPanel(QWidget):
         if self._stopped:
             self._complete(request, error=BrowserHostError(
                 "BROWSER_STOPPED", "Navegador detenido."))
+            return
+        if request.get("epoch", self.grant_epoch) != self.grant_epoch:
+            self._complete(request, error=BrowserHostError("BROWSER_REVOKED", "Permisos revocados."))
             return
         op = request["op"]
         conversation = request.get("conversation", "")

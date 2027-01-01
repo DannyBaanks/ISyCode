@@ -97,7 +97,8 @@ def seen(tmp_path_factory):
     base = tmp_path_factory.mktemp("navegador")
     folder = base / "proyecto"
     folder.mkdir()
-    env = {**os.environ, "HOME": str(base), "ISYCODE_IDE_HOME": str(base / "ide"), "QT_QPA_PLATFORM": "offscreen",
+    # Para inspeccionar píxeles se solicita explícitamente la ruta PNG.
+    env = {**os.environ, "ISYCODE_BROWSER_CAPTURE_VIA": "provider", "HOME": str(base), "ISYCODE_IDE_HOME": str(base / "ide"), "QT_QPA_PLATFORM": "offscreen",
            "PYTHONPATH": str(IDE), "QTWEBENGINE_DISABLE_SANDBOX": "1", "LIBGL_ALWAYS_SOFTWARE": "1",
            "PYTHON_KEYRING_BACKEND": "keyring.backends.null.Keyring", "NO_PROXY": "127.0.0.1,localhost"}
     run = subprocess.run([sys.executable, "-c", SCRIPT, str(folder)], env=env, cwd=IDE, capture_output=True,

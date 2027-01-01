@@ -183,6 +183,20 @@ def _public_tab(tab, conversation, host):
 async def execute_browser(service, name, arguments, call_id, approve):
     host = service.browser_host
     conversation = service.conversation or "sesion"
+    epoch = getattr(host, "grant_epoch", None)
+
+    def grant(tab, origin, free):
+        guarded = getattr(host, "grant_if_current", None)
+        if guarded:
+            return guarded(epoch, conversation, tab, origin, free)
+        if free and not _free(host, conversation, tab):
+            return False
+        host.add_grant(conversation, tab, origin)
+        return True
+
+    def revoked(tab):
+        return _deny(service, name, "BROWSER_REVOKED", "Permisos revocados durante la acción.", tab=tab)
+
     arguments = arguments if isinstance(arguments, dict) else {}
     raw_tab = arguments.get("pestana")
     tab_arg = str(raw_tab).strip() if raw_tab is not None else ""
@@ -297,6 +311,8 @@ async def execute_browser(service, name, arguments, call_id, approve):
             elif len(_tabs(state)) >= MAX_TABS:
                 return _deny(service, name, "BROWSER_TAB_LIMIT",
                              f"Límite de {MAX_TABS} pestañas.", origin=origin)
+        if epoch != getattr(host, "grant_epoch", None) or (free and not _free(host, conversation, target)):
+            return revoked(target)
         result = await _host_call(service, name,
                                   host.open(url, conversation, target, nueva or not target),
                                   tab=target, origin=origin, before=current_url,
@@ -314,7 +330,8 @@ async def execute_browser(service, name, arguments, call_id, approve):
                          f"{final_tab}; pide abrir esa URL explícitamente.",
                          tab=final_tab, origin=final_origin,
                          before=current_url, after=final_url, approval=approval)
-        host.add_grant(conversation, final_tab, final_origin or origin)
+        if not grant(final_tab, final_origin or origin, free):
+            return revoked(final_tab)
         _snapshots(service).pop(final_tab, None)
         _receipt(service, name, "ok", tab=final_tab,
                  origin=final_origin or origin, before=current_url,
@@ -378,7 +395,8 @@ async def execute_browser(service, name, arguments, call_id, approve):
     new_origin = bool(free and current_origin
                       and not host.has_grant(conversation, tab_id, current_origin))
     if new_origin:
-        host.add_grant(conversation, tab_id, current_origin)
+        if not grant(tab_id, current_origin, free):
+            return revoked(tab_id)
     if not current_origin or not host.has_grant(conversation, tab_id, current_origin):
         return _deny(service, name, "BROWSER_ORIGIN_NOT_GRANTED",
                      f"La pestaña {tab_id} no tiene concedido {current_origin or 'su origen'} "
@@ -675,7 +693,8 @@ async def execute_browser(service, name, arguments, call_id, approve):
     if after_origin and after_origin != current_origin and \
             not host.has_grant(conversation, tab_id, after_origin):
         if free:
-            host.add_grant(conversation, tab_id, after_origin)
+            if not grant(tab_id, after_origin, free):
+                return revoked(tab_id)
             detail = (detail + f" AGENTE LIBRE: origen nuevo {after_origin}").strip()
             note += (f" Origen nuevo {after_origin} dentro de AGENTE LIBRE en "
                      f"{tab_id}: quedó registrado en el recibo; Revocar lo corta.")

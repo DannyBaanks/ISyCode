@@ -112,7 +112,9 @@ step("otra clic", "click", service=Otra(), ref=r2["Pestana Alfa"])
 receipts = receipts_path(Path(sys.argv[3]))
 out["recibos"] = [verify_chain(receipts), receipts.read_text() if receipts.exists() else ""]
 # --- Revocar vuelve a pedir ---
+old_epoch = panel.grant_epoch
 QTest.mouseClick(panel.revoke_button, Qt.MouseButton.LeftButton); app.processEvents()
+out["permiso tardio"] = panel.grant_if_current(old_epoch, "c", "t1", "https://otro.example", False)
 out["tras revocar"] = [panel.has_free("c", "t1"), panel.free_button.isChecked(), go("read")]
 step("reabrir con tarjeta", "open", url=sys.argv[1])
 r = refs(go("read"))
@@ -253,6 +255,7 @@ def test_recibos_libre_hash_chain(run):
 
 
 def test_revocar_takeover_detener_apagan_libre(run):
+    assert run["permiso tardio"] is False
     assert run["tras revocar"][:2] == [False, False]
     assert run["tras revocar"][2].startswith("NO ")
     assert run["clic con tarjeta otra vez"][2] == 1
@@ -337,3 +340,17 @@ def test_revocar_durante_la_tarjeta_deniega_y_no_actua(tmp_path):
 
     result = _gate(tmp_path, host, "isycode_browser_click", {"ref": "f1e1@g1"}, approve)
     assert not result.success and host.acted == []
+
+
+def test_revocar_mientras_carga_no_restituye_origen(tmp_path):
+    class Revoked(_FakeHost):
+        async def open(self, *args):
+            self.free = False
+            self.grants.clear()
+            return await super().open(*args)
+
+    host = Revoked()
+    result = _gate(tmp_path, host, "isycode_browser_open",
+                   {"url": "https://otro.example/", "pestana": "t1"}, None)
+    assert result.error_code == "BROWSER_REVOKED"
+    assert not host.grants
