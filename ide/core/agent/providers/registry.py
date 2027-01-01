@@ -69,6 +69,10 @@ class _TurnCredentials:
         self.rotations = []  # recibo: [(slot_agotado, kind, slot_nuevo)]
 
     @property
+    def bank_slots(self):
+        return [slot for slot, _ in self._slots]
+
+    @property
     def current_slot(self):
         return self._slots[self._index][0] if self._slots else None
 
@@ -291,15 +295,18 @@ class ProviderRegistry:
             raise ValueError("Usa el conector restringido claude-subscription o Anthropic API; el transporte Claude legado está deshabilitado.")
         if config.provider_type in SUBSCRIPTION_ENDPOINTS:
             return SubscriptionProvider(config, None)
-        # Un turno en cola puede haber capturado la configuración antes de otro 429.
-        bank = self.list().get(config.name, {}) if config.key_chain else {}
+        # Un turno en cola puede haber capturado la configuración antes de otro 429
+        # o antes de que Danny activara el banco/guardara otra key: el banco
+        # fresco de la conexión manda sobre el toggle capturado.
+        bank = self.list().get(config.name, {})
+        chain = bank.get("key_chain", config.key_chain)
         active = bank.get("key_active", config.key_active)
         exhausted = bank.get("key_exhausted", config.key_exhausted)
         order = [active] + [s for s in (1, 2, 3) if s != active]
         slots = [(s, self.secret_broker.get_slot(config.name, s)) for s in order
                  if s not in exhausted]
         slots = [(s, k) for s, k in slots if k]
-        if not slots and config.key_chain and exhausted:
+        if not slots and chain and exhausted:
             raise ProviderError("KEY_BANK_EXHAUSTED",
                                 "Banco de claves agotado. Usa Reactivar todas en Proveedores o guarda una clave nueva.")
         if not slots:
@@ -307,7 +314,7 @@ class ProviderRegistry:
             slots = [(config.key_active, key)] if key else []
         credentials = _TurnCredentials(
             config.name, slots[0][1] if slots else None, slots=slots,
-            chain=config.key_chain, on_rotate=self._persist_rotation)
+            chain=chain, on_rotate=self._persist_rotation)
         return PROVIDER_MAP[config.provider_type](config, credentials)
 
     def _persist_rotation(self, name, exhausted_slot, kind, new_slot):

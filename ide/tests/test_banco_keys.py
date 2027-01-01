@@ -176,3 +176,18 @@ def test_429_tras_razonar_rota_sin_repetir_y_persiste_agotamiento(broker, tmp_pa
         reg.from_config(real.config)
     reg.reset_key_bank("mock")
     assert reg.get("mock").secret_broker.current_slot == 1
+
+
+def test_config_capturada_vieja_usa_banco_fresco_y_429_con_retry_after(broker, tmp_path):
+    from dataclasses import replace
+    reg = ProviderRegistry(broker, config_path=tmp_path / "config.yaml")
+    reg.add("coarena", "openai", "gpt-fake", endpoint="https://example.invalid/v1", auth="api_key", api_keys={1: "fake-key-uno", 2: "fake-key-dos"}, key_chain=True)
+    captured = replace(reg.get_config("coarena"), key_chain=False, key_active=1, key_exhausted=())
+    provider = reg.from_config(captured)
+    creds = provider.secret_broker
+    exc = http_failure(provider.config, 429, {}, b'{"error":{"message":"rate limit"}}')
+    assert exc.kind == "rate"
+    assert creds.rotate(exc.kind) == 2
+    assert creds.rotate(exc.kind) is None
+    assert creds.bank_exhausted(exc.kind)
+    assert reg.list()["coarena"]["key_exhausted"] == [1, 2]

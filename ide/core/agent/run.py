@@ -958,8 +958,11 @@ class Agent:
                         self.messages = scrub_ephemeral_images(self.messages)
                         if isinstance(exc, ProviderHTTPError):
                             raise ProviderHTTPError(
-                                exc.code, f"Banco de claves agotado (HTTP {exc.status}). "
-                                "Usa Reactivar todas en Proveedores o guarda otra clave.",
+                                exc.code, f"Banco de claves agotado (HTTP {exc.status}): "
+                                f"se probaron las keys {getattr(creds, 'bank_slots', [])} de "
+                                f"{config.name if config else 'la conexión'} y todas toparon. "
+                                "Usa Reactivar todas en Proveedores, guarda otra clave "
+                                "o cambia de proveedor.",
                                 status=exc.status, kind=kind, wait=exc.wait) from exc
                         raise
                     if new_slot is not None:
