@@ -1,12 +1,11 @@
 import os
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 from core.conversations import ConversationStore
-from ui.shell import ADVANCED_TITLES, NAVIGATION, PRIMARY_TITLES
+from ui.shell import NAVIGATION, PRIMARY_TITLES, SECTION_TITLES
 from ui.shortcuts_dialog import SHORTCUTS, ShortcutsDialog
 
-def test_primary_navigation_promotes_subagents_model_systems():
-    assert {"Subagentes", "Modelo", "Sistemas"} <= set(PRIMARY_TITLES)
-    assert not {"Subagentes", "Modelo", "Sistemas"} & set(ADVANCED_TITLES)
+def test_subagents_model_systems_are_always_in_view():
+    assert {"Subagentes", "Modelo", "Sistemas"} <= {*PRIMARY_TITLES, *SECTION_TITLES}
     assert {"Subagentes", "Modelo", "Sistemas"} <= {row[0] for row in NAVIGATION}
 
 def test_transcript_search_finds_message_text_and_escapes_like(tmp_path):

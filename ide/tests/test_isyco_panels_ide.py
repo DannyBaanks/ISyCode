@@ -200,9 +200,9 @@ def test_paneles_gui_offscreen_y_slash(tmp_path, monkeypatch):
     monkeypatch.setenv("HOME", str(tmp_path))
     from ui.app import AppController
     from ui.main_window import MainWindow
-    from ui.shell import ADVANCED_TITLES, NAVIGATION
+    from ui.shell import SECTION_TITLES, NAVIGATION
     for title in ("ishyp", "Casos/Audit", "Hive/isymem", "GUS"):
-        assert title in ADVANCED_TITLES
+        assert title in SECTION_TITLES
         assert title in {row[0] for row in NAVIGATION}
     controller = AppController(tmp_path / "ws")
     win = MainWindow(controller)

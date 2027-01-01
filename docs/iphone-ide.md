@@ -1,6 +1,6 @@
 # Panel iPhone en ISyCode IDE
 
-Avanzado → iPhone. El humano inicia el espejo (sesión 10 min, expira sola
+Panel derecho → iPhone (`Ctrl+4`). El humano inicia el espejo (sesión 10 min, expira sola
 y revoca grants); el agente nunca lo inicia.
 
 ## Ojos (fase 2 MJPEG)

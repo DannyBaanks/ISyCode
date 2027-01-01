@@ -1,6 +1,6 @@
 # Navegador embebido en ISyCode IDE
 
-Panel **Avanzado → Navegador**: pestañas QtWebEngine (máx. 12) compartidas
+Panel derecho **Navegador** (`Ctrl+3`), junto al chat: pestañas QtWebEngine (máx. 12) compartidas
 entre Danny y el agente, con sesión **efímera off-the-record** (sin cookies
 persistentes ni caché en disco; nunca el perfil personal). Requiere el extra
 opcional `isycode-ide[browser]` (`PySide6-WebEngine>=6.7`); sin él, el panel
@@ -26,6 +26,12 @@ Novena raíz mincmd `navegador(accion, args)`. Sin `pestana` usa la activa
   confiable. Password enmascarado; hrefs sin query.
 - `click(ref, pestana?)` / `escribir(ref, texto, pestana?)` — ref de otra
   pestaña o de generation vieja = error duro (`BROWSER_REF_STALE`).
+- `click(ref, doble=true)`, `teclas(teclas, ref?)`, `elegir(ref, opcion)` y
+  `arrastrar(ref, hasta)` — también piden tarjeta cada vez. `teclas` acepta una
+  lista corta (Enter, Tab, Escape, flechas, Ctrl+A…); copiar y pegar no están,
+  porque el portapapeles es de la persona.
+- `pasar(ref)`, `desplazar(direccion, pantallas?)`, `esperar(texto?, segundos?)`
+  e `historial(sentido)` — sin tarjeta, pero solo en una pestaña con permiso.
 - `captura(pestana?)` — screenshot PNG (máx. 1280 px de ancho, 1.5 MB) como
   imagen **efímera de un solo envío** al modelo: tras la primera respuesta
   del provider (o al compactar/checkpoint/persistir) el base64 se sustituye
@@ -38,6 +44,18 @@ Novena raíz mincmd `navegador(accion, args)`. Sin `pestana` usa la activa
 - `estado(pestana?)` — lista pestañas (id, título, URL segura, origen,
   control, grants, activa). Una pestaña en takeover sale ciega: sin
   título, URL ni grants.
+
+## Cómo actúa
+
+El agente usa mouse y teclado de verdad sobre la misma vista que miras, con un
+puntero morado que dice qué está haciendo. Antes de tocar, comprueba que el
+elemento siga ahí, se vea y no esté tapado. No usa Playwright ni abre el puerto
+de depuración: QtWebEngine no acepta la conexión de Playwright y ese puerto
+dejaría que cualquier programa local manejara tus pestañas sin tarjetas.
+
+El panel se abre solo cuando el agente navega. Si lo cierras, respeta eso hasta
+el siguiente turno y solo marca el icono; las teclas y el mouse necesitan la
+página a la vista, así que el agente te lo dirá si hace falta.
 
 ## Permisos (nunca mezclados)
 
@@ -83,7 +101,7 @@ selección anterior.
 
 ## Cómo probarlo (Danny)
 
-1. Reinicia la IDE (el panel aparece en Avanzado → Navegador; si sale el
+1. Reinicia la IDE (el icono aparece a la derecha; si sale el
    placeholder, falta `PySide6-WebEngine` en el venv).
 2. En CODER pide: «abre https://example.com en una pestaña nueva y dime qué
    enlaces ves» — aprueba el origen, revisa título de pestaña y snapshot.

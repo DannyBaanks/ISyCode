@@ -217,6 +217,32 @@ navegación usa iconos con ayuda al pasar el puntero. En **Código + chat**,
 **Archivos** o `Ctrl+B` recuperan el árbol cuando se pliega. **Ideas** reúne
 las sugerencias de la pantalla inicial cuando falta espacio.
 
+### El panel de la derecha
+
+**Navegador**, **iPhone** y **Terminal** viven a la derecha, junto al chat. Pulsa
+su icono o usa `Ctrl+3`, `Ctrl+4` y `Ctrl+5`; el mismo icono lo cierra, igual que
+`Ctrl+Shift+B`. Arrastra el borde para darle más espacio: recuerda el ancho y la
+última herramienta. Cuando el agente empieza a usar una, el panel se abre solo y
+un puntero morado muestra dónde hace clic y qué escribe. **Tomar control**,
+**Detener** y **Revocar permisos** siguen arriba.
+
+### Comandos que corres tú, con aviso al agente
+
+La **Terminal** es tuya: el agente no escribe ni pulsa Enter ahí. Si necesita
+algo con `sudo`, te deja el comando y el motivo. **Ponerlo en la terminal** solo
+lo escribe; lo revisas, pulsas Enter y, si pide contraseña, la caja la tapa y no
+la guarda. Al terminar, el agente recibe el comando, el código de salida y un
+resumen de la salida hecho con ISyWatch: entra en su siguiente paso si está
+trabajando, o le abre un turno si estaba parado.
+
+Con **Avisar al agente al terminar** también se entera de los comandos que
+corres por tu cuenta. La salida de esos solo va si marcas **con la salida**.
+Se ocultan claves y tarjetas conocidas, pero revisa antes de compartir una salida.
+
+### Las secciones de la casa
+
+**ISyCo** y **Taller** están siempre a la vista en la barra izquierda.
+
 Usa `Ctrl+K` para buscar **Pruebas**, **Evidencia**, **Herramientas** o un
 archivo por nombre. Pulsa Enter para abrir la selección, elige «ventana
 aparte» para separar el panel o pulsa Esc para salir. `Ctrl+P` busca archivos
@@ -743,7 +769,7 @@ El build se hizo en Ubuntu 24.04; otras distribuciones: NOT_DEMONSTRATED.
 
 ## Límites de esta entrega
 
-- El Terminal es manual y usa el host. Runtime A restringe rutas por código y
+- El Terminal es manual y usa el host; el aviso al terminar necesita bash. Runtime A restringe rutas por código y
   no ofrece la frontera de aislamiento de los comandos Linux.
 - OpenAI, Anthropic, Google y Ollama tienen eventos estructurados. Sus modelos,
   credenciales y compatibilidad real deben comprobarse con la cuenta elegida.
@@ -751,7 +777,7 @@ El build se hizo en Ubuntu 24.04; otras distribuciones: NOT_DEMONSTRATED.
   una cuenta real.
 - Las capturas son renders Qt con datos de ejemplo; los PNG de
   `docs/design/mockups/` son las referencias aprobadas. Ninguno demuestra una cuenta.
-- MCP externo, navegador, Git avanzado y marketplace quedan fuera de v1.
+- MCP externo, Git avanzado y marketplace quedan fuera de v1.
 
 Verificación y límites por capacidad: `docs/verification/README.md`.
 Plan aprobado: `docs/superpowers/plans/2026-10-10-isycode-ide.md`.

@@ -50,6 +50,7 @@ SCRIPT = textwrap.dedent('''
     window.resize(1200, 760)
     window.show()                       # the browser panel is never opened
     panel = window.navegador_panel
+    window.panel_bar._side_quiet = True  # as when the person closed the right panel
     from core.policy import PolicyEngine
     from core.runtime.base import ToolCall
     from core.runtime import RuntimeRegistry

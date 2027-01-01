@@ -1,13 +1,13 @@
 """La barra lateral no cambia el tamaño de la ventana y cada destino se distingue."""
 from PySide6.QtCore import QPoint
-from PySide6.QtWidgets import QApplication
+from PySide6.QtWidgets import QApplication, QPushButton
 
 import pytest
 
 from ui import theme
 from ui.app import AppController
 from ui.main_window import MainWindow
-from ui.shell import ADVANCED_TITLES, NAVIGATION
+from ui.shell import FOOTER_TITLES, NAVIGATION, PRIMARY_TITLES, SECTION_TITLES, SIDE_TITLES
 
 
 @pytest.fixture
@@ -21,28 +21,40 @@ def window(qtbot, tmp_path):
     return win
 
 
-def test_opening_advanced_keeps_the_height_of_the_window(window, qtbot):
-    window.panel_bar.advanced_button.click()
-    qtbot.wait(40)
-    assert window.panel_bar.advanced_box.isVisible()
+def test_nothing_hides_behind_a_drawer(window):
+    """Las secciones de la casa están a la vista desde que abre, sin tocar nada."""
+    shell = window.panel_bar
+    for title in (*PRIMARY_TITLES, *SECTION_TITLES, *FOOTER_TITLES):
+        assert shell.nav_buttons[title].isVisible(), title
+        assert shell.nav_buttons[title].toolTip(), title
+    texts = [button.text() for button in shell.findChildren(QPushButton)]
+    assert not any("Avanzado" in text for text in texts)
+    for title in SIDE_TITLES:
+        assert shell.side_rail.buttons[title].isVisible(), title
+
+
+def test_every_page_has_one_entry():
+    places = (*PRIMARY_TITLES, *SECTION_TITLES, *FOOTER_TITLES, *SIDE_TITLES)
+    assert sorted(places) == sorted(row[0] for row in NAVIGATION)
+
+
+def test_opening_every_section_keeps_the_size_of_the_window(window, qtbot):
     assert (window.width(), window.height()) == (1366, 768)
     window.isymcp_panel.mcp_path_label.setText("Configuración MCP: /" + "carpeta/" * 24 + "mcp.json")
-    for title in ADVANCED_TITLES:
-        if title in {"Terminal", "Navegador", "iPhone"}:
-            continue
+    for title in SECTION_TITLES:
         window.panel_bar.show_title(title)
         qtbot.wait(5)
         assert (window.width(), window.height()) == (1366, 768), title
 
 
-def test_each_advanced_page_can_be_reached_and_seen(window, qtbot):
+def test_each_section_can_be_reached_and_seen(window, qtbot):
     shell = window.panel_bar
     for title in ("ISyMCP", "GUS", "Checkpoints"):
         shell.show_title(title)
         qtbot.wait(20)
         button = shell.nav_buttons[title]
-        top = button.mapTo(shell.advanced_box.viewport(), QPoint(0, 0)).y()
-        assert 0 <= top and top + button.height() <= shell.advanced_box.viewport().height(), title
+        top = button.mapTo(shell.section_box.viewport(), QPoint(0, 0)).y()
+        assert 0 <= top and top + button.height() <= shell.section_box.viewport().height(), title
         assert button.isChecked()
     bottom = shell.nav_buttons["Ajustes"].mapTo(window, QPoint(0, 0)).y() + shell.nav_buttons["Ajustes"].height()
     assert bottom <= window.height()

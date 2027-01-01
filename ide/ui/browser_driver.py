@@ -5,6 +5,8 @@ del puntero es un widget encima de la vista: la página no lo nota y no sale en 
 """
 from __future__ import annotations
 
+import time
+
 from PySide6.QtCore import (QCoreApplication, QEasingCurve, QEvent, QObject, QPoint, QPointF, Qt, QTimer,
                             QVariantAnimation)
 from PySide6.QtGui import (QColor, QFont, QFontMetrics, QInputMethodEvent, QKeyEvent, QMouseEvent, QPainter,
@@ -155,6 +157,8 @@ class BrowserDriver(QObject):
         local = QPointF(point)
         event = QMouseEvent(kind, local, QPointF(target.mapToGlobal(QPoint(int(local.x()), int(local.y())))),
                             button, buttons, modifiers)
+        # Sin hora, el motor junta dos clics separados y los toma por un doble clic.
+        event.setTimestamp(time.monotonic_ns() // 1_000_000)
         QCoreApplication.sendEvent(target, event)
 
     def press(self, point):
