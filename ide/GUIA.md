@@ -990,7 +990,33 @@ ISYCODE_IDE_LIVE=1 QT_QPA_PLATFORM=offscreen python -m pytest -q -rs \
 
 Revisa las omisiones indicadas por `-rs`. Una integración omitida queda sin verificar.
 
-## Compartir un chat con el iPhone
+## El IDE en el iPhone: `/movil`
+
+El iPhone es otra ventana de este IDE: las mismas conversaciones, los mismos permisos y el mismo Git. Hace falta Tailscale en la PC y en el iPhone, con la misma cuenta, e ISyCode Móvil.
+
+| Escribe | Qué pasa |
+| --- | --- |
+| `/movil` | Da un código para llevar **esta conversación** |
+| `/movil todo` | Da un código para llevar **todo**: conversaciones, carpetas, archivos y Git |
+| `/movil apagar` | Quita todos los teléfonos y cierra el servicio |
+
+1. Escribe `/movil`. Si Tailscale ya está conectado, aparece el código. Si no, la ventana te lleva a iniciar sesión y después da el código sola.
+2. En el iPhone abre **Tus computadoras → Conectar mi PC** y pon los seis números, o escanea el QR. La dirección solo se pide la primera vez, y el QR la trae.
+3. El teléfono queda guardado. Con una conversación dura un día sin usarse; con todo, 90 días. No hace falta otro código cada vez.
+
+**Qué se puede hacer desde el teléfono.** Leer la respuesta mientras se escribe, mandar mensajes, fotos y archivos, agregar algo mientras el agente trabaja, detenerlo, contestar sus permisos con el cambio completo a la vista, y elegir modelo. Con `/movil todo`, además: abrir, renombrar y eliminar conversaciones, cambiar entre planear y hacer cambios, ver archivos, revisar cambios, hacer commit, subir la rama, cambiar de rama, y ver los PR con sus pruebas.
+
+**Qué no cambia.** El agente pide los mismos permisos que en la PC. Desde el teléfono cada permiso vale una vez; «para toda la conversación» solo se da en la PC. Un cambio demasiado largo para verse completo se aprueba en la PC. El commit solo lleva lo que se revisó: si los archivos cambiaron después, pide revisarlos otra vez. Los archivos de claves no se abren.
+
+**Quién puede entrar.** El servicio escucha en `127.0.0.1:8767` y Tailscale le da una dirección HTTPS privada (`https://tu-pc.tu-red.ts.net:10446`). Nunca usa Funnel, así que no sale a internet. Cada petición debe venir de tu misma cuenta de Tailscale y traer la clave de un teléfono conectado. El código sirve una vez, dura cinco minutos y se cancela al quinto intento fallido. En la PC solo se guarda la huella de cada clave. **Quitar**, en la misma ventana, corta a ese teléfono al instante.
+
+**Si no conecta.** El IDE tiene que estar abierto. Revisa que Tailscale esté conectado en los dos, con la misma cuenta. Si la dirección cambió, escanea el QR otra vez.
+
+La terminal, el navegador del agente y el iPhone por cable siguen siendo de la PC.
+
+## Compartir un chat con el iPhone (versión anterior)
+
+Para una ISyCode Móvil que todavía no tiene **Conectar mi PC**. Con la app nueva usa `/movil`.
 
 1. Abre una conversación guardada. Mantén pulsado el botón de la barra lateral y selecciona **Compartir chat con iPhone…**. El servicio se abre en `127.0.0.1:8766` mientras el diálogo esté activo.
 2. Usa un proxy privado de confianza con HTTPS que reenvíe las peticiones al puerto local de la IDE. Si ya usas Tailscale en ambos dispositivos, consulta `tailscale serve status`. Con el puerto HTTPS 8443 libre, puedes ejecutar en primer plano `tailscale serve --https=8443 http://127.0.0.1:8766`. Usa la dirección HTTPS que imprima. Comprueba quién tiene acceso en tu red privada. Evita publicar el puerto en Internet.

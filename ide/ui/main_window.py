@@ -19,6 +19,7 @@ from .thread import AgentWorker
 from .panels.chat import ChatPanel
 from .token_meter import TokenMeter
 from .turn_trail import TurnTrail
+from .mobile_desk import MobileDesk
 from .panels.config import ConfigPanel
 from .panels.conversations import ConversationsPanel
 from .panels.github import GitHubPanel
@@ -145,6 +146,9 @@ class MainWindow(QMainWindow):
         # Change approvals nobody has answered yet, with the turn that waits on each:
         # clearing the transcript drops the card, never the question.
         self._waiting_approvals: dict[str, tuple] = {}
+        # Questions that open their own window instead of a card: same tuple, with the dialog at the end.
+        self._asking: dict[str, tuple] = {}
+        self.mobile = MobileDesk(self)
         self._provider_replacement_required = False
         self._pending_new_session = False
         self._close_retries = 0
@@ -187,6 +191,7 @@ class MainWindow(QMainWindow):
                 f"El workspace actual es {self.controller.working_dir}. Selecciona un proyecto vinculado o abre una carpeta de proyecto para habilitar el agente y evitar errores de alcance.",
                 [("Abrir proyecto…", self._open_workspace), ("Ir a GitHub", lambda: self.panel_bar.show_title("GitHub"))],
             )
+        QTimer.singleShot(800, self.mobile, self.mobile.resume)
 
     def showEvent(self, event):
         super().showEvent(event)
@@ -436,6 +441,7 @@ class MainWindow(QMainWindow):
         menu.addAction("GitHub y carpetas", lambda: self.panel_bar.show_title("GitHub"))
         menu.addAction("Vista Conversación", lambda: self.panel_bar.set_view("conversation"))
         menu.addAction("Vista Código + chat", lambda: self.panel_bar.set_view("code"))
+        menu.addAction("Conectar iPhone…", self._command_mobile)
         menu.addAction("Compartir chat con iPhone…", self._share_mobile_chat)
         menu.addAction("Abrir proyecto…", self._open_workspace)
         menu.addAction("Paleta de comandos…", self.open_command_palette)
@@ -448,6 +454,20 @@ class MainWindow(QMainWindow):
         menu.addSeparator()
         menu.addAction("Cerrar ventanas de panel", self.close_all_panel_windows)
         return menu
+
+    def _command_mobile(self, arg="") -> None:
+        """/movil: this conversation. /movil todo: everything. /movil apagar: disconnect every phone."""
+        from .mobile_dialog import MobileDialog
+        word = (arg or "").strip().casefold()
+        if word in {"apagar", "off", "quitar"}:
+            self.mobile.shut()
+            self.chat.add_system_message("El iPhone ya no está conectado. Con /movil lo vuelves a conectar.")
+            return
+        if word not in {"", "todo", "completo", "all"}:
+            self.chat.add_system_message("Uso: /movil para este chat, /movil todo para todo ISyCode, /movil apagar para desconectar.")
+            return
+        MobileDialog(self, self.mobile, everything=bool(word), folder=str(self.controller.working_dir.resolve()),
+                     session=self._session_id or "", title=self.panel_bar.conversation_title.text()).show()
 
     def _share_mobile_chat(self) -> None:
         if self._mobile_dialog is not None:
@@ -811,6 +831,8 @@ class MainWindow(QMainWindow):
             args_hint="[buscar]", live=True)
         add("session", "Estado de la sesión", self._command_status, icon="[=]",
             category="Sesión", aliases=("status", "usage", "quota", "estado"), live=True)
+        add("movil", "Conectar el iPhone: te da el código", self._command_mobile, icon="[>]",
+            category="Sesión", aliases=("iphone-conectar", "mobile"), args_hint="[todo|apagar]", live=True)
         add("steer", "Decirle algo al agente mientras trabaja", self._command_steer, icon="[->]",
             category="Sesión", args_hint="<texto>", needs_args=True, live=True)
         add("queue", "Dejar un mensaje para el siguiente turno, o ver la cola", self._command_queue, icon="[>]",
@@ -2431,10 +2453,12 @@ class MainWindow(QMainWindow):
         if not accepted:
             return
         try:
-            clean = store.rename(session_id, title)
+            self._set_conversation_title(folder, session_id, title)
         except ValueError as exc:
             self.chat.add_system_message(str(exc))
-            return
+
+    def _set_conversation_title(self, folder: str, session_id: str, title: str) -> None:
+        clean = self._store_for(folder).rename(session_id, title)
         if session_id == self._session_id and Path(folder).resolve() == self.controller.working_dir.resolve():
             self.panel_bar.conversation_title.setText(clean)
         self.conversations_panel.refresh()
@@ -2472,13 +2496,17 @@ class MainWindow(QMainWindow):
             QMessageBox.StandardButton.Cancel)
         if answer != QMessageBox.StandardButton.Yes:
             return
-        was_active = (session_id == self._session_id
-                      and Path(folder).resolve() == self.controller.working_dir.resolve())
         try:
-            store.delete(session_id)
+            self._forget_conversation(folder, session_id)
         except ValueError as exc:
             self.chat.add_system_message(str(exc))
             return
+        self.chat.add_system_message(f"Conversación «{row['title']}» eliminada del historial.")
+
+    def _forget_conversation(self, folder: str, session_id: str) -> None:
+        was_active = (session_id == self._session_id
+                      and Path(folder).resolve() == self.controller.working_dir.resolve())
+        self._store_for(folder).delete(session_id)
         if (self._mobile_dialog is not None and self._mobile_dialog.session == session_id
                 and Path(folder).resolve() == self.controller.working_dir.resolve()):
             self._stop_mobile_share()
@@ -2486,7 +2514,6 @@ class MainWindow(QMainWindow):
             self._new_session()
         self.chat.forget_draft(self._worker_key(folder, session_id))
         self.conversations_panel.refresh()
-        self.chat.add_system_message(f"Conversación «{row['title']}» eliminada del historial.")
 
     def _open_pr_from_branch(self, folder: str, number: int) -> None:
         if Path(folder).resolve() != self.controller.working_dir.resolve():
@@ -3079,9 +3106,16 @@ class MainWindow(QMainWindow):
             session_key in self._bash_allow_sessions
             or self._bash_allow_session == session_key)
         self.permissions.setEnabled(False)
-        worker = self._worker
+        self._launch_worker(self._worker, prompt, provider, model)
+        self.conversations_panel.set_current(self._session_id, str(self.controller.working_dir.resolve()),
+                                             reveal=creating)
+
+    def _launch_worker(self, worker, prompt: str, provider: str, model: str) -> None:
+        """One turn of any conversation, on screen or not: who listens to it, its checkpoint, and go."""
+        others = [w for w in self._workers.values() if w.isRunning()]
         worker.trail = TurnTrail().follow(worker)
         self.panel_bar.turn_started()
+        self.mobile.follow(worker)
         self._workers[self._worker_key(worker.working_dir, worker.session_id)] = worker
         worker.text_chunk.connect(lambda chunk, w=worker: self._on_chunk(chunk) if self._is_current_worker(w) else None)
         worker.usage_reported.connect(lambda event, w=worker: self._on_usage_reported(event) if self._is_current_worker(w) else None)
@@ -3098,27 +3132,26 @@ class MainWindow(QMainWindow):
         worker.steer_leftover.connect(lambda text, w=worker: self._on_steer_leftover(text, w))
         worker.finished.connect(lambda w=worker: self._worker_finished(w))
         same_folder = [w for w in others if Path(w.working_dir).resolve()
-                       == self.controller.working_dir.resolve()]
+                       == Path(worker.working_dir).resolve()]
         for other in same_folder:
             checkpoint_core.mark_overlapped(
                 getattr(other, "checkpoint_turn", None))
         try:
             worker.checkpoint_turn = checkpoint_core.begin_turn(
-                self.controller.working_dir, session=self._session_id or "",
+                worker.working_dir, session=worker.session_id or "",
                 prompt=prompt, provider=str(provider), model=str(model),
                 overlapped=bool(same_folder))
-            if not worker.checkpoint_turn.complete:
+            if not worker.checkpoint_turn.complete and self._is_current_worker(worker):
                 self.chat.add_system_message(
                     "[<<] Este turno no se podrá deshacer: "
                     + checkpoint_core.explain(worker.checkpoint_turn.reasons) + ". El turno sigue igual.")
         except Exception as exc:  # captura fail-closed, turno no bloqueado
             worker.checkpoint_turn = None
-            self.chat.add_system_message(
-                f"[<<] No se pudo guardar el estado inicial ({type(exc).__name__}): "
-                "este turno no se podrá deshacer. El turno sigue igual.")
+            if self._is_current_worker(worker):
+                self.chat.add_system_message(
+                    f"[<<] No se pudo guardar el estado inicial ({type(exc).__name__}): "
+                    "este turno no se podrá deshacer. El turno sigue igual.")
         worker.start()
-        self.conversations_panel.set_current(self._session_id, str(self.controller.working_dir.resolve()),
-                                             reveal=creating)
 
     def _on_chunk(self, chunk: str) -> None:
         if not self._stream_active:
@@ -3221,7 +3254,12 @@ class MainWindow(QMainWindow):
             buttons.addWidget(reject)
             buttons.addWidget(allow)
             worker.finished.connect(dialog.reject)
-            accepted = dialog.exec() == QDialog.DialogCode.Accepted
+            self._asking[approval_id] = (worker, tool_name, args, diff, dialog)
+            self.mobile.touch()
+            try:
+                accepted = dialog.exec() == QDialog.DialogCode.Accepted
+            finally:
+                self._asking.pop(approval_id, None)
             allow_for_session = accepted and session_switch is not None and session_switch.isChecked()
             dialog.deleteLater()
             if worker.isRunning():
@@ -3253,6 +3291,7 @@ class MainWindow(QMainWindow):
             self._waiting_approvals.pop(aid, None)
             if w is not None:
                 w.resolve_approval(aid, approved)
+            self.mobile.touch()
 
         card.decision_made.connect(answered)
         # Drawn after the answer is on its way: the scenery can never hold a decision.
@@ -3608,6 +3647,7 @@ class MainWindow(QMainWindow):
             event.ignore()
             return
         self._stop_mobile_share()
+        self.mobile.close()
         still_running = self._shutdown_workers_and_terminal()
         if still_running:
             if retries < self.CLOSE_MAX_RETRIES:
