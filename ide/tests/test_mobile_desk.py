@@ -114,7 +114,9 @@ def test_a_message_from_the_phone_runs_in_the_open_conversation_without_touching
     phone = pair(link)
     path = "chat/" + chat_id(one, session)
     ask(phone.post, path + "/send", {"text": "hola desde el cel"})
+    writing = until(ask, phone, path, lambda a: any(b["kind"] == "text" for b in a["shown"]))
     answer = until(ask, phone, path, lambda a: a["status"] == "completed")
+    assert answer["order"] == writing["order"]          # the answer does not jump when the turn ends
     assert [(b["kind"], b["text"]) for b in answer["shown"]] == [("user", "hola desde el cel"), ("text", "Oí: hola desde el cel fin")]
     assert window.chat.input.toPlainText() == "lo que Daniel iba escribiendo"
     assert [item["name"] for item in window.chat._pending_attachments] == ["foto.png"]
@@ -131,6 +133,7 @@ def test_a_new_conversation_in_another_folder_leaves_the_window_where_it_was(des
     home = ask(phone.get, "home")
     assert next(c for c in home["chats"] if c["id"] == made["id"])["status"] == "running"
     ask(phone.post, f"chat/{made['id']}/send", {"text": "y además esto"})      # it is working: it hears it in its next step
+    until(ask, phone, "chat/" + made["id"], lambda a: [b["text"] for b in a["shown"] if b["kind"] == "queued"] == ["y además esto"])
     ask(phone.post, f"chat/{made['id']}/stop")
     until(ask, phone, "chat/" + made["id"], lambda a: a["status"] == "cancelled")
     assert ConversationStore(one).transcript(session) == []

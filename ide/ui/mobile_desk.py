@@ -169,7 +169,7 @@ class MobileDesk(QObject):
             progress = trail.progress
             phase, tool = progress.get("phase", "provider_wait"), progress.get("tool", "")
             doing = self.present(tool, {}, None)["title"] if phase == "tool" and tool else DOING.get(phase, "Trabajando")
-            return {"turn": worker.saved_turn_id or "", "prompt": worker.prompt, "items": list(trail.items),
+            return {"queued": worker.waiting_steers(), "turn": worker.saved_turn_id or "", "prompt": worker.prompt, "items": list(trail.items),
                     "doing": doing, "stopping": bool(worker._cancelled)}
         return self._here(look)
 

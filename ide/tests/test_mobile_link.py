@@ -217,6 +217,7 @@ def test_a_streamed_answer_arrives_in_pieces_and_ends_equal_to_what_was_saved(pl
     third = phone.get(f"{path}?since={second['rev']}&wait=20")
     assert third["status"] == "completed"
     known = {block["id"]: block for answer in (first, second, third) for block in answer["blocks"]}
+    assert third["order"][0] == first["order"][0]
     assert [known[identifier].get("text") for identifier in third["order"]] == ["pregunta", "Hola Daniel"]
     fresh = phone.get(path + "?since=otra-9")           # the IDE was restarted: everything again
     assert [block["text"] for block in fresh["blocks"]] == ["pregunta", "Hola Daniel"]

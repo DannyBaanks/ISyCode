@@ -324,7 +324,7 @@ class MobileApi:
         thought = "".join(entry["payload"].get("text", "") for entry in entries
                           if entry["payload"].get("type") == "provider_reasoning")
         if thought.strip():
-            add("reasoning", text=clean(thought, 20_000))
+            blocks.append({"id": f"{turn or 'x'}.r0", "kind": "reasoning", "text": clean(thought, 20_000)})
         wrote = steered = False
         for segment in segments:
             if segment["kind"] == "tool":
@@ -355,13 +355,19 @@ class MobileApi:
         return blocks
 
     def _live(self, live: dict, prompted: bool) -> list[dict]:
-        """The turn that is running, exactly as far as it got."""
+        """The turn that is running, exactly as far as it got.
+
+        Its blocks are numbered as ``_turn`` will number them once it is saved: on the phone the answer
+        stays where it was when the turn ends.
+        """
         turn, blocks = live["turn"] or "live", []
         if not prompted:
             blocks.append({"id": "live.prompt", "kind": "user", "text": clean(live["prompt"]), "files": [], "when": ""})
         calls: dict[str, dict] = {}
-        for number, (kind, value) in enumerate(live["items"]):
-            identifier = f"{turn}.L{number}"
+        number = thoughts = 0
+        for kind, value in live["items"]:
+            count = len(blocks)
+            identifier = f"{turn}.r{thoughts}" if kind == "reasoning" else f"{turn}.{number}"
             if kind in {"text", "reasoning"}:
                 text = "".join(list(value))
                 text = split_recommendations(text)[0] if kind == "text" else text
@@ -382,6 +388,10 @@ class MobileApi:
                     blocks.append({"id": identifier, "kind": "tool", **done})
             elif kind == "steer":
                 blocks.append({"id": identifier, "kind": "user", "text": clean(value), "files": [], "when": ""})
+            if len(blocks) > count:
+                number, thoughts = number + (kind != "reasoning"), thoughts + (kind == "reasoning")
+        for index, text in enumerate(live.get("queued", [])):
+            blocks.append({"id": f"queued.{index}", "kind": "queued", "text": clean(text)})
         for block in blocks:
             block.pop("_call", None)
         return blocks
