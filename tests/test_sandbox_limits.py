@@ -245,3 +245,18 @@ def test_fake_bwrap_in_other_writable_dir_is_rejected(tmp_path, monkeypatch):
     safe.write_text("#!/bin/sh\nexit 0\n")
     safe.chmod(0o755)
     assert _trusted_path(str(safe)) == str(safe.resolve())
+
+
+def test_trusted_path_accepts_user_owned_group_writable_dir(tmp_path):
+    import os
+
+    from isycode.platform_posix_sandbox import _trusted_path
+
+    # macOS per-user temp dirs are group-writable but owned by the user.
+    mac_dir = tmp_path / "mac"
+    mac_dir.mkdir()
+    os.chmod(mac_dir, 0o770)
+    mac = mac_dir / "bwrap"
+    mac.write_text("#!/bin/sh\nexit 0\n")
+    mac.chmod(0o755)
+    assert _trusted_path(str(mac)) == str(mac.resolve())

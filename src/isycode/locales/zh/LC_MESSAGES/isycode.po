@@ -8503,3 +8503,18 @@ msgstr "; 全文见 {path}"
 
 msgid "Compaction skipped · no isycompact binary and no provider configured; earlier messages are left out of this request"
 msgstr "已跳过压缩 · 没有 isycompact 二进制文件且未配置提供商；较早的消息不会包含在此请求中"
+
+msgid "Verify version"
+msgstr "验证版本"
+
+msgid "no version answer"
+msgstr "无版本响应"
+
+msgid "version unverified · Verify version runs the binary"
+msgstr "版本未验证 · 验证版本会运行该二进制文件"
+
+msgid "{harness} version · {line}"
+msgstr "{harness} 版本 · {line}"
+
+msgid "{harness} · executable not found on PATH"
+msgstr "{harness} · 在 PATH 中找不到可执行文件"

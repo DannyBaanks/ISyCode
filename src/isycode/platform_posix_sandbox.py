@@ -58,7 +58,13 @@ def _trusted_path(found: str) -> str | None:
         return None
     if info.st_uid not in (os.getuid(), 0):
         return None
-    if parent.st_mode & 0o022:
+    # Other-writable is always untrusted. Group-writable is untrusted unless the
+    # directory belongs to the current user: macOS per-user temp directories
+    # (/private/var/folders/...) are group-writable but user-controlled, so the
+    # planted-binary threat (csf_a6a81e04) does not apply to them.
+    if parent.st_mode & 0o002:
+        return None
+    if (parent.st_mode & 0o020) and parent.st_uid != os.getuid():
         return None
     return str(path)
 

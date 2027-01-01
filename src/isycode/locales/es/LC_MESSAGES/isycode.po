@@ -8503,3 +8503,18 @@ msgstr "; texto completo en {path}"
 
 msgid "Compaction skipped · no isycompact binary and no provider configured; earlier messages are left out of this request"
 msgstr "Compactación omitida · no hay binario isycompact ni proveedor configurado; los mensajes anteriores quedan fuera de esta solicitud"
+
+msgid "Verify version"
+msgstr "Verificar versión"
+
+msgid "no version answer"
+msgstr "sin respuesta de versión"
+
+msgid "version unverified · Verify version runs the binary"
+msgstr "versión sin verificar · Verificar versión ejecuta el binario"
+
+msgid "{harness} version · {line}"
+msgstr "versión de {harness} · {line}"
+
+msgid "{harness} · executable not found on PATH"
+msgstr "{harness} · ejecutable no encontrado en PATH"
