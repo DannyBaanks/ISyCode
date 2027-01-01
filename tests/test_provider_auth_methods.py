@@ -1,7 +1,10 @@
 import asyncio
 from pathlib import Path
+import pytest
 
-from isycode.provider_auth import ProviderAuthOwner, auth_methods
+from isycode.action_runtime import ProviderAuthSystembility
+from isycode.provider_executable import bind_executable_sha256
+from isycode.provider_auth import ProviderAuthOwner, auth_methods, connector_identity
 from isycode.approvals import ActionApprovalStore
 from isycode.workspace_authority import WorkspaceAuthority
 
@@ -14,6 +17,7 @@ def test_auth_capabilities_do_not_invent_oauth():
 
 
 def test_subscription_login_requires_grant_and_exact_approval(tmp_path, monkeypatch):
+    monkeypatch.setattr("isycode.provider_executable._path_is_os_protected", lambda path: True)
     monkeypatch.setenv('ISYCODE_STATE_HOME', str(tmp_path / 'state'))
     monkeypatch.setenv('XDG_STATE_HOME', str(tmp_path / 'xdg'))
     root = tmp_path / 'project'
@@ -52,6 +56,7 @@ def test_subscription_login_requires_grant_and_exact_approval(tmp_path, monkeypa
 
 
 def test_auth_revocation_stops_active_connector(tmp_path, monkeypatch):
+    monkeypatch.setattr("isycode.provider_executable._path_is_os_protected", lambda path: True)
     monkeypatch.setenv('ISYCODE_STATE_HOME', str(tmp_path / 'state'))
     monkeypatch.setenv('XDG_STATE_HOME', str(tmp_path / 'xdg'))
     root = tmp_path / 'project'
@@ -80,6 +85,7 @@ def test_auth_revocation_stops_active_connector(tmp_path, monkeypatch):
 
 
 def test_revocation_during_connector_initialization_prevents_login(tmp_path,monkeypatch):
+    monkeypatch.setattr("isycode.provider_executable._path_is_os_protected",lambda path:True)
     monkeypatch.setenv('ISYCODE_STATE_HOME',str(tmp_path/'state'))
     root=tmp_path/'project';root.mkdir()
     executable=tmp_path/'codex';executable.write_text('#!/bin/sh\nexit 0\n');executable.chmod(0o700)
@@ -102,3 +108,32 @@ def test_revocation_during_connector_initialization_prevents_login(tmp_path,monk
         assert result.decision=='DENY' and challenge is None
         assert 'login' not in calls and 'close' in calls
     asyncio.run(run())
+
+
+def test_provider_identity_rejects_writable_path_and_digest_tampering(tmp_path, monkeypatch):
+    executable = tmp_path / "codex"
+    executable.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+    executable.chmod(0o700)
+    monkeypatch.setenv("ISYCODE_CODEX_EXECUTABLE", str(executable))
+
+    with pytest.raises(ValueError, match="OS-protected location"):
+        connector_identity()
+
+    monkeypatch.setattr("isycode.provider_executable._path_is_os_protected", lambda path: True)
+    wrong_name = tmp_path / "not-codex"
+    wrong_name.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+    wrong_name.chmod(0o700)
+    monkeypatch.setenv("ISYCODE_CODEX_EXECUTABLE", str(wrong_name))
+    with pytest.raises(ValueError, match="name is invalid"):
+        connector_identity()
+
+    monkeypatch.setenv("ISYCODE_CODEX_EXECUTABLE", str(executable))
+    identity = connector_identity()
+    assert identity["executable_provenance"] == "os-protected-installation"
+    assert len(identity["executable_sha256"]) == 64
+    assert ProviderAuthSystembility.identity_valid(identity, target="chatgpt") is True
+    assert ProviderAuthSystembility.identity_valid(
+        {**identity, "executable_sha256": "0" * 64}, target="chatgpt") is False
+    executable.write_text("#!/bin/sh\nexit 1\n", encoding="utf-8")
+    with pytest.raises(ValueError, match="approved digest"):
+        bind_executable_sha256(str(executable), identity["executable_sha256"])

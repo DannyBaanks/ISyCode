@@ -1,4 +1,4 @@
-"""Approved official grok CLI sign-in, gated like every other execution owner.
+"""Approved OS-protected grok CLI sign-in, gated like every execution owner.
 
 The access token stays in ``~/.grok/auth.json`` and is never read here. The
 owner launches ``grok login`` only after Workspace Authority, IsySentinel, a
@@ -20,7 +20,7 @@ from isycode.workspace_authority import WorkspaceAuthority
 
 
 class GrokAuthOwner:
-    """Own only the official grok CLI sign-in, with no token read or copy."""
+    """Own only a protected grok CLI sign-in, with no token read or copy."""
 
     def __init__(self, root: Path, authority: WorkspaceAuthority,
                  approvals: ActionApprovalStore, *,
@@ -40,8 +40,9 @@ class GrokAuthOwner:
             raise ValueError("unsupported grok login method")
         from isycode.account_slots import PRIMARY_SLOT, validate_slot_name
         target_slot = validate_slot_name(slot) if slot is not None else self.slot
+        record = grok_session.grok_executable_record()
         params: dict[str, Any] = {
-            "executable": grok_session.grok_executable(),
+            **record,
             "operation": "login",
             "method": method,
         }
@@ -61,7 +62,7 @@ class GrokAuthOwner:
     async def begin(self, request: ActionRequest,
                     approval: ActionApproval | None, *,
                     on_line: Callable[[str], None] | None = None) -> ActionOutcome:
-        """Authorize first, then run the exact official grok login process."""
+        """Authorize first, then run the exact digest-bound grok login process."""
         from isycode.account_slots import PRIMARY_SLOT, record_account_auth, validate_slot_name
         try:
             raw_slot = request.parameters.get("slot")
@@ -88,15 +89,20 @@ class GrokAuthOwner:
         try:
             if target_slot == PRIMARY_SLOT:
                 code = await runner(request.parameters["method"], show,
-                                    request.parameters["executable"])
+                                    request.parameters["executable"],
+                                    executable_sha256=request.parameters["executable_sha256"],
+                                    executable_provenance=request.parameters["executable_provenance"])
             else:
                 code = await runner(request.parameters["method"], show,
-                                    request.parameters["executable"], slot=target_slot)
+                                    request.parameters["executable"],
+                                    executable_sha256=request.parameters["executable_sha256"],
+                                    executable_provenance=request.parameters["executable_provenance"],
+                                    slot=target_slot)
         except (OSError, ValueError):
             code = None
         if code is None:
             return ActionOutcome("grok:launch-failed", "ERROR", None,
-                                 "official grok login failed to launch")
+                                 "protected grok login failed to launch")
         live_status = grok_session.status() if target_slot == PRIMARY_SLOT else grok_session.status(slot=target_slot)
         if code == 0 and live_status == "signed-in":
             record_account_auth("grok", target_slot, authenticated=True, plan="Grok sign-in")
@@ -105,9 +111,9 @@ class GrokAuthOwner:
                 return ActionOutcome("Grok sign-in status is not verifiable.",
                                      "NOT_VERIFIABLE", None, "durable receipt unavailable")
             return ActionOutcome("grok:login-finished", "ALLOW", receipt,
-                                 "official grok login completed")
+                                 "protected grok login completed")
         return ActionOutcome(f"grok:login-exited:{code}", "ERROR", None,
-                             f"official grok login exited with status {code}")
+                             f"protected grok login exited with status {code}")
 
 
 __all__ = ["GrokAuthOwner"]

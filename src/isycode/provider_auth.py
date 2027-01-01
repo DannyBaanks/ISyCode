@@ -5,9 +5,9 @@ import asyncio
 import hashlib
 import os
 from pathlib import Path
-import shutil
 
 from isycode.action_runtime import ActionOutcome, ActionReceipt, ProductActionGate
+from isycode.provider_executable import provider_executable_record
 from isycode.security import ActionRequest
 from isycode.workspace_setup import state_root
 
@@ -73,39 +73,38 @@ def subscription_auth_hosts(provider: str) -> tuple[str, ...]:
 
 
 def codex_executable() -> str:
-    candidate = os.environ.get('ISYCODE_CODEX_EXECUTABLE') or shutil.which('codex')
-    if not candidate:
-        raise ValueError('Official Codex CLI is not installed')
-    path = Path(candidate).expanduser().resolve(strict=True)
-    if not path.is_file() or not os.access(path, os.X_OK):
-        raise ValueError('Official Codex CLI is not executable')
-    return str(path)
+    return provider_executable_record(
+        'codex', 'ISYCODE_CODEX_EXECUTABLE', 'Codex CLI')['executable']
 
 
 def antigravity_executable() -> str:
-    candidate = os.environ.get('ISYCODE_AGY_EXECUTABLE') or shutil.which('agy')
-    if not candidate:
-        raise ValueError('Official Antigravity CLI (agy) is not installed')
-    path = Path(candidate).expanduser().resolve(strict=True)
-    if not path.is_file() or not os.access(path, os.X_OK):
-        raise ValueError('Official Antigravity CLI (agy) is not executable')
-    return str(path)
+    return provider_executable_record(
+        'agy', 'ISYCODE_AGY_EXECUTABLE', 'Antigravity CLI (agy)')['executable']
 
 
 def claude_executable() -> str:
-    candidate = os.environ.get('ISYCODE_CLAUDE_EXECUTABLE') or shutil.which('claude')
-    if not candidate:
-        raise ValueError('Official Claude Code CLI (claude) is not installed')
-    path = Path(candidate).expanduser().resolve(strict=True)
-    if not path.is_file() or not os.access(path, os.X_OK):
-        raise ValueError('Official Claude Code CLI (claude) is not executable')
-    return str(path)
+    return provider_executable_record(
+        'claude', 'ISYCODE_CLAUDE_EXECUTABLE', 'Claude Code CLI')['executable']
+
+
+def subscription_executable_record(provider: str, executable: str | None = None) -> dict[str, str]:
+    if provider == 'chatgpt':
+        return provider_executable_record(
+            'codex', 'ISYCODE_CODEX_EXECUTABLE', 'Codex CLI', candidate=executable)
+    if provider == 'antigravity':
+        return provider_executable_record(
+            'agy', 'ISYCODE_AGY_EXECUTABLE', 'Antigravity CLI (agy)', candidate=executable)
+    if provider == 'claude':
+        return provider_executable_record(
+            'claude', 'ISYCODE_CLAUDE_EXECUTABLE', 'Claude Code CLI', candidate=executable)
+    raise ValueError(f'Unsupported subscription provider: {provider}')
 
 
 def connector_identity(executable: str | None = None, *, slot: str | None = None) -> dict:
     from isycode.account_slots import PRIMARY_SLOT, active_slot, validate_slot_name
     resolved_slot = validate_slot_name(slot) if slot is not None else active_slot('chatgpt')
-    identity = {'auth_method': 'chatgpt', 'executable': executable or codex_executable(),
+    record = subscription_executable_record('chatgpt', executable)
+    identity = {'auth_method': 'chatgpt', **record,
                 'home': str(connector_home(resolved_slot)), 'credential_store': 'keyring',
                 'environment_access': False, 'protocol': 'codex-app-server-v2',
                 'hosts': list(AUTH_HOSTS)}
@@ -117,8 +116,9 @@ def connector_identity(executable: str | None = None, *, slot: str | None = None
 def antigravity_identity(executable: str | None = None, *, slot: str | None = None) -> dict:
     from isycode.account_slots import PRIMARY_SLOT, active_slot, validate_slot_name
     resolved_slot = validate_slot_name(slot) if slot is not None else active_slot('antigravity')
-    identity = {'auth_method': 'antigravity', 'executable': executable or antigravity_executable(),
-                'home': str(antigravity_home(resolved_slot)), 'credential_store': 'official-cli',
+    record = subscription_executable_record('antigravity', executable)
+    identity = {'auth_method': 'antigravity', **record,
+                'home': str(antigravity_home(resolved_slot)), 'credential_store': 'provider-cli',
                 'environment_access': False, 'protocol': 'antigravity-acp-v1',
                 'hosts': list(ANTIGRAVITY_AUTH_HOSTS)}
     if resolved_slot != PRIMARY_SLOT:
@@ -129,8 +129,9 @@ def antigravity_identity(executable: str | None = None, *, slot: str | None = No
 def claude_identity(executable: str | None = None, *, slot: str | None = None) -> dict:
     from isycode.account_slots import PRIMARY_SLOT, active_slot, validate_slot_name
     resolved_slot = validate_slot_name(slot) if slot is not None else active_slot('claude')
-    identity = {'auth_method': 'claude', 'executable': executable or claude_executable(),
-                'home': str(claude_home(resolved_slot)), 'credential_store': 'official-cli',
+    record = subscription_executable_record('claude', executable)
+    identity = {'auth_method': 'claude', **record,
+                'home': str(claude_home(resolved_slot)), 'credential_store': 'provider-cli',
                 'environment_access': False, 'protocol': 'claude-code-stream-json-v1',
                 'hosts': list(CLAUDE_AUTH_HOSTS)}
     if resolved_slot != PRIMARY_SLOT:
@@ -158,7 +159,7 @@ def connector_scope_matches(grant: dict, identity: dict, *, target: str | None =
 
 
 class ProviderAuthOwner:
-    """Manage only an official connector login, with no token reads or API fallback."""
+    """Manage one authenticated local connector, with no token reads or API fallback."""
     def __init__(self, root, authority, approvals, *, executable=None, connector_factory=None,
                  provider: str = 'chatgpt', slot: str | None = None):
         if provider not in SUBSCRIPTION_PROVIDERS:
@@ -168,14 +169,8 @@ class ProviderAuthOwner:
         self.authority, self.approvals = authority, approvals
         self.provider = provider
         self.slot = validate_slot_name(slot) if slot is not None else active_slot(provider)
-        if executable is not None:
-            self.executable = executable
-        elif provider == 'antigravity':
-            self.executable = antigravity_executable()
-        elif provider == 'claude':
-            self.executable = claude_executable()
-        else:
-            self.executable = codex_executable()
+        self.executable_record = subscription_executable_record(provider, executable)
+        self.executable = self.executable_record['executable']
         self.connector_factory = connector_factory
         self.gate = ProductActionGate(self.root, authority, owner_id='provider_auth')
         self.connector = None
@@ -254,18 +249,28 @@ class ProviderAuthOwner:
             if self.provider == 'claude':
                 from isycode.claude_connector import ClaudeConnector
                 self.connector = ClaudeConnector(
-                    self.executable, home, timeout_s=300,
+                    self.executable, home,
+                    executable_sha256=request.parameters['connector']['executable_sha256'],
+                    timeout_s=300,
                     allow_browser_capture=(request.parameters['operation'] == 'login'))
             elif self.provider == 'antigravity':
                 from isycode.antigravity_connector import AntigravityConnector
                 self.connector = AntigravityConnector(
-                    self.executable, home, timeout_s=300,
+                    self.executable, home,
+                    executable_sha256=request.parameters['connector']['executable_sha256'],
+                    timeout_s=300,
                     allow_browser_capture=(request.parameters['operation'] == 'login'))
             else:
                 from isycode.codex_connector import CodexConnector
-                self.connector = CodexConnector(self.executable, home, timeout_s=300)
+                self.connector = CodexConnector(
+                    self.executable, home,
+                    executable_sha256=request.parameters['connector']['executable_sha256'],
+                    timeout_s=300)
         else:
-            self.connector = self.connector_factory(self.executable, home, timeout_s=300)
+            self.connector = self.connector_factory(
+                self.executable, home,
+                executable_sha256=request.parameters['connector']['executable_sha256'],
+                timeout_s=300)
         self.active_request = request
         try:
             await self._while_granted(self.connector.__aenter__())
@@ -289,7 +294,7 @@ class ProviderAuthOwner:
         except Exception as exc:
             await self.cancel()
             return ActionOutcome('Authentication failed.', 'ERROR', None,
-                                 f'official connector failed ({type(exc).__name__})'), None
+                                 f'local connector failed ({type(exc).__name__})'), None
 
     async def finish(self):
         if self.connector is None or self.challenge is None or self.active_request is None:

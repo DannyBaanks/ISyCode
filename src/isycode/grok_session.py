@@ -1,4 +1,4 @@
-"""Use the official grok CLI sign-in inside ISyCode.
+"""Use an authenticated local grok CLI sign-in inside ISyCode.
 
 The access token stays in ``~/.grok/auth.json``. This module reads it only to
 send a chat request. It never returns the refresh token, and it never writes
@@ -9,10 +9,16 @@ from __future__ import annotations
 import json
 import os
 import re
-import shutil
 import subprocess
 from datetime import datetime, timezone
 from pathlib import Path
+
+from isycode.provider_executable import (
+    bind_executable_sha256,
+    executable_record_matches,
+    protected_system_environment,
+    provider_executable_record,
+)
 
 ISSUER = "https://auth.x.ai"
 SESSION_BASE = "https://cli-chat-proxy.grok.com/v1"
@@ -43,14 +49,13 @@ def auth_file_for_slot(slot: str | None = None) -> Path:
     return slot_home("grok", safe) / ".grok" / "auth.json"
 
 
+def grok_executable_record(executable: str | None = None) -> dict[str, str]:
+    return provider_executable_record(
+        "grok", "ISYCODE_GROK_EXECUTABLE", "Grok CLI", candidate=executable)
+
+
 def grok_executable() -> str:
-    candidate = os.environ.get("ISYCODE_GROK_EXECUTABLE") or shutil.which("grok")
-    if not candidate:
-        raise ValueError("Official grok CLI is not installed")
-    path = Path(candidate).expanduser().resolve(strict=True)
-    if not path.is_file() or not os.access(path, os.X_OK):
-        raise ValueError("Official grok CLI is not executable")
-    return str(path)
+    return grok_executable_record()["executable"]
 
 
 def _mode_path() -> Path:
@@ -152,17 +157,36 @@ def access_token(slot: str | None = None) -> str:
     return key if isinstance(key, str) else ""
 
 
+def _provider_process_environment() -> dict[str, str]:
+    """Keep provider subprocesses off ambient PATH and code-injection variables."""
+    allowed = {
+        "SYSTEMROOT", "WINDIR", "COMSPEC", "PATHEXT", "LANG", "LC_ALL",
+        "LC_CTYPE", "TZ", "TMPDIR", "TEMP", "TMP", "HOME", "USERPROFILE",
+        "APPDATA", "LOCALAPPDATA", "XDG_CONFIG_HOME", "XDG_DATA_HOME",
+        "XDG_CACHE_HOME", "XDG_RUNTIME_DIR", "SSL_CERT_FILE", "SSL_CERT_DIR",
+        "REQUESTS_CA_BUNDLE", "CURL_CA_BUNDLE", "NODE_EXTRA_CA_CERTS",
+    }
+    proxies = {"http_proxy", "https_proxy", "all_proxy", "no_proxy"}
+    env = {key: value for key, value in os.environ.items()
+           if key in allowed or key.lower() in proxies}
+    env.update(protected_system_environment())
+    return env
+
+
 def client_version() -> str:
-    """Read the installed official grok CLI semver (cached), or fall back safely."""
+    """Read the protected local grok CLI semver (cached), or fall back safely."""
     try:
-        executable = grok_executable()
+        record = grok_executable_record()
     except (OSError, ValueError):
         return DEFAULT_CLIENT_VERSION
-    cached = _CLIENT_VERSION_CACHE.get(executable)
+    executable = record["executable"]
+    cache_key = f'{executable}:{record["executable_sha256"]}'
+    cached = _CLIENT_VERSION_CACHE.get(cache_key)
     if cached:
         return cached
     version = DEFAULT_CLIENT_VERSION
     try:
+        bind_executable_sha256(executable, record["executable_sha256"])
         proc = subprocess.run(
             [executable, "--version"],
             stdin=subprocess.DEVNULL,
@@ -171,13 +195,14 @@ def client_version() -> str:
             text=True,
             timeout=2.0,
             check=False,
+            env=_provider_process_environment(),
         )
         match = _VERSION_RE.search(f"{proc.stdout} {proc.stderr}")
         if match:
             version = match.group(1)
-    except (OSError, subprocess.SubprocessError):
+    except (OSError, ValueError, subprocess.SubprocessError):
         pass
-    _CLIENT_VERSION_CACHE[executable] = version
+    _CLIENT_VERSION_CACHE[cache_key] = version
     return version
 
 
@@ -199,9 +224,11 @@ def session_transport() -> str | None:
     return None
 
 
-async def run_login(method: str, on_line, executable: str | None = None, *,
+async def run_login(method: str, on_line, executable: str, *,
+                    executable_sha256: str,
+                    executable_provenance: str,
                     slot: str | None = None) -> int:
-    """Run official ``grok login``. ``on_line`` sees status text, never a raw token.
+    """Run authenticated ``grok login``. ``on_line`` sees status, never a token.
 
     ``executable`` is the exact program the execution owner already bound to
     the authorized request; it must still be the grok CLI discovered here, so
@@ -210,13 +237,22 @@ async def run_login(method: str, on_line, executable: str | None = None, *,
     import asyncio
     if method not in {"device", "browser"}:
         raise ValueError("unsupported grok login")
-    program = executable if executable is not None else grok_executable()
-    if program != grok_executable():
+    record = grok_executable_record(executable)
+    expected = grok_executable_record()
+    if not executable_record_matches(record, expected):
         raise ValueError("grok executable changed after authorization")
+    if not executable_record_matches({
+            "executable": record["executable"],
+            "executable_sha256": executable_sha256,
+            "executable_provenance": executable_provenance,
+    }, record):
+        raise ValueError("grok executable content changed after authorization")
+    program = record["executable"]
     flag = "--device-auth" if method == "device" else "--oauth"
     exec_kwargs: dict[str, object] = {
         "stdout": asyncio.subprocess.DEVNULL,
         "stderr": asyncio.subprocess.PIPE,
+        "env": _provider_process_environment(),
     }
     from isycode.account_slots import PRIMARY_SLOT, active_slot, slot_home, validate_slot_name
     target_slot = validate_slot_name(slot) if slot is not None else active_slot("grok")
@@ -226,11 +262,12 @@ async def run_login(method: str, on_line, executable: str | None = None, *,
         storage.ensure_directory(isolated_home, repair=True)
         storage.ensure_directory(isolated_home / ".grok", repair=True)
         storage.ensure_directory(isolated_home / ".config", repair=True)
-        env = dict(os.environ)
+        env = exec_kwargs["env"]
+        assert isinstance(env, dict)
         env["HOME"] = str(isolated_home)
         env["USERPROFILE"] = str(isolated_home)
         env["XDG_CONFIG_HOME"] = str(isolated_home / ".config")
-        exec_kwargs["env"] = env
+    bind_executable_sha256(program, record["executable_sha256"])
     proc = await asyncio.create_subprocess_exec(
         program, "login", flag,
         **exec_kwargs)

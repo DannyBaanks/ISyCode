@@ -3,6 +3,12 @@ import pytest
 from isycode.tui import TUIApp
 from test_daily_tui import configure
 
+
+@pytest.fixture(autouse=True)
+def _trust_fake_provider_executables(monkeypatch):
+    monkeypatch.setattr("isycode.provider_executable._path_is_os_protected", lambda path: True)
+
+
 def test_openai_menu_has_separate_subscription_methods(tmp_path, monkeypatch, capsys):
     configure(tmp_path,monkeypatch)
     async def run():

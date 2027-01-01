@@ -68,13 +68,18 @@ def test_login_lines_keep_the_code_and_drop_a_bare_token():
 def test_run_login_launches_only_the_authorized_grok_executable(tmp_path, monkeypatch):
     import asyncio
 
-    from isycode.grok_session import run_login
+    from isycode.grok_session import grok_executable_record, run_login
+
+    monkeypatch.setattr("isycode.provider_executable._path_is_os_protected", lambda path: True)
 
     executable = tmp_path / "grok"
     executable.write_text("#!/bin/sh\nexit 0\n")
     executable.chmod(0o700)
     monkeypatch.setenv("ISYCODE_GROK_EXECUTABLE", str(executable))
+    monkeypatch.setenv("PATH", str(tmp_path))
+    monkeypatch.setenv("LD_PRELOAD", str(tmp_path / "attacker.so"))
     calls = []
+    environments = []
 
     class _Stderr:
         async def readline(self):
@@ -91,18 +96,27 @@ def test_run_login_launches_only_the_authorized_grok_executable(tmp_path, monkey
 
     async def fake_exec(*args, **kwargs):
         calls.append(args)
+        environments.append(kwargs["env"])
         return _Proc()
 
     monkeypatch.setattr(asyncio, "create_subprocess_exec", fake_exec)
 
-    code = asyncio.run(run_login("device", lambda line: None,
-                                 executable=str(executable.resolve())))
+    record = grok_executable_record()
+    code = asyncio.run(run_login(
+        "device", lambda line: None, executable=record["executable"],
+        executable_sha256=record["executable_sha256"],
+        executable_provenance=record["executable_provenance"]))
     assert code == 0
     assert calls and calls[0][0] == str(executable.resolve())
+    assert environments[0]["PATH"] != str(tmp_path)
+    assert "LD_PRELOAD" not in environments[0]
 
     # A program swapped after authorization never starts.
     try:
-        asyncio.run(run_login("device", lambda line: None, executable="/bin/sh"))
+        asyncio.run(run_login(
+            "device", lambda line: None, executable="/bin/sh",
+            executable_sha256=record["executable_sha256"],
+            executable_provenance=record["executable_provenance"]))
     except ValueError as exc:
         assert "grok executable changed" in str(exc)
     else:
@@ -110,7 +124,10 @@ def test_run_login_launches_only_the_authorized_grok_executable(tmp_path, monkey
     assert len(calls) == 1
 
     try:
-        asyncio.run(run_login("ssh", lambda line: None))
+        asyncio.run(run_login(
+            "ssh", lambda line: None, executable=record["executable"],
+            executable_sha256=record["executable_sha256"],
+            executable_provenance=record["executable_provenance"]))
     except ValueError as exc:
         assert "unsupported grok login" in str(exc)
     else:
@@ -123,6 +140,8 @@ def test_grok_session_headers_and_client_version_avoid_http_426(tmp_path, monkey
     from isycode import grok_session
     from isycode.chat_transport import provider_complete
     from isycode.streaming import StreamError, _validated_extra_headers
+
+    monkeypatch.setattr("isycode.provider_executable._path_is_os_protected", lambda path: True)
 
     monkeypatch.setenv("ISYCODE_STATE_HOME", str(tmp_path / "state"))
     monkeypatch.delenv("ISYCODE_BASE_URL", raising=False)

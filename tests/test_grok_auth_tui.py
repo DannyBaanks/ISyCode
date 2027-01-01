@@ -10,6 +10,7 @@ from test_daily_tui import configure
 @pytest.mark.parametrize("cancel", [False, True])
 def test_xai_signin_confirms_then_runs_only_through_the_owner(
         tmp_path, monkeypatch, capsys, cancel):
+    monkeypatch.setattr("isycode.provider_executable._path_is_os_protected", lambda path: True)
     project = configure(tmp_path, monkeypatch)
     executable = tmp_path / "grok"
     executable.write_text("#!/bin/sh\nexit 0\n")
@@ -18,7 +19,7 @@ def test_xai_signin_confirms_then_runs_only_through_the_owner(
 
     spawned = []
 
-    async def fake_login(method, on_line, program=None):
+    async def fake_login(method, on_line, program=None, **kwargs):
         spawned.append((method, program))
         on_line("device code: FAKE123")
         return 0
@@ -105,7 +106,7 @@ def test_xai_signin_without_the_grok_cli_reports_and_never_opens_the_modal(
             app._append = original
             assert not isinstance(app.screen, ConfirmScreen)
             assert spawned == []
-            assert any("Grok CLI not found" in line for line in lines)
+            assert any("Grok CLI unavailable" in line for line in lines)
 
     with capsys.disabled():
         asyncio.run(run())

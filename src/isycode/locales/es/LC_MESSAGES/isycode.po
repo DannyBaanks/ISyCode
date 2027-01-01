@@ -1003,8 +1003,8 @@ msgstr "Entrar con código de dispositivo"
 msgid "Sign in with browser"
 msgstr "Entrar con el navegador"
 
-msgid "The sign-in stays in the grok CLI. ISyCode does not copy the token into the project."
-msgstr "El inicio de sesión se queda en el CLI de grok. ISyCode no copia el token al proyecto."
+msgid "The sign-in stays in the OS-protected grok CLI. ISyCode does not copy the token into the project."
+msgstr "El inicio de sesión se queda en el CLI de grok protegido por el SO. ISyCode no copia el token al proyecto."
 
 msgid "Manually enter API key · separate API quota"
 msgstr "Introducir clave de API a mano · cuota de API aparte"
@@ -1021,8 +1021,8 @@ msgstr "Usar el inicio de ChatGPT guardado · se comprueba al pedirlo"
 msgid "Disconnect ChatGPT account…"
 msgstr "Desconectar cuenta de ChatGPT…"
 
-msgid "Subscription needs official Codex CLI and an unlocked OS keyring. Plan limits apply."
-msgstr "La suscripción necesita el Codex CLI oficial y un llavero del sistema desbloqueado. Aplican los límites del plan."
+msgid "Subscription needs an OS-protected Codex CLI installation and an unlocked OS keyring. Plan limits apply."
+msgstr "La suscripción necesita una instalación de Codex CLI protegida por el SO y un llavero del sistema desbloqueado. Aplican los límites del plan."
 
 msgid "Saved in your OS keyring for your user; never in the project or logs."
 msgstr "Se guarda en el llavero del sistema de tu usuario; nunca en el proyecto ni en los logs."
@@ -4191,14 +4191,14 @@ msgstr "No hay una sesión activa de Grok. Usa primero el código de dispositivo
 msgid "Grok sign-in not selected."
 msgstr "Sesión de Grok no elegida."
 
-msgid "Grok CLI not found. Install the official grok CLI first."
-msgstr "No se encontró la CLI de Grok. Instala primero la CLI oficial de grok."
+msgid "Grok CLI unavailable. Install it in an OS-protected location first."
+msgstr "Grok CLI no está disponible. Instálalo primero en una ubicación protegida por el SO."
 
 msgid "Sign in to Grok for ISyCode?"
 msgstr "¿Iniciar sesión en Grok para ISyCode?"
 
-msgid "Runs the official grok login. The sign-in stays in the grok CLI. After it finishes, ISyCode can send chat with that sign-in. The token is not copied into this project or the chat."
-msgstr "Ejecuta el inicio de sesión oficial de grok. La sesión se queda en la CLI de grok. Al terminar, ISyCode puede enviar el chat con esa sesión. El token no se copia a este proyecto ni al chat."
+msgid "Runs the OS-protected local grok CLI at {executable} with host-user authority, not an OS sandbox. Executable SHA-256: {sha256}. ISyCode verifies protected ownership and this digest, not the vendor publisher. The sign-in stays in the grok CLI and the token is not copied into this project or chat."
+msgstr "Ejecuta el grok CLI local protegido por el SO en {executable} con permisos del usuario del host, no en un sandbox del SO. SHA-256 del ejecutable: {sha256}. ISyCode verifica la propiedad protegida y este digest, no el publisher del proveedor. La sesión queda en grok CLI y el token no se copia al proyecto ni al chat."
 
 msgid "Sign in"
 msgstr "Iniciar sesión"
@@ -4224,8 +4224,8 @@ msgstr "Sesión de Grok bloqueada · {value}"
 msgid "Signed in with grok, but ISyCode was not allowed to use it."
 msgstr "Sesión iniciada con grok, pero ISyCode no tiene permiso para usarla."
 
-msgid "Runs official Codex app-server at {executable}. Account storage: {home} in the OS keyring. Contacts auth.openai.com and chatgpt.com. Connecting explicitly grants this connector and subscription requests in this workspace; file permissions stay separate. ChatGPT plan limits apply; API-key billing remains separate. Never share login codes."
-msgstr "Ejecuta el app-server oficial de Codex en {executable}. Almacenamiento de la cuenta: {home} en el llavero del sistema. Contacta auth.openai.com y chatgpt.com. Conectar concede explícitamente este conector y las solicitudes de la suscripción en este workspace; los permisos de archivos siguen separados. Aplican los límites del plan de ChatGPT; la facturación por API key sigue aparte. Nunca compartas códigos de inicio de sesión."
+msgid "Runs the OS-protected local Codex CLI at {executable} with host-user authority, not an OS sandbox. Executable SHA-256: {sha256}. ISyCode verifies protected ownership and this digest, not the vendor publisher. Account storage: {home} in the OS keyring. Contacts auth.openai.com and chatgpt.com. Connecting grants this connector and subscription requests in this workspace; file permissions stay separate. Never share login codes."
+msgstr "Ejecuta el Codex CLI local protegido por el SO en {executable} con permisos del usuario del host, no en un sandbox del SO. SHA-256 del ejecutable: {sha256}. ISyCode verifica la propiedad protegida y este digest, no el publisher del proveedor. La cuenta se guarda en {home}, en el llavero del sistema. Contacta auth.openai.com y chatgpt.com. Conectar concede este conector y las solicitudes de suscripción en este workspace; los permisos de archivos siguen separados. Nunca compartas códigos de inicio de sesión."
 
 msgid "ChatGPT sign-in blocked · {value}"
 msgstr "Sesión de ChatGPT bloqueada · {value}"
@@ -4242,8 +4242,8 @@ msgstr "Sesión de ChatGPT verificada · plan {plan} · aplican los límites de 
 msgid "ChatGPT sign-in not completed · {value}"
 msgstr "Inicio de sesión de ChatGPT no completado · {value}"
 
-msgid "ChatGPT connection unavailable ({name}). Install official Codex CLI, unlock the OS keyring and check Authority grants."
-msgstr "Conexión de ChatGPT no disponible ({name}). Instala la CLI oficial de Codex, desbloquea el llavero del sistema y revisa los permisos de Authority."
+msgid "ChatGPT connection unavailable ({name}). Install Codex CLI in an OS-protected location, unlock the OS keyring and check Authority grants."
+msgstr "Conexión de ChatGPT no disponible ({name}). Instala Codex CLI en una ubicación protegida por el SO, desbloquea el llavero del sistema y revisa los permisos de Authority."
 
 msgid "This model does not expose adjustable reasoning levels"
 msgstr "Este modelo no ofrece niveles de razonamiento ajustables"
@@ -5778,8 +5778,8 @@ msgstr "Red"
 msgid "Send prompts to the selected model provider"
 msgstr "Enviar prompts al proveedor del modelo elegido"
 
-msgid "Sign in with the official grok CLI"
-msgstr "Iniciar sesión con la CLI oficial de grok"
+msgid "Sign in with an OS-protected grok CLI"
+msgstr "Iniciar sesión con un grok CLI protegido por el SO"
 
 msgid "Read a public HTTPS page"
 msgstr "Leer una página HTTPS pública"
@@ -6870,8 +6870,8 @@ msgstr "{relative} · {size} bytes"
 msgid "Antigravity account disconnected. API keys are unchanged."
 msgstr "Cuenta de Antigravity desconectada. Las API keys siguen sin cambios."
 
-msgid "Antigravity connection unavailable ({name}). Install official agy CLI and check Authority grants."
-msgstr "Conexión de Antigravity no disponible ({name}). Instala el CLI oficial agy y revisa los permisos de Authority."
+msgid "Antigravity connection unavailable ({name}). Install agy in an OS-protected location and check Authority grants."
+msgstr "Conexión de Antigravity no disponible ({name}). Instala agy en una ubicación protegida por el SO y revisa los permisos de Authority."
 
 msgid "Antigravity quota check blocked · {value}"
 msgstr "Consulta de cuota de Antigravity bloqueada · {value}"
@@ -6900,11 +6900,11 @@ msgstr "Google Antigravity · inicio de sesión y cuota 5h/semanal…"
 msgid "Google Antigravity · subscription quota"
 msgstr "Google Antigravity · cuota de suscripción"
 
-msgid "Queries official agy /usage inside ISyCode's isolated home (requires host grant)."
-msgstr "Consulta el /usage oficial de agy dentro del directorio aislado de ISyCode (requiere permiso de host)."
+msgid "Queries the OS-protected local agy /usage inside ISyCode's isolated home (requires host grant)."
+msgstr "Consulta /usage con el agy local protegido por el SO dentro del home aislado de ISyCode (requiere permiso de host)."
 
-msgid "Runs official agy ACP at {executable}. Private isolated home: {home}. Contacts accounts.google.com and daily-cloudcode-pa.googleapis.com. ISyCode never extracts or copies OAuth tokens, and all workspace tools remain behind IsySentinel. Plan limits (5h and weekly) apply."
-msgstr "Ejecuta el agy ACP oficial en {executable}. Directorio privado aislado: {home}. Contacta a accounts.google.com y daily-cloudcode-pa.googleapis.com. ISyCode nunca extrae ni copia tokens OAuth, y todas las herramientas del workspace siguen detrás de IsySentinel. Aplican límites del plan (5h y semanal)."
+msgid "Runs the OS-protected local agy CLI at {executable} with host-user authority, not an OS sandbox. Executable SHA-256: {sha256}. ISyCode verifies protected ownership and this digest, not the vendor publisher. Private isolated home: {home}. Contacts accounts.google.com and daily-cloudcode-pa.googleapis.com. ISyCode never copies OAuth tokens; workspace tools remain behind IsySentinel."
+msgstr "Ejecuta el agy CLI local protegido por el SO en {executable} con permisos del usuario del host, no en un sandbox del SO. SHA-256 del ejecutable: {sha256}. ISyCode verifica la propiedad protegida y este digest, no el publisher del proveedor. Home privado aislado: {home}. Contacta accounts.google.com y daily-cloudcode-pa.googleapis.com. ISyCode nunca copia tokens OAuth; las herramientas del workspace siguen detrás de IsySentinel."
 
 msgid "Sign in with Google Antigravity"
 msgstr "Iniciar sesión con Google Antigravity"
@@ -6930,8 +6930,8 @@ msgstr "Consultar cuota de suscripción (5h y semanal)"
 msgid "Disconnect Antigravity account…"
 msgstr "Desconectar cuenta de Antigravity…"
 
-msgid "Uses official agy ACP in an isolated home. ISyCode never reads OAuth tokens; tools stay behind IsySentinel."
-msgstr "Usa el agy ACP oficial en un directorio aislado. ISyCode nunca lee tokens OAuth; las herramientas siguen detrás de IsySentinel."
+msgid "Uses an OS-protected local agy ACP in an isolated home. ISyCode never reads OAuth tokens; tools stay behind IsySentinel."
+msgstr "Usa un agy ACP local protegido por el SO en un home aislado. ISyCode nunca lee tokens OAuth; las herramientas siguen detrás de IsySentinel."
 
 msgid "Google OAuth subscription · Gemini & plan models"
 msgstr "Suscripción Google OAuth · Gemini y modelos del plan"
@@ -7011,8 +7011,8 @@ msgstr "Se creó el perfil aislado [{slot}] para {provider}. Iniciando sesión�
 msgid "Creates a new isolated account slot and starts headless device-code sign-in."
 msgstr "Crea un nuevo perfil de cuenta aislado e inicia sesión con código de dispositivo."
 
-msgid "Creates a new isolated account slot and starts official browser sign-in."
-msgstr "Crea un nuevo perfil de cuenta aislado e inicia sesión oficial en el navegador."
+msgid "Creates a new isolated account slot and starts provider browser sign-in."
+msgstr "Crea un nuevo perfil de cuenta aislado e inicia sesión del proveedor en el navegador."
 
 msgid "Deletes only this slot's isolated local state after confirmation. Primary is untouched."
 msgstr "Elimina solo el estado local aislado de este perfil tras confirmar. Primary queda intacto."
@@ -7047,8 +7047,8 @@ msgstr "Eliminar cuenta aislada [{slot}]…"
 msgid "Removes local isolated credentials and metadata for {provider} slot [{slot}]. Other accounts and your primary account remain untouched."
 msgstr "Elimina las credenciales locales aisladas y metadatos del perfil [{slot}] de {provider}. Las demás cuentas y primary quedan intactas."
 
-msgid "Runs official agy OAuth inside isolated slot [{slot}] (never reads host keyring)."
-msgstr "Ejecuta el OAuth oficial de agy dentro del perfil aislado [{slot}] (nunca lee el keyring del sistema)."
+msgid "Runs the OS-protected local agy OAuth inside isolated slot [{slot}] (never reads host keyring)."
+msgstr "Ejecuta el OAuth del agy local protegido por el SO dentro del perfil aislado [{slot}] (nunca lee el keyring del host)."
 
 msgid "Selects the authenticated slot with the highest remaining quota for the current model."
 msgstr "Selecciona el perfil autenticado con mayor cuota restante para el modelo actual."
@@ -7116,8 +7116,8 @@ msgstr "Claude [{slot}] · límites del plan"
 msgid "Claude account disconnected. API keys are unchanged."
 msgstr "Cuenta de Claude desconectada. Las API keys no cambiaron."
 
-msgid "Claude connection unavailable ({name}). Install the official Claude Code CLI and check Authority grants."
-msgstr "Conexión con Claude no disponible ({name}). Instala el CLI oficial de Claude Code y revisa los permisos de Authority."
+msgid "Claude connection unavailable ({name}). Install Claude Code in an OS-protected location and check Authority grants."
+msgstr "Conexión con Claude no disponible ({name}). Instala Claude Code en una ubicación protegida por el SO y revisa los permisos de Authority."
 
 msgid "Claude reports the 5h and weekly limits with each reply; none recorded yet."
 msgstr "Claude informa los límites de 5 h y semanal con cada respuesta; aún no hay ninguno registrado."
@@ -7152,14 +7152,14 @@ msgstr "Aún no hay límites del plan de Claude registrados; llegan con la próx
 msgid "Remaining: {windows}"
 msgstr "Restante: {windows}"
 
-msgid "Runs the official Claude Code CLI at {executable}. Private isolated home: {home}. Contacts claude.com, claude.ai and api.anthropic.com. ISyCode never extracts or copies OAuth tokens, Claude Code's own tools are removed, and all workspace tools remain behind IsySentinel. Plan limits (5h and weekly) apply."
-msgstr "Ejecuta el CLI oficial de Claude Code en {executable}. Home privado y aislado: {home}. Contacta claude.com, claude.ai y api.anthropic.com. ISyCode nunca extrae ni copia tokens OAuth, se quitan las herramientas propias de Claude Code y todas las herramientas del workspace siguen detrás de IsySentinel. Aplican los límites del plan (5 h y semanal)."
+msgid "Runs the OS-protected local Claude Code CLI at {executable} with host-user authority, not an OS sandbox. Executable SHA-256: {sha256}. ISyCode verifies protected ownership and this digest, not the vendor publisher. Private isolated home: {home}. Contacts claude.com, claude.ai and api.anthropic.com. ISyCode never copies OAuth tokens; built-in tools are removed and workspace tools remain behind IsySentinel."
+msgstr "Ejecuta el Claude Code CLI local protegido por el SO en {executable} con permisos del usuario del host, no en un sandbox del SO. SHA-256 del ejecutable: {sha256}. ISyCode verifica la propiedad protegida y este digest, no el publisher del proveedor. Home privado aislado: {home}. Contacta claude.com, claude.ai y api.anthropic.com. ISyCode nunca copia tokens OAuth; se quitan las herramientas integradas y las del workspace siguen detrás de IsySentinel."
 
-msgid "Runs the official claude sign-in inside isolated slot [{slot}]; ISyCode never reads its credentials."
-msgstr "Ejecuta el inicio de sesión oficial de claude dentro del slot aislado [{slot}]; ISyCode nunca lee sus credenciales."
+msgid "Runs the OS-protected local claude sign-in inside isolated slot [{slot}]; ISyCode never reads its credentials."
+msgstr "Ejecuta el inicio de sesión del claude local protegido por el SO dentro del slot aislado [{slot}]; ISyCode nunca lee sus credenciales."
 
-msgid "Sign in through the official Claude Code CLI, see 5h/weekly plan limits, or disconnect."
-msgstr "Inicia sesión con el CLI oficial de Claude Code, consulta los límites de 5 h/semanales o desconecta."
+msgid "Sign in through an OS-protected Claude Code CLI, see 5h/weekly plan limits, or disconnect."
+msgstr "Inicia sesión con un Claude Code CLI protegido por el SO, consulta los límites de 5 h/semanales o desconecta."
 
 msgid "Sign in with Claude"
 msgstr "Iniciar sesión con Claude"
@@ -7176,11 +7176,11 @@ msgstr "Cuentas de suscripción · Antigravity / ChatGPT / Claude / Grok…"
 msgid "Use saved Claude sign-in · checked on request"
 msgstr "Usar la sesión guardada de Claude · se comprueba al pedirla"
 
-msgid "Uses the official Claude Code CLI in an isolated home with its built-in tools removed. ISyCode never reads OAuth tokens; tools stay behind IsySentinel."
-msgstr "Usa el CLI oficial de Claude Code en un home aislado y sin sus herramientas integradas. ISyCode nunca lee tokens OAuth; las herramientas siguen detrás de IsySentinel."
+msgid "Uses an OS-protected local Claude Code CLI in an isolated home with its built-in tools removed. ISyCode never reads OAuth tokens; tools stay behind IsySentinel."
+msgstr "Usa un Claude Code CLI local protegido por el SO en un home aislado y sin sus herramientas integradas. ISyCode nunca lee tokens OAuth; las herramientas siguen detrás de IsySentinel."
 
-msgid "Claude Pro/Max sign-in through the official Claude Code CLI"
-msgstr "Inicio de sesión de Claude Pro/Max con el CLI oficial de Claude Code"
+msgid "Claude Pro/Max sign-in through an OS-protected Claude Code CLI"
+msgstr "Inicio de sesión de Claude Pro/Max con un Claude Code CLI protegido por el SO"
 
 
 msgid "Running /{name} while the current turn keeps going in the background."

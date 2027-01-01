@@ -216,7 +216,7 @@ class ProviderMixin:
             entries.append(self._entry(
                 tr("Claude subscription · sign-in & plan limits…"),
                 "claude_auth_methods", "claude",
-                tr("Sign in through the official Claude Code CLI, see 5h/weekly plan limits, or disconnect."),
+                tr("Sign in through an OS-protected Claude Code CLI, see 5h/weekly plan limits, or disconnect."),
                 translate=False))
         snapshot = self._provider_auth_snapshot
         auth_methods = {item["name"]: item.get("methods", [])
@@ -276,7 +276,7 @@ class ProviderMixin:
             self._entry("Sign in with browser", "xai_browser"),
             self._entry(tr("Manage Grok accounts [{slot}] ({count})…", slot=cur_slot, count=count),
                         "account_slots_open", "grok", slot_detail, translate=False),
-            self._entry("The sign-in stays in the grok CLI. ISyCode does not copy the token into the project.", "info"),
+            self._entry("The sign-in stays in the OS-protected grok CLI. ISyCode does not copy the token into the project.", "info"),
         ])
 
     async def _allow_grok_session_host(self) -> bool:
@@ -314,7 +314,7 @@ class ProviderMixin:
         try:
             grok_executable()
         except ValueError:
-            self._append("  " + tr("Grok CLI not found. Install the official grok CLI first."), YELLOW)
+            self._append("  " + tr("Grok CLI unavailable. Install it in an OS-protected location first."), YELLOW)
             return
         target_slot = validate_slot_name(slot) if slot is not None else active_slot("grok")
         try:
@@ -324,9 +324,9 @@ class ProviderMixin:
             slot_suffix = f" [{target_slot}]" if target_slot != PRIMARY_SLOT else ""
             if not await self._await_screen(ConfirmScreen(
                     f"Sign in to Grok for ISyCode{slot_suffix}?",
-                    "Runs the official grok login. The sign-in stays in the grok CLI. "
-                    "After it finishes, ISyCode can send chat with that sign-in. "
-                    "The token is not copied into this project or the chat.",
+                    tr("Runs the OS-protected local grok CLI at {executable} with host-user authority, not an OS sandbox. Executable SHA-256: {sha256}. ISyCode verifies protected ownership and this digest, not the vendor publisher. The sign-in stays in the grok CLI and the token is not copied into this project or chat.",
+                       executable=request.parameters["executable"],
+                       sha256=request.parameters["executable_sha256"]),
                     "Sign in")):
                 return
             authority.set_grant("grok.login", enabled=True, targets=["grok"],
@@ -338,7 +338,7 @@ class ProviderMixin:
             self._append("  " + tr("Grok login did not start ({name}).", name=type(exc).__name__), YELLOW)
             return
         if outcome.decision != "ALLOW":
-            if outcome.reason == "official grok login failed to launch":
+            if outcome.reason == "protected grok login failed to launch":
                 self._append("  " + tr("Grok login did not start. The API key path is unchanged."), YELLOW)
             elif outcome.decision == "ERROR":
                 self._append("  " + tr("Grok sign-in did not finish. The API key path is unchanged."), YELLOW)
@@ -369,7 +369,7 @@ class ProviderMixin:
             self._entry(tr('Manage ChatGPT accounts [{slot}] ({count})…', slot=cur_slot, count=count),
                         'account_slots_open', 'chatgpt', slot_detail, translate=False),
             self._entry('Disconnect ChatGPT account…', 'auth_logout'),
-            self._entry('Subscription needs official Codex CLI and an unlocked OS keyring. Plan limits apply.', 'info'),
+            self._entry('Subscription needs an OS-protected Codex CLI installation and an unlocked OS keyring. Plan limits apply.', 'info'),
         ])
 
     async def _connect_chatgpt(self, method: str, *, logout: bool = False, slot: str | None = None) -> None:
@@ -399,7 +399,9 @@ class ProviderMixin:
                 title = tr('Connect ChatGPT{slot} with a device code (no localhost required)?', slot=slot_suffix)
             if not await self._await_screen(ConfirmScreen(
                     title,
-                    tr("Runs official Codex app-server at {executable}. Account storage: {home} in the OS keyring. Contacts auth.openai.com and chatgpt.com. Connecting explicitly grants this connector and subscription requests in this workspace; file permissions stay separate. ChatGPT plan limits apply; API-key billing remains separate. Never share login codes.", executable=identity['executable'], home=identity['home']),
+                    tr("Runs the OS-protected local Codex CLI at {executable} with host-user authority, not an OS sandbox. Executable SHA-256: {sha256}. ISyCode verifies protected ownership and this digest, not the vendor publisher. Account storage: {home} in the OS keyring. Contacts auth.openai.com and chatgpt.com. Connecting grants this connector and subscription requests in this workspace; file permissions stay separate. Never share login codes.",
+                       executable=identity['executable'], sha256=identity['executable_sha256'],
+                       home=identity['home']),
                     'Disconnect' if logout else 'Connect ChatGPT')):
                 return
             authority.set_grant('provider.authenticate', enabled=True, targets=['chatgpt'],
@@ -444,7 +446,7 @@ class ProviderMixin:
                 if browser and outcome.decision == 'ERROR':
                     return 'device'
         except (OSError, ValueError, ProviderError, WorkspaceAuthorityError) as exc:
-            self._append("  " + tr("ChatGPT connection unavailable ({name}). Install official Codex CLI, unlock the OS keyring and check Authority grants.", name=type(exc).__name__), YELLOW)
+            self._append("  " + tr("ChatGPT connection unavailable ({name}). Install Codex CLI in an OS-protected location, unlock the OS keyring and check Authority grants.", name=type(exc).__name__), YELLOW)
         finally:
             for task in tasks:
                 if not task.done(): task.cancel()
@@ -458,13 +460,13 @@ class ProviderMixin:
         accounts = list_accounts("antigravity")
         model_name = resolved_chat_model("antigravity")
         qline = format_quota_line(getattr(self, "_antigravity_quota", None), model_name)
-        quota_detail = qline or tr("Queries official agy /usage inside ISyCode's isolated home (requires host grant).")
+        quota_detail = qline or tr("Queries the OS-protected local agy /usage inside ISyCode's isolated home (requires host grant).")
         slot_detail = tr("Active slot: [{slot}] · {count} account(s). Switch, add, or remove isolated Google subscriptions.",
                          slot=cur_slot, count=len(accounts))
         entries = [
             self._entry(tr("Sign in with Google Antigravity [{slot}] · browser OAuth", slot=cur_slot),
                         "antigravity_auth_browser", "",
-                        tr("Runs official agy OAuth inside isolated slot [{slot}] (never reads host keyring).", slot=cur_slot),
+                        tr("Runs the OS-protected local agy OAuth inside isolated slot [{slot}] (never reads host keyring).", slot=cur_slot),
                         translate=False),
             self._entry("Use saved Antigravity sign-in · checked on request", "antigravity_auth_saved"),
             self._entry("Check 5h & weekly subscription quota", "antigravity_quota", "", quota_detail, translate=False),
@@ -485,7 +487,7 @@ class ProviderMixin:
                 translate=False))
         entries.extend([
             self._entry("Disconnect Antigravity account…", "antigravity_auth_logout"),
-            self._entry("Uses official agy ACP in an isolated home. ISyCode never reads OAuth tokens; tools stay behind IsySentinel.", "info"),
+            self._entry("Uses an OS-protected local agy ACP in an isolated home. ISyCode never reads OAuth tokens; tools stay behind IsySentinel.", "info"),
         ])
         self._render_menu("antigravity_auth_methods", "Google Antigravity · OAuth subscription", entries)
 
@@ -506,8 +508,9 @@ class ProviderMixin:
             slot_suffix = f" [{target_slot}]" if target_slot != PRIMARY_SLOT else ""
             if not await self._await_screen(ConfirmScreen(
                     f"Disconnect Google Antigravity{slot_suffix}?" if logout else f"Connect Google Antigravity subscription{slot_suffix}?",
-                    tr("Runs official agy ACP at {executable}. Private isolated home: {home}. Contacts accounts.google.com and daily-cloudcode-pa.googleapis.com. ISyCode never extracts or copies OAuth tokens, and all workspace tools remain behind IsySentinel. Plan limits (5h and weekly) apply.",
-                       executable=identity["executable"], home=identity["home"]),
+                    tr("Runs the OS-protected local agy CLI at {executable} with host-user authority, not an OS sandbox. Executable SHA-256: {sha256}. ISyCode verifies protected ownership and this digest, not the vendor publisher. Private isolated home: {home}. Contacts accounts.google.com and daily-cloudcode-pa.googleapis.com. ISyCode never copies OAuth tokens; workspace tools remain behind IsySentinel.",
+                       executable=identity["executable"], sha256=identity["executable_sha256"],
+                       home=identity["home"]),
                     "Disconnect" if logout else "Connect Antigravity")):
                 return
             authority.set_grant("provider.authenticate", enabled=True, targets=["antigravity"],
@@ -553,7 +556,7 @@ class ProviderMixin:
             else:
                 self._append("  " + tr("Antigravity sign-in not completed · {value}", value=outcome.reason[:160]), YELLOW)
         except (OSError, ValueError, ProviderError, WorkspaceAuthorityError) as exc:
-            self._append("  " + tr("Antigravity connection unavailable ({name}). Install official agy CLI and check Authority grants.",
+            self._append("  " + tr("Antigravity connection unavailable ({name}). Install agy in an OS-protected location and check Authority grants.",
                                    name=type(exc).__name__), YELLOW)
         finally:
             for task in tasks:
@@ -575,7 +578,7 @@ class ProviderMixin:
         entries = [
             self._entry(tr("Sign in with Claude [{slot}] · browser", slot=cur_slot),
                         "claude_auth_browser", "",
-                        tr("Runs the official claude sign-in inside isolated slot [{slot}]; ISyCode never reads its credentials.", slot=cur_slot),
+                        tr("Runs the OS-protected local claude sign-in inside isolated slot [{slot}]; ISyCode never reads its credentials.", slot=cur_slot),
                         translate=False),
             self._entry("Use saved Claude sign-in · checked on request", "claude_auth_saved"),
             self._entry("Show 5h & weekly plan limits", "claude_quota", "", quota_detail, translate=False),
@@ -585,7 +588,7 @@ class ProviderMixin:
                            slot=cur_slot, count=len(accounts)),
                         translate=False),
             self._entry("Disconnect Claude account…", "claude_auth_logout"),
-            self._entry("Uses the official Claude Code CLI in an isolated home with its built-in tools removed. ISyCode never reads OAuth tokens; tools stay behind IsySentinel.", "info"),
+            self._entry("Uses an OS-protected local Claude Code CLI in an isolated home with its built-in tools removed. ISyCode never reads OAuth tokens; tools stay behind IsySentinel.", "info"),
         ]
         self._render_menu("claude_auth_methods", "Claude · subscription", entries)
 
@@ -606,8 +609,9 @@ class ProviderMixin:
             slot_suffix = f" [{target_slot}]" if target_slot != PRIMARY_SLOT else ""
             if not await self._await_screen(ConfirmScreen(
                     f"Disconnect Claude{slot_suffix}?" if logout else f"Connect Claude subscription{slot_suffix}?",
-                    tr("Runs the official Claude Code CLI at {executable}. Private isolated home: {home}. Contacts claude.com, claude.ai and api.anthropic.com. ISyCode never extracts or copies OAuth tokens, Claude Code's own tools are removed, and all workspace tools remain behind IsySentinel. Plan limits (5h and weekly) apply.",
-                       executable=identity["executable"], home=identity["home"]),
+                    tr("Runs the OS-protected local Claude Code CLI at {executable} with host-user authority, not an OS sandbox. Executable SHA-256: {sha256}. ISyCode verifies protected ownership and this digest, not the vendor publisher. Private isolated home: {home}. Contacts claude.com, claude.ai and api.anthropic.com. ISyCode never copies OAuth tokens; built-in tools are removed and workspace tools remain behind IsySentinel.",
+                       executable=identity["executable"], sha256=identity["executable_sha256"],
+                       home=identity["home"]),
                     "Disconnect" if logout else "Connect Claude")):
                 return
             authority.set_grant("provider.authenticate", enabled=True, targets=["claude"],
@@ -650,7 +654,7 @@ class ProviderMixin:
             else:
                 self._append("  " + tr("Claude sign-in not completed · {value}", value=outcome.reason[:160]), YELLOW)
         except (OSError, ValueError, ProviderError, WorkspaceAuthorityError) as exc:
-            self._append("  " + tr("Claude connection unavailable ({name}). Install the official Claude Code CLI and check Authority grants.",
+            self._append("  " + tr("Claude connection unavailable ({name}). Install Claude Code in an OS-protected location and check Authority grants.",
                                    name=type(exc).__name__), YELLOW)
         finally:
             for task in tasks:
@@ -817,7 +821,9 @@ class ProviderMixin:
                 identity = provider.connector_identity
 
                 async def _read_codex_limits():
-                    async with CodexConnector(identity["executable"], Path(identity["home"])) as conn:
+                    async with CodexConnector(
+                            identity["executable"], Path(identity["home"]),
+                            executable_sha256=identity["executable_sha256"]) as conn:
                         return await conn.rate_limits()
 
                 snapshot, outcome = await owner.execute(
@@ -911,7 +917,7 @@ class ProviderMixin:
         entries.append(self._entry(
             tr("+ Add new {provider} account (browser)…", provider=title),
             "account_slot_add", prov,
-            tr("Creates a new isolated account slot and starts official browser sign-in."),
+            tr("Creates a new isolated account slot and starts provider browser sign-in."),
             translate=False,
         ))
         if prov in {"chatgpt", "grok"}:

@@ -1,4 +1,4 @@
-"""The official grok CLI sign-in is mediated like every other execution owner."""
+"""The protected grok CLI sign-in is mediated like every execution owner."""
 import asyncio
 import dataclasses
 
@@ -11,6 +11,7 @@ from isycode.workspace_authority import WorkspaceAuthority
 
 
 def _environment(tmp_path, monkeypatch):
+    monkeypatch.setattr("isycode.provider_executable._path_is_os_protected", lambda path: True)
     monkeypatch.setenv("ISYCODE_STATE_HOME", str(tmp_path / "state"))
     monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "xdg"))
     root = tmp_path / "project"
@@ -25,7 +26,7 @@ def _environment(tmp_path, monkeypatch):
 
 
 def _runner(spawned, code=0):
-    async def run(method, on_line, executable=None):
+    async def run(method, on_line, executable=None, **kwargs):
         spawned.append((method, executable))
         on_line("fake device code line")
         return code
@@ -108,13 +109,13 @@ def test_grok_signin_records_failure_receipts_for_exit_and_launch(tmp_path, monk
         outcome = await owner.begin(request, approvals.issue(request, ttl_seconds=30))
         assert outcome.decision == "ERROR"
         assert outcome.text == "grok:login-exited:1"
-        assert outcome.reason == "official grok login exited with status 1"
+        assert outcome.reason == "protected grok login exited with status 1"
         # The journal accepts FAILURE receipts only for tailscale.*; a failed
         # grok attempt stays attested by its journaled ALLOW decision instead.
         assert outcome.receipt is None
 
         class LaunchError:
-            async def __call__(self, method, on_line, executable=None):
+            async def __call__(self, method, on_line, executable=None, **kwargs):
                 raise OSError("grok is gone")
 
         owner = GrokAuthOwner(root, authority, approvals, runner=LaunchError())
@@ -122,11 +123,11 @@ def test_grok_signin_records_failure_receipts_for_exit_and_launch(tmp_path, monk
         outcome = await owner.begin(request, approvals.issue(request, ttl_seconds=30))
         assert outcome.decision == "ERROR"
         assert outcome.text == "grok:launch-failed"
-        assert outcome.reason == "official grok login failed to launch"
+        assert outcome.reason == "protected grok login failed to launch"
         assert outcome.receipt is None
 
         # Exit 0 without a live sign-in is still not an ALLOW.
-        async def signed_out(method, on_line, executable=None):
+        async def signed_out(method, on_line, executable=None, **kwargs):
             return 0
         monkeypatch.setattr("isycode.grok_session.status", lambda: "expired")
         owner = GrokAuthOwner(root, authority, approvals, runner=signed_out)
@@ -143,26 +144,25 @@ def test_grok_signin_records_failure_receipts_for_exit_and_launch(tmp_path, monk
     asyncio.run(scenario())
 
 
-def test_grok_auth_boundary_binds_the_official_executable(tmp_path, monkeypatch):
+def test_grok_auth_boundary_binds_the_protected_executable_digest(tmp_path, monkeypatch):
     root, executable, authority, approvals = _environment(tmp_path, monkeypatch)
     boundary = GrokAuthSystembility()
-    valid = ActionRequest(
-        "grok.login", root, "grok",
-        {"executable": str(executable.resolve()), "operation": "login", "method": "device"},
-        execution_owner="grok_auth")
+    owner = GrokAuthOwner(root, authority, approvals)
+    valid = owner.request("device")
     assert boundary.evaluate(valid, None).passed is True
+    digest_tampered = dataclasses.replace(
+        valid, parameters={**valid.parameters, "executable_sha256": "0" * 64})
+    assert boundary.evaluate(digest_tampered, None).passed is False
 
     other = tmp_path / "impostor"
     other.write_text("#!/bin/sh\nexit 0\n")
     other.chmod(0o700)
     swapped = dataclasses.replace(
-        valid, parameters={"executable": str(other.resolve()),
-                           "operation": "login", "method": "device"})
+        valid, parameters={**valid.parameters, "executable": str(other.resolve())})
     assert boundary.evaluate(swapped, None).passed is False
 
     bad_method = dataclasses.replace(
-        valid, parameters={"executable": str(executable.resolve()),
-                           "operation": "login", "method": "ssh"})
+        valid, parameters={**valid.parameters, "method": "ssh"})
     assert boundary.evaluate(bad_method, None).passed is False
 
     wrong_target = dataclasses.replace(valid, target="chatgpt")
@@ -173,8 +173,8 @@ def test_grok_auth_boundary_binds_the_official_executable(tmp_path, monkeypatch)
                               execution_owner="web_fetch")
     assert boundary.evaluate(unrelated, None).passed is True
 
-    # A missing official grok CLI fails closed instead of guessing a path.
-    def missing():
-        raise ValueError("Official grok CLI is not installed")
-    monkeypatch.setattr("isycode.grok_session.grok_executable", missing)
+    # A missing protected grok CLI fails closed instead of guessing a path.
+    def missing(*args, **kwargs):
+        raise ValueError("Grok CLI is not installed")
+    monkeypatch.setattr("isycode.grok_session.grok_executable_record", missing)
     assert boundary.evaluate(valid, None).passed is False

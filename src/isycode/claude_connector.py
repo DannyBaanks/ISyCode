@@ -1,7 +1,7 @@
-"""Restricted official Claude Code transport for a Claude subscription.
+"""Restricted local Claude Code transport for a Claude subscription.
 
 Authorization belongs to callers (ProviderAuthOwner / ProviderNetworkOwner).
-ISyCode never reads, copies or logs Claude credentials: the official ``claude``
+ISyCode never reads, copies or logs Claude credentials: the local ``claude``
 binary signs in with its own OAuth flow and keeps the login inside a dedicated
 ISyCode-managed ``CLAUDE_CONFIG_DIR``. ISyCode only ever runs the documented
 CLI commands (``claude auth status|login|logout`` and headless ``claude -p``).
@@ -37,6 +37,7 @@ from typing import Any, Callable
 from urllib.parse import urlsplit
 
 from isycode.platform_storage import storage
+from isycode.provider_executable import bind_executable_sha256, protected_system_environment
 from isycode.providers import ProviderError
 
 
@@ -45,7 +46,7 @@ CLAUDE_ENDPOINT = "https://api.anthropic.com"
 CLAUDE_MCP_SERVER = "isycode"
 CLAUDE_MCP_PREFIX = f"mcp__{CLAUDE_MCP_SERVER}__"
 # "auto" lets the account pick its default model; aliases follow the newest
-# model of each family on the official CLI.
+# model of each family on the provider CLI.
 CLAUDE_MODELS = ("auto", "opus", "sonnet", "haiku",
                  "claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5", "claude-fable-5-2")
 CLAUDE_EFFORTS = ("low", "medium", "high", "xhigh", "max")
@@ -153,7 +154,7 @@ def _encode(value: Any, limit: int | None = None) -> bytes:
 
 
 def _auth_url(value: Any) -> str:
-    """Validate an official Claude OAuth destination; never persist it."""
+    """Validate a provider-controlled Claude OAuth destination; never persist it."""
     url = _string(value, 4096)
     try:
         parsed = urlsplit(url)
@@ -223,14 +224,16 @@ def format_claude_quota_line(snapshot: Any) -> str:
 
 
 class ClaudeConnector:
-    """Bounded subprocesses of the official ``claude`` CLI in a dedicated home.
+    """Bounded subprocesses of the protected local ``claude`` CLI in a dedicated home.
 
     ``executable`` must be an explicitly selected absolute executable path.
     ``home`` must be a dedicated ISyCode-owned directory, never the user's HOME
     or ``~/.claude``. Never reads or copies credentials/tokens.
     """
 
-    def __init__(self, executable: str, home: Path, *, timeout_s: float | None = 300.0,
+    def __init__(self, executable: str, home: Path, *,
+                 executable_sha256: str | None = None,
+                 timeout_s: float | None = 300.0,
                  allow_browser_capture: bool = False):
         if (not isinstance(executable, str) or not Path(executable).is_absolute()
                 or "\x00" in executable):
@@ -243,6 +246,10 @@ class ClaudeConnector:
         if timeout_s is not None and (not isinstance(timeout_s, (int, float))
                                       or not math.isfinite(timeout_s) or timeout_s <= 0):
             raise ClaudeConnectorError("Claude Code deadline must be positive or disabled")
+        try:
+            self.executable_sha256 = bind_executable_sha256(executable, executable_sha256)
+        except ValueError as exc:
+            raise ClaudeConnectorError("Claude Code executable identity is invalid") from exc
         self.executable = executable
         self.home = home
         self.timeout_s = timeout_s
@@ -277,12 +284,10 @@ class ClaudeConnector:
         proxies = {"http_proxy", "https_proxy", "all_proxy", "no_proxy"}
         env = {key: value for key, value in os.environ.items()
                if key in allowed or key.lower() in proxies}
-        if os.name == "nt":
-            system_root = next((value for key, value in os.environ.items()
-                                if key.upper() in {"SYSTEMROOT", "WINDIR"}), None)
-            base_path = str(Path(system_root) / "System32") if system_root else ""
-        else:
-            base_path = os.defpath
+        system_environment = protected_system_environment()
+        env.update(system_environment)
+        base_path = system_environment["PATH"]
+        if os.name != "nt":
             # Keep the login inside CLAUDE_CONFIG_DIR, never in the desktop keyring.
             env["DBUS_SESSION_BUS_ADDRESS"] = "unix:path=/nonexistent"
         if login and self._capture_path is not None:
@@ -316,6 +321,11 @@ class ClaudeConnector:
 
     async def _spawn(self, argv: list[str], *, login: bool = False,
                      stdin: bool = False) -> asyncio.subprocess.Process:
+        try:
+            bind_executable_sha256(self.executable, self.executable_sha256)
+        except ValueError as exc:
+            raise ClaudeConnectorError(
+                "Claude Code executable changed after authorization") from exc
         return await asyncio.wait_for(asyncio.create_subprocess_exec(
             self.executable, *argv,
             stdin=asyncio.subprocess.PIPE if stdin else asyncio.subprocess.DEVNULL,

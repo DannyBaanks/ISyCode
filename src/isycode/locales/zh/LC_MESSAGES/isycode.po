@@ -1003,8 +1003,8 @@ msgstr "使用设备码登录"
 msgid "Sign in with browser"
 msgstr "使用浏览器登录"
 
-msgid "The sign-in stays in the grok CLI. ISyCode does not copy the token into the project."
-msgstr "登录保留在 grok CLI 中。ISyCode 不会把 token 复制进项目。"
+msgid "The sign-in stays in the OS-protected grok CLI. ISyCode does not copy the token into the project."
+msgstr "登录保留在受操作系统保护的 grok CLI 中。ISyCode 不会把 token 复制进项目。"
 
 msgid "Manually enter API key · separate API quota"
 msgstr "手动输入 API 密钥 · 独立 API 配额"
@@ -1021,8 +1021,8 @@ msgstr "使用已保存的 ChatGPT 登录 · 按需检查"
 msgid "Disconnect ChatGPT account…"
 msgstr "断开 ChatGPT 账户…"
 
-msgid "Subscription needs official Codex CLI and an unlocked OS keyring. Plan limits apply."
-msgstr "订阅需要官方 Codex CLI 和解锁的系统密钥环。受套餐限额约束。"
+msgid "Subscription needs an OS-protected Codex CLI installation and an unlocked OS keyring. Plan limits apply."
+msgstr "订阅需要受操作系统保护的 Codex CLI 安装和已解锁的系统密钥环。受套餐限额约束。"
 
 msgid "Saved in your OS keyring for your user; never in the project or logs."
 msgstr "保存在你的用户操作系统钥匙串中；绝不写入项目或日志。"
@@ -4191,14 +4191,14 @@ msgstr "没有有效的 Grok 登录。请先使用设备码或浏览器登录。
 msgid "Grok sign-in not selected."
 msgstr "未选择 Grok 登录。"
 
-msgid "Grok CLI not found. Install the official grok CLI first."
-msgstr "未找到 Grok CLI。请先安装官方 grok CLI。"
+msgid "Grok CLI unavailable. Install it in an OS-protected location first."
+msgstr "Grok CLI 不可用。请先将其安装到受操作系统保护的位置。"
 
 msgid "Sign in to Grok for ISyCode?"
 msgstr "为 ISyCode 登录 Grok？"
 
-msgid "Runs the official grok login. The sign-in stays in the grok CLI. After it finishes, ISyCode can send chat with that sign-in. The token is not copied into this project or the chat."
-msgstr "运行官方 grok 登录。登录信息保留在 grok CLI 中。完成后，ISyCode 可以使用该登录发送聊天。token 不会复制到此项目或聊天中。"
+msgid "Runs the OS-protected local grok CLI at {executable} with host-user authority, not an OS sandbox. Executable SHA-256: {sha256}. ISyCode verifies protected ownership and this digest, not the vendor publisher. The sign-in stays in the grok CLI and the token is not copied into this project or chat."
+msgstr "以主机用户权限运行受操作系统保护的本地 grok CLI {executable}，并非在操作系统 sandbox 中。可执行文件 SHA-256：{sha256}。ISyCode 验证受保护的所有权和此摘要，不验证供应商 publisher。登录保留在 grok CLI 中，token 不会复制到项目或聊天。"
 
 msgid "Sign in"
 msgstr "登录"
@@ -4224,8 +4224,8 @@ msgstr "Grok 登录被阻止 · {value}"
 msgid "Signed in with grok, but ISyCode was not allowed to use it."
 msgstr "已通过 grok 登录，但 ISyCode 未获准使用它。"
 
-msgid "Runs official Codex app-server at {executable}. Account storage: {home} in the OS keyring. Contacts auth.openai.com and chatgpt.com. Connecting explicitly grants this connector and subscription requests in this workspace; file permissions stay separate. ChatGPT plan limits apply; API-key billing remains separate. Never share login codes."
-msgstr "在 {executable} 运行官方 Codex app-server。账户存储：系统密钥环中的 {home}。会联系 auth.openai.com 和 chatgpt.com。连接即明确授权此连接器及此工作区中的订阅请求；文件权限仍然分开。适用 ChatGPT 套餐限制；API 密钥计费另行计算。切勿分享登录码。"
+msgid "Runs the OS-protected local Codex CLI at {executable} with host-user authority, not an OS sandbox. Executable SHA-256: {sha256}. ISyCode verifies protected ownership and this digest, not the vendor publisher. Account storage: {home} in the OS keyring. Contacts auth.openai.com and chatgpt.com. Connecting grants this connector and subscription requests in this workspace; file permissions stay separate. Never share login codes."
+msgstr "以主机用户权限运行受操作系统保护的本地 Codex CLI {executable}，并非在操作系统 sandbox 中。可执行文件 SHA-256：{sha256}。ISyCode 验证受保护的所有权和此摘要，不验证供应商 publisher。账户存储在系统密钥环的 {home}。会连接 auth.openai.com 和 chatgpt.com。连接将授权此连接器及本 workspace 的订阅请求；文件权限仍然分开。切勿分享登录码。"
 
 msgid "ChatGPT sign-in blocked · {value}"
 msgstr "ChatGPT 登录被阻止 · {value}"
@@ -4242,8 +4242,8 @@ msgstr "ChatGPT 登录已验证 · 套餐 {plan} · 适用订阅限制"
 msgid "ChatGPT sign-in not completed · {value}"
 msgstr "ChatGPT 登录未完成 · {value}"
 
-msgid "ChatGPT connection unavailable ({name}). Install official Codex CLI, unlock the OS keyring and check Authority grants."
-msgstr "ChatGPT 连接不可用（{name}）。请安装官方 Codex CLI、解锁系统密钥环并检查 Authority 授权。"
+msgid "ChatGPT connection unavailable ({name}). Install Codex CLI in an OS-protected location, unlock the OS keyring and check Authority grants."
+msgstr "ChatGPT 连接不可用（{name}）。请将 Codex CLI 安装到受操作系统保护的位置、解锁系统密钥环并检查 Authority 授权。"
 
 msgid "This model does not expose adjustable reasoning levels"
 msgstr "此模型不提供可调的推理等级"
@@ -5778,8 +5778,8 @@ msgstr "网络"
 msgid "Send prompts to the selected model provider"
 msgstr "向所选模型提供商发送 prompt"
 
-msgid "Sign in with the official grok CLI"
-msgstr "使用官方 grok CLI 登录"
+msgid "Sign in with an OS-protected grok CLI"
+msgstr "使用受操作系统保护的 grok CLI 登录"
 
 msgid "Read a public HTTPS page"
 msgstr "读取公开的 HTTPS 页面"
@@ -6870,8 +6870,8 @@ msgstr "{relative} · {size} 字节"
 msgid "Antigravity account disconnected. API keys are unchanged."
 msgstr "Antigravity 账户已断开连接。API 密钥保持不变。"
 
-msgid "Antigravity connection unavailable ({name}). Install official agy CLI and check Authority grants."
-msgstr "Antigravity 连接不可用（{name}）。请安装官方 agy CLI 并检查 Authority 授权。"
+msgid "Antigravity connection unavailable ({name}). Install agy in an OS-protected location and check Authority grants."
+msgstr "Antigravity 连接不可用（{name}）。请将 agy 安装到受操作系统保护的位置并检查 Authority 授权。"
 
 msgid "Antigravity quota check blocked · {value}"
 msgstr "Antigravity 配额查询已阻止 · {value}"
@@ -6900,11 +6900,11 @@ msgstr "Google Antigravity · 登录与 5 小时/每周配额…"
 msgid "Google Antigravity · subscription quota"
 msgstr "Google Antigravity · 订阅配额"
 
-msgid "Queries official agy /usage inside ISyCode's isolated home (requires host grant)."
-msgstr "在 ISyCode 的隔离主目录中查询官方 agy /usage（需要主机授权）。"
+msgid "Queries the OS-protected local agy /usage inside ISyCode's isolated home (requires host grant)."
+msgstr "在 ISyCode 的隔离 home 中查询受操作系统保护的本地 agy /usage（需要主机授权）。"
 
-msgid "Runs official agy ACP at {executable}. Private isolated home: {home}. Contacts accounts.google.com and daily-cloudcode-pa.googleapis.com. ISyCode never extracts or copies OAuth tokens, and all workspace tools remain behind IsySentinel. Plan limits (5h and weekly) apply."
-msgstr "在 {executable} 运行官方 agy ACP。私密隔离主目录：{home}。将连接 accounts.google.com 和 daily-cloudcode-pa.googleapis.com。ISyCode 绝不提取或复制 OAuth 令牌，所有工作区工具仍受 IsySentinel 保护。适用方案配额（5 小时和每周）。"
+msgid "Runs the OS-protected local agy CLI at {executable} with host-user authority, not an OS sandbox. Executable SHA-256: {sha256}. ISyCode verifies protected ownership and this digest, not the vendor publisher. Private isolated home: {home}. Contacts accounts.google.com and daily-cloudcode-pa.googleapis.com. ISyCode never copies OAuth tokens; workspace tools remain behind IsySentinel."
+msgstr "以主机用户权限运行受操作系统保护的本地 agy CLI {executable}，并非在操作系统 sandbox 中。可执行文件 SHA-256：{sha256}。ISyCode 验证受保护的所有权和此摘要，不验证供应商 publisher。私密隔离 home：{home}。会连接 accounts.google.com 和 daily-cloudcode-pa.googleapis.com。ISyCode 不复制 OAuth token；workspace 工具仍受 IsySentinel 管控。"
 
 msgid "Sign in with Google Antigravity"
 msgstr "使用 Google Antigravity 登录"
@@ -6930,8 +6930,8 @@ msgstr "查看 5 小时和每周订阅配额"
 msgid "Disconnect Antigravity account…"
 msgstr "断开 Antigravity 账户…"
 
-msgid "Uses official agy ACP in an isolated home. ISyCode never reads OAuth tokens; tools stay behind IsySentinel."
-msgstr "在隔离主目录中使用官方 agy ACP。ISyCode 绝不读取 OAuth 令牌；所有工具仍由 IsySentinel 管控。"
+msgid "Uses an OS-protected local agy ACP in an isolated home. ISyCode never reads OAuth tokens; tools stay behind IsySentinel."
+msgstr "在隔离 home 中使用受操作系统保护的本地 agy ACP。ISyCode 不读取 OAuth token；工具仍受 IsySentinel 管控。"
 
 msgid "Google OAuth subscription · Gemini & plan models"
 msgstr "Google OAuth 订阅 · Gemini 与方案模型"
@@ -7011,8 +7011,8 @@ msgstr "已创建隔离的 {provider} 账户槽位 [{slot}]。正在启动登录
 msgid "Creates a new isolated account slot and starts headless device-code sign-in."
 msgstr "创建新的隔离账户槽位并启动无头设备代码登录。"
 
-msgid "Creates a new isolated account slot and starts official browser sign-in."
-msgstr "创建新的隔离账户槽位并启动官方浏览器登录。"
+msgid "Creates a new isolated account slot and starts provider browser sign-in."
+msgstr "创建新的隔离账户槽位并启动提供商浏览器登录。"
 
 msgid "Deletes only this slot's isolated local state after confirmation. Primary is untouched."
 msgstr "确认后仅删除此槽位的隔离本地状态。主账户不受影响。"
@@ -7047,8 +7047,8 @@ msgstr "移除隔离账户 [{slot}]…"
 msgid "Removes local isolated credentials and metadata for {provider} slot [{slot}]. Other accounts and your primary account remain untouched."
 msgstr "移除 {provider} 槽位 [{slot}] 的本地隔离凭据与元数据。其他账户和主账户不受影响。"
 
-msgid "Runs official agy OAuth inside isolated slot [{slot}] (never reads host keyring)."
-msgstr "在隔离槽位 [{slot}] 中运行官方 agy OAuth（绝不读取主机密钥环）。"
+msgid "Runs the OS-protected local agy OAuth inside isolated slot [{slot}] (never reads host keyring)."
+msgstr "在隔离 slot [{slot}] 中运行受操作系统保护的本地 agy OAuth（不读取主机密钥环）。"
 
 msgid "Selects the authenticated slot with the highest remaining quota for the current model."
 msgstr "为当前模型选择剩余配额最高的已登录槽位。"
@@ -7116,8 +7116,8 @@ msgstr "Claude [{slot}] · 套餐限额"
 msgid "Claude account disconnected. API keys are unchanged."
 msgstr "Claude 账户已断开。API key 未更改。"
 
-msgid "Claude connection unavailable ({name}). Install the official Claude Code CLI and check Authority grants."
-msgstr "Claude 连接不可用（{name}）。请安装官方 Claude Code CLI 并检查 Authority 授权。"
+msgid "Claude connection unavailable ({name}). Install Claude Code in an OS-protected location and check Authority grants."
+msgstr "Claude 连接不可用（{name}）。请将 Claude Code 安装到受操作系统保护的位置并检查 Authority 授权。"
 
 msgid "Claude reports the 5h and weekly limits with each reply; none recorded yet."
 msgstr "Claude 会在每次回复时报告 5 小时和每周限额；目前尚无记录。"
@@ -7152,14 +7152,14 @@ msgstr "尚未记录 Claude 套餐限额；它们会随下一次回复到达。"
 msgid "Remaining: {windows}"
 msgstr "剩余：{windows}"
 
-msgid "Runs the official Claude Code CLI at {executable}. Private isolated home: {home}. Contacts claude.com, claude.ai and api.anthropic.com. ISyCode never extracts or copies OAuth tokens, Claude Code's own tools are removed, and all workspace tools remain behind IsySentinel. Plan limits (5h and weekly) apply."
-msgstr "运行位于 {executable} 的官方 Claude Code CLI。私有隔离 home：{home}。连接 claude.com、claude.ai 和 api.anthropic.com。ISyCode 从不提取或复制 OAuth token，Claude Code 自带的工具会被移除，所有工作区工具仍受 IsySentinel 管控。适用套餐限额（5 小时和每周）。"
+msgid "Runs the OS-protected local Claude Code CLI at {executable} with host-user authority, not an OS sandbox. Executable SHA-256: {sha256}. ISyCode verifies protected ownership and this digest, not the vendor publisher. Private isolated home: {home}. Contacts claude.com, claude.ai and api.anthropic.com. ISyCode never copies OAuth tokens; built-in tools are removed and workspace tools remain behind IsySentinel."
+msgstr "以主机用户权限运行受操作系统保护的本地 Claude Code CLI {executable}，并非在操作系统 sandbox 中。可执行文件 SHA-256：{sha256}。ISyCode 验证受保护的所有权和此摘要，不验证供应商 publisher。私密隔离 home：{home}。会连接 claude.com、claude.ai 和 api.anthropic.com。ISyCode 不复制 OAuth token；内置工具会被移除，workspace 工具仍受 IsySentinel 管控。"
 
-msgid "Runs the official claude sign-in inside isolated slot [{slot}]; ISyCode never reads its credentials."
-msgstr "在隔离 slot [{slot}] 内运行官方 claude 登录；ISyCode 从不读取其凭据。"
+msgid "Runs the OS-protected local claude sign-in inside isolated slot [{slot}]; ISyCode never reads its credentials."
+msgstr "在隔离 slot [{slot}] 内运行受操作系统保护的本地 claude 登录；ISyCode 不读取其凭据。"
 
-msgid "Sign in through the official Claude Code CLI, see 5h/weekly plan limits, or disconnect."
-msgstr "通过官方 Claude Code CLI 登录、查看 5 小时/每周套餐限额，或断开连接。"
+msgid "Sign in through an OS-protected Claude Code CLI, see 5h/weekly plan limits, or disconnect."
+msgstr "通过受操作系统保护的 Claude Code CLI 登录、查看 5 小时/每周套餐限额，或断开连接。"
 
 msgid "Sign in with Claude"
 msgstr "使用 Claude 登录"
@@ -7176,11 +7176,11 @@ msgstr "订阅账户 · Antigravity / ChatGPT / Claude / Grok…"
 msgid "Use saved Claude sign-in · checked on request"
 msgstr "使用已保存的 Claude 登录 · 按需检查"
 
-msgid "Uses the official Claude Code CLI in an isolated home with its built-in tools removed. ISyCode never reads OAuth tokens; tools stay behind IsySentinel."
-msgstr "在隔离 home 中使用官方 Claude Code CLI，并移除其内置工具。ISyCode 从不读取 OAuth token；工具仍受 IsySentinel 管控。"
+msgid "Uses an OS-protected local Claude Code CLI in an isolated home with its built-in tools removed. ISyCode never reads OAuth tokens; tools stay behind IsySentinel."
+msgstr "在隔离 home 中使用受操作系统保护的本地 Claude Code CLI，并移除其内置工具。ISyCode 不读取 OAuth token；工具仍受 IsySentinel 管控。"
 
-msgid "Claude Pro/Max sign-in through the official Claude Code CLI"
-msgstr "通过官方 Claude Code CLI 登录 Claude Pro/Max"
+msgid "Claude Pro/Max sign-in through an OS-protected Claude Code CLI"
+msgstr "通过受操作系统保护的 Claude Code CLI 登录 Claude Pro/Max"
 
 
 msgid "Running /{name} while the current turn keeps going in the background."

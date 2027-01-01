@@ -18,6 +18,7 @@ async def test_model_button_visible_with_current_model():
 
 @pytest.mark.asyncio
 async def test_model_button_opens_chatgpt_account_model_picker(tmp_path, monkeypatch):
+    monkeypatch.setattr("isycode.provider_executable._path_is_os_protected", lambda path: True)
     from test_daily_tui import configure
     original_models = Provider.models
     root = configure(tmp_path, monkeypatch)

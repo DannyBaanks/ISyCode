@@ -194,6 +194,7 @@ def test_slot_registry_lifecycle_quota_selection_and_safe_removal(tmp_path, monk
     ("chatgpt", AUTH_HOSTS),
 ])
 def test_provider_auth_owner_and_sentinel_support_isolated_slots(tmp_path, monkeypatch, provider, hosts):
+    monkeypatch.setattr("isycode.provider_executable._path_is_os_protected", lambda path: True)
     _isolated_state(tmp_path, monkeypatch)
     root = tmp_path / "workspace"
     root.mkdir()
@@ -256,6 +257,7 @@ def test_provider_auth_owner_and_sentinel_support_isolated_slots(tmp_path, monke
 
 
 def test_grok_multi_account_isolation_auth_owner_and_token_switch(tmp_path, monkeypatch):
+    monkeypatch.setattr("isycode.provider_executable._path_is_os_protected", lambda path: True)
     _isolated_state(tmp_path, monkeypatch)
     fake_home = tmp_path / "fake_home"
     fake_home.mkdir()
@@ -318,7 +320,10 @@ def test_grok_multi_account_isolation_auth_owner_and_token_switch(tmp_path, monk
         return _Proc()
 
     monkeypatch.setattr(asyncio, "create_subprocess_exec", fake_exec)
-    code = asyncio.run(run_login("browser", lambda line: None, executable=str(exe.resolve()), slot="pro2"))
+    code = asyncio.run(run_login(
+        "browser", lambda line: None, executable=req.parameters["executable"],
+        executable_sha256=req.parameters["executable_sha256"],
+        executable_provenance=req.parameters["executable_provenance"], slot="pro2"))
     assert code == 0
     assert captured_env and Path(captured_env[0]["HOME"]) == slot_home("grok", "pro2")
 

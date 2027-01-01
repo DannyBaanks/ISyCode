@@ -2,7 +2,8 @@ import asyncio
 from isycode.providers import Provider
 from isycode.chat_transport import provider_complete
 
-def test_subscription_uses_official_connector_never_api_key_transport(tmp_path,monkeypatch):
+def test_subscription_uses_protected_connector_never_api_key_transport(tmp_path,monkeypatch):
+    monkeypatch.setattr('isycode.provider_executable._path_is_os_protected',lambda path:True)
     executable=tmp_path/'codex';executable.write_text('#!/bin/sh\nexit 0\n');executable.chmod(0o700)
     monkeypatch.setenv('ISYCODE_CODEX_EXECUTABLE',str(executable))
     monkeypatch.setenv('ISYCODE_STATE_HOME',str(tmp_path/'state'))

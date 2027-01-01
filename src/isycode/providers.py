@@ -177,7 +177,7 @@ PROVIDER_SCREEN: tuple[tuple[str, str, str, str], ...] = (
     ("popular", "nvidia", "NVIDIA NIM", "Nemotron via NVIDIA NIM"),
     ("popular", "openai", "OpenAI", "API key or ChatGPT subscription"),
     ("popular", "anthropic", "Anthropic", "Claude models via API key"),
-    ("popular", "claude", "Claude subscription", "Claude Pro/Max sign-in through the official Claude Code CLI"),
+    ("popular", "claude", "Claude subscription", "Claude Pro/Max sign-in through an OS-protected Claude Code CLI"),
     ("popular", "opencode", "OpenCode Zen", "OpenCode catalog, OpenAI-compatible"),
     ("popular", "opencode-go", "OpenCode Go", "OpenCode Go endpoint"),
     ("popular", "isyco-web", "ISyCo Web (ChatGPT)", "ChatGPT Web via the local bridge on 127.0.0.1:8792"),
@@ -858,21 +858,21 @@ class Provider:
             try:
                 self.connector_identity = connector_identity()
             except (ValueError, OSError) as exc:
-                raise ProviderError("Official Codex CLI is required for ChatGPT subscription login") from exc
+                raise ProviderError("An OS-protected Codex CLI installation is required for ChatGPT subscription login") from exc
             self.base_url = CHATGPT_ENDPOINT
         elif preset.get("api") == "antigravity":
             from isycode.provider_auth import ANTIGRAVITY_ENDPOINT, antigravity_identity
             try:
                 self.connector_identity = antigravity_identity()
             except (ValueError, OSError) as exc:
-                raise ProviderError("Official Antigravity CLI (agy) is required for Antigravity OAuth login") from exc
+                raise ProviderError("An OS-protected Antigravity CLI (agy) installation is required for OAuth login") from exc
             self.base_url = ANTIGRAVITY_ENDPOINT
         elif preset.get("api") == "claude-code":
             from isycode.provider_auth import CLAUDE_ENDPOINT, claude_identity
             try:
                 self.connector_identity = claude_identity()
             except (ValueError, OSError) as exc:
-                raise ProviderError("Official Claude Code CLI (claude) is required for Claude subscription login") from exc
+                raise ProviderError("An OS-protected Claude Code CLI installation is required for subscription login") from exc
             self.base_url = CLAUDE_ENDPOINT
         self.key_env = preset["key_env"]
         self.key_required = preset.get("key_required", True)
@@ -898,16 +898,20 @@ class Provider:
             import asyncio
             from isycode.codex_connector import CodexConnector
             async def catalog():
-                async with CodexConnector(self.connector_identity["executable"],
-                                          Path(self.connector_identity["home"])) as connector:
+                async with CodexConnector(
+                        self.connector_identity["executable"],
+                        Path(self.connector_identity["home"]),
+                        executable_sha256=self.connector_identity["executable_sha256"]) as connector:
                     return await connector.models()
             return asyncio.run(catalog())
         if PRESETS[self.name].get("api") == "antigravity":
             import asyncio
             from isycode.antigravity_connector import AntigravityConnector
             async def catalog():
-                async with AntigravityConnector(self.connector_identity["executable"],
-                                                Path(self.connector_identity["home"])) as connector:
+                async with AntigravityConnector(
+                        self.connector_identity["executable"],
+                        Path(self.connector_identity["home"]),
+                        executable_sha256=self.connector_identity["executable_sha256"]) as connector:
                     return await connector.models()
             return asyncio.run(catalog())
         if PRESETS[self.name].get("api") == "claude-code":

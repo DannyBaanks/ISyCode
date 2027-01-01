@@ -49,21 +49,27 @@ async def provider_complete(provider: Any, messages: list[dict], *, max_tokens: 
         from pathlib import Path
         from isycode.codex_connector import CodexConnector
         identity = provider.connector_identity
-        async with CodexConnector(identity['executable'], Path(identity['home'])) as connector:
+        async with CodexConnector(
+                identity['executable'], Path(identity['home']),
+                executable_sha256=identity['executable_sha256']) as connector:
             return await connector.complete(provider.model, messages, tools, on_chunk,
                                             effort=provider.reasoning_effort)
     if api == 'antigravity':
         from pathlib import Path
         from isycode.antigravity_connector import AntigravityConnector
         identity = provider.connector_identity
-        async with AntigravityConnector(identity['executable'], Path(identity['home'])) as connector:
+        async with AntigravityConnector(
+                identity['executable'], Path(identity['home']),
+                executable_sha256=identity['executable_sha256']) as connector:
             return await connector.complete(provider.model, messages, tools, on_chunk,
                                             effort=provider.reasoning_effort)
     if api == 'claude-code':
         from pathlib import Path
         from isycode.claude_connector import ClaudeConnector
         identity = provider.connector_identity
-        async with ClaudeConnector(identity['executable'], Path(identity['home'])) as connector:
+        async with ClaudeConnector(
+                identity['executable'], Path(identity['home']),
+                executable_sha256=identity['executable_sha256']) as connector:
             return await connector.complete(provider.model, messages, tools, on_chunk,
                                             effort=provider.reasoning_effort)
     if uses_anthropic(provider):

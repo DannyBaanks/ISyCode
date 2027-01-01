@@ -1,8 +1,8 @@
-"""Restricted official Antigravity ACP transport and quota parser.
+"""Restricted local Antigravity ACP transport and quota parser.
 
 Authorization belongs to callers (ProviderAuthOwner / ProviderNetworkOwner).
 No OAuth credentials or keyring files are ever read, copied, or logged by
-ISyCode: the official ``agy`` binary manages its own private sign-in inside the
+ISyCode: the selected ``agy`` binary manages its own private sign-in inside the
 dedicated ISyCode-managed home.
 
 Built-in tool isolation is enforced in four layers:
@@ -36,6 +36,7 @@ from typing import Any, Callable
 from urllib.parse import urlsplit
 
 from isycode.platform_storage import storage
+from isycode.provider_executable import bind_executable_sha256, protected_system_environment
 from isycode.providers import ProviderError
 
 
@@ -447,7 +448,7 @@ class _MemoryOAuthCapture:
 
     def __init__(self, validator: Callable[[Any], str] | None = None) -> None:
         # Destination check for the captured URL: Google OAuth by default; other
-        # official CLIs (Claude Code) pass their own host validator.
+        # Provider CLIs (Claude Code) pass their own host validator.
         self._validate = validator or _auth_url
         self._token = secrets.token_hex(16)
         self._server: asyncio.AbstractServer | None = None
@@ -540,14 +541,16 @@ class _MemoryOAuthCapture:
 
 
 class AntigravityConnector:
-    """One bounded subprocess connection to official ``agy acp --stdio``.
+    """One bounded subprocess connection to local ``agy acp --stdio``.
 
     ``executable`` must be an explicitly selected absolute executable path.
     ``home`` must be a dedicated ISyCode-owned directory, never the user's HOME
     or ``~/.gemini``. Never reads or copies credentials/tokens.
     """
 
-    def __init__(self, executable: str, home: Path, *, timeout_s: float | None = 180.0,
+    def __init__(self, executable: str, home: Path, *,
+                 executable_sha256: str | None = None,
+                 timeout_s: float | None = 180.0,
                  allow_browser_capture: bool = False):
         if (not isinstance(executable, str) or not Path(executable).is_absolute()
                 or "\x00" in executable):
@@ -560,6 +563,11 @@ class AntigravityConnector:
         if timeout_s is not None and (not isinstance(timeout_s, (int, float))
                                       or not math.isfinite(timeout_s) or timeout_s <= 0):
             raise AntigravityConnectorError("Antigravity deadline must be positive or disabled")
+        try:
+            self.executable_sha256 = bind_executable_sha256(executable, executable_sha256)
+        except ValueError as exc:
+            raise AntigravityConnectorError(
+                "Antigravity executable identity is invalid") from exc
         self.executable = executable
         self.home = home
         self.timeout_s = timeout_s
@@ -643,12 +651,10 @@ class AntigravityConnector:
         proxies = {"http_proxy", "https_proxy", "all_proxy", "no_proxy"}
         env = {key: value for key, value in os.environ.items()
                if key in allowed or key.lower() in proxies}
-        if os.name == "nt":
-            system_root = next((value for key, value in os.environ.items()
-                                if key.upper() in {"SYSTEMROOT", "WINDIR"}), None)
-            base_path = str(Path(system_root) / "System32") if system_root else ""
-        else:
-            base_path = os.defpath
+        system_environment = protected_system_environment()
+        env.update(system_environment)
+        base_path = system_environment["PATH"]
+        if os.name != "nt":
             # Isolate agy from the host desktop keyring so each account slot keeps
             # its own OAuth session inside self.home/.config/antigravity (agy-dash pattern).
             env["DBUS_SESSION_BUS_ADDRESS"] = "unix:path=/nonexistent"
@@ -684,6 +690,11 @@ class AntigravityConnector:
         return max(float(self.timeout_s), _SPAWN_TIMEOUT_FLOOR_S)
 
     async def _start_child(self) -> None:
+        try:
+            bind_executable_sha256(self.executable, self.executable_sha256)
+        except ValueError as exc:
+            raise AntigravityConnectorError(
+                "Antigravity executable changed after authorization") from exc
         argv = [
             self.executable, "acp", "--stdio",
             "--sandbox",
@@ -1423,9 +1434,15 @@ class AntigravityConnector:
 async def fetch_antigravity_quota(executable: str, home: Path, *,
                                   timeout_s: float = 15.0) -> dict[str, Any]:
     """Query ``agy -p '/usage' --output-format json`` in the isolated home without browser popups."""
-    connector = AntigravityConnector(executable, home, timeout_s=timeout_s, allow_browser_capture=False)
+    from isycode.provider_auth import subscription_executable_record
+    record = subscription_executable_record("antigravity", executable)
+    executable = record["executable"]
+    connector = AntigravityConnector(
+        executable, home, executable_sha256=record["executable_sha256"],
+        timeout_s=timeout_s, allow_browser_capture=False)
     connector._prepare_home()
     env = connector._environment()
+    bind_executable_sha256(executable, record["executable_sha256"])
     proc = await asyncio.create_subprocess_exec(
         executable, "-p", "/usage", "--output-format", "json",
         "--settings", '{"disableSlashCommands":false}', "--log-file", os.devnull,

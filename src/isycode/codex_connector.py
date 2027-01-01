@@ -1,4 +1,4 @@
-"""Restricted official Codex app-server transport; authorization belongs to callers.
+"""Restricted local Codex app-server transport; authorization belongs to callers.
 
 No credentials are read here. Login challenges and protocol frames exist only in
 memory. Codex's keyring namespace is derived from the dedicated CODEX_HOME.
@@ -15,6 +15,7 @@ from typing import Any, Callable
 from urllib.parse import urlsplit
 
 from isycode.platform_storage import storage
+from isycode.provider_executable import bind_executable_sha256, protected_system_environment
 from isycode.providers import ProviderError
 
 
@@ -190,7 +191,9 @@ class CodexConnector:
     A dynamic tool call ends this connection before returning the call to its owner.
     """
 
-    def __init__(self, executable: str, home: Path, *, timeout_s: float | None = None):
+    def __init__(self, executable: str, home: Path, *,
+                 executable_sha256: str | None = None,
+                 timeout_s: float | None = None):
         if (not isinstance(executable, str) or not Path(executable).is_absolute()
                 or "\x00" in executable):
             raise CodexConnectorError("Codex requires an explicitly selected executable")
@@ -201,6 +204,10 @@ class CodexConnector:
         if timeout_s is not None and (not isinstance(timeout_s, (int, float))
                                       or not math.isfinite(timeout_s) or timeout_s <= 0):
             raise CodexConnectorError("Codex deadline must be positive or disabled")
+        try:
+            self.executable_sha256 = bind_executable_sha256(executable, executable_sha256)
+        except ValueError as exc:
+            raise CodexConnectorError("Codex executable identity is invalid") from exc
         self.executable, self.home, self.timeout_s = executable, home, timeout_s
         self._process: asyncio.subprocess.Process | None = None
         self._reader: asyncio.Task | None = None
@@ -259,12 +266,7 @@ class CodexConnector:
         proxies = {"http_proxy", "https_proxy", "all_proxy", "no_proxy"}
         env = {key: value for key, value in os.environ.items()
                if key in allowed or key.lower() in proxies}
-        if os.name == "nt":
-            system_root = next((value for key, value in os.environ.items()
-                                if key.upper() in {"SYSTEMROOT", "WINDIR"}), None)
-            env["PATH"] = str(Path(system_root) / "System32") if system_root else ""
-        else:
-            env["PATH"] = os.defpath
+        env.update(protected_system_environment())
         env.update({"CODEX_HOME": str(self.home), "HOME": str(self.home),
                     "USERPROFILE": str(self.home),
                     "XDG_CONFIG_HOME": str(self.home / ".config"),
@@ -278,6 +280,10 @@ class CodexConnector:
         return max(float(self.timeout_s), _SPAWN_TIMEOUT_FLOOR_S)
 
     async def _start_child(self) -> None:
+        try:
+            bind_executable_sha256(self.executable, self.executable_sha256)
+        except ValueError as exc:
+            raise CodexConnectorError("Codex executable changed after authorization") from exc
         spawn = asyncio.create_task(asyncio.create_subprocess_exec(
             self.executable, "app-server", "--listen", "stdio://",
             stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE,
@@ -547,7 +553,7 @@ class CodexConnector:
                 "plan": plan if method == "chatgpt" else None}
 
     async def rate_limits(self) -> dict | None:
-        """Read ChatGPT subscription rate limits via official Codex ``account/rateLimits/read``."""
+        """Read ChatGPT subscription rate limits via Codex ``account/rateLimits/read``."""
         response = await self.request("account/rateLimits/read", {})
         from isycode.provider_quotas import record_codex_rate_limits
         return record_codex_rate_limits(response)

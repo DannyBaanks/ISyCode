@@ -1154,7 +1154,7 @@ class ClipboardSystembility:
 
 
 class ProviderAuthSystembility:
-    """Pure validation of a bounded official connector identity, no token access."""
+    """Pure validation of a bounded OS-protected connector identity, no token access."""
     name = "ProviderAuthBoundary"
 
     @staticmethod
@@ -1166,8 +1166,9 @@ class ProviderAuthSystembility:
             if provider not in SUBSCRIPTION_PROVIDERS:
                 return False
             executable = identity.get("executable")
-            path = Path(executable).resolve(strict=True)
-            if str(path) != executable or not path.is_file() or not os.access(path, os.X_OK):
+            path = Path(executable)
+            if (not path.is_absolute() or not path.is_file()
+                    or not os.access(path, os.X_OK)):
                 return False
             if "account_slot" in identity:
                 raw_slot = identity["account_slot"]
@@ -1206,24 +1207,26 @@ class ProviderAuthSystembility:
                  and params.get("operation") in {"login", "logout"}
                  and params.get("method") in allowed_methods
                  and self.identity_valid(params.get("connector", {}), target=request.target))
-        return SystembilityResult(self.name, valid, "authentication binds official executable, private keyring and fixed hosts")
+        return SystembilityResult(
+            self.name, valid,
+            "authentication binds an OS-protected executable digest, private keyring and fixed hosts")
 
 
 class GrokAuthSystembility:
-    """Pure validation of the official grok CLI sign-in, no token access."""
+    """Pure validation of an OS-protected grok CLI sign-in, no token access."""
     name = "GrokAuthBoundary"
 
     @staticmethod
-    def executable_valid(executable):
-        from isycode.grok_session import grok_executable
+    def executable_valid(executable, executable_sha256, executable_provenance):
+        from isycode.grok_session import grok_executable_record
+        from isycode.provider_executable import executable_record_matches
         try:
-            if not isinstance(executable, str):
-                return False
-            expected = grok_executable()
-            if expected is None or executable != expected:
-                return False
-            path = Path(executable).resolve(strict=True)
-            return path.is_file() and os.access(path, os.X_OK)
+            expected = grok_executable_record()
+            return executable_record_matches({
+                "executable": executable,
+                "executable_sha256": executable_sha256,
+                "executable_provenance": executable_provenance,
+            }, expected)
         except (OSError, TypeError, ValueError):
             return False
 
@@ -1245,7 +1248,8 @@ class GrokAuthSystembility:
                 )
             except (OSError, TypeError, ValueError):
                 slot_ok = False
-        allowed_keys = {"executable", "operation", "method"}
+        allowed_keys = {"executable", "executable_sha256", "executable_provenance",
+                        "operation", "method"}
         if "slot" in params:
             allowed_keys.add("slot")
         valid = (request.target == "grok"
@@ -1253,9 +1257,11 @@ class GrokAuthSystembility:
                  and params.get("operation") == "login"
                  and params.get("method") in {"device", "browser"}
                  and slot_ok
-                 and self.executable_valid(params.get("executable")))
+                 and self.executable_valid(
+                     params.get("executable"), params.get("executable_sha256"),
+                     params.get("executable_provenance")))
         return SystembilityResult(self.name, valid,
-                                  "sign-in binds the official grok CLI executable and a fixed login operation")
+                                  "sign-in binds an OS-protected grok CLI digest and a fixed login operation")
 
 
 class ProviderNetworkSystembility:
@@ -1287,17 +1293,17 @@ class ProviderNetworkSystembility:
             from isycode.provider_auth import CHATGPT_ENDPOINT
             if url != CHATGPT_ENDPOINT or not ProviderAuthSystembility.identity_valid(
                     request.parameters.get("connector", {}), target="chatgpt"):
-                return SystembilityResult(self.name, False, "subscription inference requires a bound official connector")
+                return SystembilityResult(self.name, False, "subscription inference requires a bound protected connector")
         elif provider_name == "antigravity":
             from isycode.provider_auth import ANTIGRAVITY_ENDPOINT
             if url != ANTIGRAVITY_ENDPOINT or not ProviderAuthSystembility.identity_valid(
                     request.parameters.get("connector", {}), target="antigravity"):
-                return SystembilityResult(self.name, False, "subscription inference requires a bound official connector")
+                return SystembilityResult(self.name, False, "subscription inference requires a bound protected connector")
         elif provider_name == "claude":
             from isycode.provider_auth import CLAUDE_ENDPOINT
             if url != CLAUDE_ENDPOINT or not ProviderAuthSystembility.identity_valid(
                     request.parameters.get("connector", {}), target="claude"):
-                return SystembilityResult(self.name, False, "subscription inference requires a bound official connector")
+                return SystembilityResult(self.name, False, "subscription inference requires a bound protected connector")
         return SystembilityResult(self.name, True, "provider endpoint is secure and host-bound")
 
 

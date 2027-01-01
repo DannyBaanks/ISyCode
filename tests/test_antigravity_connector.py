@@ -1,7 +1,7 @@
 """Security, isolation, quota, and TUI tests for the Antigravity OAuth provider.
 
 Verifies the three mandatory acceptance properties:
-1. OAuth credentials stay exclusively inside official ``agy`` private storage;
+1. OAuth credentials stay exclusively inside ``agy`` private storage;
    ISyCode never reads, copies, logs, or writes OAuth URLs/tokens to disk.
 2. No built-in ``agy`` tool can bypass IsySentinel (hardened settings.json,
    PreToolUse deny-all hook, schema-only MCP, fail-closed permission/tool_call
@@ -46,6 +46,12 @@ from isycode.provider_auth import (
 from isycode.provider_auth_screens import SubscriptionLoginScreen, _approved_login_url
 from isycode.providers import PRESETS, Provider
 from isycode.workspace_authority import WorkspaceAuthority
+
+
+@pytest.fixture(autouse=True)
+def _trust_fake_provider_executables(monkeypatch):
+    monkeypatch.setattr("isycode.provider_executable._path_is_os_protected", lambda path: True)
+    monkeypatch.setattr("isycode.provider_executable._candidate_name_matches", lambda path, command: True)
 
 
 # Only a guard against hanging: none of these tests waits for it to expire. A
