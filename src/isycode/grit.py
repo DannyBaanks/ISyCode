@@ -67,8 +67,8 @@ def discover_grit() -> dict[str, Any] | None:
         digest = _sha256_file(executable)
     except OSError:
         return None
-    bwrap = shutil.which("bwrap")
-    sandbox = str(Path(bwrap).resolve(strict=True)) if bwrap else ""
+    from isycode.command_runner import sandbox_executable
+    sandbox = sandbox_executable() or ""
     ready = bool(sandbox and ctypes.util.find_library("seccomp"))
     return {
         "id": GRIT_ID,
