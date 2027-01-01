@@ -256,6 +256,21 @@ def dialog_of(window):
     return window.findChildren(MobileDialog)[-1]
 
 
+def test_movil_in_an_empty_chat_never_grants_the_whole_ide(desk, tailnet, qtbot):
+    window, link, previous, ask, one, _two = desk
+    window._new_session()
+    window._command_mobile()
+    dialog = dialog_of(window)
+    qtbot.waitUntil(lambda: dialog.pages.currentIndex() == 1, timeout=5000)
+    assert dialog.only_chat.isChecked() and not dialog.all_of_it.isChecked()
+    assert window._session_id and window._session_id != previous
+    code = dialog.code.text().replace(" ", "")
+    status, body = ask(Phone(link).call, "POST", "pair", {"code": code, "device_name": "Móvil"})
+    assert status == 201 and body["scope"] == "chat"
+    assert link.devices.all()[-1]["session"] == window._session_id
+    dialog.close()
+
+
 def test_movil_gives_the_code_and_nothing_else_is_needed(desk, tailnet, qtbot):
     window, link, session, ask, one, _two = desk
     window.chat.input.setPlainText("/movil")

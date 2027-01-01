@@ -58,7 +58,9 @@ class MobileDialog(QDialog):
         self.setWindowTitle("Conectar iPhone")
         self.setMinimumWidth(560)
         self.desk = desk
-        self.everything = everything or not session
+        if not everything and not session:
+            raise ValueError("Se necesita una conversación para conectar solo este chat.")
+        self.everything = everything
         self._chat = (folder, session, title)
         self._known = {device["id"] for device in desk.devices.all()}
         self._alive = True

@@ -466,6 +466,16 @@ class MainWindow(QMainWindow):
         if word not in {"", "todo", "completo", "all"}:
             self.chat.add_system_message("Uso: /movil para este chat, /movil todo para todo ISyCode, /movil apagar para desconectar.")
             return
+        # A draft has no id yet. Give it one without sending it or widening the phone's scope.
+        if not word and not self._session_id:
+            folder = self.controller.working_dir.resolve()
+            if folder in {Path.home().resolve(), Path("/")}:
+                self.chat.add_system_message("Abre una carpeta de proyecto antes de conectar este chat.")
+                return
+            self._session_id = self.controller.conversations.create(
+                provider=self.provider_combo.currentData() or "", model=self.model_combo.currentText().strip())
+            self.conversations_panel.set_current(self._session_id, str(folder), reveal=True)
+            self.controller.ui_state_bus.emit("session_changed", session=self._session_id)
         MobileDialog(self, self.mobile, everything=bool(word), folder=str(self.controller.working_dir.resolve()),
                      session=self._session_id or "", title=self.panel_bar.conversation_title.text()).show()
 
