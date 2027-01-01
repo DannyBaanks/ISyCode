@@ -34,6 +34,7 @@ from .panels.changes import ChangesPanel
 from .panels.checkpoints import CheckpointsPanel
 from .panels.isymcp import ISyMCPControlPanel
 from .panels.workspace import WorkspacePanel
+from .side_panel import SHORTCUTS as SIDE_SHORTCUTS, TOGGLE_SHORTCUT
 from .shell import DesktopShell
 from .shortcuts_dialog import ShortcutsDialog
 from .effects import BeamWipe, LandingLines
@@ -55,6 +56,7 @@ from core.desktop_tools import talks_to_github
 from core import checkpoints as checkpoint_core
 from core import pr_review
 from core.provider_service import ModelPingStore, PingResult, ProviderService
+from core.terminal_watch import NOTICE_HEAD
 from core.ui_preferences import UiPreferences
 from core.composer_commands import (
     MAX_MENTIONS, CommandRegistry, MentionNotAFile, append_receipt as append_composer_receipt,
@@ -150,6 +152,8 @@ class MainWindow(QMainWindow):
         self._quick_open_dialog = None
         self._command_registry = None
         self._composer_files_cache = None
+        self._terminal_steers: dict = {}    # notices of the terminal inside a running turn
+        self._terminal_waiting: dict[str, list[str]] = {}   # and for conversations not on screen
         self._shell_process = None
         self._shell_state = None
         self.ui_preferences = UiPreferences()
@@ -170,6 +174,7 @@ class MainWindow(QMainWindow):
         self._refresh_project_selector()
         self._refresh_provider_models()
         self._load_appearance()
+        self._restore_side()
         self._refresh_local_git_indicator()
         saved = self.controller.conversations.list()
         if saved:
@@ -704,7 +709,10 @@ class MainWindow(QMainWindow):
             self._sync_plan_queue_ui()
             self.chat.add_system_message("[>>] El prompt encolado no arrancó y volvió al frente de la cola.")
             return False
-        self.chat.add_system_message("[>>] Prompt encolado enviado: " + item["text"][:160])
+        if item["text"].startswith(NOTICE_HEAD):
+            self.chat.add_system_message("[>2] Le avisé al agente cómo terminó tu comando.")
+        else:
+            self.chat.add_system_message("[>>] Prompt encolado enviado: " + item["text"][:160])
         return True
 
     def _command_plan(self, arg=""):
@@ -1245,6 +1253,7 @@ class MainWindow(QMainWindow):
         if hasattr(self.workspace, "git_state_changed"):
             self.workspace.git_state_changed.connect(self._refresh_local_git_indicator)
         self.panel_bar.view_changed.connect(self._remember_view)
+        self.panel_bar.side_changed.connect(self._remember_side)
         self.main_split = self.panel_bar.columns
         self.setCentralWidget(self.panel_bar)
 
@@ -1276,7 +1285,7 @@ class MainWindow(QMainWindow):
         self.systems_panel = SystemsPanel(self.controller)
         self.panel_bar.add_panel("Sistemas", self.systems_panel, status="")
 
-        # Paneles propios ISyCo (Avanzado): lectura honesta, sin revivir nada.
+        # Paneles propios ISyCo: lectura honesta, sin revivir nada.
         self.ishyp_panel = IshypPanel(self.controller)
         self.panel_bar.add_panel("ishyp", self.ishyp_panel, status="")
         self.cases_audit_panel = CasesAuditPanel(self.controller)
@@ -1382,10 +1391,18 @@ class MainWindow(QMainWindow):
         self.terminal_panel = TerminalPanel(self.controller)
         self.terminal_collapsible = self.panel_bar.add_panel(
             "Terminal", self.terminal_panel, status="")
+        self.terminal_panel.conversation_provider = lambda: (
+            (self._session_id, str(self.controller.working_dir)) if self._session_id else None)
+        self.terminal_panel.agent_notice.connect(self._tell_agent_command)
+        self.terminal_panel.request_arrived.connect(self._terminal_request_arrived)
+        self.terminal_panel.options_changed.connect(self._remember_side)
+        # The agent can leave a request in the person's terminal; it never writes there.
+        self.controller.terminal_host = self.terminal_panel
 
         self.navegador_panel = NavegadorPanel(self.controller)
         self.navegador_collapsible = self.panel_bar.add_panel(
             "Navegador", self.navegador_panel, status="")
+        self.navegador_panel.agent_activity.connect(lambda text: self.panel_bar.reveal_side("Navegador", text))
         # Host gráfico del navegador: solo si WebEngine está presente.
         self.controller.browser_host = (
             self.navegador_panel if self.navegador_panel.available else None)
@@ -1393,8 +1410,9 @@ class MainWindow(QMainWindow):
         self.iphone_panel = IPhonePanel(self.controller)
         self.iphone_collapsible = self.panel_bar.add_panel(
             "iPhone", self.iphone_panel, status="")
+        self.iphone_panel.agent_activity.connect(lambda text: self.panel_bar.reveal_side("iPhone", text))
         # Host del iPhone: solo si el hub ISyMCP está presente; la sesión
-        # de espejo la inicia el humano en el panel (Avanzado→iPhone).
+        # de espejo la inicia el humano en el panel derecho.
         self.controller.iphone_host = (
             self.iphone_panel.host if self.iphone_panel.available else None)
 
@@ -1532,6 +1550,85 @@ class MainWindow(QMainWindow):
         font.setPointSize(values["editor_font_size"])
         self.editor_panel.editor.setFont(font)
         self.panel_bar.set_view(values["view"], notify=False)
+
+    def _restore_side(self) -> None:
+        """The right panel comes back as it was left."""
+        try:
+            values = self.ui_preferences.load()
+        except (OSError, ValueError):
+            return
+        self.terminal_panel.set_options(values["terminal_tell"], values["terminal_output"])
+        self.panel_bar.set_side_width(values["side_width"])
+        if values["side_open"]:
+            self.panel_bar.open_side(values["side_tab"], remember=False)
+
+    def _remember_side(self, values: dict) -> None:
+        self._side_pending = {**getattr(self, "_side_pending", {}), **values}
+        if not hasattr(self, "_side_timer"):
+            self._side_timer = QTimer(self)
+            self._side_timer.setSingleShot(True)
+            self._side_timer.setInterval(400)       # dragging the edge saves once, at the end
+            self._side_timer.timeout.connect(self._save_side)
+        self._side_timer.start()
+
+    def _save_side(self) -> None:
+        pending, self._side_pending = getattr(self, "_side_pending", {}), {}
+        try:
+            if pending:
+                self.ui_preferences.save(**pending)
+        except (OSError, ValueError):
+            pass    # the panel works the same; only the memory of its place is lost
+
+    # --- the person's terminal tells the agent -------------------------------
+
+    def _terminal_request_arrived(self, request: dict) -> None:
+        self.panel_bar.reveal_side("Terminal", "te pide correr un comando")
+        if request["conversation"] == self._session_id:
+            self.chat.add_system_message(
+                f"[>2] El agente te dejó un comando en la Terminal, a la derecha: {request['command']}\n"
+                "Si lo corres, sabrá cómo terminó.")
+        else:
+            self.statusBar().showMessage("Otra conversación te dejó un comando en la Terminal.", 12000)
+
+    def _tell_agent_command(self, notice: dict) -> None:
+        """Working: it enters as a steer. Idle: it opens a turn. Elsewhere: it waits for that conversation."""
+        session, folder, text = notice["session"], Path(notice["workspace"]), notice["text"]
+        from core.plan_queue import PlanQueueStore
+        store = PlanQueueStore(folder)
+        running = self._running_worker(folder, session)
+        try:
+            item = store.enqueue(session, text, kind="steer" if running is not None else "queue")
+        except ValueError as exc:
+            self.chat.add_system_message(f"[>2] No se pudo avisar al agente: {exc}.")
+            return
+        here = session == self._session_id and folder.resolve() == self.controller.working_dir.resolve()
+        if running is not None:
+            self._terminal_steers.setdefault(self._worker_key(folder, session), []).append(item["id"])
+            if here:
+                self._sync_plan_queue_ui()
+        elif here:
+            self._dispatch_queued_prompt(item["id"])
+        else:
+            self._terminal_waiting.setdefault(session, []).append(item["id"])
+            self.statusBar().showMessage("El aviso de la terminal espera en su conversación; se manda al abrirla.", 12000)
+
+    def _terminal_steers_left(self, worker) -> None:
+        """The turn ended before reading them: they become the next turn instead of staying behind."""
+        from core.plan_queue import PlanQueueStore
+        for item_id in self._terminal_steers.pop(self._worker_key(worker.working_dir, worker.session_id), []):
+            try:
+                PlanQueueStore(Path(worker.working_dir)).update_queue(worker.session_id, item_id, kind="queue")
+            except ValueError:
+                continue    # the agent did read it
+            if not self._is_current_worker(worker):
+                self._terminal_waiting.setdefault(worker.session_id, []).append(item_id)
+
+    def _send_waiting_notices(self) -> None:
+        if self._running_worker(self.controller.working_dir, self._session_id):
+            return      # its own turn end sends them
+        for item_id in self._terminal_waiting.pop(self._session_id, []):
+            if not self._dispatch_queued_prompt(item_id):
+                break
 
     def _remember_view(self, view) -> None:
         try:
@@ -1830,6 +1927,8 @@ class MainWindow(QMainWindow):
         # page/view was in front: resuming into a hidden chat looked like
         # the IDE wanted to open yet another conversation.
         self.panel_bar.show_title("Conversaciones")
+        # A terminal notice that waited for this chat goes out now, once it is fully on screen.
+        QTimer.singleShot(0, self, self._send_waiting_notices)
 
     # --- provider / model selection ------------------------------------
 
@@ -2747,6 +2846,9 @@ class MainWindow(QMainWindow):
         add_sc("Alt+,", lambda: self.effort_chip.step(-1))
         add_sc("Shift+Backtab", self._toggle_mode)
         add_sc("Ctrl+N", self._new_session)
+        add_sc(TOGGLE_SHORTCUT, self.panel_bar.toggle_side)
+        for title, keys in SIDE_SHORTCUTS.items():
+            add_sc(keys, lambda t=title: self.panel_bar.toggle_side(t))
         add_sc("Ctrl+1", lambda: self.panel_bar.set_view("conversation"))
         add_sc("Ctrl+2", lambda: self.panel_bar.set_view("code"))
 
@@ -2979,6 +3081,7 @@ class MainWindow(QMainWindow):
         self.permissions.setEnabled(False)
         worker = self._worker
         worker.trail = TurnTrail().follow(worker)
+        self.panel_bar.turn_started()
         self._workers[self._worker_key(worker.working_dir, worker.session_id)] = worker
         worker.text_chunk.connect(lambda chunk, w=worker: self._on_chunk(chunk) if self._is_current_worker(w) else None)
         worker.usage_reported.connect(lambda event, w=worker: self._on_usage_reported(event) if self._is_current_worker(w) else None)
@@ -3284,6 +3387,8 @@ class MainWindow(QMainWindow):
         self.conversations_panel.refresh()
 
     def _worker_finished(self, worker=None) -> None:
+        if worker is not None:
+            self._terminal_steers_left(worker)
         self._finish_checkpoint(worker or self._worker)
         self._expire_approvals(worker or self._worker)
         if worker is not None:

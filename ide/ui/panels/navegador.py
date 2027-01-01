@@ -164,9 +164,11 @@ class NavegadorPanel(QWidget):
         controls.addWidget(self.stop_button)
         controls.addWidget(self.revoke_button)
         controls.addStretch(1)
-        controls.addWidget(self.state_label)
         layout.addLayout(controls)
-        layout.addWidget(self.grants_label)
+        status = QHBoxLayout()      # its own row: beside the chat the buttons need the whole width
+        status.addWidget(self.state_label)
+        status.addWidget(self.grants_label, 1)
+        layout.addLayout(status)
         self.notice_label = QLabel("")
         self.notice_label.setWordWrap(True)
         self.notice_label.hide()

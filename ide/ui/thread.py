@@ -333,6 +333,7 @@ class AgentWorker(QThread):
             if iphone_host is not None and getattr(iphone_host, "available", False):
                 agent.tool_execution.iphone_enabled = True
                 agent.tool_execution.iphone_host = iphone_host
+            agent.tool_execution.terminal_host = getattr(self._controller, "terminal_host", None)
             manager = getattr(self._controller, "subagent_manager", None)
             if manager is not None:
                 from core.subagents import SubagentHost

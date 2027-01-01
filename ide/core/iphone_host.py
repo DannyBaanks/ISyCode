@@ -195,6 +195,8 @@ class IPhoneHost:
         self._client = client  # inyectable en tests (fake hub)
         self.client_injected = client is not None  # fake => sin MJPEG real
         self._clock = clock
+        #: El panel lo pone para enseñar lo que hace el agente: (texto, [(x, y), ...] en puntos).
+        self.on_agent = None
         self._lock = threading.Lock()
         self._mirroring = False
         self._stopped = False
@@ -304,6 +306,13 @@ class IPhoneHost:
             self._takeover = bool(takeover) and self._mirroring and not self._stopped
             if self._takeover:
                 self._waiting = False
+
+    def announce(self, text, points=()):
+        if self.on_agent is not None:
+            try:
+                self.on_agent(str(text)[:120], [(float(x), float(y)) for x, y in points])
+            except RuntimeError:
+                pass    # el panel ya se cerró
 
     def set_waiting(self, waiting: bool):
         with self._lock:

@@ -16,6 +16,8 @@ SHORTCUTS = (
     ("Vista", "Ctrl+2", "Vista Código + chat"),
     ("Vista", "Ctrl+B", "Mostrar u ocultar archivos"),
     ("Vista", "Ctrl+`", "Mostrar u ocultar cajón inferior"),
+    ("Vista", "Ctrl+Shift+B", "Abrir o cerrar el panel derecho"),
+    ("Vista", "Ctrl+3 / 4 / 5", "Navegador, iPhone o Terminal a la derecha"),
     ("Composer", "/", "Comandos slash con autocompletado"),
     ("Composer", "@", "Adjuntar archivo del workspace"),
     ("Composer", "!", "Shell bash2 con aprobación y recibo"),

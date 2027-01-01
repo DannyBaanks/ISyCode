@@ -27,7 +27,9 @@ NAMES = {"chat": "message-circle", "code": "code", "folder": "folder",
 
 @lru_cache(maxsize=512)
 def icon(name, color="#a9abb2", size=24):  # theme.TEXT_DIM
-    path = Path(__file__).parent / "assets" / "tabler" / (NAMES.get(name, "folder") + ".svg")
+    path = Path(__file__).parent / "assets" / "own" / (name + ".svg")     # drawn for this IDE: globe, phone
+    if name in NAMES or not path.is_file():
+        path = Path(__file__).parent / "assets" / "tabler" / (NAMES.get(name, "folder") + ".svg")
     source = path.read_bytes().replace(b"currentColor", color.encode("ascii"))
     pixmap = QPixmap(size * 2, size * 2)
     pixmap.fill(Qt.GlobalColor.transparent)

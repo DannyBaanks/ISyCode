@@ -28,6 +28,7 @@ from __future__ import annotations
 
 import errno
 import os
+import re
 import signal
 import struct
 import subprocess
@@ -47,6 +48,8 @@ except ImportError:  # pragma: no cover - Windows / unusual platforms
 __all__ = ["PtyShell", "PtyShellError", "is_supported", "default_shell"]
 
 _IS_POSIX = os.name == "posix" and pty is not None and fcntl is not None and termios is not None
+
+_ASKS_SECRET = re.compile(r"(?i)(passw|passphrase|contrase|clave|\bpin\b|c[oó]digo|verification code|\botp\b|token)[^\n]*[:?]\s*$")
 
 #: Bound on a single ``os.read`` so one chatty command cannot stall the loop.
 READ_CHUNK = 65536
@@ -282,6 +285,26 @@ class PtyShell:
         except (ProcessLookupError, PermissionError, OSError):
             return False
         return True
+
+    def hides_typing(self, last_line: str = "") -> bool:
+        """True while a program waits for something typed with the echo off (a password).
+
+        Canonical mode without echo is what ``sudo``, ``ssh`` and ``passwd`` set. A program that
+        draws its own line (an editor, a REPL, the shell itself) turns both off; there only the
+        words of its prompt tell, as happens with what runs inside ``sudo`` on its own tty.
+        """
+        fd = self._master
+        if fd is None or self._eof:
+            return False
+        try:
+            flags = termios.tcgetattr(fd)[3]
+        except (OSError, termios.error):
+            return False
+        if flags & termios.ECHO:
+            return False
+        if flags & termios.ICANON:
+            return True
+        return self._foreground_pgrp() != self.pid and bool(_ASKS_SECRET.search(last_line))
 
     def _foreground_pgrp(self) -> int | None:
         if self._master is None:

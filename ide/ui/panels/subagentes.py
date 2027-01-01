@@ -1,6 +1,6 @@
 """Panel Subagentes: selección GUI + tarjetas de hijos en vivo.
 
-Avanzado→Subagentes. Lanzar desde aquí es acto humano explícito; el hijo
+Panel Subagentes. Lanzar desde aquí es acto humano explícito; el hijo
 corre con aprobaciones denegadas (lee/busca, no escribe ni ejecuta sin
 tarjeta del padre agente). Los lanzados por el agente piden tarjeta cada
 vez (kind=subagent, nunca auto) y sus acciones sensibles vuelven a pedir.

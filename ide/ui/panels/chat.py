@@ -2018,7 +2018,7 @@ class ChatPanel(QWidget):
     BAY_MIN_HEIGHT = 520
 
     def _fit_controls(self, width):
-        narrow = width < 670
+        narrow = width < 745     # with "Detener" on, the row needs this; two rows also beside the right panel
         if narrow != self._split_controls:
             source, dest = ((self.composer_controls, self.mode_row) if narrow
                             else (self.mode_row, self.composer_controls))

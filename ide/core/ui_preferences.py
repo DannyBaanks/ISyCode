@@ -13,10 +13,23 @@ class UiPreferences:
         "last_workspace": "",
         "github_auto_verify": None,
         "animations": "auto",  # auto follows the system; full, still (no movement) or off
+        "side_open": False,     # right panel: browser, iPhone and terminal
+        "side_tab": "Navegador",
+        "side_width": 480,
+        "terminal_tell": True,      # tell the agent when a command of the person finishes
+        "terminal_output": False,   # and send it what the command printed
         "max_turns": 0,  # 0 = sin límite (libre por defecto); 1..1000 = límite explícito
     }
 
     motion_levels = ("auto", "full", "still", "off")
+    side_tabs = ("Navegador", "iPhone", "Terminal")
+
+    def _side_ok(self, key, value) -> bool:
+        if key == "side_tab":
+            return value in self.side_tabs
+        if key == "side_width":
+            return type(value) is int and 300 <= value <= 2400
+        return type(value) is bool
 
     def __init__(self):
         self.path = state_home() / "appearance.json"
@@ -44,6 +57,9 @@ class UiPreferences:
             values["animations"] = data["animations"]
         if type(data.get("max_turns")) is int and 0 <= data["max_turns"] <= 1000:
             values["max_turns"] = data["max_turns"]
+        for key in ("side_open", "side_tab", "side_width", "terminal_tell", "terminal_output"):
+            if key in data and self._side_ok(key, data[key]):
+                values[key] = data[key]
         return values
 
     def save(self, **updates):
@@ -52,6 +68,8 @@ class UiPreferences:
             for key, value in updates.items():
                 if key not in self.defaults:
                     raise ValueError("Preferencia desconocida.")
+                if key.startswith(("side_", "terminal_")) and not self._side_ok(key, value):
+                    raise ValueError("Preferencia del panel derecho no válida.")
                 if key == "view" and value not in {"conversation", "code"}:
                     raise ValueError("Vista no válida.")
                 if key == "editor_font_size" and (type(value) is not int or not 9 <= value <= 24):
