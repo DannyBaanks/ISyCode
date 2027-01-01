@@ -146,14 +146,19 @@ propio proveedor o un modelo local que mantiene y repara ISyCode. Ábrelo con
 
 ## ISyCode IDE (escritorio)
 
-Además de la TUI en terminal, ISyCode incluye **ISyCode IDE v1.0.0**, una
+Además de la TUI en terminal, ISyCode incluye **ISyCode IDE v1.1.0**, una
 aplicación nativa de escritorio (Qt6) con chat en columna de lectura, editor de
 código con diffs aprobables, terminal PTY integrada, panel de **ISyMCP Hub**,
 adjuntos universales con visión en 1 paso (`FlowSight`), selector
 **PLAN / CODER** y recibos de evidencia estructurados. El selector de modelo
 muestra el icono de cada marca (Claude, GPT, Gemini, DeepSeek y más).
 
-![ISyCode IDE v1.0.0: conversación, editor de código y tarjeta de aprobación de diff](docs/screenshots/2026-12-24-ide-v1/01-ide-v1.png)
+![ISyCode IDE con conversación, editor de código y tarjeta de aprobación de diff](docs/screenshots/2026-12-24-ide-v1/01-ide-v1.png)
+
+En 1.1.0 puedes revisar un [plan y su cola](docs/plan-cola-ide.md), delegar
+[tareas acotadas](docs/subagentes-ide.md) y revisar cambios por turno en
+[Checkpoints](docs/checkpoints-ide.md). El [navegador integrado](docs/navegador-ide.md)
+usa una sesión efímera. El [panel de iPhone](docs/iphone-ide.md) requiere una conexión configurada.
 
 ### Git y GitHub sin salir del IDE
 
@@ -189,7 +194,7 @@ terminal: primero comprueba sin instalar y solo actualiza si aceptas.
 
 ### Descargar binarios (Windows, Linux y macOS)
 
-En [Releases](https://github.com/DannyBaanks/ISyCode/releases) busca la **versión preliminar conjunta** de ISyCode TUI e IDE. La insignia Latest apunta al último lanzamiento estable. Descarga el archivo de tu plataforma y compara su SHA-256 con `SHA256SUMS.txt`.
+En [Releases](https://github.com/DannyBaanks/ISyCode/releases) busca **ISyCode TUI 1.0.0rc4 + IDE 1.1.0** con la etiqueta **Pre-release**. La insignia Latest apunta al último lanzamiento estable. Descarga el archivo de tu plataforma y compara su SHA-256 con `SHA256SUMS.txt`.
 
 Para la **terminal**, elige `isycode-<versión>-windows-x86_64.exe`, el binario Linux x64, su AppImage o su .deb, o el .pkg o .tar.gz de macOS Apple Silicon. Para el **IDE**, elige un archivo de esta tabla.
 
@@ -229,7 +234,7 @@ Más detalle en [ide/GUIA.md](ide/GUIA.md) y [ide/README.md](ide/README.md).
 
 ## Estado
 
-**TUI 1.0.0rc3** e **ISyCode IDE 1.0.0** en esta rama. Más de
+**TUI 1.0.0rc4** e **ISyCode IDE 1.1.0** en esta rama. Más de
 **4,200 pruebas automáticas** en CI (3,900+ en la TUI y núcleo sobre
 **Linux, Windows y macOS**, más 330+ en ISyCode IDE). La versión final espera
 la prueba de usabilidad con 5 personas (gate **G9-05**,

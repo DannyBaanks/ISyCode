@@ -132,4 +132,34 @@ SCREENS = {
         Action("Comando siguiente", "call", "history_down"),
         Action("Ver procesos", "page", "Procesos"),
     ),
+    "Plan y cola": (
+        Action("Nueva tarea", "focus", "new_task"),
+        Action("Encolar un mensaje", "focus", "new_prompt"),
+        Action("Aprobar plan", "click", "approve_button"),
+    ),
+    "Subagentes": (
+        Action("Escribir la tarea", "focus", "task_input"),
+        Action("Lanzar subagente", "click", "launch_button"),
+        Action("Cancelar todos", "click", "cancel_all_button"),
+    ),
+    "Checkpoints": (
+        Action("Actualizar", "click", "refresh_button"),
+        Action("Deshacer el turno elegido", "click", "undo_button"),
+        Action("Rehacer el turno elegido", "click", "redo_button"),
+    ),
+    "Navegador": (
+        Action("Escribir una dirección", "focus", "address"),
+        Action("Recargar", "click", "reload_button"),
+        Action("Tomar o devolver el control", "click", "takeover_button"),
+        Action("Detener", "click", "stop_button"),
+    ),
+    "iPhone": (
+        Action("Iniciar o detener el espejo", "click", "mirror_button"),
+        Action("Tomar o devolver el control", "click", "takeover_button"),
+        Action("Detener", "click", "stop_button"),
+    ),
+    "ishyp": (Action("Comprobar de nuevo", "click", "refresh_button"), Action("Ver sistemas", "page", "Sistemas")),
+    "Casos/Audit": (Action("Comprobar de nuevo", "click", "refresh_button"), Action("Ver evidencia", "page", "Evidence")),
+    "Hive/isymem": (Action("Comprobar de nuevo", "click", "refresh_button"), Action("Ver memoria", "page", "Resident")),
+    "GUS": (Action("Comprobar de nuevo", "click", "refresh_button"), Action("Ver sistemas", "page", "Sistemas")),
 }

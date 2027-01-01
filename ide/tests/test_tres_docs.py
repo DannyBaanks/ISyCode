@@ -9,7 +9,7 @@ def test_tres_documentos(tmp_path):
     assert "Documento 1" in s and "Regla del proyecto" in s
     assert "Documento 2" in s and "recall" in s and "handoffs" in s.lower()
     assert "Documento 3" in s and "isymcp(accion=\"buscar\"" in s and "isymcp(accion=\"usar\"" in s
-    for raiz in ("buscar", "leer", "editar", "ejecutar", "git", "isymem", "isymcp", "sistemas"):
+    for raiz in ("buscar", "leer", "editar", "ejecutar", "git", "isymem", "isymcp", "sistemas", "navegador"):
         assert raiz in s
     assert "tool_guide" not in s and "inputSchema" not in s
 

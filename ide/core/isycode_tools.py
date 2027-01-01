@@ -11,6 +11,7 @@ import asyncio
 import hashlib
 import json
 import os
+import re
 import shutil
 import socket
 import stat
@@ -36,9 +37,18 @@ READONLY_ISYCODE_TOOLS = {
     "isycode_mcp_servers",
     "isycode_mcp_discover",
     "isycode_mcp_describe",
+    "isycode_mcp_chain",
     "isycode_motor",
     "isycode_attachment_inspect",
     "isycode_see_image",
+    "isycode_browser_read",
+    "isycode_browser_state",
+    "isycode_iphone_status",
+    "isycode_iphone_elements",
+    "isycode_subagent_list",
+    "isycode_subagent_status",
+    "isycode_subagent_result",
+    "isycode_plan_view",
 }
 
 MUTATING_ISYCODE_TOOLS = {
@@ -48,6 +58,22 @@ MUTATING_ISYCODE_TOOLS = {
     "isycode_delete_file",
     "isycode_mcp_execute",
     "isycode_isymem_note",
+    "isycode_browser_open",
+    "isycode_browser_click",
+    "isycode_browser_type",
+    "isycode_browser_screenshot",
+    "isycode_browser_close",
+    "isycode_iphone_screenshot",
+    "isycode_iphone_tap",
+    "isycode_iphone_tap_element",
+    "isycode_iphone_swipe",
+    "isycode_iphone_type",
+    "isycode_iphone_button",
+    "isycode_iphone_launch",
+    "isycode_subagent_launch",
+    "isycode_subagent_cancel",
+    "isycode_plan_propose",
+    "isycode_plan_update",
 }
 
 ALL_ISYCODE_TOOLS = READONLY_ISYCODE_TOOLS | MUTATING_ISYCODE_TOOLS
@@ -483,6 +509,40 @@ async def execute_isycode_readonly_tool(workspace: Path, name: str, arguments: d
                 return ExecutionResult(False, stderr=resp.get("error", "Error obteniendo schema en ISyMCP Hub."), returncode=1, error_code="ISYMCP_HUB_ERROR")
             return ExecutionResult(True, stdout=_bounded(resp.get("text", "")))
 
+        if name == "isycode_mcp_chain":
+            steps = arguments.get("steps")
+            select = arguments.get("select")
+            if not isinstance(steps, list) or not 1 <= len(steps) <= 16:
+                raise ProposalError("INVALID_ARGUMENTS: cadena requiere steps[1..16].")
+            flat = []
+            for step in steps:
+                flat.extend(step if isinstance(step, list) else [step])
+            if not flat or len(flat) > 16 or any(not isinstance(x, dict) or not str(x.get("id") or "").strip() or not str(x.get("server") or "").strip() or not str(x.get("tool") or "").strip() or not isinstance(x.get("arguments") or {}, dict) for x in flat):
+                raise ProposalError("INVALID_ARGUMENTS: cada paso requiere id, server, tool y arguments objeto.")
+            if select is not None and not isinstance(select, dict):
+                raise ProposalError("INVALID_ARGUMENTS: select debe ser objeto.")
+            # Models often write "$ref:a.x" or select "a.x"; normalize to hub form.
+            def norm(value):
+                if isinstance(value, str) and value.startswith("$ref:"):
+                    return {"$ref": re.sub(r"\[(\d+)\]", r".\1", value[5:])}
+                if isinstance(value, list):
+                    return [norm(x) for x in value]
+                if isinstance(value, dict):
+                    return {k: norm(v) for k, v in value.items()}
+                return value
+            steps = norm(steps)
+            if isinstance(select, dict):
+                ids = {str(x.get("id")) for x in flat}
+                select = {k: ({"$ref": v} if isinstance(v, str) and v.split('.', 1)[0] in ids else norm(v)) for k, v in select.items()}
+            plan = json.dumps({"steps": steps, "select": select}, ensure_ascii=False)
+            if len(plan.encode("utf-8")) > 65_536:
+                raise ProposalError("ARGUMENTS_TOO_LARGE: la cadena supera 64 KiB.")
+            from core.isymcp_hub_client import ISyMCPHubClient
+            resp = await ISyMCPHubClient().execute_chain(steps, select)
+            if not resp.get("ok"):
+                return ExecutionResult(False, stderr=_bounded(resp.get("error") or resp.get("text") or "Error en ExecuteChain."), returncode=1, error_code="ISYMCP_CHAIN_ERROR")
+            return ExecutionResult(True, stdout=_bounded(resp.get("text", "")))
+
         if name == "isycode_motor":
             from core.isycode_motors import run_isycode_motor
             res = await run_isycode_motor(root, arguments)
@@ -729,6 +789,29 @@ def execute_isycode_mutating_tool(
             return ExecutionResult(True, stdout=f"Archivo eliminado: {rel}")
     return ExecutionResult(False, stderr=f"INVALID_TOOL: {name}", returncode=1, error_code="INVALID_TOOL")
 
+
+CHAIN_ONLY_MCP_TOOLS = {"process_top", "process_get", "equipo_leer"}
+
+
+async def mcp_chain_required(server: str, tool: str) -> bool:
+    """True when hub metadata says this MCP call is a read: ExecuteChain only."""
+    if tool in CHAIN_ONLY_MCP_TOOLS:
+        return True
+    from core.isymcp_hub_client import ISyMCPHubClient
+    resp = await ISyMCPHubClient().describe(server, tool)
+    if not resp.get("ok"):
+        return False
+    try:
+        data = json.loads(resp.get("text") or "{}")
+    except ValueError:
+        return False
+    info = data.get("tool") if isinstance(data, dict) else None
+    if not isinstance(info, dict):
+        return False
+    annotations = info.get("annotations") if isinstance(info.get("annotations"), dict) else {}
+    if annotations.get("readOnlyHint") is True and annotations.get("destructiveHint") is not True:
+        return True
+    return str(info.get("description") or "").lstrip().lower().startswith(("solo lectura", "read-only", "read only"))
 
 async def execute_isycode_mcp_tool(
     workspace: Path,

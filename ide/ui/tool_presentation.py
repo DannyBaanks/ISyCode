@@ -8,6 +8,8 @@ from __future__ import annotations
 import json
 import shlex
 
+from core import bash2
+
 BROAD_GLOBS = {"**/*", "**", "*", "./**/*", "./*"}
 TITLES = {"project_tree": "Árbol del proyecto", "read": "Leer archivo",
           "write": "Crear archivo", "edit": "Editar archivo", "glob": "Buscar archivos",
@@ -24,10 +26,92 @@ TITLES = {"project_tree": "Árbol del proyecto", "read": "Leer archivo",
           "isycode_mcp_servers": "Servidores de ISyMCP",
           "isycode_mcp_discover": "Buscar en ISyMCP",
           "isycode_mcp_describe": "Ver herramienta de ISyMCP",
-          "isycode_mcp_execute": "Usar ISyMCP",
+          "isycode_mcp_execute": "Usar ISyMCP", "isycode_mcp_chain": "Cadena ISyMCP",
           "isycode_mkdir": "Crear carpeta",
           "isycode_move_file": "Mover archivo",
-          "isycode_delete_file": "Eliminar archivo"}
+          "isycode_delete_file": "Eliminar archivo",
+          "isycode_browser_open": "Abrir en navegador",
+          "isycode_browser_read": "Leer página (snapshot)",
+          "isycode_browser_click": "Click en navegador",
+          "isycode_browser_type": "Escribir en navegador",
+          "isycode_browser_state": "Estado del navegador",
+          "isycode_browser_screenshot": "Captura del navegador",
+          "isycode_browser_close": "Cerrar pestaña del navegador",
+          "isycode_iphone_status": "Estado del iPhone",
+          "isycode_iphone_elements": "Elementos del iPhone",
+          "isycode_iphone_screenshot": "Captura del iPhone",
+          "isycode_iphone_tap": "Tap en el iPhone",
+          "isycode_iphone_tap_element": "Tap a elemento del iPhone",
+          "isycode_iphone_swipe": "Swipe en el iPhone",
+          "isycode_iphone_type": "Escribir en el iPhone",
+          "isycode_iphone_button": "Botón del iPhone",
+          "isycode_iphone_launch": "Abrir app en el iPhone",
+          "isycode_subagent_launch": "Lanzar subagente",
+          "isycode_subagent_list": "Listar subagentes",
+          "isycode_subagent_status": "Estado del subagente",
+          "isycode_subagent_cancel": "Cancelar subagente",
+          "isycode_subagent_result": "Resultado del subagente",
+          "isycode_plan_view": "Ver el plan", "isycode_plan_propose": "Proponer un plan",
+          "isycode_plan_update": "Avanzar el plan", "isycode_motor": "Motor guiado",
+          "isycode_attachment_inspect": "Leer adjunto", "isycode_see_image": "Ver imagen",
+          "isycode_rmdir": "Quitar carpeta"}
+# Danny's compact prefixes: ASCII only, no emoji. The kind is presentation
+# only; policy still sees the real tool name and arguments.
+TOOL_KINDS = {
+    "EXECUTE": ("[>]", {"bash", "host_bash", "run_command", "verify", "python",
+                     "isycode_browser_open", "isycode_browser_click", "isycode_browser_type",
+                     "isycode_browser_close", "isycode_iphone_tap", "isycode_iphone_tap_element",
+                     "isycode_iphone_swipe", "isycode_iphone_type", "isycode_iphone_button",
+                     "isycode_iphone_launch", "isycode_subagent_launch",
+                     "isycode_subagent_cancel"}),
+    "READ": ("[=]", {"read", "project_tree", "glob", "grep", "resident_query", "resident_scan",
+                     "isycode_git_status", "isycode_git_diff", "isycode_git_log", "isycode_worktrees",
+                     "isycode_isymem_recall", "isycode_mcp_servers", "isycode_mcp_discover",
+                     "isycode_mcp_describe", "isycode_attachment_inspect", "isycode_see_image",
+                     "isycode_github_ci", "isycode_browser_read", "isycode_browser_state",
+                     "isycode_browser_screenshot", "isycode_iphone_status",
+                     "isycode_iphone_elements", "isycode_iphone_screenshot",
+                     "isycode_subagent_list", "isycode_subagent_status",
+                     "isycode_subagent_result"}),
+    "WRITE": ("[+/-]", {"write", "edit", "isycode_mkdir", "isycode_rmdir", "isycode_move_file",
+                         "isycode_delete_file", "isycode_isymem_note"}),
+    "CHAIN": ("[->]", {"isycode_mcp_chain"}),
+    "PLAN": ("[#]", {"isycode_plan_view", "isycode_plan_propose", "isycode_plan_update"}),
+    "MCP": ("[*]", {"isycode_mcp_execute", "isycode_motor"}),
+}
+KIND_ORDER = ("EXECUTE", "READ", "WRITE", "CHAIN", "PLAN", "MCP", "OTHER")
+
+
+def classify_tool(name, arguments=None):
+    """Return (kind, ascii_icon) for the compact summary/filter row."""
+    args = arguments if isinstance(arguments, dict) else {}
+    command = str(args.get("command") or "")
+    if name in {"bash", "host_bash"} and "bash2" in command:
+        return "EXECUTE", "[>2]"
+    if name == "isycode_mcp_execute" and str(args.get("tool") or "") == "executechain":
+        return "CHAIN", "[->]"
+    for kind in KIND_ORDER[:-1]:
+        icon, names = TOOL_KINDS[kind]
+        if name in names or (kind == "EXECUTE" and str(name).startswith("local_")):
+            return kind, icon
+    return "OTHER", "[?]"
+
+
+def tool_prefix(name, arguments=None):
+    kind, icon = classify_tool(name, arguments)
+    return f"{icon} {kind}"
+
+
+def compact_tool_summary(cards):
+    """One line: '1 [>] EXECUTE · 2 [=] READ · 3 [+/-] WRITE'."""
+    counts = {}
+    for name, arguments in cards:
+        kind, icon = classify_tool(name, arguments)
+        prev_count, prev_icon = counts.get(kind, (0, icon))
+        # Keep the [>2] marker when any EXECUTE in the group ran via bash2.
+        counts[kind] = (prev_count + 1, "[>2]" if "[>2]" in (prev_icon, icon) else icon)
+    return " · ".join(f"{counts[k][0]} {counts[k][1]} {k}" for k in KIND_ORDER if k in counts)
+
 ERRORS = {"FILE_NOT_FOUND": "no encontrado", "PROJECT_PATH_NOT_FOUND": "no encontrada",
           "PATH_NOT_FOUND": "no encontrada", "NOT_A_DIRECTORY": "no es una carpeta",
           "NOT_A_FILE": "no es un archivo", "PROJECT_PATH_EXCLUDED": "excluida de la vista",
@@ -65,6 +149,7 @@ def present_tool(name, arguments, result=None):
     args = arguments if isinstance(arguments, dict) else {}
     directory = name == "project_tree" or (name == "glob" and isinstance(args.get("pattern"), str) and args["pattern"] in BROAD_GLOBS)
     title = "Árbol del proyecto" if directory else TITLES.get(name, compact(name, 60))
+    title = tool_prefix(name, args) + " · " + title
     path = compact(args.get("path", "."))
     if directory:
         subject = "Carpeta: " + ("raíz del proyecto" if path in {".", ""} else path)
@@ -83,7 +168,10 @@ def present_tool(name, arguments, result=None):
         command = shlex.join(argv) if isinstance(argv, list) and all(isinstance(x, str) for x in argv) else "argumentos recibidos en formato no válido"
         subject = "Comando: " + compact(command)
     elif name in {"bash", "host_bash"}:
-        subject = "$ " + compact(args.get("command", ""), 300)
+        command = str(args.get("command", ""))
+        inside = bash2.unwrap(command)
+        command = command if inside is None else inside
+        subject = "$ " + compact(command, 300)
     else:
         subject = title + (" · " + compact(args.get("target")) if args.get("target") else "")
     if result is None:

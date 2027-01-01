@@ -14,7 +14,7 @@ from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (QAbstractItemView, QCheckBox, QDialog,
                                 QFormLayout, QHBoxLayout, QHeaderView,
                                 QLabel, QLineEdit, QMessageBox,
-                                QPlainTextEdit, QPushButton, QTabWidget, QTableWidget, QTableWidgetItem,
+                                QPlainTextEdit, QPushButton, QTabWidget, QTableWidgetItem,
                                 QTextBrowser, QTreeWidget, QTreeWidgetItem, QVBoxLayout,
                                 QWidget)
 
@@ -58,6 +58,30 @@ TOOL_SUMMARIES_ES = {
     "isycode_rmdir": "Borra una carpeta vacía del proyecto (te pide aprobación).",
     "isycode_move_file": "Mueve o renombra un archivo del proyecto (te pide aprobación).",
     "isycode_delete_file": "Borra un archivo del proyecto (te pide aprobación).",
+    "isycode_browser_open": "Abre una URL en una pestaña del navegador embebido (grant por pestaña+origen, te pide aprobación).",
+    "isycode_browser_read": "Lee el snapshot de una pestaña aprobada, con refs para click/escribir.",
+    "isycode_browser_click": "Click en una pestaña del navegador (te pide aprobación cada vez).",
+    "isycode_browser_type": "Escribe en una pestaña del navegador (te pide aprobación; passwords denegados).",
+    "isycode_browser_state": "Lista pestañas, control y grants del navegador embebido.",
+    "isycode_browser_screenshot": "Captura una pestaña aprobada como imagen efímera para el modelo (te pide aprobación cada vez; campos sensibles enmascarados).",
+    "isycode_browser_close": "Cierra una pestaña del navegador y revoca sus grants (te pide aprobación).",
+    "isycode_iphone_status": "Estado del iPhone real (WDA/foreground/pantalla); sesión de espejo iniciada por ti y grant por conversación.",
+    "isycode_iphone_elements": "Elementos con texto en pantalla del iPhone (solo lectura con grant; apps sensibles bloqueadas).",
+    "isycode_iphone_screenshot": "Captura del iPhone como imagen efímera para el modelo (te pide aprobación cada vez, nunca auto).",
+    "isycode_iphone_tap": "Tap en un punto del iPhone real (te pide aprobación cada vez).",
+    "isycode_iphone_tap_element": "Tap a un elemento por su texto en el iPhone (te pide aprobación cada vez).",
+    "isycode_iphone_swipe": "Swipe en el iPhone real (te pide aprobación cada vez).",
+    "isycode_iphone_type": "Escribe en el campo enfocado del iPhone (te pide aprobación; secretos denegados).",
+    "isycode_iphone_button": "Botón Home/volumen del iPhone (te pide aprobación; lock fuera del MVP).",
+    "isycode_iphone_launch": "Abre una app en el iPhone (te pide aprobación; Gmail/banca/ajustes denegados).",
+    "isycode_plan_view": "Lee el plan/tareas visible de esta conversación y su aprobación.",
+    "isycode_plan_propose": "Propone un plan borrador; el humano lo edita/aprueba en Plan y cola. No ejecuta nada.",
+    "isycode_plan_update": "Actualiza el estado de una tarea del plan aprobado (pending/in_progress/done/blocked/cancelled).",
+    "isycode_subagent_launch": "Lanza un subagente acotado en segundo plano (te pide aprobación cada vez, nunca auto; sin heredar navegador/iPhone).",
+    "isycode_subagent_list": "Lista los subagentes de esta conversación con estado y uso.",
+    "isycode_subagent_status": "Estado de un subagente por id.",
+    "isycode_subagent_cancel": "Cancela un subagente (te pide aprobación).",
+    "isycode_subagent_result": "Resultado final de un subagente terminado.",
 }
 
 
@@ -141,7 +165,7 @@ class ToolsPanel(QWidget):
         mgmt_top.addWidget(add_tool_btn)
         mgmt_layout.addLayout(mgmt_top)
 
-        self.table = QTableWidget(0, 4)
+        self.table = theme.data_table(0, 4)
         self.table.setHorizontalHeaderLabels(["Activa", "Nombre", "Tipo", "Descripción"])
         self.table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
         self.table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
@@ -170,7 +194,7 @@ class ToolsPanel(QWidget):
         eco_top.addWidget(self.eco_refresh_btn)
         eco_layout.addLayout(eco_top)
 
-        self.eco_table = QTableWidget(0, 4)
+        self.eco_table = theme.data_table(0, 4)
         self.eco_table.setHorizontalHeaderLabels(["Herramienta", "Estado", "Ruta / Endpoint", "Descripción"])
         self.eco_table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
         self.eco_table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)

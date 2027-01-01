@@ -69,9 +69,20 @@ def _raise_existing(name: str) -> bool:
     return True
 
 
+def use_spanish(app):
+    """Qt's own dialogs (Yes, Cancel, Open…) speak the language of the IDE."""
+    from PySide6.QtCore import QLibraryInfo, QTranslator
+    translator = QTranslator(app)
+    if translator.load("qtbase_es", QLibraryInfo.path(QLibraryInfo.LibraryPath.TranslationsPath)):
+        app.installTranslator(translator)
+    return translator
+
+
 def main(workspace: str | Path | None = None) -> int:
     app = QApplication(sys.argv)
+    from isycode_ide import __version__
     app.setApplicationName("ISyCode IDE")
+    app.setApplicationVersion(__version__)
     app.setDesktopFileName("isycode-ide")
     app.setOrganizationName("ISyCo")
     
@@ -82,6 +93,7 @@ def main(workspace: str | Path | None = None) -> int:
     from ui.theme import apply_theme
 
     apply_theme(app)
+    use_spanish(app)
 
     explicit = workspace or (sys.argv[1] if len(sys.argv) > 1 else None)
     working_dir = resolve_initial_workspace(explicit)

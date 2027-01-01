@@ -25,7 +25,9 @@ class GoogleProvider(BaseProvider):
                 for call in response.tool_calls or []]
         return [{"role": "assistant", "content": response.content, "provider_parts": copy.deepcopy(parts)},
                 *[{"role": "tool", "name": calls[item["tool_call_id"]], "tool_call_id": item["tool_call_id"],
-                   "content": item["content"]} for item in results]]
+                   "content": item["content"],
+                   **({"images": item["images"]} if item.get("images") else {})}
+                  for item in results]]
 
     def _payload(self, messages, tools):
         contents, system = [], []
@@ -38,6 +40,10 @@ class GoogleProvider(BaseProvider):
                 raise ValueError("Rol no soportado por Gemini.")
             if role == "tool":
                 parts = [{"functionResponse": {"name": message["name"], "response": {"result": message["content"]}}}]
+                for image in message.get("images") or []:
+                    parts.append({"inlineData": {
+                        "mimeType": image.get("media_type", "image/png"),
+                        "data": image["data"]}})
             elif "provider_parts" in message:
                 parts = copy.deepcopy(message["provider_parts"])
             else:

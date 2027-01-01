@@ -97,17 +97,21 @@ def test_history_fits_small_laptop_with_wide_tools_hidden(menu, qtbot):
     assert panel.isVisible()
 
 
-def test_local_filter_preserves_collapse_and_pr_link(menu, monkeypatch):
+def test_local_filter_preserves_collapse_and_pr_link(menu, monkeypatch, qtbot):
     win, panel, first, second = menu
     headers(panel)[1].click()
     monkeypatch.setattr(panel, "_groups", lambda: pytest.fail("filter reopened databases"))
     panel.search.setText("FIX/SESION")
+    qtbot.waitUntil(lambda: not panel._search_timer.isActive())
     assert titles(panel) == ["Otro"]
     panel.search.setText("PR #24")
+    qtbot.waitUntil(lambda: not panel._search_timer.isActive())
     assert panel.findChild(QPushButton, "conversationPrChip").text() == "PR #24"
     panel.search.setText("nada parecido")
+    qtbot.waitUntil(lambda: not panel._search_timer.isActive())
     assert not titles(panel) and not panel.hint.isHidden()
     panel.search.clear()
+    qtbot.waitUntil(lambda: not panel._search_timer.isActive())
     assert "Otro" not in titles(panel)
     assert headers(panel)[1].text().startswith("▸")
 
@@ -156,6 +160,7 @@ def test_new_draft_at_end_then_first_send(qapp, qtbot, tmp_path, monkeypatch):
     qtbot.wait(30)
     headers(panel)[1].click()
     panel.search.setText("Beta")
+    qtbot.waitUntil(lambda: not panel._search_timer.isActive())
     panel.findChild(QPushButton, "newInFolder").click()
     assert win.controller.working_dir == second
     win.chat.input.setPlainText("pendiente")

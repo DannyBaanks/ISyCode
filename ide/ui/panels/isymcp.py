@@ -26,13 +26,13 @@ from PySide6.QtWidgets import (
     QPushButton,
     QSplitter,
     QTabWidget,
-    QTableWidget,
     QTableWidgetItem,
     QVBoxLayout,
     QWidget,
 )
 
 from ui.widgets import enable_on_selection, format_command, mono_font
+from ..background import ask
 
 
 def _mcp_config_path() -> Path:
@@ -161,7 +161,8 @@ class ISyMCPControlPanel(QWidget):
         title = QLabel("ISyMCP Hub")
         title.setObjectName("pageTitle")
         title_box.addWidget(title)
-        sub = QLabel("Panel de control nativo: servidores MCP, Skills y conectores del ecosistema ISyCo")
+        sub = QLabel("Los cambios en servidores, skills, hooks y memoria requieren tu aprobación y dejan un recibo.")
+        sub.setWordWrap(True)
         sub.setObjectName("pageSubtitle")
         title_box.addWidget(sub)
         hdr.addLayout(title_box, 1)
@@ -212,7 +213,11 @@ class ISyMCPControlPanel(QWidget):
         m_top = QHBoxLayout()
         self.mcp_path_label = QLabel("")
         theme.set_role(self.mcp_path_label, "muted")
-        m_top.addWidget(self.mcp_path_label, 1)
+        self.mcp_path_label.setWordWrap(True)
+        self.mcp_path_label.setTextFormat(Qt.TextFormat.PlainText)
+        self.mcp_path_label.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        m_lay.addWidget(self.mcp_path_label)
+        m_top.addStretch(1)
         add_mcp_btn = QPushButton("Añadir servidor")
         add_mcp_btn.setProperty("variant", "primary")
         add_mcp_btn.clicked.connect(self._add_mcp_server)
@@ -222,6 +227,16 @@ class ISyMCPControlPanel(QWidget):
         del_mcp_btn.setToolTip("Quita el servidor seleccionado de mcp.json (se guarda copia .bak)")
         del_mcp_btn.clicked.connect(self._remove_mcp_server)
         m_top.insertWidget(1, del_mcp_btn)
+        self.mcp_discover_btn = QPushButton("Descubrir tools")
+        self.mcp_discover_btn.clicked.connect(self._discover_mcp_tools)
+        m_top.addWidget(self.mcp_discover_btn)
+        self.mcp_toggle_btn = QPushButton("Activar/Desactivar")
+        self.mcp_toggle_btn.clicked.connect(self._toggle_mcp_server)
+        m_top.addWidget(self.mcp_toggle_btn)
+        self.mcp_permission_btn = QPushButton("Permiso: ask/deny")
+        self.mcp_permission_btn.setToolTip("deny bloquea isymcp(usar/cadena) para este servidor en este workspace")
+        self.mcp_permission_btn.clicked.connect(self._toggle_mcp_permission)
+        m_top.addWidget(self.mcp_permission_btn)
         m_lay.addLayout(m_top)
 
         self.mcp_warning_banner = QLabel("")
@@ -231,8 +246,8 @@ class ISyMCPControlPanel(QWidget):
         self.mcp_warning_banner.hide()
         m_lay.addWidget(self.mcp_warning_banner)
 
-        self.mcp_table = QTableWidget(0, 4)
-        self.mcp_table.setHorizontalHeaderLabels(["Servidor", "Transporte", "Comando / URL", "Estado"])
+        self.mcp_table = theme.data_table(0, 6, "Este proyecto todavía no tiene servidores MCP propios. Los de ISyMCP ya funcionan sin agregarlos aquí.")
+        self.mcp_table.setHorizontalHeaderLabels(["Servidor", "Transporte", "Comando / URL", "Estado", "Permiso", "Tools"])
         self.mcp_table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
         self.mcp_table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
         mhdr = self.mcp_table.horizontalHeader()
@@ -240,9 +255,19 @@ class ISyMCPControlPanel(QWidget):
         mhdr.setSectionResizeMode(1, QHeaderView.ResizeMode.ResizeToContents)
         mhdr.setSectionResizeMode(2, QHeaderView.ResizeMode.Stretch)
         mhdr.setSectionResizeMode(3, QHeaderView.ResizeMode.ResizeToContents)
+        mhdr.setSectionResizeMode(4, QHeaderView.ResizeMode.ResizeToContents)
+        mhdr.setSectionResizeMode(5, QHeaderView.ResizeMode.ResizeToContents)
         self.mcp_table.setAlternatingRowColors(True)
         self.mcp_table.setShowGrid(False)
-        m_lay.addWidget(self.mcp_table, stretch=1)
+        m_split = QSplitter(Qt.Orientation.Vertical)
+        m_split.addWidget(self.mcp_table)
+        self.mcp_tools_preview = QPlainTextEdit()
+        self.mcp_tools_preview.setReadOnly(True)
+        theme.set_role(self.mcp_tools_preview, "mono")
+        self.mcp_tools_preview.setPlaceholderText("Selecciona un servidor y pulsa Descubrir tools. Pedirá aprobación: puede arrancar el servidor y consume contexto.")
+        m_split.addWidget(self.mcp_tools_preview)
+        m_split.setSizes([420, 180])
+        m_lay.addWidget(m_split, stretch=1)
         enable_on_selection(self.mcp_table, del_mcp_btn)
         self.tabs.addTab(mcp_page, "Servidores MCP")
 
@@ -263,17 +288,22 @@ class ISyMCPControlPanel(QWidget):
         add_skill_btn.setProperty("variant", "primary")
         add_skill_btn.clicked.connect(self._add_skill)
         sk_top.addWidget(add_skill_btn)
+        self.skill_toggle_btn = QPushButton("Activar/Desactivar")
+        self.skill_toggle_btn.setToolTip("Las skills activas entran al system prompt del siguiente turno (máx. 8, sin autoridad nueva)")
+        self.skill_toggle_btn.clicked.connect(self._toggle_skill)
+        sk_top.addWidget(self.skill_toggle_btn)
         sk_lay.addLayout(sk_top)
 
         sk_split = QSplitter(Qt.Orientation.Horizontal)
-        self.skills_table = QTableWidget(0, 3)
-        self.skills_table.setHorizontalHeaderLabels(["Skill", "Origen", "Descripción"])
+        self.skills_table = theme.data_table(0, 4, "No hay skills en este proyecto. Crea una y el agente la leerá cuando la actives.")
+        self.skills_table.setHorizontalHeaderLabels(["Activa", "Skill", "Origen", "Descripción"])
         self.skills_table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
         self.skills_table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
         shdr = self.skills_table.horizontalHeader()
         shdr.setSectionResizeMode(0, QHeaderView.ResizeMode.ResizeToContents)
         shdr.setSectionResizeMode(1, QHeaderView.ResizeMode.ResizeToContents)
-        shdr.setSectionResizeMode(2, QHeaderView.ResizeMode.Stretch)
+        shdr.setSectionResizeMode(2, QHeaderView.ResizeMode.ResizeToContents)
+        shdr.setSectionResizeMode(3, QHeaderView.ResizeMode.Stretch)
         self.skills_table.currentCellChanged.connect(lambda r, _c, _pr, _pc: self._inspect_skill(r))
         sk_split.addWidget(self.skills_table)
 
@@ -286,7 +316,71 @@ class ISyMCPControlPanel(QWidget):
         sk_lay.addWidget(sk_split, stretch=1)
         self.tabs.addTab(skills_page, "Skills")
 
-        # --- Tab 3: Connectors ---
+        # --- Tab 3: Hooks ---
+        hooks_page = QWidget(); h_lay = QVBoxLayout(hooks_page)
+        h_lay.setContentsMargins(8, 8, 8, 8); h_lay.setSpacing(8)
+        h_top = QHBoxLayout()
+        self.hooks_count = QLabel("0 hooks · ejecución automática en IDE: no; manual con aprobación")
+        self.hooks_count.setWordWrap(True)
+        theme.set_role(self.hooks_count, "muted"); h_top.addWidget(self.hooks_count, 1)
+        self.hook_toggle_btn = QPushButton("Activar/Desactivar")
+        self.hook_toggle_btn.clicked.connect(self._toggle_hook); h_top.addWidget(self.hook_toggle_btn)
+        self.hook_run_btn = QPushButton("Ejecutar con aprobación")
+        self.hook_run_btn.setProperty("variant", "primary")
+        self.hook_run_btn.clicked.connect(self._run_hook); h_top.addWidget(self.hook_run_btn)
+        h_lay.addLayout(h_top)
+        self.hooks_table = theme.data_table(0, 5, "No hay hooks. Un hook es un comando que se corre a mano desde aquí, siempre con tu aprobación.")
+        self.hooks_table.setHorizontalHeaderLabels(["Estado", "Evento", "Matcher", "Comando", "Fuente"])
+        self.hooks_table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
+        self.hooks_table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
+        hhdr = self.hooks_table.horizontalHeader()
+        for col in (0, 1, 2): hhdr.setSectionResizeMode(col, QHeaderView.ResizeMode.ResizeToContents)
+        hhdr.setSectionResizeMode(3, QHeaderView.ResizeMode.Stretch)
+        hhdr.setSectionResizeMode(4, QHeaderView.ResizeMode.ResizeToContents)
+        h_split = QSplitter(Qt.Orientation.Vertical); h_split.addWidget(self.hooks_table)
+        self.hook_preview = QPlainTextEdit(); self.hook_preview.setReadOnly(True)
+        theme.set_role(self.hook_preview, "mono")
+        self.hook_preview.setPlaceholderText("Hooks de .isycode/hooks.json y settings de Claude. Nunca se ejecutan solos desde este panel.")
+        h_split.addWidget(self.hook_preview); h_split.setSizes([420, 180])
+        h_lay.addWidget(h_split, stretch=1)
+        self.tabs.addTab(hooks_page, "Hooks")
+
+        # --- Tab 4: Memoria ---
+        mem_page = QWidget(); mem_lay = QVBoxLayout(mem_page)
+        mem_lay.setContentsMargins(8, 8, 8, 8); mem_lay.setSpacing(8)
+        mem_top = QHBoxLayout()
+        self.memory_search = QLineEdit()
+        self.memory_search.setPlaceholderText("Buscar en memoria .md (docs/agent/memory)…")
+        self._memory_timer = QTimer(self, singleShot=True, interval=250)
+        self._memory_timer.timeout.connect(self._refresh_memory)
+        self.memory_search.textChanged.connect(lambda _t: self._memory_timer.start())
+        mem_top.addWidget(self.memory_search, 1)
+        self.memory_count = QLabel("0 archivos"); theme.set_role(self.memory_count, "muted")
+        mem_top.addWidget(self.memory_count)
+        self.memory_save_btn = QPushButton("Guardar con aprobación")
+        self.memory_save_btn.setProperty("variant", "primary")
+        self.memory_save_btn.clicked.connect(self._save_memory); mem_top.addWidget(self.memory_save_btn)
+        mem_lay.addLayout(mem_top)
+        mem_split = QSplitter(Qt.Orientation.Horizontal)
+        self.memory_table = theme.data_table(0, 4, "No hay archivos de memoria en este proyecto.")
+        self.memory_table.setHorizontalHeaderLabels(["Archivo", "Tamaño", "Raíz", "Snippet"])
+        self.memory_table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
+        self.memory_table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
+        memhdr = self.memory_table.horizontalHeader()
+        memhdr.setSectionResizeMode(0, QHeaderView.ResizeMode.ResizeToContents)
+        memhdr.setSectionResizeMode(1, QHeaderView.ResizeMode.ResizeToContents)
+        memhdr.setSectionResizeMode(2, QHeaderView.ResizeMode.ResizeToContents)
+        memhdr.setSectionResizeMode(3, QHeaderView.ResizeMode.Stretch)
+        self.memory_table.currentCellChanged.connect(lambda r, _c, _pr, _pc: self._inspect_memory(r))
+        mem_split.addWidget(self.memory_table)
+        self.memory_editor = QPlainTextEdit(); theme.set_role(self.memory_editor, "mono")
+        self.memory_editor.setPlaceholderText("Selecciona una memoria. Edición acotada a .md permitidos, sin secretos, con control de cambios.")
+        mem_split.addWidget(self.memory_editor); mem_split.setSizes([560, 440])
+        mem_lay.addWidget(mem_split, stretch=1)
+        self._memory_current = None
+        self.tabs.addTab(mem_page, "Memoria")
+
+        # --- Tab 5: Connectors ---
         conn_page = QWidget()
         c_lay = QVBoxLayout(conn_page)
         c_lay.setContentsMargins(8, 8, 8, 8)
@@ -294,7 +388,7 @@ class ISyMCPControlPanel(QWidget):
         self.conn_summary = QLabel("Conectores locales y herramientas públicas de ISyCo")
         theme.set_role(self.conn_summary, "muted")
         c_lay.addWidget(self.conn_summary)
-        self.conn_table = QTableWidget(0, 4)
+        self.conn_table = theme.data_table(0, 4)
         self.conn_table.setHorizontalHeaderLabels(["Conector", "Estado", "Ubicación / Puerto", "Descripción"])
         self.conn_table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
         self.conn_table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
@@ -395,6 +489,8 @@ class ISyMCPControlPanel(QWidget):
             theme.set_role(self.hub_badge, "pill", "idle")
         self._refresh_mcp_servers()
         self._refresh_skills()
+        self._refresh_hooks()
+        self._refresh_memory()
         self._refresh_connectors(hub_up, mon_up)
 
     @staticmethod
@@ -432,7 +528,7 @@ class ISyMCPControlPanel(QWidget):
 
     def _write_mcp_json(self, cfg: Path, data: dict) -> Path | None:
         backup: Path | None = None
-        if cfg.is_file() and (self._mcp_parse_error is not None or self._is_corrupted_json_file(cfg)):
+        if cfg.is_file():
             backup = self._backup_corrupted_mcp(cfg)
         cfg.parent.mkdir(parents=True, exist_ok=True)
         cfg.write_text(json.dumps(data, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
@@ -460,13 +556,8 @@ class ISyMCPControlPanel(QWidget):
             if not isinstance(spec, dict):
                 spec = {}
             transport = "HTTP/SSE" if spec.get("url") else "stdio"
-            if spec.get("url"):
-                target = str(spec["url"])
-            else:
-                cmd = spec.get("command", "")
-                argv = list(cmd) if isinstance(cmd, (list, tuple)) else ([str(cmd)] if cmd else [])
-                argv += [str(a) for a in (spec.get("args") or [])]
-                target = format_command(argv)
+            from core.managers import mcp_permission, sanitized_mcp_target
+            target = sanitized_mcp_target(spec)
             disabled = bool(spec.get("disabled"))
             self.mcp_table.setItem(idx, 0, QTableWidgetItem(name))
             self.mcp_table.setItem(idx, 1, QTableWidgetItem(transport))
@@ -477,6 +568,13 @@ class ISyMCPControlPanel(QWidget):
             state_item = QTableWidgetItem("○ Desactivado" if disabled else "● Registrado")
             state_item.setForeground(QColor(theme.TEXT_FAINT if disabled else theme.OK))
             self.mcp_table.setItem(idx, 3, state_item)
+            perm = mcp_permission(self.controller.working_dir, name)
+            perm_item = QTableWidgetItem("[!] deny" if perm == "deny" else "[?] ask")
+            perm_item.setForeground(QColor(theme.ERR if perm == "deny" else theme.OK))
+            self.mcp_table.setItem(idx, 4, perm_item)
+            tools_item = QTableWidgetItem(str(getattr(self, "_mcp_tool_counts", {}).get(name, "sin descubrir")))
+            self.mcp_table.setItem(idx, 5, tools_item)
+            self.mcp_table.item(idx, 0).setData(Qt.ItemDataRole.UserRole, {"name": name, "disabled": disabled, "permission": perm})
 
     def _add_mcp_server(self) -> None:
         dlg = AddMcpServerDialog(self)
@@ -499,6 +597,8 @@ class ISyMCPControlPanel(QWidget):
         if row < 0:
             return
         name = self.mcp_table.item(row, 0).text()
+        if not self._approve("Eliminar servidor MCP", f"Quitar '{name}' de mcp.json. Se guarda copia .bak y recibo."):
+            return
         cfg, data = self._load_mcp_json()
         if data is None:
             return
@@ -506,57 +606,36 @@ class ISyMCPControlPanel(QWidget):
         if isinstance(servers, dict) and name in servers:
             del servers[name]
             self._write_mcp_json(cfg, data)
+            self._receipt("mcp", "remove-server", name)
             self._refresh_mcp_servers()
 
     def _refresh_skills(self) -> None:
-        self._skills_data = []
-        seen: set[str] = set()
-        for base in _skill_search_dirs(self.controller.working_dir):
-            for skill_md in sorted(base.glob("*/SKILL.md")):
-                slug = skill_md.parent.name
-                if slug in seen:
-                    continue
-                seen.add(slug)
-                desc = ""
-                try:
-                    content = skill_md.read_text(encoding="utf-8", errors="replace")
-                    if content.startswith("---"):
-                        parts = content.split("---", 2)
-                        if len(parts) >= 3:
-                            for line in parts[1].splitlines():
-                                if line.strip().startswith("description:"):
-                                    desc = line.split(":", 1)[1].strip().strip('"').strip("'")
-                                    break
-                except OSError:
-                    content = ""
-                self._skills_data.append({
-                    "name": slug,
-                    "origin": base.parent.parent.name,
-                    "desc": desc or "(sin descripción)",
-                    "path": str(skill_md),
-                    "content": content,
-                })
+        from core.managers import list_skills
+        try:
+            self._skills_data = list_skills(self.controller.working_dir)
+        except Exception:
+            self._skills_data = []
         self._filter_skills(self.skill_search.text())
 
     def _filter_skills(self, query: str) -> None:
         q = query.strip().casefold()
-        filtered = [
-            s for s in self._skills_data
-            if not q or q in s["name"].casefold() or q in s["desc"].casefold()
-        ]
-        self.skills_count.setText(f"{len(filtered)} / {len(self._skills_data)} skills")
+        filtered = [s for s in self._skills_data if not q or q in s["name"].casefold() or q in s["desc"].casefold()]
+        active = sum(1 for s in self._skills_data if s.get("active"))
+        self.skills_count.setText(f"{len(filtered)} / {len(self._skills_data)} skills · {active} activas")
         self.skills_table.setRowCount(len(filtered))
         for idx, s in enumerate(filtered):
-            item = QTableWidgetItem(s["name"])
-            item.setData(Qt.ItemDataRole.UserRole, s)
-            self.skills_table.setItem(idx, 0, item)
-            self.skills_table.setItem(idx, 1, QTableWidgetItem(s["origin"]))
-            self.skills_table.setItem(idx, 2, QTableWidgetItem(s["desc"]))
+            state = QTableWidgetItem("[x] activa" if s.get("active") else "[ ]")
+            state.setForeground(QColor(theme.OK if s.get("active") else theme.TEXT_FAINT))
+            self.skills_table.setItem(idx, 0, state)
+            item = QTableWidgetItem(s["name"]); item.setData(Qt.ItemDataRole.UserRole, s)
+            self.skills_table.setItem(idx, 1, item)
+            self.skills_table.setItem(idx, 2, QTableWidgetItem(Path(s["origin"]).parent.parent.name or s["origin"]))
+            self.skills_table.setItem(idx, 3, QTableWidgetItem(s["desc"]))
 
     def _inspect_skill(self, row: int) -> None:
         if row < 0:
             return
-        item = self.skills_table.item(row, 0)
+        item = self.skills_table.item(row, 1)
         if item is None:
             return
         data = item.data(Qt.ItemDataRole.UserRole)
@@ -574,7 +653,226 @@ class ISyMCPControlPanel(QWidget):
             f"---\nname: {slug}\ndescription: {desc}\n---\n\n# {slug}\n\n{desc}\n",
             encoding="utf-8",
         )
+        self._receipt("skills", "create", slug)
         self._refresh_skills()
+
+    # ---------------------------------------------------------- managers
+    def select_tab(self, name: str) -> None:
+        wanted = {"mcp": 0, "skills": 1, "hooks": 2, "memoria": 3, "memory": 3}.get(name, 0)
+        self.tabs.setCurrentIndex(wanted)
+        self.refresh_all()
+
+    def _approve(self, title, body) -> bool:
+        return QMessageBox.question(self, title, body, QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.Cancel, QMessageBox.StandardButton.Cancel) == QMessageBox.StandardButton.Yes
+
+    def _receipt(self, manager, action, target, result="approved"):
+        from core.managers import append_receipt
+        try:
+            return append_receipt(self.controller.working_dir, manager=manager, action=action, target=target, result=result)
+        except Exception as exc:
+            QMessageBox.warning(self, "Recibo", f"La acción quedó sin recibo: {exc}")
+            return None
+
+    def _selected_mcp(self):
+        row = self.mcp_table.currentRow()
+        item = self.mcp_table.item(row, 0) if row >= 0 else None
+        return item.data(Qt.ItemDataRole.UserRole) if item else None
+
+    def _toggle_mcp_server(self):
+        selected = self._selected_mcp()
+        if not selected:
+            return
+        name, disabled = selected["name"], bool(selected["disabled"])
+        verb = "Activar" if disabled else "Desactivar"
+        if not self._approve(f"{verb} servidor MCP", f"{verb} '{name}' en mcp.json. Se guarda copia .bak y recibo; no se arranca nada."):
+            return
+        cfg, data = self._load_mcp_json()
+        servers = (data or {}).get("mcpServers") or (data or {}).get("servers") or {}
+        if name not in servers or not isinstance(servers[name], dict):
+            return
+        servers[name]["disabled"] = not disabled
+        self._write_mcp_json(cfg, data)
+        self._receipt("mcp", "enable-server" if disabled else "disable-server", name)
+        self._refresh_mcp_servers()
+
+    def _toggle_mcp_permission(self):
+        selected = self._selected_mcp()
+        if not selected:
+            return
+        from core.managers import set_mcp_permission
+        name = selected["name"]
+        new_perm = "ask" if selected.get("permission") == "deny" else "deny"
+        body = (f"Permiso de '{name}' -> {new_perm} en este workspace. " + ("deny bloquea isymcp(usar/cadena) para ese servidor." if new_perm == "deny" else "ask vuelve a pedir aprobación por llamada mutante."))
+        if not self._approve("Permiso MCP", body):
+            return
+        try:
+            set_mcp_permission(self.controller.working_dir, name, new_perm)
+        except Exception as exc:
+            QMessageBox.warning(self, "Permiso MCP", str(exc)); return
+        self._refresh_mcp_servers()
+
+    def _discover_mcp_tools(self):
+        selected = self._selected_mcp()
+        if not selected:
+            self.mcp_tools_preview.setPlainText("Selecciona primero un servidor MCP."); return
+        name = selected["name"]
+        if selected.get("disabled"):
+            self.mcp_tools_preview.setPlainText(f"'{name}' está desactivado; actívalo antes de descubrir tools."); return
+        if not self._approve("Descubrir tools MCP", f"Consultar tools de '{name}' vía ISyMCP Hub. Puede arrancar el servidor y consume contexto; no ejecuta ninguna tool."):
+            return
+        self.mcp_discover_btn.setEnabled(False)
+        self.mcp_tools_preview.setPlainText(f"Descubriendo tools de {name}…")
+        def work():
+            import asyncio
+            from core.isymcp_hub_client import ISyMCPHubClient
+            return asyncio.run(ISyMCPHubClient().discover(server=name, limit=100))
+        def done(result, error=None):
+            self.mcp_discover_btn.setEnabled(True)
+            if error is not None or not result or not result.get("ok"):
+                detail = str(error or (result or {}).get("error") or "sin respuesta")
+                self.mcp_tools_preview.setPlainText(f"No se pudo descubrir '{name}': {detail}")
+                self._receipt("mcp", "discover-tools", name, result="failed")
+                return
+            text = str(result.get("text") or "")
+            tools = []
+            try:
+                parsed = json.loads(text)
+                raw = parsed.get("tools") or parsed.get("matches") or []
+                tools = [t for t in raw if isinstance(t, dict)]
+            except Exception:
+                pass
+            if not hasattr(self, "_mcp_tool_counts"):
+                self._mcp_tool_counts = {}
+            self._mcp_tool_counts[name] = len(tools) if tools else "ver preview"
+            lines = [f"{name}: {len(tools)} tool(s) descubiertas (sin ejecutar ninguna)"]
+            for tool in tools[:100]:
+                lines.append(f"- {tool.get('tool') or tool.get('name') or '?'} · {str(tool.get('description') or '')[:160]}")
+            if not tools:
+                from core.managers import redact
+                lines.append(redact(text, 6000))
+            self.mcp_tools_preview.setPlainText("\n".join(lines))
+            self._receipt("mcp", "discover-tools", name, result="ok")
+            self._refresh_mcp_servers()
+        ask(self, work, done)
+
+    def _toggle_skill(self):
+        row = self.skills_table.currentRow()
+        item = self.skills_table.item(row, 1) if row >= 0 else None
+        data = item.data(Qt.ItemDataRole.UserRole) if item else None
+        if not isinstance(data, dict):
+            return
+        from core.managers import set_skill_active
+        active = not bool(data.get("active"))
+        verb = "Activar" if active else "Desactivar"
+        if not self._approve(f"{verb} skill", f"{verb} '{data['slug']}'. " + ("Entrará al system prompt del siguiente turno; no otorga autoridad nueva." if active else "Saldrá del system prompt del siguiente turno.")):
+            return
+        try:
+            set_skill_active(self.controller.working_dir, data["slug"], active)
+        except Exception as exc:
+            QMessageBox.warning(self, "Skills", str(exc)); return
+        self._refresh_skills()
+
+    def _refresh_hooks(self):
+        from core.managers import list_hooks
+        try:
+            self._hooks_data = list_hooks(self.controller.working_dir)
+        except Exception:
+            self._hooks_data = []
+        enabled = sum(1 for h in self._hooks_data if h.get("enabled"))
+        self.hooks_count.setText(f"{enabled}/{len(self._hooks_data)} hooks activos · automática en IDE: no; manual con aprobación")
+        self.hooks_table.setRowCount(len(self._hooks_data))
+        for idx, hook in enumerate(self._hooks_data):
+            state = QTableWidgetItem("[x] activo" if hook.get("enabled") else "[ ] inactivo")
+            state.setData(Qt.ItemDataRole.UserRole, hook)
+            self.hooks_table.setItem(idx, 0, state)
+            self.hooks_table.setItem(idx, 1, QTableWidgetItem(hook.get("event", "")))
+            self.hooks_table.setItem(idx, 2, QTableWidgetItem(hook.get("matcher", "")))
+            cmd = QTableWidgetItem(hook.get("error") or hook.get("command", "")); cmd.setToolTip(cmd.text())
+            self.hooks_table.setItem(idx, 3, cmd)
+            self.hooks_table.setItem(idx, 4, QTableWidgetItem(hook.get("source", "")))
+
+    def _selected_hook(self):
+        row = self.hooks_table.currentRow()
+        item = self.hooks_table.item(row, 0) if row >= 0 else None
+        data = item.data(Qt.ItemDataRole.UserRole) if item else None
+        return data if isinstance(data, dict) else None
+
+    def _toggle_hook(self):
+        hook = self._selected_hook()
+        if not hook or hook.get("error"):
+            return
+        from core.managers import set_hook_enabled
+        enabled = not bool(hook.get("enabled"))
+        if not self._approve("Hook", f"{'Activar' if enabled else 'Desactivar'} hook {hook['event']} ({hook['matcher']}) en el estado de la IDE. No edita el archivo fuente ni lo ejecuta."):
+            return
+        try:
+            set_hook_enabled(self.controller.working_dir, hook["id"], enabled)
+        except Exception as exc:
+            QMessageBox.warning(self, "Hooks", str(exc)); return
+        self._refresh_hooks()
+
+    def _run_hook(self):
+        hook = self._selected_hook()
+        if not hook or hook.get("error"):
+            return
+        if not hook.get("enabled"):
+            self.hook_preview.setPlainText("Hook desactivado; actívalo antes de ejecutarlo."); return
+        if not self._approve("Ejecutar hook", f"Evento {hook['event']} · matcher {hook['matcher']}\nComando exacto:\n{hook['command']}\n\nSe ejecuta una vez en el workspace, timeout 30 s, entorno mínimo y recibo. ¿Aprobar?"):
+            return
+        self.hook_run_btn.setEnabled(False)
+        self.hook_preview.setPlainText("Ejecutando hook aprobado…")
+        def work():
+            from core.managers import run_hook
+            return run_hook(self.controller.working_dir, hook["id"])
+        def done(result, error=None):
+            self.hook_run_btn.setEnabled(True)
+            if error is not None or not result:
+                self.hook_preview.setPlainText(f"Hook no ejecutado: {error or 'sin respuesta'}"); return
+            self.hook_preview.setPlainText(f"returncode={result.get('returncode')} · {result.get('seconds')} s\n\nSTDOUT\n{result.get('stdout') or '(vacío)'}\n\nSTDERR\n{result.get('stderr') or '(vacío)'}")
+        ask(self, work, done)
+
+    def _refresh_memory(self):
+        from core.managers import list_memory
+        try:
+            self._memory_data = list_memory(self.controller.working_dir, self.memory_search.text())
+        except Exception:
+            self._memory_data = []
+        self.memory_count.setText(f"{len(self._memory_data)} archivos")
+        self.memory_table.setRowCount(len(self._memory_data))
+        for idx, row in enumerate(self._memory_data):
+            item = QTableWidgetItem(row["name"]); item.setData(Qt.ItemDataRole.UserRole, row)
+            self.memory_table.setItem(idx, 0, item)
+            self.memory_table.setItem(idx, 1, QTableWidgetItem(f"{row['size']} B"))
+            self.memory_table.setItem(idx, 2, QTableWidgetItem(row["root"]))
+            self.memory_table.setItem(idx, 3, QTableWidgetItem(row["snippet"]))
+
+    def _inspect_memory(self, row):
+        item = self.memory_table.item(row, 0) if row >= 0 else None
+        data = item.data(Qt.ItemDataRole.UserRole) if item else None
+        if not isinstance(data, dict):
+            return
+        from core.managers import read_memory
+        try:
+            loaded = read_memory(self.controller.working_dir, data["path"])
+        except Exception as exc:
+            QMessageBox.warning(self, "Memoria", str(exc)); return
+        self._memory_current = loaded
+        self.memory_editor.setPlainText(loaded["text"])
+
+    def _save_memory(self):
+        current = getattr(self, "_memory_current", None)
+        if not current:
+            QMessageBox.information(self, "Memoria", "Selecciona primero un archivo de memoria."); return
+        if not self._approve("Guardar memoria", f"Guardar cambios en {current['path']}. Solo .md permitido, sin secretos, con control de cambios y recibo."):
+            return
+        from core.managers import save_memory
+        try:
+            saved = save_memory(self.controller.working_dir, current["path"], self.memory_editor.toPlainText(), current["sha256"])
+        except Exception as exc:
+            QMessageBox.warning(self, "Memoria", str(exc)); return
+        self._memory_current = {**current, "sha256": saved["sha256"]}
+        QMessageBox.information(self, "Memoria", f"Guardado · recibo {saved['receipt']['hash'][:16]}…")
+        self._refresh_memory()
 
     def _refresh_connectors(self, hub_up: bool, mon_up: bool) -> None:
         rows = [

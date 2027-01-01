@@ -9,9 +9,9 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from PySide6.QtCore import QEvent, QObject
-from PySide6.QtGui import QColor, QFont, QFontDatabase, QPalette
-from PySide6.QtWidgets import QApplication, QTableView
+from PySide6.QtCore import Qt
+from PySide6.QtGui import QColor, QFont, QFontDatabase, QPainter, QPalette
+from PySide6.QtWidgets import QApplication, QTableWidget
 
 _THEME_ASSETS = (Path(__file__).parent / "assets" / "theme").as_posix()
 _FONT_DIR = Path(__file__).parent / "assets" / "fonts"
@@ -85,6 +85,8 @@ QLabel#ideBrand {{ color: {TEXT}; font-size: 16px; font-weight: 600; padding-rig
 QFrame#ideNavigation {{ background: {SIDEBAR}; border-right: 1px solid {BORDER_SOFT}; }}
 QFrame#ideNavigation QWidget, QFrame#ideNavigation QListWidget {{ background: transparent; }}
 QFrame#ideNavigationSeparator {{ background: {BORDER_SOFT}; border: none; margin: 4px 6px; }}
+QScrollArea#ideAdvancedList, QWidget#ideAdvancedRows {{ background: transparent; border: none; }}
+QLabel#navigationSection {{ color: {TEXT_FAINT}; font-size: 12px; font-weight: 500; }}
 QPushButton#ideNavigationItem {{
     text-align: left; padding: 7px 10px; background: transparent;
     color: {TEXT_DIM}; border: none; border-radius: 8px; min-height: 18px;
@@ -239,7 +241,7 @@ QPushButton#composerChipButton {{
     color: {TEXT_FAINT}; padding: 3px 8px; font-size: 13px;
 }}
 QPushButton#composerChipButton:hover {{ background: {SURFACE_3}; color: {TEXT}; }}
-QWidget#modeSegment QPushButton#modeSwitch {{ padding: 2px 10px; font-size: 13px; min-height: 18px; }}
+QWidget#modeSegment QPushButton#modeSwitch {{ min-width: 40px; padding: 2px 5px; font-size: 13px; min-height: 18px; }}
 QPushButton#commandSearch {{
     text-align: left; background: {SURFACE}; border: 1px solid {BORDER}; border-radius: 8px;
     color: {TEXT_FAINT}; padding: 5px 12px; font-size: 13px;
@@ -463,6 +465,10 @@ QFrame#conversationBranchActive QPushButton#conversationBranchTitle {{ color: {T
 QPushButton#conversationPrChip {{ background: {ACCENT_DIM}; border: 1px solid {BORDER}; color: {ACCENT}; border-radius: 8px; padding: 1px 6px; font-size: {FONT_XS}px; }}
 QPushButton#conversationPrChip:disabled {{ color: {TEXT_FAINT}; background: {SURFACE_2}; }}
 QDialog#commandPalette QListWidget {{ background: {SURFACE_2}; }}
+QListWidget#composerSuggestions {{ background: {SURFACE_2}; border: 1px solid {BORDER}; border-radius: 10px; padding: 4px; outline: none; }}
+QListWidget#composerSuggestions::item {{ padding: 6px 9px; border-radius: 7px; color: {TEXT_DIM}; font-size: 13px; }}
+QListWidget#composerSuggestions::item:selected {{ background: {SURFACE_3}; color: {TEXT}; }}
+QListWidget#composerSuggestions::item:hover {{ background: {SURFACE_3}; color: {TEXT}; }}
 
 /* ChatGPT-style sidebar & vertical navigation */
 QWidget#chatgptSidebar {{
@@ -569,6 +575,59 @@ QLabel#statusCardValue {{
     font-weight: 600;
     color: {TEXT};
 }}
+
+/* Proveedores y modelos: tarjetas, banner de estado y pruebas en paralelo */
+QPushButton[variant="accent"] {{
+    border: 1px solid {ACCENT}; color: {ACCENT}; background: {ACCENT_DIM};
+    font-weight: 600;
+}}
+QPushButton[variant="accent"]:hover {{ background: {SURFACE_3}; color: {TEXT}; }}
+QPushButton[variant="accent"]:disabled {{
+    color: {TEXT_FAINT}; background: {SURFACE}; border-color: {BORDER_SOFT};
+}}
+QFrame#providerSideCard, QFrame#providerMainCard {{
+    background: {SURFACE}; border: 1px solid {BORDER_SOFT}; border-radius: 14px;
+}}
+QListWidget#providerCatalog, QListWidget#providerProfiles,
+QListWidget#providerProbeResults, QListWidget#modelBrowser {{
+    background: {SURFACE_2}; border: 1px solid {BORDER_SOFT};
+    border-radius: 10px; padding: 4px;
+}}
+QListWidget#providerCatalog::item, QListWidget#providerProfiles::item,
+QListWidget#providerProbeResults::item, QListWidget#modelBrowser::item {{
+    padding: 6px 8px; border-radius: 8px; color: {TEXT_DIM};
+}}
+QListWidget#providerCatalog::item:selected, QListWidget#providerProfiles::item:selected,
+QListWidget#providerProbeResults::item:selected, QListWidget#modelBrowser::item:selected {{
+    background: {SURFACE_3}; color: {TEXT};
+    border-left: 3px solid {ACCENT};
+}}
+QFrame#providerStatusBanner {{
+    background: {SURFACE_2}; border: 1px solid {BORDER_SOFT};
+    border-left: 4px solid {TEXT_FAINT}; border-radius: 12px;
+}}
+QFrame#providerStatusBanner[state="ok"] {{
+    background: {DIFF_ADD_BG}; border-color: #2c4a36; border-left-color: {OK};
+}}
+QFrame#providerStatusBanner[state="error"] {{
+    background: {DIFF_DEL_BG}; border-color: #4d2c2c; border-left-color: {ERR};
+}}
+QFrame#providerStatusBanner[state="warn"] {{
+    background: #2a2416; border-color: #5c4a1e; border-left-color: {WARN};
+}}
+QFrame#providerStatusBanner[state="info"] {{
+    background: {ACCENT_DIM}; border-color: {BORDER}; border-left-color: {ACCENT};
+}}
+QLabel#providerStatusTitle {{ font-size: 14px; font-weight: 600; color: {TEXT}; }}
+QLabel#providerConnectionStatus {{ color: {TEXT_DIM}; font-size: 13px; }}
+QFrame#providerProbeCard {{
+    background: {SURFACE_2}; border: 1px solid {BORDER_SOFT}; border-radius: 12px;
+}}
+QProgressBar {{
+    background: {SURFACE}; border: 1px solid {BORDER_SOFT}; border-radius: 8px;
+    text-align: center; color: {TEXT}; font-size: 12px; min-height: 18px;
+}}
+QProgressBar::chunk {{ background: {ACCENT}; border-radius: 7px; }}
 """
 
 # Inline CSS for rich-text documents (QTextBrowser does not read QSS).
@@ -617,16 +676,29 @@ def repolish(widget) -> None:
     widget.update()
 
 
-class _TablePolisher(QObject):
-    """Hide Qt's numeric row header on every table; rows already carry their own identity."""
+class DataTable(QTableWidget):
+    """A table that says what goes in it while it is empty, instead of a blank box."""
 
-    def eventFilter(self, obj, event):  # noqa: N802 (Qt API)
-        if event.type() == QEvent.Type.Polish and isinstance(obj, QTableView) and not obj.property("keepRowNumbers"):
-            obj.verticalHeader().setVisible(False)
-        return False
+    empty_text = ""
+
+    def paintEvent(self, event):
+        super().paintEvent(event)
+        if self.empty_text and not self.rowCount():
+            painter = QPainter(self.viewport())
+            painter.setPen(QColor(TEXT_DIM))
+            painter.drawText(self.viewport().rect().adjusted(24, 12, -24, -12),
+                             Qt.AlignmentFlag.AlignCenter | Qt.TextFlag.TextWordWrap, self.empty_text)
+            painter.end()
 
 
-_POLISHER: _TablePolisher | None = None
+def data_table(rows: int, columns: int, empty: str = "") -> QTableWidget:
+    """A table without Qt's numeric row header: rows already carry their own identity."""
+    table = DataTable(rows, columns)
+    table.verticalHeader().setVisible(False)
+    table.empty_text = empty
+    return table
+
+
 _FONTS_LOADED: list[str] | None = None
 
 
@@ -672,7 +744,3 @@ def apply_theme(app: QApplication) -> None:
                  "QListView", "QTreeView", "QHeaderView", "QMenu", "QMenuBar", "QMessageBox", "QStatusBar",
                  "QTabBar", "QTipLabel", "QDockWidgetTitle", "QMdiSubWindowTitleBar", "QTitleBar"):
         app.setFont(font, name)
-    global _POLISHER
-    if _POLISHER is None:
-        _POLISHER = _TablePolisher(app)
-        app.installEventFilter(_POLISHER)

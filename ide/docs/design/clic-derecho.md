@@ -32,6 +32,15 @@ separadas muestran los mismos widgets y conservan su estado.
 | Modelo | Proveedor y ficha del modelo |
 | Ajustes | Apariencia, permisos, preferencias y versión |
 | Terminal | Entrada, salida e historial de comandos |
+| Plan y cola | Tareas del plan, aprobación y mensajes en cola |
+| Subagentes | Conexión, tarea, límites y tarjetas de cada subagente |
+| Checkpoints | Lista de turnos, diferencias, deshacer y rehacer |
+| Navegador | Dirección, pestañas y control. El interior de la página usa el menú del motor web |
+| iPhone | Espejo, control y permisos |
+| ishyp | Estado de ishyp y acciones preparadas |
+| Casos/Audit | Casos y auditoría del proyecto |
+| Hive/isymem | Estado de la hive y de la memoria |
+| GUS | Destino, rama y generaciones de GUS |
 
 ## Superficies compartidas
 

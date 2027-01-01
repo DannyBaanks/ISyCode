@@ -134,9 +134,16 @@ class AgentWorker(QThread):
         return self._service.turn_id
 
     def queue_steer(self, text: str) -> bool:
-        """Steer from the GUI thread; buffered until the agent exists."""
+        """Steer from the GUI thread; persistente si hay sesión guardada."""
         if self._cancelled or not str(text).strip():
             return False
+        if self._session_id:
+            try:
+                self._controller.plan_queue_store.enqueue(
+                    self._session_id, str(text).strip(), kind="steer")
+                return True
+            except ValueError:
+                return False
         if self._agent is not None:
             return self._agent.queue_steer(text)
         if len(self._early_steers) >= 8:
@@ -146,6 +153,9 @@ class AgentWorker(QThread):
 
     def waiting_steers(self) -> list[str]:
         """Instructions queued and not applied yet, to show them again on return."""
+        if self._session_id:
+            return [q["text"] for q in self._controller.plan_queue_store.pending(
+                self._session_id, "steer")]
         return self._agent.waiting_steers() if self._agent is not None else list(self._early_steers)
 
     def retry_now(self) -> bool:
@@ -158,6 +168,10 @@ class AgentWorker(QThread):
             if self._cancelled:
                 return
             self._cancelled = True
+            # HostToolWorker shares cancellation but owns no chat session.
+            manager = getattr(self._controller, "subagent_manager", None) if self._session_id else None
+            if manager is not None:
+                manager.cancel_all(parent=self._session_id)     # stopping the turn also stops what it launched
             loop = self._loop
             task = self._task
             pending = list(self._pending_approvals.values())
@@ -205,12 +219,14 @@ class AgentWorker(QThread):
             if self._cancelled or self._loop is None or self._loop.is_closed():
                 return False
             mode = getattr(self, "approval_mode", "normal")
+            if getattr(tool_call, "force_ask", False):
+                mode = "normal"  # subagente: tarjeta siempre, ni auto ni sesión bash
             kind = getattr(tool_call, "approval_kind", "")
             if mode == "auto":
-                if kind not in {"bash", "share_output"}:
+                if kind not in {"bash", "share_output", "browser", "iphone", "subagent"}:  # navegador/iPhone/subagentes: nunca auto
                     return True
                 # The switch of the Bash notice covers the command and what it prints.
-                if self.allow_bash_session:
+                if kind in {"bash", "share_output"} and self.allow_bash_session:
                     return "conversation" if kind == "bash" else True
             if mode == "discover" and (
                 tool_call.name == "isycode_mcp_discover" or (
@@ -308,6 +324,26 @@ class AgentWorker(QThread):
             )
             self._agent = agent
             agent.tool_execution.desktop_enabled = True
+            agent.tool_execution.plan_enabled = bool(self._session_id)
+            browser_host = getattr(self._controller, "browser_host", None)
+            if browser_host is not None and getattr(browser_host, "available", False):
+                agent.tool_execution.browser_enabled = True
+                agent.tool_execution.browser_host = browser_host
+            iphone_host = getattr(self._controller, "iphone_host", None)
+            if iphone_host is not None and getattr(iphone_host, "available", False):
+                agent.tool_execution.iphone_enabled = True
+                agent.tool_execution.iphone_host = iphone_host
+            manager = getattr(self._controller, "subagent_manager", None)
+            if manager is not None:
+                from core.subagents import SubagentHost
+                from .subagent_runner import deny_approval, make_runner
+                agent.tool_execution.subagents_enabled = True
+                agent.tool_execution.subagent_host = SubagentHost(
+                    manager=manager,
+                    parent=self._session_id or agent.session_id,
+                    parent_provider=self.provider, parent_model=self.model,
+                    parent_mode=self._mode,
+                    runner_factory=make_runner(self._controller, deny_approval))
             if self.approval_mode == "ask":
                 agent.tool_execution.grants = _AskEveryTime(self._working_dir)
             agent.on_progress = self._on_progress
@@ -359,6 +395,7 @@ class HostToolWorker(QThread):
 
     def __init__(self, operation, parent=None):
         super().__init__(parent)
+        self._session_id = ""
         self.operation = operation
         self._cancelled = False
         self._loop = self._task = None

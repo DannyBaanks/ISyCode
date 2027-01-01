@@ -24,6 +24,10 @@ class ExecutionResult:
     returncode: int = 0
     evidence: dict = None
     error_code: str = ""
+    #: Imágenes efímeras para el modelo (captura de navegador): viajan una
+    #: sola vez al provider y nunca a stdout/evidencia/disco. Cada una:
+    #: {media_type, data(base64), sha256, width, height, bytes}.
+    images: list = None
 
 
 @dataclass

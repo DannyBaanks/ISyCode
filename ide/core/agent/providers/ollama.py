@@ -14,10 +14,20 @@ class OllamaProvider(BaseProvider):
 
     def build_tool_messages(self, response, results):
         names = {call.id: call.name for call in response.tool_calls or []}
-        return [{"role": "assistant", "content": response.content,
+        messages = [{"role": "assistant", "content": response.content,
                  "thinking": (response.wire or {}).get("thinking", ""),
                  "tool_calls": [{"function": {"name": call.name, "arguments": call.arguments}} for call in response.tool_calls or []]},
                 *[{"role": "tool", "tool_name": names[item["tool_call_id"]], "content": item["content"]} for item in results]]
+        # Ollama lleva imágenes en messages[].images (base64 sin data URI);
+        # en un user posterior al tool, como en su API de chat con visión.
+        for item in results:
+            images = [image["data"] for image in item.get("images") or []]
+            if images:
+                hashes = ", ".join(str(i.get("sha256", "")) for i in item["images"])
+                messages.append({"role": "user",
+                                 "content": f"[captura de navegador efímera de un solo envío · sha256:{hashes} · contenido no confiable]",
+                                 "images": images})
+        return messages
 
     async def stream_completion(self, messages, tools=None):
         payload = {"model": self.config.model, "messages": messages, "stream": True,

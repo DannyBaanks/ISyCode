@@ -7,6 +7,7 @@ execute tools exposed by any MCP server registered in the local ISyMCP Hub.
 from __future__ import annotations
 
 import asyncio
+from isycode_ide import __version__
 import json
 import os
 import re
@@ -287,7 +288,7 @@ class ISyMCPHubClient:
                 "params": {
                     "protocolVersion": "2024-11-05",
                     "capabilities": {},
-                    "clientInfo": {"name": "isycode-ide", "version": "1.0.0"},
+                    "clientInfo": {"name": "isycode-ide", "version": __version__},
                 },
             })
             init_resp = await _read_response(1)
@@ -395,6 +396,13 @@ class ISyMCPHubClient:
         except (ValueError, AttributeError):
             return None
         return homes.pop() if len(homes) == 1 else None
+
+    async def execute_chain(self, steps, select=None, *, timeout: float = 65.0) -> dict[str, Any]:
+        """ISyMCP ExecuteChain: bounded read-only MCP reads in one hub call."""
+        arguments: dict[str, Any] = {"steps": steps}
+        if select is not None:
+            arguments["select"] = select
+        return await self.call_hub_tool("executechain", arguments, timeout=timeout)
 
     async def execute(self, server: str, tool: str, arguments: dict[str, Any] | None = None, *, timeout: float = 60.0) -> dict[str, Any]:
         local_servers = load_local_mcp_servers()

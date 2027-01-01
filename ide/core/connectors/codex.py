@@ -6,6 +6,7 @@ memory. Codex's keyring namespace is derived from the dedicated CODEX_HOME.
 from __future__ import annotations
 
 import asyncio
+from isycode_ide import __version__
 import json
 import math
 import os
@@ -238,7 +239,7 @@ class CodexConnector:
             self._reader = asyncio.create_task(self._read_loop())
             self._stderr = asyncio.create_task(self._discard_stderr())
             result = await self.request("initialize", {
-                "clientInfo": {"name": "isycode-ide", "title": "ISyCode IDE", "version": "1.0.0"},
+                "clientInfo": {"name": "isycode-ide", "title": "ISyCode IDE", "version": __version__},
                 "capabilities": {"experimentalApi": True}})
             if (result.get("codexHome") != str(self.home)
                     or not isinstance(result.get("userAgent"), str)):

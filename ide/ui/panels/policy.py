@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from .. import theme
 from PySide6.QtWidgets import (QAbstractItemView, QHBoxLayout, QHeaderView,
-                                QLabel, QPushButton, QTableWidget,
+                                QLabel, QPushButton,
                                 QTableWidgetItem, QVBoxLayout, QWidget)
 
 
@@ -40,7 +40,7 @@ class PolicyPanel(QWidget):
         hdr_row.addWidget(self.help_button)
         layout.addLayout(hdr_row)
 
-        self.table = QTableWidget(0, 5)
+        self.table = theme.data_table(0, 5)
         self.table.setHorizontalHeaderLabels(
             ["Acción", "Entorno", "Permitido", "Requiere revisión", "Motivo"])
         self.table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)

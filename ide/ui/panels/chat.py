@@ -32,6 +32,8 @@ from PySide6.QtWidgets import (
     QHBoxLayout,
     QLabel,
     QLineEdit,
+    QListWidget,
+    QListWidgetItem,
     QMenu,
     QPlainTextEdit,
     QPushButton,
@@ -50,7 +52,7 @@ from ..icons import icon, model_icon
 from ..motion import motion
 from ..scenery import FaroCover, ProjectBay
 from ..tool_details import command_line, console_html, details_html
-from ..tool_presentation import present_tool
+from ..tool_presentation import KIND_ORDER, classify_tool, compact_tool_summary, present_tool
 
 
 _CODE_BLOCK = re.compile(r"<pre><code[^>]*>(.*?)</code></pre>", re.DOTALL)
@@ -254,9 +256,23 @@ class PromptComposer(QPlainTextEdit):
         self._history_index = -1
         self._current_draft = ""
         self.last_typed = float("-inf")
-        self.setPlaceholderText("Pregunta, pega una foto (Ctrl+V) o arrastra archivos…")
+        self.setPlaceholderText("Pregunta · / comandos · @archivo · !shell · pega una foto…")
         self.setTabChangesFocus(True)
+        # Autocompletado de gramática: MainWindow inyecta el proveedor
+        # (registro único de comandos + archivos del workspace).
+        self._suggestion_provider = None
+        self._suggestions: list[dict] = []
+        self._suggestion_popup = QListWidget(self.window())
+        self._suggestion_popup.setObjectName("composerSuggestions")
+        self._suggestion_popup.setWindowFlags(Qt.WindowType.ToolTip)
+        self._suggestion_popup.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self._suggestion_popup.setMouseTracking(True)
+        self._suggestion_popup.hide()
+        self._suggestion_popup.itemClicked.connect(
+            lambda item: self._accept_suggestion(self._suggestion_popup.row(item)))
         self.textChanged.connect(self._adjust_height)
+        self.textChanged.connect(self._refresh_suggestions)
+        self.cursorPositionChanged.connect(self._refresh_suggestions)
         self.setFixedHeight(self.MIN_H)
 
     def focusInEvent(self, event) -> None:  # noqa: N802 (Qt API)
@@ -264,6 +280,7 @@ class PromptComposer(QPlainTextEdit):
         self.focus_changed.emit(True)
 
     def focusOutEvent(self, event) -> None:  # noqa: N802 (Qt API)
+        self._hide_suggestions()
         super().focusOutEvent(event)
         self.focus_changed.emit(False)
 
@@ -312,9 +329,90 @@ class PromptComposer(QPlainTextEdit):
         if self.height() != target:
             self.setFixedHeight(target)
 
+    # --- autocompletado / @ ! -------------------------------------------
+    def set_suggestion_provider(self, provider) -> None:
+        self._suggestion_provider = provider
+
+    def suggestions_visible(self) -> bool:
+        return self._suggestion_popup.isVisible()
+
+    def _refresh_suggestions(self) -> None:
+        if self._suggestion_provider is None or not self.hasFocus():
+            self._hide_suggestions(); return
+        try:
+            rows = self._suggestion_provider(
+                self.toPlainText(), self.textCursor().position()) or []
+        except Exception:
+            rows = []
+        self._suggestions = list(rows)[:12]
+        if not self._suggestions:
+            self._hide_suggestions(); return
+        popup = self._suggestion_popup
+        popup.clear()
+        for row in self._suggestions:
+            detail = row.get("detail", "")
+            label = row.get("label", "") + (f"  ·  {detail}" if detail else "")
+            item = QListWidgetItem(label)
+            item.setToolTip(detail or label)
+            popup.addItem(item)
+        popup.setCurrentRow(0)
+        width = max(320, min(640, self.width()))
+        height = min(320, 8 + 30 * len(self._suggestions))
+        popup.setFixedSize(width, height)
+        anchor = self.mapToGlobal(QPoint(0, 0))
+        popup.move(anchor.x(), max(0, anchor.y() - height - 6))
+        popup.show(); popup.raise_()
+
+    def _hide_suggestions(self) -> None:
+        self._suggestions = []
+        self._suggestion_popup.hide()
+
+    def _move_suggestion(self, delta: int) -> bool:
+        if not self.suggestions_visible() or not self._suggestions:
+            return False
+        row = self._suggestion_popup.currentRow()
+        row = max(0, min(len(self._suggestions) - 1, row + delta))
+        self._suggestion_popup.setCurrentRow(row)
+        return True
+
+    def _accept_suggestion(self, index: int | None = None) -> bool:
+        if not self.suggestions_visible() or not self._suggestions:
+            return False
+        if index is None:
+            index = self._suggestion_popup.currentRow()
+        if not 0 <= index < len(self._suggestions):
+            return False
+        row = self._suggestions[index]
+        start, end = int(row.get("start", 0)), int(row.get("end", 0))
+        insert = str(row.get("insert", ""))
+        cursor = self.textCursor()
+        cursor.setPosition(max(0, min(start, len(self.toPlainText()))))
+        cursor.setPosition(max(0, min(end, len(self.toPlainText()))),
+                           QTextCursor.MoveMode.KeepAnchor)
+        cursor.insertText(insert)
+        self.setTextCursor(cursor)
+        self._hide_suggestions()
+        self.setFocus()
+        return True
+
     def keyPressEvent(self, event) -> None:
         key = event.key()
         mods = event.modifiers()
+        if self.suggestions_visible():
+            if key == Qt.Key.Key_Down and self._move_suggestion(1):
+                event.accept(); return
+            if key == Qt.Key.Key_Up and self._move_suggestion(-1):
+                event.accept(); return
+            if key in (Qt.Key.Key_Tab, Qt.Key.Key_Return, Qt.Key.Key_Enter):
+                # Enter solo completa si el token aún no es exacto; si ya es
+                # el comando completo, Enter envía (como la TUI).
+                row = self._suggestions[self._suggestion_popup.currentRow()]                     if self._suggestions else {}
+                exact = self.toPlainText().strip() == str(row.get("insert", "")).strip()
+                if key == Qt.Key.Key_Tab or not exact:
+                    if self._accept_suggestion():
+                        event.accept(); return
+            if key == Qt.Key.Key_Escape:
+                self._hide_suggestions(); event.accept(); return
         if event.text().isprintable() and event.text():
             self.last_typed = time.monotonic()
         newline_mods = (Qt.KeyboardModifier.ShiftModifier | Qt.KeyboardModifier.AltModifier
@@ -395,6 +493,11 @@ def _diff_counts(diff: str) -> tuple[int, int]:
     return added, removed
 
 
+#: Actions that do not edit a file say what they are instead of "Editar archivo +0 −0".
+_APPROVAL_TITLES = {"browser": "Navegador del agente", "iphone": "iPhone del agente", "subagent": "Subagente",
+                    "mcp": "Herramienta de ISyMCP", "memory_disclosure": "Compartir memoria", "plan": "Cambiar el plan"}
+
+
 class ApprovalCard(QFrame):
     """Card shown when an agent action needs operator permission."""
 
@@ -429,6 +532,7 @@ class ApprovalCard(QFrame):
         layout.setSpacing(0)
         self._layout = layout
         command = self.arguments.get("approval_kind") == "command"
+        action = _APPROVAL_TITLES.get(self.arguments.get("approval_kind"))
         self._approval_shortcuts = [QShortcut(QKeySequence(key), self) for key in ("Y", "N", "Esc")]
         for shortcut in self._approval_shortcuts:
             shortcut.setContext(Qt.ShortcutContext.WidgetWithChildrenShortcut)
@@ -446,9 +550,9 @@ class ApprovalCard(QFrame):
         header.setContentsMargins(14, 10, 10, 10)
         header.setSpacing(8)
         self._header_row = header
-        title = _NameLabel("Ejecutar comando" if command else f"Editar {Path(file_target).name if not paths else file_target}")
+        title = _NameLabel("Ejecutar comando" if command else action if action else f"Editar {Path(file_target).name if not paths else file_target}")
         title.setObjectName("approvalTitle")
-        title.setToolTip(cwd if command else file_target)
+        title.setToolTip(cwd if command else action or file_target)
         self._title_label = title
         header.addWidget(title)
         added, removed = _diff_counts(self.diff) if not command else (0, 0)
@@ -458,7 +562,7 @@ class ApprovalCard(QFrame):
             f"<span style='color:{theme.OK}'>+{added}</span>&nbsp;&nbsp;<span style='color:{theme.ERR}'>−{removed}</span>", head)
         self.stats_label.setObjectName("approvalStats")
         self.stats_label.setTextFormat(Qt.TextFormat.RichText)
-        self.stats_label.setVisible(not command and bool(self.diff))
+        self.stats_label.setVisible(not command and not action and bool(self.diff))
         header.addWidget(self.stats_label)
         where = "en la carpeta del proyecto" if cwd in {".", ""} else f"en {cwd}"
         self._target_text = where if command else ""
@@ -485,7 +589,7 @@ class ApprovalCard(QFrame):
         if not command:
             self.review_button = QPushButton("Ver completo")
             self.review_button.setProperty("variant", "ghost")
-            self.review_button.setToolTip("Abrir el diff completo en una ventana de lectura")
+            self.review_button.setToolTip("Abrir el texto completo en una ventana de lectura")
             self.review_button.clicked.connect(self._review_diff)
             row.addWidget(self.review_button)
         self.reject_button = QPushButton("Rechazar")
@@ -501,7 +605,7 @@ class ApprovalCard(QFrame):
             self.always_button.clicked.connect(lambda: self._choose("always"))
         self.approve_button = QPushButton("Permitir" if command else "Aprobar")
         self.approve_button.setProperty("variant", "primary")
-        self.approve_button.setToolTip(("Permitir una vez" if command else "Aprobar este cambio") + " · Y")
+        self.approve_button.setToolTip(("Permitir una vez" if command else "Aprobar esta acción" if action else "Aprobar este cambio") + " · Y")
         self.approve_button.clicked.connect(lambda: self._choose(True))
         row.addWidget(self.reject_button)
         if self.always_button is not None:
@@ -539,7 +643,8 @@ class ApprovalCard(QFrame):
         technical = QWidget(self)
         technical_layout = QVBoxLayout(technical)
         technical_layout.setContentsMargins(14, 0, 14, 8)
-        path_label = QLabel(("Carpeta: " + cwd) if command else ("Archivo: " + file_target))
+        path_label = QLabel(("Carpeta: " + cwd) if command else f"Herramienta: {self.tool_name}" if action
+                            else ("Archivo: " + file_target))
         path_label.setTextFormat(Qt.TextFormat.PlainText)
         _shrinkable(path_label)
         theme.set_role(path_label, "muted")
@@ -548,6 +653,8 @@ class ApprovalCard(QFrame):
         base_label = QLineEdit(f"SHA-256 {'del ejecutable' if command else 'de la base'}: {base or ('varias bases en el diff' if paths else 'archivo nuevo')}")
         base_label.setReadOnly(True)
         theme.set_role(base_label, "mono")
+        if action:
+            base_label.hide()   # never show() here: without a parent yet it would open a window of its own
         technical_layout.addWidget(base_label)
         if command:
             argv_label = QLabel("Argumentos: " + (json.dumps(argv, ensure_ascii=False) if isinstance(argv, (list, dict)) else str(argv)))
@@ -757,6 +864,7 @@ class ToolCard(QFrame):
         self._arguments = arguments
         self._result: str | None = None
         self._success = True
+        self.kind, self.kind_icon = classify_tool(tool_name, arguments)
         # The card takes the reading column's width, never the longest line's.
         self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred)
         self._build()
@@ -790,7 +898,7 @@ class ToolCard(QFrame):
         # At most 22 characters: it keeps its full width and the title gives way.
         self.status_label.setSizePolicy(QSizePolicy.Policy.Minimum, QSizePolicy.Policy.Preferred)
         top.addWidget(self.status_label)
-        self.expand_button = QPushButton("Detalles ▸")
+        self.expand_button = QPushButton("Ver diff ▸" if self.kind == "WRITE" else "Detalles ▸")
         self.expand_button.setProperty("variant", "ghost")
         self.expand_button.setCursor(Qt.CursorShape.PointingHandCursor)
         self.expand_button.clicked.connect(self._toggle_expand)
@@ -874,7 +982,7 @@ class ToolCard(QFrame):
         self._expanded = not self._expanded
         self.details.setVisible(self._expanded)
         self.console.setVisible(bool(self.console.text()) and not self._expanded)
-        self.expand_button.setText("Ocultar ▾" if self._expanded else "Detalles ▸")
+        self.expand_button.setText("Ocultar ▾" if self._expanded else "Ver diff ▸" if self.kind == "WRITE" else "Detalles ▸")
 
     def set_result(self, success: bool, stdout: str = "", stderr: str = "", evidence: dict | None = None, *, cancelled: bool = False, error_code: str = "", returncode=None, presentation: dict | None = None, stdout_truncated=False, stderr_truncated=False) -> None:
         self._success = success
@@ -931,7 +1039,7 @@ class MessageActionsBar(QWidget):
         for key, label, tip in (
             ("copy", "Copiar", "Copiar el mensaje en Markdown"),
             ("share", "Compartir", "Copiar el mensaje listo para pegar en otro lado"),
-            ("retry", "Reintentar", "Regenerar desde este punto en una rama nueva, sin tocar esta conversación"),
+            ("retry", "Reintentar", "Reenviar este mensaje en esta misma conversación, debajo del fallo"),
             ("branch", "Ramificar", "Seguir desde aquí en una conversación nueva"),
         ):
             btn = QPushButton(label)
@@ -1208,6 +1316,8 @@ class StreamingAssistantBubble(QFrame):
         self.finished = False
         self._reasoning_buffer = ""
         self._tool_cards: list[ToolCard] = []
+        self._tool_filter: str | None = None
+        self._tools_user_opened = False
         self._build()
         self._render_timer = QTimer(self)
         self._render_timer.setSingleShot(True)
@@ -1279,13 +1389,31 @@ class StreamingAssistantBubble(QFrame):
         inner.addWidget(self.actions)
         self.main_layout.addWidget(bubble)
 
-        self.tools_toggle = QPushButton("▾ Herramientas")
+        self.tools_row = QWidget(self)
+        tools_row_layout = QHBoxLayout(self.tools_row)
+        tools_row_layout.setContentsMargins(0, 0, 0, 0)
+        tools_row_layout.setSpacing(4)
+        self.tools_toggle = QPushButton("▸ Herramientas")
         self.tools_toggle.setCheckable(True)
-        self.tools_toggle.setChecked(True)
+        self.tools_toggle.setChecked(False)
         self.tools_toggle.setProperty("variant", "ghost")
         theme.set_role(self.tools_toggle, "disclosure")
-        self.tools_toggle.setVisible(False)
-        self.main_layout.addWidget(self.tools_toggle)
+        self.tools_toggle.setToolTip("Mostrar u ocultar todas las llamadas")
+        tools_row_layout.addWidget(self.tools_toggle)
+        self.tool_filter_buttons: dict[str, QPushButton] = {}
+        for kind in KIND_ORDER:
+            button = QPushButton(kind)
+            button.setCheckable(True)
+            button.setProperty("variant", "ghost")
+            button.setCursor(Qt.CursorShape.PointingHandCursor)
+            button.setToolTip(f"Mostrar solo llamadas {kind}; clic otra vez para compactar")
+            button.clicked.connect(lambda _checked=False, k=kind: self._filter_tools(k))
+            button.setVisible(False)
+            self.tool_filter_buttons[kind] = button
+            tools_row_layout.addWidget(button)
+        tools_row_layout.addStretch(1)
+        self.tools_row.setVisible(False)
+        self.main_layout.addWidget(self.tools_row)
 
         self.tools_box = QWidget(self)
         self.tools_container = QVBoxLayout(self.tools_box)
@@ -1293,6 +1421,7 @@ class StreamingAssistantBubble(QFrame):
         self.tools_container.setContentsMargins(0, 0, 0, 0)
         self.tools_container.setSpacing(4)
         self.tools_toggle.toggled.connect(self._on_tools_toggled)
+        self.tools_box.setVisible(False)
         self.main_layout.addWidget(self.tools_box)
 
     def enterEvent(self, event) -> None:  # noqa: N802 (Qt API)
@@ -1308,8 +1437,28 @@ class StreamingAssistantBubble(QFrame):
         self.actions.setVisible(False)
 
     def _on_tools_toggled(self, expanded: bool) -> None:
-        self.tools_box.setVisible(expanded)
+        self._tools_user_opened = expanded
+        self._tool_filter = None
+        self._apply_tool_filter()
         self._refresh_tools_toggle_label()
+
+    def _filter_tools(self, kind: str) -> None:
+        # Click WRITE -> only WRITE cards; click it again -> back to one line.
+        self._tool_filter = None if self._tool_filter == kind else kind
+        self._tools_user_opened = self._tool_filter is not None
+        self.tools_toggle.blockSignals(True)
+        self.tools_toggle.setChecked(self._tools_user_opened)
+        self.tools_toggle.blockSignals(False)
+        self._apply_tool_filter()
+        self._refresh_tools_toggle_label()
+
+    def _apply_tool_filter(self) -> None:
+        show = self._tools_user_opened or len(self._tool_cards) < 2
+        self.tools_box.setVisible(show)
+        for card in self._tool_cards:
+            card.setVisible(self._tool_filter is None or card.kind == self._tool_filter)
+        for kind, button in self.tool_filter_buttons.items():
+            button.setChecked(kind == self._tool_filter)
 
     def _refresh_tools_toggle_label(self) -> None:
         n = len(self._tool_cards)
@@ -1318,7 +1467,8 @@ class StreamingAssistantBubble(QFrame):
             return
         ok = sum(1 for c in self._tool_cards if c._success and c._result is not None)
         fail = sum(1 for c in self._tool_cards if not c._success and c._result is not None)
-        arrow = "▾" if self.tools_toggle.isChecked() else "▸"
+        arrow = "▾" if self.tools_box.isVisible() else "▸"
+        compact = compact_tool_summary([(c._tool_name, c._arguments) for c in self._tool_cards])
         summary = f"{arrow} {n} paso{'s' if n != 1 else ''} de herramientas"
         if ok or fail:
             parts = []
@@ -1328,11 +1478,25 @@ class StreamingAssistantBubble(QFrame):
                 parts.append(f"{fail} falló" if fail == 1 else f"{fail} fallaron")
             summary += " (" + " · ".join(parts) + ")"
         self.tools_toggle.setText(summary)
-        self.tools_toggle.setVisible(n >= 2)
+        self.tools_toggle.setToolTip(compact)
+        self.tools_row.setVisible(n >= 2)
+        counts = {}
+        for card in self._tool_cards:
+            counts[card.kind] = counts.get(card.kind, 0) + 1
+        for kind, button in self.tool_filter_buttons.items():
+            button.setVisible(kind in counts)
+            if kind in counts:
+                icon = next(c.kind_icon for c in self._tool_cards if c.kind == kind)
+                button.setText(f"{counts[kind]} {icon} {kind}")
 
     def collapse_tools(self) -> None:
         if len(self._tool_cards) >= 2:
+            self._tool_filter = None
+            self._tools_user_opened = False
+            self.tools_toggle.blockSignals(True)
             self.tools_toggle.setChecked(False)
+            self.tools_toggle.blockSignals(False)
+            self._apply_tool_filter()
             self._refresh_tools_toggle_label()
 
     def append_chunk(self, chunk: str) -> None:
@@ -1381,6 +1545,7 @@ class StreamingAssistantBubble(QFrame):
         card = ToolCard(tool_name, arguments, self)
         self.tools_container.addWidget(card)
         self._tool_cards.append(card)
+        self._apply_tool_filter()
         self._refresh_tools_toggle_label()
         return card
 
@@ -1573,13 +1738,14 @@ class ChatPanel(QWidget):
     provider_setup_requested = Signal()
     open_project_requested = Signal()
     change_requested = Signal(str)
-    # Index into message_records(): retry regenerates from that message in a
+    # Index into message_records(): retry resends in this conversation; branch
     # new branch; branch forks the conversation up to and including it.
     message_retry_requested = Signal(int)
     message_branch_requested = Signal(int)
     transcript_cleared = Signal()
     #: Skip the reconnection wait (only offered when the provider allows it).
     retry_now_requested = Signal()
+    grammar_requested = Signal()  # botón [/]: paleta/registro único
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -1737,6 +1903,13 @@ class ChatPanel(QWidget):
         self.attach_button.setToolTip("Adjuntar archivos o imágenes · también puedes pegar con Ctrl+V o arrastrar")
         self.attach_button.clicked.connect(self._pick_attachments_dialog)
         tools_row.addWidget(self.attach_button)
+        self.grammar_button = QPushButton("[/]")
+        self.grammar_button.setObjectName("composerIconButton")
+        self.grammar_button.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.grammar_button.setAccessibleName("Comandos del composer")
+        self.grammar_button.setToolTip("Comandos · / slash · @archivo · !shell · Ctrl+K paleta")
+        self.grammar_button.clicked.connect(lambda _checked=False: self.grammar_requested.emit())
+        tools_row.addWidget(self.grammar_button)
         # MainWindow places the mode and model selectors here.
         self.composer_controls = QHBoxLayout()
         self.composer_controls.setSpacing(2)
@@ -2421,12 +2594,54 @@ class ChatPanel(QWidget):
         self._scroll_to_bottom()
 
     def add_system_message(self, text: str) -> None:
-        label = QLabel(html.escape(text))
+        label = QLabel()
+        label.setTextFormat(Qt.TextFormat.PlainText)
+        label.setText(text)
         label.setObjectName("systemMessage")
         _shrinkable(label)
         label.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self._insert(label)
         self._scroll_to_bottom()
+
+    def add_compact_capsule(self, title: str, body: str) -> QFrame:
+        """The /compact capsule: what was folded, visible and expandable.
+
+        Header and the first lines always show; the full deterministic
+        summary is one tap away instead of flooding the transcript.
+        """
+        card = QFrame(self)
+        card.setObjectName("approvalCard")
+        card.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred)
+        box = QVBoxLayout(card)
+        box.setContentsMargins(14, 10, 14, 10)
+        box.setSpacing(8)
+        hdr = QLabel(title)
+        hdr.setObjectName("approvalTitle")
+        hdr.setTextFormat(Qt.TextFormat.PlainText)
+        _shrinkable(hdr)
+        box.addWidget(hdr)
+        preview = body if len(body) <= 1200 else body[:1200].rstrip() + "…"
+        label = QLabel(preview)
+        label.setObjectName("compactCapsuleBody")
+        label.setTextFormat(Qt.TextFormat.PlainText)
+        label.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        _shrinkable(label)
+        label.setStyleSheet(f"color: {theme.TEXT_DIM}; font-size: 12px;")
+        box.addWidget(label)
+        card.capsule_body = label
+        if preview != body:
+            toggle = QPushButton("Ver cápsula completa")
+            toggle.setProperty("variant", "primary")
+            def flip(_checked=False, btn=toggle, lab=label, full=body, short=preview):
+                expanded = lab.text() == full
+                lab.setText(short if expanded else full)
+                btn.setText("Ver cápsula completa" if expanded else "Ocultar cápsula")
+            toggle.clicked.connect(flip)
+            card.capsule_toggle = toggle
+            box.addWidget(toggle)
+        self._insert(card)
+        self._scroll_to_bottom()
+        return card
 
     def add_recovery_card(
         self,
@@ -2533,6 +2748,11 @@ class ChatPanel(QWidget):
         self._render_steer_queue()
         self.add_user_message(text)
 
+    def set_steer_queue(self, texts) -> None:
+        """La cola persistente manda: el aviso refleja panel/worker, sin duplicar."""
+        self._steer_queue = list(texts)
+        self._render_steer_queue()
+
     def clear_steer_queue(self) -> None:
         self._steer_queue = []
         self._render_steer_queue()
@@ -2542,7 +2762,7 @@ class ChatPanel(QWidget):
         if not queue:
             self.clear_composer_notice("steer")
             return
-        lines = "\n".join(f"↪ steer en cola: {item}" for item in queue)
+        lines = "\n".join(f"[->] Instrucción en cola: {item}" for item in queue)
         self.set_composer_notice("steer", lines + "\nEntra en el siguiente paso, sin detener el turno.")
 
     def set_status_working(self) -> None:
@@ -2552,11 +2772,11 @@ class ChatPanel(QWidget):
         # sending queues an instruction for the next step, never cancels.
         self.send_button.setEnabled(True)
         self.send_button.setVisible(True)
-        self.send_button.setToolTip("Enviar steer · entra en el siguiente paso sin detener el turno")
+        self.send_button.setToolTip("Enviar una instrucción para el siguiente paso")
         self.stop_button.setEnabled(True)
         self.stop_button.setVisible(True)
         self.input.setReadOnly(False)
-        self.input.setPlaceholderText("Escribe un steer… entra en el siguiente paso sin detenerlo")
+        self.input.setPlaceholderText("Añade una instrucción para el siguiente paso…")
 
     def finish_turn(self, happy: bool = True) -> None:
         """The real turn ended; only then does the scenery celebrate or rest."""

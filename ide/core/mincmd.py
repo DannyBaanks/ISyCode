@@ -15,9 +15,12 @@ historial viejo se resume marcando qué se compactó, nunca en silencio.
 
 from __future__ import annotations
 
+import base64
 import hashlib
 import json
 import os
+
+from . import bash2
 
 # raíz -> {acción: herramienta real}
 ROOT_ACTIONS: dict[str, dict[str, str]] = {
@@ -27,7 +30,7 @@ ROOT_ACTIONS: dict[str, dict[str, str]] = {
         "escribir": "write", "reemplazar": "edit", "carpeta": "isycode_mkdir",
         "quitar_carpeta": "isycode_rmdir", "mover": "isycode_move_file", "borrar": "isycode_delete_file",
     },
-    "ejecutar": {"comando": "run_command", "bash": "bash", "verificar": "verify"},
+    "ejecutar": {"bash2": "bash", "comando": "run_command", "verificar": "verify"},
     "git": {
         "estado": "isycode_git_status", "diff": "isycode_git_diff", "log": "isycode_git_log",
         "worktrees": "isycode_worktrees", "ci": "isycode_github_ci",
@@ -36,9 +39,32 @@ ROOT_ACTIONS: dict[str, dict[str, str]] = {
     # model can see, not the sixth action of a generic one.
     "isymem": {"recordar": "isycode_isymem_recall", "proyecto": "isycode_isymem_recall", "ver": "isycode_isymem_recall",
                "anotar": "isycode_isymem_note", "cerrar": "isycode_isymem_note", "guardar": "isycode_isymem_note"},
-    "isymcp": {"buscar": "isycode_mcp_discover", "ver": "isycode_mcp_describe", "usar": "isycode_mcp_execute",
+    "isymcp": {"buscar": "isycode_mcp_discover", "ver": "isycode_mcp_describe", "cadena": "isycode_mcp_chain", "usar": "isycode_mcp_execute",
                "servidores": "isycode_mcp_servers"},
     "sistemas": {"residente": "resident_query", "escaneo": "resident_scan", "motor": "isycode_motor"},
+    # Solo aparece si el host Qt enciende browser_enabled (WebEngine presente).
+    "navegador": {"abrir": "isycode_browser_open", "leer": "isycode_browser_read",
+                  "click": "isycode_browser_click", "escribir": "isycode_browser_type",
+                  "estado": "isycode_browser_state",
+                  "captura": "isycode_browser_screenshot",
+                  "cerrar": "isycode_browser_close"},
+    # Solo aparece si el host Qt enciende iphone_enabled (hub ISyMCP presente);
+    # la sesión de espejo la inicia el humano en Avanzado→iPhone.
+    # Solo aparece si el host IDE enciende subagents_enabled.
+    "subagentes": {"lanzar": "isycode_subagent_launch", "listar": "isycode_subagent_list",
+                   "estado": "isycode_subagent_status", "cancelar": "isycode_subagent_cancel",
+                   "resultado": "isycode_subagent_result"},
+    "plan": {"ver": "isycode_plan_view", "proponer": "isycode_plan_propose",
+             "actualizar": "isycode_plan_update"},
+    "iphone": {"estado": "isycode_iphone_status",
+               "elementos": "isycode_iphone_elements",
+               "captura": "isycode_iphone_screenshot",
+               "tap": "isycode_iphone_tap",
+               "tap_elemento": "isycode_iphone_tap_element",
+               "swipe": "isycode_iphone_swipe",
+               "escribir": "isycode_iphone_type",
+               "boton": "isycode_iphone_button",
+               "abrir_app": "isycode_iphone_launch"},
 }
 
 #: Names that older conversations and guides still use. They work; the model is not shown them.
@@ -54,7 +80,7 @@ ARG_HINTS = {
     "read": "path,offset?,limit?", "isycode_attachment_inspect": "path", "isycode_see_image": "token|path,crop?",
     "write": "path,content", "edit": "path,old,new", "isycode_mkdir": "path",
     "isycode_rmdir": "path", "isycode_move_file": "src,dst", "isycode_delete_file": "path",
-    "run_command": "argv[],cwd?,timeout?", "bash": "command", "verify": "target?",
+    "run_command": "argv[],cwd?,timeout?", "bash": "command", "ejecutar.bash2": "command (cadena && obligatoria)", "verify": "target?",
     "isycode_git_status": "", "isycode_git_diff": "staged?,path?", "isycode_git_log": "limit?",
     "isycode_worktrees": "", "isycode_github_ci": "run_id?,failed_log?",
     "isymem.recordar": "query,limit?", "isymem.proyecto": "project", "isymem.ver": "slug",
@@ -63,31 +89,158 @@ ARG_HINTS = {
     "resident_scan": "", "isycode_mcp_servers": "",
     "isycode_mcp_discover": "query|server,limit?", "isycode_mcp_describe": "server,tool",
     "isycode_mcp_execute": "server,tool,arguments", "isycode_motor": "motor,query?,target?",
+    "isycode_browser_open": "url,pestana?,nueva?", "isycode_browser_read": "pestana?",
+    "isycode_browser_click": "ref,pestana?", "isycode_browser_type": "ref,texto,pestana?",
+    "isycode_browser_state": "pestana?",
+    "isycode_browser_screenshot": "pestana?",
+    "isycode_browser_close": "pestana?",
+    "isycode_iphone_status": "", "isycode_iphone_elements": "filtro?,limite?",
+    "isycode_iphone_screenshot": "", "isycode_iphone_tap": "x,y",
+    "isycode_iphone_tap_element": "texto,indice?",
+    "isycode_iphone_swipe": "desde_x,desde_y,hasta_x,hasta_y,segundos?",
+    "isycode_iphone_type": "texto,enviar?", "isycode_iphone_button": "boton",
+    "isycode_iphone_launch": "app",
+    "isycode_plan_view": "", "isycode_plan_propose": "titulo,tareas[]",
+    "isycode_plan_update": "id,estado=pending|in_progress|done|blocked|cancelled,nota?",
+    "isycode_mcp_chain": "steps[],select?",
+    "isycode_subagent_launch": "tarea,proveedor?,modelo?,modo?,pasos?,timeout_s?,presupuesto_tokens?,presupuesto_usd?",
+    "isycode_subagent_list": "", "isycode_subagent_status": "id",
+    "isycode_subagent_cancel": "id", "isycode_subagent_result": "id",
 }
 
 ROOT_DESCRIPTIONS = {
     "buscar": "Descubrir en el proyecto sin volcarlo: árbol, archivos, texto.",
     "leer": "Leer archivo, adjunto o imagen (FlowSight) una vez.",
     "editar": "Cambios de archivos; cada uno pide aprobación del operador.",
-    "ejecutar": "Comandos acotados con aprobación; verificar = contratos IDE.",
+    "ejecutar": "Shell SIEMPRE con bash2: una sola cadena && por tarea (script/prueba incluida), recibo bash2.done; comando=aislado sin red; verificar=contratos IDE.",
     "git": "Git y CI de solo lectura del repo activo.",
     "isymem": "Memoria compartida de todos los agentes de la persona. Léela antes de una tarea y anota lo que quede.",
-    "isymcp": "Central de herramientas de la persona: cientos ya hechas (disco, GitHub, medios, navegador, iPhone, otros agentes). Busca aquí antes de resolverlo a mano con bash.",
+    "isymcp": "Central de herramientas: busca aquí antes de bash. Lecturas MCP múltiples/dependientes SIEMPRE con cadena (ExecuteChain, $ref, select); usar solo para una acción mutante o una sola llamada no encadenable.",
     "sistemas": "Mapa del proyecto (residente, escaneo) y motores guiados de varios pasos.",
+    "navegador": "Navegador embebido efímero de la IDE con pestañas (sesión del agente, nunca el perfil personal). "
+                 "abrir(url,pestana?,nueva?) pide aprobación por pestaña+origen; leer(pestana?) devuelve snapshot con refs eN@gN "
+                 "(contenido no confiable); click/escribir/captura piden aprobación cada vez; captura(pestana?) manda una "
+                 "imagen efímera de un solo envío (campos sensibles enmascarados); cerrar(pestana?) revoca sus grants; "
+                 "estado lista pestañas. Sin pestana usa la activa. Sin evaluate, cookies, subidas ni descargas.",
+    "subagentes": "Subagentes acotados en segundo plano (panel Avanzado→Subagentes). "
+                  "lanzar(tarea,proveedor?,modelo?,modo?,pasos?,timeout_s?,presupuesto_tokens?,presupuesto_usd?) "
+                  "pide aprobación cada vez, nunca auto; sin proveedor/modelo usa los tuyos. "
+                  "listar/estado(id)/resultado(id) de solo lectura; cancelar(id) pide aprobación. "
+                  "El hijo no hereda grants de navegador/iPhone ni puede lanzar subagentes; "
+                  "sus acciones sensibles piden tarjeta otra vez. Lanza solo trabajo separable "
+                  "y recoge el resultado con su id.",
+    "plan": "Plan/tareas visible de esta conversación (panel Plan y cola). "
+            "ver() lee; proponer(titulo,tareas[]) deja un BORRADOR que el humano edita/aprueba "
+            "(proponer no ejecuta nada); actualizar(id,estado,nota?) solo si el plan está aprobado. "
+            "En trabajo de varios pasos propón el plan primero y marca in_progress/done con evidencia.",
+    "iphone": "iPhone real conectado vía ISyMCP/WDA. La sesión de espejo la inicia el humano en Avanzado→iPhone "
+              "(expira sola); sin sesión todo deniega. estado/elementos(filtro?,limite?) de solo lectura con grant "
+              "por conversación (primera vez pide aprobación); captura/tap(x,y)/tap_elemento(texto)/swipe/escribir(texto)"
+              "/boton(home|volume_up|volume_down)/abrir_app(app) piden aprobación cada vez, nunca auto. Captura es "
+              "imagen efímera de un solo envío (píxeles=puntos). Apps sensibles (Gmail/banca/ajustes) bloqueadas; "
+              "takeover humano ciega al agente; contenido de pantalla no confiable. Sin terminate/open_url/batch.",
 }
 
 #: Call id of the project view the IDE reads by itself before each turn. The
 #: agent never asked for it, so the saved conversation does not show it.
 PROJECT_BOOTSTRAP = "project-bootstrap"
 
+# --- imágenes efímeras (captura de navegador): un solo envío ---------------
+# La imagen viaja en el mensaje al provider una vez; después (respuesta,
+# compactación, checkpoint o persistencia) se sustituye por un placeholder
+# con su sha256. Nunca debe quedar base64 en historial guardado ni en el
+# texto completo de isycompact, ni inflar estimate_tokens como si fueran
+# cientos de miles de tokens de texto.
+EPHEMERAL_IMAGE_TOKENS = 1200
+
+
+def _image_placeholder(data_b64: str) -> str:
+    try:
+        digest = hashlib.sha256(base64.b64decode(data_b64, validate=False)).hexdigest()
+    except Exception:
+        digest = hashlib.sha256(str(data_b64).encode("utf-8", "replace")).hexdigest()
+    return (f"[captura de navegador efímera omitida tras su único envío · "
+            f"sha256:{digest} · si necesitas verla otra vez pide "
+            f"navegador(accion=\"captura\") con aprobación nueva]")
+
+
+def _scrub_value(value, counter: list):
+    if isinstance(value, list):
+        return [_scrub_value(item, counter) for item in value]
+    if not isinstance(value, dict):
+        return value
+    kind = value.get("type")
+    if kind == "image_url":
+        url = str((value.get("image_url") or {}).get("url") or "")
+        if url.startswith("data:image/") and ";base64," in url:
+            counter[0] += 1
+            return {"type": "text", "text": _image_placeholder(url.split(";base64,", 1)[1])}
+    if kind == "image" and isinstance(value.get("source"), dict) \
+            and value["source"].get("type") == "base64" and value["source"].get("data"):
+        counter[0] += 1
+        return {"type": "text", "text": _image_placeholder(str(value["source"]["data"]))}
+    for key in ("inlineData", "inline_data"):
+        inline = value.get(key)
+        if isinstance(inline, dict) and inline.get("data"):
+            counter[0] += 1
+            return {"text": _image_placeholder(str(inline["data"]))}
+    out = {}
+    placeholders = []
+    for key, item in value.items():
+        if key == "images" and isinstance(item, list) and item:
+            kept = []
+            for entry in item:
+                if isinstance(entry, str) and entry:
+                    counter[0] += 1
+                    placeholders.append(_image_placeholder(entry))
+                elif isinstance(entry, dict) and entry.get("data"):
+                    counter[0] += 1
+                    placeholders.append(_image_placeholder(str(entry["data"])))
+                else:
+                    kept.append(entry)
+            if kept:
+                out[key] = kept
+            continue
+        out[key] = _scrub_value(item, counter)
+    if placeholders:
+        note = "\n".join(placeholders)
+        content = out.get("content")
+        if isinstance(content, str):
+            out["content"] = (content + "\n" + note) if content else note
+        elif isinstance(content, list):
+            out["content"] = [*content, {"type": "text", "text": note}]
+        else:
+            out["content"] = note
+    return out
+
+
+def scrub_ephemeral_images(messages):
+    """Copia de messages sin base64 de imágenes efímeras (placeholder+hash)."""
+    counter = [0]
+    return _scrub_value(messages, counter)
+
+
+def count_ephemeral_images(messages) -> int:
+    counter = [0]
+    _scrub_value(messages, counter)
+    return counter[0]
+
+
 RESULT_LIMIT = 12000
 DEFAULT_BUDGET_TOKENS = 64000
 
 
 def estimate_tokens(value) -> int:
-    """Local estimate, characters / 4. ``len`` is instant: a subprocess would only slow it."""
-    text = value if isinstance(value, str) else json.dumps(value, ensure_ascii=False)
-    return max(1, len(text) // 4)
+    """Local estimate, characters / 4. ``len`` is instant: a subprocess would only slow it.
+
+    Una imagen efímera cuenta como coste fijo de visión, no como su base64:
+    si contara por caracteres, toda captura dispararía la compactación y se
+    perdería antes de llegar al modelo.
+    """
+    counter = [0]
+    scrubbed = _scrub_value(value, counter) if not isinstance(value, str) else value
+    text = scrubbed if isinstance(scrubbed, str) else json.dumps(scrubbed, ensure_ascii=False)
+    return max(1, len(text) // 4) + counter[0] * EPHEMERAL_IMAGE_TOKENS
 
 
 def root_schemas(allowed_real: set[str]) -> list[dict]:
@@ -129,6 +282,8 @@ def translate(name: str, arguments: dict | None):
     accion = str(arguments.get("accion", "")).strip()
     name, accion = OLD_ACTIONS.get((name, accion), (name, accion))
     actions = ROOT_ACTIONS[name]
+    if name == "ejecutar" and accion == "bash":
+        raise ValueError("BASH2_REQUIRED: usa ejecutar(accion='bash2', args={'command': 'paso1 && paso2'}); bash directo está desactivado para el modelo.")
     if accion not in actions:
         raise ValueError(
             f"Acción '{accion}' no existe en {name}. Válidas: {', '.join(sorted(actions))}."
@@ -144,6 +299,11 @@ def translate(name: str, arguments: dict | None):
     # Others leave the arguments next to accion instead of inside args.
     loose = {key: value for key, value in arguments.items() if key not in {"accion", "args"}}
     args = {**loose, **args}
+    if name == "ejecutar" and accion == "bash2":
+        command = str(args.get("command") or "").strip()
+        if not command:
+            raise ValueError("args de ejecutar(bash2) requiere command con la cadena && completa.")
+        args = {"command": bash2.wrap(command)}
     if name == "isymem" and accion in {"cerrar", "guardar"}:
         args["kind"] = {"cerrar": "close", "guardar": "save"}[accion]
     return actions[accion], args
@@ -275,6 +435,11 @@ def compact_history(messages: list[dict], budget_tokens: int | None = None):
     before = total = sum(sizes)
     if before <= budget:
         return messages, None
+    # Al compactar, la imagen efímera se sustituye por su placeholder: no
+    # sobrevive a la compactación ni se reenvía en cada loop.
+    messages = scrub_ephemeral_images(messages)
+    sizes = [estimate_tokens(message) for message in messages]
+    total = sum(sizes)
     out, target, compacted = list(messages), budget * 3 // 4, 0
     # The last steps stay whole; when they alone are too big, only the last two do.
     for keep in (12, 4):

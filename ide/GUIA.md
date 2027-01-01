@@ -69,7 +69,7 @@ Comandos de preparación ejecutados desde este checkout:
 
 ```bash
 python3 -m venv .venv
-.venv/bin/python -m pip install --disable-pip-version-check -e '.[ui]'
+.venv/bin/python -m pip install --disable-pip-version-check -e '.[ui,browser]'
 ```
 
 `venv` terminó sin salida (exit 0). Extracto de la salida real de instalación:
@@ -944,7 +944,7 @@ Cierra y vuelve a abrir **ISyCode IDE** para cargar una versión instalada nueva
 
 ### Pruebas locales del IDE en Linux
 
-Desde `ide/`, instala el entorno con `python -m pip install -e '.[dev,ui]'` y
+Desde `ide/`, instala el entorno con `python -m pip install -e '.[dev,ui,browser]'` y
 ejecuta `QT_QPA_PLATFORM=offscreen python -m pytest -q`. Las pruebas usan un
 servidor de imágenes de prueba por entrada y salida estándar y un ejecutable
 temporal para comprobar la búsqueda en `~/.local/bin`. El runtime Linux

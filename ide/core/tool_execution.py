@@ -10,7 +10,11 @@ from pathlib import Path
 
 from core import desktop_tools as desktop
 from core import isycompact
-from core.policy import RuntimeLayer
+from core.browser_snapshot import BROWSER_TOOLS
+from core.iphone_gate import IPHONE_TOOLS
+from core.subagents import SUBAGENT_TOOLS
+from core.plan_queue import PLAN_TOOLS, PlanQueueStore
+from core.policy import PolicyDecision, RuntimeLayer
 from core.proposals import ProposalError, ProposalService
 from core.resident import ResidentReader, SelfScanner
 from core.runtime.base import ExecutionResult, ToolCall
@@ -36,12 +40,43 @@ from core.isycode_tools import (
 _MEMORY_GRANTS: set[tuple[str, str, str]] = set()
 
 
+def describe_chain(arguments) -> str:
+    """What an ExecuteChain will read, step by step, for the approval card."""
+    steps = arguments.get("steps") if isinstance(arguments.get("steps"), list) else []
+    lines, number = [], 0
+    for group in steps:
+        parallel = isinstance(group, list)
+        for step in group if parallel else [group]:
+            number += 1
+            step = step if isinstance(step, dict) else {}
+            values = json.dumps(step.get("arguments") or {}, ensure_ascii=False)
+            lines.append(f"{number}. {step.get('server', '?')} · {step.get('tool', '?')}{'  (en paralelo)' if parallel else ''}")
+            if values != "{}":
+                lines.append("   " + (values if len(values) <= 300 else values[:300] + "…"))
+    return f"Cadena de {number} lectura{'s' if number != 1 else ''} por ISyMCP:\n" + "\n".join(lines)
+
+
 class ToolExecutionService:
     def __init__(self, workspace, policy, runtimes):
         self.workspace = Path(workspace).resolve()
         self.policy = policy
         self.runtimes = runtimes
         self.desktop_enabled = False
+        # Navegador embebido: solo el host Qt con WebEngine lo enciende e
+        # inyecta el panel como browser_host (core nunca importa Qt).
+        self.browser_enabled = False
+        self.browser_host = None
+        self._browser_snapshots = {}  # por pestaña: refs/generation no se mezclan
+        # iPhone real: solo el host Qt lo enciende e inyecta el panel/host
+        # (core nunca importa Qt); la sesión la inicia el humano.
+        self.iphone_enabled = False
+        self.iphone_host = None
+        # Subagentes: solo el host IDE lo enciende e inyecta manager+runner;
+        # el hijo nace con esto apagado (profundidad 1).
+        self.subagents_enabled = False
+        self.subagent_host = None
+        self.plan_enabled = False
+        self.plan_queue_store = PlanQueueStore(self.workspace)
         self.settings = ToolSettings(self.workspace)
         self.proposals = ProposalService(self.workspace)
         self.on_event = None
@@ -190,6 +225,90 @@ class ToolExecutionService:
         )
 
     def _gate(self, name, arguments, mode, actor, plan):
+        if name in BROWSER_TOOLS:
+            if not self.browser_enabled or self.browser_host is None or actor != "AGENT":
+                return self._deny("UNAVAILABLE_TOOL",
+                                  "Navegador disponible solo en la IDE con QtWebEngine.")
+            if mode not in {"plan", "coder"}:
+                return self._deny("INVALID_MODE", "El modo del agente no es válido.")
+            from core.isycode_tools import MUTATING_ISYCODE_TOOLS as _MUT
+            if mode == "plan" and name in _MUT:
+                return self._deny("PLAN_MODE_WRITE_DENIED",
+                                  "PLAN no abre, actúa, captura ni cierra en el navegador; "
+                                  "leer/estado solo sobre página ya aprobada.")
+            if not self.settings.enabled(name):
+                return self._deny("TOOL_DISABLED",
+                                  "La herramienta está desactivada en este proyecto.")
+            # Red explícita y acotada: la policy genérica NETWORK sigue denegada;
+            # la única salida es este navegador efímero con grant por origen +
+            # aprobación por acción (core/browser_gate.py) y recibos.
+            return PolicyDecision(True, RuntimeLayer.LAYER_A,
+                                  "Navegador embebido: origen concedido + aprobación por acción")
+        if name in IPHONE_TOOLS:
+            if not self.iphone_enabled or self.iphone_host is None or actor != "AGENT":
+                return self._deny("UNAVAILABLE_TOOL",
+                                  "iPhone disponible solo en la IDE con panel iPhone.")
+            if mode not in {"plan", "coder"}:
+                return self._deny("INVALID_MODE", "El modo del agente no es válido.")
+            from core.isycode_tools import MUTATING_ISYCODE_TOOLS as _MUT_IPHONE
+            if mode == "plan" and name in _MUT_IPHONE:
+                return self._deny("PLAN_MODE_WRITE_DENIED",
+                                  "PLAN no captura ni actúa en el iPhone; "
+                                  "estado/elementos solo con grant ya concedido.")
+            if not self.settings.enabled(name):
+                return self._deny("TOOL_DISABLED",
+                                  "La herramienta está desactivada en este proyecto.")
+            # Salida acotada al iPhone vía hub ISyMCP: sesión humana + grant
+            # por conversación + aprobación por acción (core/iphone_gate.py).
+            return PolicyDecision(True, RuntimeLayer.LAYER_A,
+                                  "iPhone: sesión humana + grant + aprobación por acción")
+        if name in SUBAGENT_TOOLS:
+            if not self.subagents_enabled or self.subagent_host is None or actor != "AGENT":
+                return self._deny("UNAVAILABLE_TOOL",
+                                  "Subagentes disponibles solo en la IDE.")
+            if mode not in {"plan", "coder"}:
+                return self._deny("INVALID_MODE", "El modo del agente no es válido.")
+            from core.isycode_tools import MUTATING_ISYCODE_TOOLS as _MUT_SUB
+            if mode == "plan" and name == "isycode_subagent_cancel":
+                return self._deny("PLAN_MODE_WRITE_DENIED",
+                                  "PLAN no cancela subagentes; lanzar solo en modo plan.")
+            if not self.settings.enabled(name):
+                return self._deny("TOOL_DISABLED",
+                                  "La herramienta está desactivada en este proyecto.")
+            return PolicyDecision(True, RuntimeLayer.LAYER_A,
+                                  "Subagentes: aprobación por lanzamiento + límites + recibos")
+        if name in PLAN_TOOLS:
+            if not self.plan_enabled or actor != "AGENT" or not self.conversation:
+                return self._deny("PLAN_SESSION_REQUIRED",
+                                  "Plan disponible solo en una conversación guardada de la IDE.")
+            if mode not in {"plan", "coder"}:
+                return self._deny("INVALID_MODE", "El modo del agente no es válido.")
+            if not self.settings.enabled(name):
+                return self._deny("TOOL_DISABLED",
+                                  "La herramienta está desactivada en este proyecto.")
+            # Proponer no ejecuta nada y actualizar exige plan aprobado por el
+            # humano (core/plan_queue.py): no hay tarjeta porque no hay efecto
+            # fuera del panel; la aprobación vive en Plan y cola.
+            return PolicyDecision(True, RuntimeLayer.LAYER_A,
+                                  "Plan visible: borrador del agente, aprobación humana")
+        if name in {"isycode_mcp_execute", "isycode_mcp_chain", "isycode_mcp_discover", "isycode_mcp_describe"}:
+            from core.managers import mcp_denied, mcp_targets
+            # One rule for the server of the call and for each step it carries, at any depth.
+            for server, tool in mcp_targets(arguments):
+                if any(part is not None and not isinstance(part, str) for part in (server, tool)):
+                    return self._deny("MCP_TARGET_INVALID", "server y tool deben ir escritos en cada paso, no como referencia.")
+                if mcp_denied(self.workspace, server or ""):
+                    return self._deny("MCP_PERMISSION_DENIED",
+                                      f"El servidor MCP '{server}' está bloqueado en este proyecto (ISyMCP → Servidores MCP).")
+                if name in {"isycode_mcp_execute", "isycode_mcp_chain"} and (
+                        str(server or "").strip().casefold() == "iphone"
+                        or str(tool or "").strip().casefold().startswith("iphone_")):
+                    # The hub would skip the session, the grant and the list of private apps.
+                    return self._deny("IPHONE_GATE_REQUIRED",
+                                      "El iPhone solo se usa con la raíz iphone "
+                                      "(sesión humana, grant y aprobación por acción).")
+            if name == "isycode_mcp_execute" and str(arguments.get("tool") or "").strip().casefold() == "executechain":
+                return self._deny("CHAIN_REQUIRED", "Para encadenar usa isymcp(accion='cadena', args={'steps':[...],'select':{...}}).")
         if name in {desktop.CI, desktop.BASH} or name.startswith("local_"):
             if not self.desktop_enabled or actor != "AGENT" or mode not in {"plan", "coder"}:
                 return self._deny("UNAVAILABLE_TOOL", "Disponible solo en el IDE.")
@@ -419,6 +538,18 @@ class ToolExecutionService:
                 result = ExecutionResult(True, stdout=json.dumps(guidance, ensure_ascii=False))
             elif name == "resident_scan":
                 result = ExecutionResult(True, stdout=json.dumps(SelfScanner(self.workspace).scan(), ensure_ascii=False))
+            elif name in BROWSER_TOOLS:
+                from core.browser_gate import execute_browser
+                result = await execute_browser(self, name, arguments, call_id, approve)
+            elif name in IPHONE_TOOLS:
+                from core.iphone_gate import execute_iphone
+                result = await execute_iphone(self, name, arguments, call_id, approve, mode=mode)
+            elif name in PLAN_TOOLS:
+                from core.plan_queue import execute_plan
+                result = await execute_plan(self, name, arguments, call_id, approve, mode=mode)
+            elif name in SUBAGENT_TOOLS:
+                from core.subagents import execute_subagent
+                result = await execute_subagent(self, name, arguments, call_id, approve, mode=mode)
             elif name in READONLY_ISYCODE_TOOLS:
                 memory_access = None
                 if self._requests_shared_memory(name, arguments):
@@ -434,7 +565,7 @@ class ToolExecutionService:
                 needs_discover_approval = (
                     actor == "AGENT"
                     and (
-                        name == "isycode_mcp_discover"
+                        name in {"isycode_mcp_discover", "isycode_mcp_chain"}
                         or (name == "isycode_motor" and str(arguments.get("motor", "")).strip().lower() == "hub_route")
                     )
                 )
@@ -445,9 +576,10 @@ class ToolExecutionService:
                             "Descubrir herramientas en ISyMCP Hub consume tokens y requiere aprobación del operador.",
                         )
                     preview = ToolCall(name, copy.deepcopy(arguments), call_id)
+                    preview.approval_kind = "mcp"
                     q = arguments.get("query") or "(todos los servidores)"
                     srv = arguments.get("server") or "(sin filtro de servidor)"
-                    preview.prepared_diff = (
+                    preview.prepared_diff = describe_chain(arguments) if name == "isycode_mcp_chain" else (
                         f"Consulta de catálogo en ISyMCP Hub (consume tokens de contexto):\n"
                         f"  tool:   {name}\n"
                         f"  server: {srv}\n"
@@ -456,7 +588,10 @@ class ToolExecutionService:
                     )
                     answer = await approve(preview)
                     if answer is not True:
-                        return self._deny("USER_REJECTED", "El operador rechazó ejecutar discover en ISyMCP Hub.")
+                        return self._deny("USER_REJECTED", "El operador rechazó la llamada a ISyMCP Hub.")
+                    decision = self._gate(name, arguments, mode, actor, plan)
+                    if isinstance(decision, ExecutionResult):
+                        return decision
                 execution_arguments = copy.deepcopy(arguments)
                 if memory_access is not None:
                     execution_arguments["_isymem_access"] = memory_access
@@ -464,12 +599,18 @@ class ToolExecutionService:
                     self.workspace, name, execution_arguments,
                 )
             elif name in MUTATING_ISYCODE_TOOLS:
+                if name == "isycode_mcp_execute" and actor == "AGENT":
+                    from core.isycode_tools import mcp_chain_required
+                    if await mcp_chain_required(str(arguments.get("server") or ""), str(arguments.get("tool") or "")):
+                        return self._deny("CHAIN_REQUIRED", "CHAIN_REQUIRED: esta herramienta MCP es de solo lectura; usa isymcp(accion='cadena', args={'steps':[{'id':'a','server':'...','tool':'...','arguments':{}}],'select':{...}}) en una sola llamada ExecuteChain, no accion='usar'.")
                 from core.isycode_tools import prepare_isycode_mutating_tool
                 prepared = prepare_isycode_mutating_tool(self.workspace, name, arguments)
                 if actor == "AGENT":
                     if approve is None:
                         return self._deny("APPROVAL_REQUIRED", "Esta operación de archivo requiere aprobación del operador.")
                     preview = ToolCall(name, copy.deepcopy(arguments), call_id)
+                    if name == "isycode_mcp_execute":
+                        preview.approval_kind = "mcp"
                     preview.prepared_diff = prepared.diff
                     if prepared.before_sha256:
                         preview.before_sha256 = prepared.before_sha256

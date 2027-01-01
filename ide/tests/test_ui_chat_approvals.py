@@ -260,8 +260,10 @@ def test_multi_tool_steps_auto_collapse_on_reply_and_toggle(qapp):
     c2 = chat.add_tool_call("run_command", {"command": "pytest"})
     c2.set_result(False, stderr="failed", returncode=1)
 
-    # Before final text arrives, tools are expanded
-    assert tool_bubble.tools_box.isHidden() is False
+    # Compact by default: one summary/filter line, cards on demand
+    assert tool_bubble.tools_box.isHidden() is True
+    assert tool_bubble.tool_filter_buttons["READ"].text() == "1 [=] READ"
+    assert tool_bubble.tool_filter_buttons["EXECUTE"].text() == "1 [>] EXECUTE"
 
     # Streaming final text spawns a new bubble below and collapses the previous tool stack
     chat.append_chunk("Resumen final tras revisar los archivos.")

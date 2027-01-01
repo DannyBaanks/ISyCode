@@ -48,6 +48,11 @@ def test_only_auto_with_its_switch_skips_the_windows(mode, switch, kind):
     assert answer == (("conversation" if kind == "bash" else True) if free else False)
 
 
+@pytest.mark.parametrize("kind", ["browser", "iphone", "subagent"])
+def test_bash_session_does_not_authorize_other_actions(kind):
+    assert ask("auto", True, kind) == (False, True)
+
+
 @posix
 def test_the_evidence_says_what_happened_with_the_output(tmp_path):
     async def run(bash_answer, share_answer):
@@ -143,7 +148,7 @@ def test_the_card_shows_the_console_and_the_json_on_request(qtbot):
     card = ToolCard("bash", {"command": "seq 9"})
     qtbot.addWidget(card)
     card.set_result(True, "\n".join(map(str, range(1, 10))), "", {"actor": "AGENT"}, returncode=0)
-    assert card.header_label.text() == "Bash" and card.args_label.text() == "$ seq 9"
+    assert card.header_label.text() == "[>] EXECUTE · Bash" and card.args_label.text() == "$ seq 9"
     assert "3 líneas más" in card.console.text() and not card.console.isHidden() and card.details.isHidden()
     card._toggle_expand()
     shown = card.detail_area.toPlainText()

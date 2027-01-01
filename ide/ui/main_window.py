@@ -5,7 +5,7 @@ from __future__ import annotations
 from functools import partial
 from pathlib import Path
 
-from PySide6.QtCore import Qt, QTimer, QSize, QRectF
+from PySide6.QtCore import Qt, QTimer, QSize, QRectF, QProcess
 from PySide6.QtGui import QKeySequence, QShortcut, QPixmap, QPainter, QPen, QColor
 from PySide6.QtWidgets import (QApplication, QCheckBox, QComboBox, QDialog, QFileDialog, QFrame, QHBoxLayout, QLabel,
                                 QInputDialog, QMainWindow, QMenu, QMessageBox,
@@ -31,9 +31,11 @@ from .panels.terminal import TerminalPanel
 from .panels.tests import TestsPanel
 from .panels.tools import ToolsPanel
 from .panels.changes import ChangesPanel
+from .panels.checkpoints import CheckpointsPanel
 from .panels.isymcp import ISyMCPControlPanel
 from .panels.workspace import WorkspacePanel
 from .shell import DesktopShell
+from .shortcuts_dialog import ShortcutsDialog
 from .effects import BeamWipe, LandingLines
 from .effort import EffortChip
 from .widgets import NameCombo
@@ -43,11 +45,21 @@ from .panels.settings import SettingsPanel
 from .panels.modelo import ModeloPanel
 from .panels.systems import SystemsPanel
 from .panels.processes import ProcessesPanel
+from .panels.navegador import NavegadorPanel
+from .panels.iphone import IPhonePanel
+from .panels.subagentes import SubagentesPanel
+from .panels.plan_cola import PlanColaPanel
+from .panels.isyco_systems import CasesAuditPanel, GusPanel, HivePanel, IshypPanel
 import os
 from core.desktop_tools import talks_to_github
+from core import checkpoints as checkpoint_core
 from core import pr_review
 from core.provider_service import ModelPingStore, PingResult, ProviderService
 from core.ui_preferences import UiPreferences
+from core.composer_commands import (
+    MAX_MENTIONS, CommandRegistry, MentionNotAFile, append_receipt as append_composer_receipt,
+    bash2_wrapped, find_mentions, load_custom_commands, parse_prompt,
+    render_custom, resolve_mention, scan_workspace_files, search_files)
 from .diff import render_diff
 
 MAX_TURNS = 20
@@ -135,6 +147,10 @@ class MainWindow(QMainWindow):
         self._close_retries = 0
         self._restart_requested = False
         self._quick_open_dialog = None
+        self._command_registry = None
+        self._composer_files_cache = None
+        self._shell_process = None
+        self._shell_state = None
         self.ui_preferences = UiPreferences()
         self.controller.ui_state_bus.connect("workspace_changed", self._on_workspace_changed)
         self.controller.ui_state_bus.connect("provider_changed", lambda **_: self._refresh_provider_models())
@@ -145,6 +161,8 @@ class MainWindow(QMainWindow):
         self._build_central()
         self._build_toolbar()
         self._build_statusbar()
+        self._refresh_command_registry()
+        self.chat.input.set_suggestion_provider(self._composer_suggestions)
         self.context_menus = ContextMenus(self)
         self._populate_panels_menu()
         self._setup_shortcuts()
@@ -166,11 +184,7 @@ class MainWindow(QMainWindow):
 
     def showEvent(self, event):
         super().showEvent(event)
-        QApplication.instance().installEventFilter(self.context_menus)
-
-    def hideEvent(self, event):
-        QApplication.instance().removeEventFilter(self.context_menus)
-        super().hideEvent(event)
+        self.context_menus.watch(self)
 
     # --- construction -------------------------------------------------
 
@@ -505,29 +519,645 @@ class MainWindow(QMainWindow):
         """Open the connections/models panel; kept as the public compatibility API."""
         self.panel_bar.show_title("Config")
 
+    # --- registro único de comandos: paleta Ctrl+K = slash = botones ---
+    def _show_panel_command(self, title):
+        return lambda _arg="": self._show_destination(title)
+
+    def _command_help(self, arg=""):
+        registry = self._refresh_command_registry()
+        rows = registry.search(arg, limit=80) if arg else registry.all()
+        lines = ["[ / ] Escribe /comando, @archivo para adjuntarlo o !comando para correrlo tú con bash2."]
+        category = None
+        for spec in rows:
+            if spec.category != category:
+                category = spec.category
+                lines.append(f"— {category}")
+            hint = f" {spec.args_hint}" if spec.args_hint else ""
+            live = " · en vivo" if spec.live else ""
+            lines.append(f"{spec.icon} /{spec.slash}{hint} · {spec.title}{live}")
+        lines.append("Los tuyos van en .isycode/commands/<nombre>.md y no dan permisos extra.")
+        self.chat.add_system_message("\n".join(lines))
+
+    def _command_status(self, arg=""):
+        running = self._running_worker(self.controller.working_dir, self._session_id)
+        self.chat.add_system_message(
+            f"[=] Sesión · workspace {self.controller.working_dir} · modo {self.controller.mode()} · "
+            f"conexión {self.provider_combo.currentData() or '—'} · modelo {self.model_combo.currentText() or '—'} · "
+            f"permisos {self._permissions} · turno {'corriendo' if running else 'listo'} · "
+            f"tokens estimados {self._total_tokens_estimated}")
+
+    def _command_doctor(self, arg=""):
+        import sys
+        self._show_destination("Status")
+        self.chat.add_system_message(
+            f"[+] Doctor local (sin red) · Python {sys.version.split()[0]} · "
+            f"workspace {self.controller.working_dir} · paneles {len(self.panel_bar.panels())} · "
+            f"comandos {len(self._refresh_command_registry().all())} · "
+            f"navegador {'sí' if getattr(self.controller, 'browser_host', None) else 'no'} · "
+            f"iPhone {'sí' if getattr(self.controller, 'iphone_host', None) else 'no'}")
+
+    def _command_permissions(self, arg=""):
+        mode = (arg or "").strip().lower()
+        aliases = {"preguntar": "ask", "normal": "normal", "catalogo": "discover",
+                   "catálogo": "discover", "auto": "auto", "ask": "ask",
+                   "discover": "discover"}
+        if not mode:
+            self.chat.add_system_message(
+                f"[!] Permisos: {self._permissions}. Uso: /permissions ask|normal|discover|auto")
+            return
+        if mode not in aliases:
+            self.chat.add_system_message("Uso: /permissions ask|normal|discover|auto")
+            return
+        self._choose_permissions(aliases[mode])
+
+    def _command_models(self, arg=""):
+        wanted = (arg or "").strip()
+        if wanted and self.model_combo.findText(wanted) >= 0:
+            self.model_combo.setCurrentText(wanted)
+            self.chat.add_system_message(f"[=] Modelo: {wanted}")
+            return
+        self._show_destination("Modelo")
+        if wanted:
+            self.chat.add_system_message(f"Modelo «{wanted}» no está en la conexión actual; elige en Modelo/Conexiones.")
+
+    def _command_sessions(self, arg=""):
+        self._show_destination("Conversaciones")
+        if (arg or "").strip():
+            self.conversations_panel.search.setText(arg.strip())
+            self.conversations_panel.search.setFocus()
+
+    def _command_steer(self, arg=""):
+        text = (arg or "").strip()
+        if not text:
+            self.chat.add_system_message("Uso: /steer <instrucción para el siguiente paso>")
+            return
+        running = self._running_worker(self.controller.working_dir, self._session_id)
+        if running is None:
+            self._handle_prompt_submitted(text)
+        elif running.queue_steer(text):
+            self._sync_plan_queue_ui()
+        else:
+            self._restore_draft("/steer " + text)
+            self.chat.add_system_message("Cola de steer llena (8); tu texto quedó en la caja.")
+
+    def _command_queue(self, arg=""):
+        """/queue <texto>: prompt del siguiente turno. Sin texto: panel."""
+        text = (arg or "").strip()
+        if not text:
+            self._show_destination("Plan y cola")
+            return
+        if not self._session_id:
+            self.chat.add_system_message(
+                "[>>] /queue necesita una conversación guardada; envía un mensaje primero. Tu texto quedó en la caja.")
+            self._restore_draft("/queue " + text)
+            return
+        try:
+            self.controller.plan_queue_store.enqueue(self._session_id, text, kind="queue")
+        except ValueError as exc:
+            self._restore_draft("/queue " + text)
+            self.chat.add_system_message(f"[>>] {exc}; tu texto quedó en la caja.")
+            return
+        self._sync_plan_queue_ui()
+        running = self._running_worker(self.controller.working_dir, self._session_id)
+        self.chat.add_system_message(
+            "[>>] Encolado para el siguiente turno: " + text
+            + (" · se enviará solo al terminar este." if running
+               else " · envíalo desde Plan y cola o espera al próximo turno."))
+
+    def _tell_plan_approved(self, title: str) -> None:
+        """Approving is worth nothing if the agent does not hear about it."""
+        text = f"Aprobé el plan «{title}». Empieza por la primera tarea pendiente y marca cada avance en el plan."
+        running = self._running_worker(self.controller.working_dir, self._session_id)
+        if running is not None and running.queue_steer(text):
+            self._sync_plan_queue_ui()
+            self.plan_cola_panel.notice.setText("[x] Aprobado. El agente lo sabrá en su siguiente paso.")
+            return
+
+        def _start():
+            self.chat.clear_composer_notice("plan_approved")
+            self._handle_prompt_submitted(text, expanded=True)
+        self.plan_cola_panel.notice.setText("[x] Aprobado. En la conversación tienes el botón para empezar.")
+        self.chat.set_composer_notice("plan_approved", f"Aprobaste el plan «{title}». El agente empieza cuando tú digas.",
+                                      "Empezar", _start)
+
+    def _sync_plan_queue_ui(self):
+        """Panel, aviso del composer y badge del rail leen la misma cola."""
+        if not hasattr(self, "plan_cola_panel"):
+            return
+        self.plan_cola_panel.refresh(force=True)
+        pending = []
+        if self._session_id:
+            try:
+                pending = self.controller.plan_queue_store.pending(self._session_id)
+            except ValueError:
+                pending = []
+        self.panel_bar.set_nav_badge("Plan y cola", len(pending))
+        self.chat.set_steer_queue([q["text"] for q in pending if q["kind"] == "steer"])
+
+    def _dispatch_queued_prompt(self, item_id=""):
+        """Reclama un queue y lo arranca; si no arranca, vuelve a la cola."""
+        if not self._session_id:
+            return False
+        if self._running_worker(self.controller.working_dir, self._session_id):
+            self.chat.add_system_message("[>>] Ya hay un turno corriendo; el encolado se enviará al terminar.")
+            return False
+        item = self.controller.plan_queue_store.claim_next_queue(
+            self._session_id, item_id or None)
+        if item is None:
+            self._sync_plan_queue_ui()
+            return False
+        self._sync_plan_queue_ui()
+        self._start_agent(item["text"])
+        if not self._running_worker(self.controller.working_dir, self._session_id):
+            # No arrancó (sin modelo, Git ocupado…): no se pierde el prompt.
+            self.controller.plan_queue_store.restore_queue(self._session_id, item["id"])
+            self._sync_plan_queue_ui()
+            self.chat.add_system_message("[>>] El prompt encolado no arrancó y volvió al frente de la cola.")
+            return False
+        self.chat.add_system_message("[>>] Prompt encolado enviado: " + item["text"][:160])
+        return True
+
+    def _command_plan(self, arg=""):
+        self._set_mode("plan")
+        if (arg or "").strip():
+            self._handle_prompt_submitted(arg.strip())
+
+    def _command_open_file(self, arg=""):
+        wanted = (arg or "").strip().lstrip("@")
+        if not wanted:
+            self.open_quick_open()
+            return
+        try:
+            path = resolve_mention(self.controller.working_dir, wanted)
+        except ValueError as exc:
+            self.chat.add_system_message(str(exc))
+            return
+        self._open_file(str(path.relative_to(Path(self.controller.working_dir).resolve())))
+
+    def _command_search(self, arg=""):
+        self.focus_transcript_search()
+        if (arg or "").strip():
+            self.conversations_panel.search.setText(arg.strip())
+
+    def _command_compact(self, arg=""):
+        """/compact [foco]: isycompact ahora, con cápsula y recibo.
+
+        No reintenta ningún prompt (eso sigue en la tarjeta de recuperación
+        y en compact_first): pliega el historial guardado de esta
+        conversación, deja el original intacto y el siguiente turno envía
+        la cápsula + lo reciente. Fail-closed: el error dice la razón.
+        """
+        if not self._session_id:
+            self.chat.add_system_message(
+                "[~] /compact necesita una conversación guardada: envía un mensaje o abre una en Conversaciones. No se compactó nada.")
+            return
+        if self._running_worker(self.controller.working_dir, self._session_id):
+            self.chat.add_system_message(
+                "[~] /compact espera a que termine el turno de esta conversación; tu historial quedó intacto.")
+            return
+        from core.conversations import ConversationService
+        try:
+            result = ConversationService(self.controller.conversations).compact_now(
+                self._session_id, focus=(arg or "").strip())
+        except ValueError as exc:
+            self.chat.add_system_message(f"[~] {exc}")
+            return
+        except Exception as exc:
+            self.chat.add_system_message(
+                f"[~] /compact falló: {type(exc).__name__}: {exc} · Historial intacto, no se compactó nada.")
+            return
+        self._draw_compaction(result, live=True)
+        self._total_tokens_estimated = result["tokens_after_est"]
+        self._update_context_meter(self._total_tokens_estimated)
+        try:
+            self.conversations_panel.refresh()
+        except Exception:
+            pass
+
+    def _draw_compaction(self, payload: dict, *, live: bool = False) -> None:
+        """One capsule card, same live and on replay after a restart."""
+        before, after = payload.get("tokens_before_est", 0), payload.get("tokens_after_est", 0)
+        saved = round(100 * (before - after) / before) if before else 0
+        lines = [f"~{before:,} → ~{after:,} tokens estimados (−{saved}%) · "
+                 f"{payload.get('messages_before', '?')} → {payload.get('messages_after', '?')} mensajes en el wire",
+                 "Historial original intacto en esta conversación; el siguiente turno envía la cápsula + lo reciente."]
+        if payload.get("checkpoint_path"):
+            lines.append(f"Texto completo numerado (citable por línea): {payload['checkpoint_path']}")
+        if payload.get("focus"):
+            lines.append(f"Foco guardado en la cápsula para el modelo: {payload['focus']} "
+                         "(isycompact es determinista: no selecciona por el foco)")
+        if live and payload.get("receipt_hash"):
+            lines.append(f"Recibo hash-chain: {payload['receipt_hash'][:16]}… en {payload.get('receipt_path', 'compact-receipts.jsonl')}")
+        elif live and payload.get("receipt_error"):
+            lines.append(f"Ojo: compactó, pero el recibo no se pudo escribir: {payload['receipt_error']}")
+        elif not live:
+            lines.append("Recibo en .isycode-ide/compact-receipts.jsonl (hash-chain).")
+        body = "\n".join(lines)
+        if payload.get("capsule"):
+            body += "\n\n" + str(payload["capsule"])
+        self.chat.add_compact_capsule(
+            "[~] Compactado con isycompact (sin IA) · cápsula", body)
+
+    def _refresh_command_registry(self):
+        registry = CommandRegistry()
+        add = registry.add
+        panel = self._show_panel_command
+        add("help", "Ayuda de comandos", self._command_help, icon="[?]", category="Composer",
+            aliases=("ayuda", "commands"), args_hint="[filtro]", live=True)
+        add("new", "Nueva sesión", lambda _a="": self._new_session(), icon="[+]",
+            category="Sesión", aliases=("nueva",), live=True)
+        add("clear", "Limpiar historial de chat", lambda _a="": self._clear_chat(),
+            icon="[x]", category="Sesión", aliases=("limpiar",), live=True)
+        add("sessions", "Conversaciones", self._command_sessions, icon="[=]",
+            category="Sesión", aliases=("conversaciones", "resume-list"),
+            args_hint="[buscar]", live=True)
+        add("session", "Estado de la sesión", self._command_status, icon="[=]",
+            category="Sesión", aliases=("status", "usage", "quota", "estado"), live=True)
+        add("steer", "Decirle algo al agente mientras trabaja", self._command_steer, icon="[->]",
+            category="Sesión", args_hint="<texto>", needs_args=True, live=True)
+        add("queue", "Dejar un mensaje para el siguiente turno, o ver la cola", self._command_queue, icon="[>]",
+            category="Sesión", aliases=("cola",), args_hint="[texto]", live=True)
+        add("tareas", "Plan y cola", panel("Plan y cola"), icon="[=]", category="Agente",
+            aliases=("tasks", "plan-cola"), live=True)
+        add("stop", "Detener agente en ejecución", lambda _a="": self._stop_agent(),
+            icon="[#]", category="Sesión", aliases=("detener",), live=True)
+        add("compact", "Resumir la conversación para liberar espacio", self._command_compact,
+            icon="[~]", category="Sesión", aliases=("compactar",), args_hint="[foco]")
+        add("retry", "Reintentar último mensaje", lambda _a="": self._retry_last_prompt(self._last_prompt),
+            icon="[>]", category="Sesión", aliases=("reintentar",))
+        add("resume", "Continuar turno cortado", lambda _a="": self._retry_last_prompt(self._last_prompt, resume=True),
+            icon="[>]", category="Sesión", aliases=("continuar",))
+        add("models", "Modelos", self._command_models, icon="[=]", category="Modelo",
+            aliases=("model", "modelo", "modelos"), args_hint="[modelo]", live=True)
+        add("providers", "Configurar conexiones y modelos…", lambda _a="": self.open_providers(),
+            icon="[*]", category="Modelo", aliases=("keys", "accounts", "conexiones"), live=True)
+        add("effort", "Cambiar el effort del modelo…",
+            lambda _a="": self.effort_chip.open() if hasattr(self, "effort_chip") else None,
+            icon="[~]", category="Modelo", live=True)
+        add("plan", "Modo PLAN", self._command_plan, icon="[=]", category="Agente",
+            args_hint="[tarea]", live=True)
+        add("coder", "Modo CODER", lambda _a="": self._set_mode("coder"), icon="[>]",
+            category="Agente", live=True)
+        add("mode", "Alternar modo PLAN / CODER", lambda _a="": self._toggle_mode(),
+            icon="[~]", category="Agente", aliases=("modo",), live=True)
+        add("permissions", "Permisos de aprobación", self._command_permissions, icon="[!]",
+            category="Agente", aliases=("permisos",), args_hint="[ask|normal|discover|auto]", live=True)
+        add("subagent", "Subagentes", panel("Subagentes"), icon="[*]", category="Agente",
+            aliases=("subagentes", "subagents"), live=True)
+        add("review", "Pedir revisión al agente", lambda a="": self._handle_prompt_submitted(
+            "Revisa con evidencia y sin cambiar archivos: " + (a or "el cambio actual")),
+            icon="[?]", category="Agente", aliases=("revisar",), args_hint="[qué]")
+        add("idea", "Expandir una idea", lambda a="": self._handle_prompt_submitted(
+            "Expande esta idea con opciones y riesgos: " + a) if a.strip() else
+            self.chat.add_system_message("Uso: /idea <idea>"),
+            icon="[*]", category="Agente", args_hint="<idea>", needs_args=True)
+        add("checkpoints", "Checkpoints: deshacer o rehacer un turno",
+            lambda _a="": self._command_checkpoints(), icon="[<<]",
+            category="Workspace", aliases=("checkpoint",), live=True)
+        add("undo", "Deshacer el último turno (primero te enseña los cambios)",
+            lambda _a="": self._command_checkpoints("undo"), icon="[<<]",
+            category="Workspace", aliases=("deshacer",), live=True)
+        add("redo", "Rehacer el último turno deshecho",
+            lambda _a="": self._command_checkpoints("redo"), icon="[>>]",
+            category="Workspace", aliases=("rehacer",), live=True)
+        for slash, title, tab in (("skills", "Skills", "skills"), ("hooks", "Hooks", "hooks"),
+                                  ("memoria", "Memoria", "memoria")):
+            if slash not in registry.names():
+                add(slash, title, lambda _a="", t=tab: (self._show_destination("ISyMCP"), self.isymcp_panel.select_tab(t)),
+                    icon="[*]", category="Managers", aliases=("memory",) if slash == "memoria" else (), live=True)
+        if "mcp" not in registry.names():
+            add("mcp", "Managers MCP", lambda _a="": (self._show_destination("ISyMCP"), self.isymcp_panel.select_tab("mcp")),
+                icon="[*]", category="Managers", aliases=("isymcp", "managers"), live=True)
+        for slash, title, dest, icon, aliases in (
+            ("navegador", "Navegador", "Navegador", "[o]", ("browser",)),
+            ("iphone", "iPhone", "iPhone", "[#]", ()),
+            ("sistemas", "Sistemas", "Sistemas", "[*]", ("systems", "isyco")),
+            ("ishyp", "ishyp", "ishyp", "[>]", ()),
+            ("cases", "Casos/Audit", "Casos/Audit", "[=]", ("casos",)),
+            ("audit", "Casos/Audit", "Casos/Audit", "[=]", ("auditoria",)),
+            ("hive", "Hive/isymem", "Hive/isymem", "[*]", ()),
+            ("isymem", "Hive/isymem", "Hive/isymem", "[*]", ()),
+            ("gus", "GUS", "GUS", "[*]", ()),
+            ("git", "GitHub y Git", "GitHub", "[+]", ("github",)),
+            ("diff", "Diff", "Diff", "[+/-]", ()),
+            ("cambios", "Cambios", "Cambios", "[+/-]", ("changes",)),
+            ("procesos", "Procesos", "Procesos", "[>]", ("processes",)),
+            ("terminal", "Terminal", "Terminal", "[>2]", ()),
+            ("tools", "Herramientas", "Tool calls", "[*]", ("rtk", "herramientas")),
+            ("evidence", "Evidencia", "Evidence", "[=]", ("evidencia",)),
+            ("workspace", "Espacios", "Espacios", "[#]", ("context", "espacios")),
+            ("settings", "Ajustes", "Ajustes", "[~]", ("ajustes", "config")),
+            ("editor", "Editor", "Editor", "[=]", ()),
+            ("tests", "Tests", "Tests", "[>]", ()),
+        ):
+            if slash not in registry.names():
+                add(slash, title, panel(dest), icon=icon, category="Paneles",
+                    aliases=tuple(a for a in aliases if a not in registry.names()), live=True)
+        # Paneles restantes como slash generado (mismo destino que el rail).
+        import re as _re, unicodedata as _ud
+        for item in self.panel_bar.panels():
+            title = item.title()
+            slug = _re.sub(r"[^a-z0-9]+", "-", _ud.normalize("NFKD", title)
+                           .encode("ascii", "ignore").decode().lower()).strip("-")
+            if slug and slug not in registry.names():
+                add(slug, self.panel_bar.display_name(title), panel(title), icon="[#]",
+                    category="Paneles", live=True)
+        add("open", "Abrir archivo del workspace", self._command_open_file, icon="[=]",
+            category="Workspace", aliases=("abrir", "readme"), args_hint="[@archivo]", live=True)
+        add("search", "Buscar en transcripts", self._command_search, icon="[?]",
+            category="Workspace", aliases=("buscar",), args_hint="[texto]", live=True)
+        add("open-workspace", "Abrir workspace…", lambda _a="": self._open_workspace(),
+            icon="[#]", category="Workspace", aliases=("open-folder",), live=True)
+        add("tree", "Mostrar/Ocultar Workspace (árbol)", lambda _a="": self._toggle_workspace(),
+            icon="[#]", category="Workspace", aliases=("arbol",), live=True)
+        add("drawer", "Mostrar/Ocultar navegación", lambda _a="": self._toggle_drawer(),
+            icon="[#]", category="Workspace", live=True)
+        add("commit", "Revisar y commitear en GitHub", lambda _a="": (
+            self._show_destination("GitHub"),
+            self.chat.add_system_message("[+/-] Commit: revisa el diff en GitHub/Cambios y confirma ahí; /commit no commitea a ciegas.")),
+            icon="[+/-]", category="Workspace", live=True)
+        add("doctor", "Diagnóstico local", self._command_doctor, icon="[+]",
+            category="Sistema", aliases=("check",), live=True)
+        add("shortcuts", "Atajos de teclado", lambda _a="": self.open_shortcuts(),
+            icon="[?]", category="Sistema", aliases=("atajos",), live=True)
+        add("close-panels", "Cerrar ventanas de panel", lambda _a="": self.close_all_panel_windows(),
+            icon="[x]", category="Sistema", live=True)
+        add("exit", "Salir de ISyCode IDE", lambda _a="": self.close(), icon="[x]",
+            category="Sistema", aliases=("quit", "salir"), live=True)
+        for spec in load_custom_commands(self.controller.working_dir, registry.names()):
+            registry.register(spec)
+        self._command_registry = registry
+        return registry
+
+    def _command_checkpoints(self, action="") -> None:
+        self._show_destination("Checkpoints")
+        if action == "undo":
+            record = self.checkpoints_panel.select_latest(state="applied")
+        elif action == "redo":
+            record = self.checkpoints_panel.select_latest(state="undone")
+        else:
+            record = self.checkpoints_panel.select_latest()
+        if action and record is None:
+            self.chat.add_system_message(
+                "[<<] No hay ningún turno que " + ("deshacer" if action == "undo" else "rehacer") + " en este proyecto.")
+        elif action:
+            self.chat.add_system_message(
+                "[<<] Ya está elegido en Checkpoints: revisa los cambios y pulsa "
+                + ("Deshacer." if action == "undo" else "Rehacer.")
+                + " Solo regresan archivos del proyecto; lo que ya salió a internet o a GitHub, no.")
+
+    def _note_person_edit(self, path: str) -> None:
+        """What the person saves while an agent works is theirs: undoing the turn leaves it."""
+        for worker in list(self._workers.values()):
+            checkpoint_core.note_person_edit(getattr(worker, "checkpoint_turn", None), path)
+
+    def _finish_checkpoint(self, worker) -> None:
+        """Cierra el checkpoint del turno (tambien error/cancelado)."""
+        turn = getattr(worker, "checkpoint_turn", None) if worker else None
+        if turn is None:
+            return
+        worker.checkpoint_turn = None
+        try:
+            record = checkpoint_core.finish_turn(turn)
+        except Exception as exc:  # el checkpoint jamas tumba el cierre
+            record = None
+            if self._is_current_worker(worker):
+                self.chat.add_system_message(
+                    f"[<<] No se pudo guardar el checkpoint de este turno ({type(exc).__name__}). "
+                    "Los cambios quedaron hechos, pero no se podrán deshacer desde aquí.")
+        if hasattr(self, "checkpoints_panel"):
+            self.checkpoints_panel.refresh()
+        if record is not None and self._is_current_worker(worker):
+            if record.get("completeness") != "complete":
+                self.chat.add_system_message(
+                    "[<<] Este turno no se podrá deshacer: "
+                    + checkpoint_core.explain(record.get("reasons")) + ".")
+            else:
+                self.chat.add_system_message(
+                    f"[<<] Cambiaron {len(record.get('files', []))} archivo(s). Con /undo puedes deshacer este turno.")
+
+    def _restore_draft(self, text: str) -> None:
+        self.chat.input.setPlainText(text)
+        self.chat.input.moveCursor(self.chat.input.textCursor().MoveOperation.End)
+        self.chat.input.setFocus()
+
+    def _keep_unsent(self, prompt: str, reason: str, *, send_anyway: bool = False) -> None:
+        """Nothing was sent: the text stays in the box and the reason right above it."""
+        self._restore_draft(prompt)
+
+        def _send():
+            self.chat.input.clear()
+            self._handle_prompt_submitted(prompt, expanded=True)
+        self.chat.set_composer_notice("unsent", reason, "Enviar como mensaje" if send_anyway else None,
+                                      _send if send_anyway else None)
+
+    def _dispatch_command(self, spec, args="", *, source="slash") -> bool:
+        running = self._running_worker(self.controller.working_dir, self._session_id)
+        if running is not None and not spec.live:
+            self._restore_draft(f"/{spec.slash}" + (f" {args}" if args else ""))
+            self.chat.add_system_message(
+                f"/{spec.slash} espera a que termine el turno (no interrumpe el streaming); "
+                "tu comando quedó en la caja. Los de vista/estado sí corren en vivo.")
+            return False
+        try:
+            if spec.custom:
+                append_composer_receipt(self.controller.working_dir, action="custom",
+                                        name=spec.slash, approval="user", result="expanded",
+                                        detail=source)
+                self._handle_prompt_submitted(render_custom(spec, args), expanded=True)
+            elif spec.handler is not None:
+                spec.handler(args or "")
+                append_composer_receipt(self.controller.working_dir, action="slash",
+                                        name=spec.slash, approval="user", result="ok",
+                                        detail=source)
+            return True
+        except Exception as exc:
+            append_composer_receipt(self.controller.working_dir, action="slash",
+                                    name=spec.slash, approval="user", result="error",
+                                    detail=type(exc).__name__)
+            self.chat.add_system_message(f"/{spec.slash} falló: {type(exc).__name__}: {exc}")
+            return False
+
+    def _insert_slash(self, spec) -> None:
+        self.panel_bar.show_title("Conversaciones")
+        self._restore_draft(f"/{spec.slash} ")
+
+    def _composer_suggestions(self, text: str, cursor: int) -> list[dict]:
+        before = (text or "")[:cursor]
+        registry = self._command_registry or self._refresh_command_registry()
+        import re as _re
+        slash = _re.match(r"^/([a-z0-9_-]*)$", before, _re.IGNORECASE)
+        if slash:
+            return [{"label": f"{s.icon} /{s.slash}" + (f" {s.args_hint}" if s.args_hint else ""),
+                     "detail": s.title + (" · en vivo" if s.live else "") +
+                     (f" · {s.description}" if s.description else ""),
+                     "insert": f"/{s.slash} ", "start": 0, "end": cursor}
+                    for s in registry.search(slash.group(1), limit=12)]
+        if before.startswith("!") and " " not in before:
+            return [{"label": "[>2] !shell", "detail": "bash2 con aprobación y recibo",
+                     "insert": "!", "start": 0, "end": cursor}]
+        mention = _re.search(r"(?<![\w@/])@([A-Za-z0-9_.\-/]*)$", before)
+        if mention:
+            root = str(Path(self.controller.working_dir).resolve())
+            if not self._composer_files_cache or self._composer_files_cache[0] != root:
+                self._composer_files_cache = (root, scan_workspace_files(root))
+            start = mention.start()
+            return [{"label": f"[=] @{path}", "detail": "adjuntar archivo del workspace",
+                     "insert": f"@{path} ", "start": start, "end": cursor}
+                    for path in search_files(self._composer_files_cache[1], mention.group(1))]
+        return []
+
+    def _handle_prompt_submitted(self, prompt: str, *, expanded: bool = False) -> None:
+        registry = self._refresh_command_registry() if not expanded else self._command_registry
+        parsed = parse_prompt(prompt, registry.names() if registry else ())
+        if not expanded and parsed.kind == "shell":
+            self._run_shell_command(parsed.command)
+            return
+        if not expanded and parsed.kind == "unknown_slash":
+            from difflib import get_close_matches
+            near = get_close_matches(parsed.name, sorted(registry.names()), n=1, cutoff=0.6)
+            self._keep_unsent(prompt, f"/{parsed.name} no es un comando"
+                              + (f"; ¿querías /{near[0]}?" if near else " (con /help los ves todos)."),
+                              send_anyway=True)
+            return
+        if not expanded and parsed.kind == "slash":
+            spec = registry.get(parsed.name)
+            if spec is not None:
+                self._dispatch_command(spec, parsed.args, source="slash")
+                return
+        # Prompt normal o custom expandido: @archivo adjunta de forma segura.
+        # Un @nombre que no es archivo (@pytest.fixture, @alguien) es texto normal.
+        mentions, paths = [], []
+        try:
+            for mention in find_mentions(prompt, limit=200):
+                try:
+                    paths.append(str(resolve_mention(self.controller.working_dir, mention)))
+                except MentionNotAFile:
+                    continue
+                mentions.append(mention)
+        except ValueError as exc:
+            self._keep_unsent(prompt, f"{exc}. No se envió nada.")
+            return
+        if len(mentions) > MAX_MENTIONS:
+            self._keep_unsent(prompt, f"Son {len(mentions)} archivos con @ y caben {MAX_MENTIONS} por mensaje. "
+                              "Quita algunos o mándalos en dos mensajes.")
+            return
+        if mentions:
+            running = self._running_worker(self.controller.working_dir, self._session_id)
+            if running is not None:
+                self._keep_unsent(prompt, "Con el agente trabajando no se pueden adjuntar archivos con @. "
+                                  "Tu texto sigue aquí: mándalo cuando termine.")
+                return
+            pending = {str(Path(a.get("path", "")).resolve())
+                       for a in self.chat._pending_attachments if a.get("path")}
+            fresh = [p for p in paths if p not in pending]
+            if fresh:
+                self.chat.attach_files(fresh)
+            append_composer_receipt(self.controller.working_dir, action="mention",
+                                    name=",".join(mentions)[:60], approval="user",
+                                    result="attached", detail=f"{len(paths)} archivo(s)")
+        self._start_agent(prompt)
+
+    def _run_shell_command(self, command: str) -> None:
+        command = (command or "").strip()
+        if not command:
+            self.chat.add_system_message("Uso: !<comando> · corre con bash2, aprobación y recibo.")
+            return
+        if self._running_worker(self.controller.working_dir, self._session_id) is not None:
+            self._restore_draft("!" + command)
+            self.chat.add_system_message("!shell espera a que termine el turno; tu comando quedó en la caja.")
+            return
+        if self._shell_process is not None:
+            self._restore_draft("!" + command)
+            self.chat.add_system_message("Ya hay un !shell corriendo; espera a que termine.")
+            return
+        answer = QMessageBox.warning(
+            self, "¿Ejecutar !shell con bash2?",
+            f"Workspace: {self.controller.working_dir}\n\n!{command}\n\n"
+            "Corre con tus permisos normales vía bash2 --stream. La salida se te "
+            "muestra aquí y no se manda al modelo. Queda recibo hash-chain sin "
+            "guardar comando ni salida en claro. El modo auto no aprueba esto.",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.Cancel,
+            QMessageBox.StandardButton.Cancel)
+        if answer != QMessageBox.StandardButton.Yes:
+            append_composer_receipt(self.controller.working_dir, action="shell",
+                                    approval="denied", result="denied", command=command)
+            self._restore_draft("!" + command)      # it may have been a message, not a command
+            return
+        process = QProcess(self)
+        process.setWorkingDirectory(str(self.controller.working_dir))
+        process.setProcessChannelMode(QProcess.ProcessChannelMode.MergedChannels)
+        state = {"command": command, "output": bytearray(), "truncated": False}
+        self._shell_process, self._shell_state = process, state
+        timer = QTimer(self); timer.setSingleShot(True); timer.setInterval(120_000)
+        state["timer"] = timer
+        def _read():
+            chunk = bytes(process.readAllStandardOutput())
+            room = 256_000 - len(state["output"])
+            if room > 0:
+                state["output"].extend(chunk[:room])
+            if len(chunk) > room:
+                state["truncated"] = True
+        def _timeout():
+            state["timeout"] = True
+            process.kill()
+        def _finished(exit_code, _status):
+            timer.stop(); _read()
+            output = bytes(state["output"])
+            append_composer_receipt(
+                self.controller.working_dir, action="shell", approval="approved",
+                result="timeout" if state.get("timeout") else "ok" if exit_code == 0 else "error",
+                exit_code=int(exit_code), command=command, output=output,
+                detail="bash2 --stream")
+            self.chat.add_user_message("!" + command)
+            text = output.decode("utf-8", "replace")
+            shown = text[:12_000] + ("\n…[salida recortada en pantalla]" if len(text) > 12_000 or state["truncated"] else "")
+            self.chat.add_system_message(
+                f"[>2] !shell · exit {exit_code}" + (" · timeout 120s" if state.get("timeout") else "") +
+                (f"\n{shown}" if shown.strip() else "\n(sin salida)"))
+            self._shell_process = self._shell_state = None
+            process.deleteLater()
+        process.readyReadStandardOutput.connect(_read)
+        process.finished.connect(_finished)
+        timer.timeout.connect(_timeout)
+        append_composer_receipt(self.controller.working_dir, action="shell",
+                                approval="approved", result="started", command=command,
+                                detail="bash2 --stream")
+        process.start("/bin/bash", ["-lc", bash2_wrapped(command)])
+        timer.start()
+        if not process.waitForStarted(3000):
+            timer.stop(); self._shell_process = self._shell_state = None
+            append_composer_receipt(self.controller.working_dir, action="shell",
+                                    approval="approved", result="error", command=command,
+                                    detail="no arrancó")
+            self.chat.add_system_message("[>2] !shell no pudo arrancar; no se usó bash directo.")
+
     def open_quick_open(self, *, include_commands=False):
-        """Share the file scanner, labels and callbacks across Ctrl+P and Ctrl+K."""
+        """Paleta Ctrl+K/Ctrl+P: comandos del registro único + archivos."""
         from .palette import Command, QuickOpenDialog
-        commands = [
-            Command("new_session", "Nueva sesión", self._new_session, "Ctrl+N"),
-            Command("open_workspace", "Abrir workspace…", self._open_workspace, "Ctrl+O"),
-            Command("toggle_mode", "Alternar modo PLAN / CODER", self._toggle_mode, "Shift+Tab"),
-            *([Command("effort", "Cambiar el effort del modelo…", self.effort_chip.open, "Alt+. / Alt+,")]
-              if self.effort_chip.available() else []),
-            Command("providers", "Configurar conexiones y modelos…", self.open_providers, "Ctrl+Shift+P"),
-            Command("toggle_workspace", "Mostrar/Ocultar Workspace (árbol)", self._toggle_workspace, "Ctrl+B"),
-            Command("toggle_drawer", "Mostrar/Ocultar navegación", self._toggle_drawer, "Ctrl+`"),
-            Command("clear_chat", "Limpiar historial de chat", self._clear_chat),
-            Command("stop_agent", "Detener agente en ejecución", self._stop_agent, "Esc"),
-            Command("close_panels", "Cerrar ventanas de panel", self.close_all_panel_windows),
-        ]
+        registry = self._refresh_command_registry()
+        commands = []
         for panel in self.panel_bar.panels():
             t = panel.title()
             label = self.panel_bar.display_name(t)
             commands.append(Command(f"panel:{t}", label,
-                                    lambda title=t: self._show_destination(title), t))
+                                    lambda title=t: self._show_destination(title), t, (label, t)))
+        for spec in registry.all():
+            if spec.category == "Paneles":
+                continue            # the page itself is already in the list
+            def _run(_checked=False, spec=spec):
+                if spec.custom or spec.needs_args:
+                    self._insert_slash(spec)
+                else:
+                    self._dispatch_command(spec, "", source="palette")
+            commands.append(Command(
+                spec.id, f"{spec.title}  /{spec.slash}", _run,
+                spec.match_text, (spec.slash, *spec.aliases, spec.title)))
+        for panel in self.panel_bar.panels():
+            t = panel.title()
+            label = self.panel_bar.display_name(t)
             commands.append(Command(f"float:{t}", f"{label} · ventana aparte",
-                                    lambda title=t: self.open_panel_window(title), t))
+                                    lambda title=t: self.open_panel_window(title), t, (label, t)))
         dialog = QuickOpenDialog(
             self.controller.working_dir,
             on_open_file=self._open_file,
@@ -546,7 +1176,9 @@ class MainWindow(QMainWindow):
         self.chat = ChatPanel()
         self.chat.provider_setup_requested.connect(self.open_providers)
         self.chat.change_requested.connect(self._inspect_change)
-        self.chat.prompt_submitted.connect(self._start_agent)
+        self.chat.prompt_submitted.connect(self._handle_prompt_submitted)
+        self.chat.input.textChanged.connect(lambda: self.chat.clear_composer_notice("unsent"))
+        self.chat.grammar_requested.connect(self.open_command_palette)
         self.chat.message_retry_requested.connect(self._retry_from_message)
         self.chat.message_branch_requested.connect(self._branch_from_message)
         self.chat.stop_button.clicked.connect(self._stop_agent)
@@ -614,6 +1246,16 @@ class MainWindow(QMainWindow):
         self.systems_panel = SystemsPanel(self.controller)
         self.panel_bar.add_panel("Sistemas", self.systems_panel, status="")
 
+        # Paneles propios ISyCo (Avanzado): lectura honesta, sin revivir nada.
+        self.ishyp_panel = IshypPanel(self.controller)
+        self.panel_bar.add_panel("ishyp", self.ishyp_panel, status="")
+        self.cases_audit_panel = CasesAuditPanel(self.controller)
+        self.panel_bar.add_panel("Casos/Audit", self.cases_audit_panel, status="")
+        self.hive_panel = HivePanel(self.controller)
+        self.panel_bar.add_panel("Hive/isymem", self.hive_panel, status="")
+        self.gus_panel = GusPanel(self.controller)
+        self.panel_bar.add_panel("GUS", self.gus_panel, status="")
+
         self.processes_panel = ProcessesPanel(self.controller)
         self.panel_bar.add_panel("Procesos", self.processes_panel, status="")
         from .panels.spaces import SpacesPanel
@@ -631,6 +1273,7 @@ class MainWindow(QMainWindow):
         # Editor panel
         self.editor_panel = EditorPanel(self.controller)
         self.editor_panel.content_changed.connect(self._refresh_diff)
+        self.editor_panel.saved.connect(self._note_person_edit)
         self.editor_collapsible = self.panel_bar.add_panel(
             "Editor", self.editor_panel, status="")
         self.editor_collapsible.toggled.connect(
@@ -645,6 +1288,14 @@ class MainWindow(QMainWindow):
 
         self.changes_panel = ChangesPanel(self.controller)
         self.changes_collapsible = self.panel_bar.add_panel("Cambios", self.changes_panel, status="")
+
+        self.checkpoints_panel = CheckpointsPanel(self.controller)
+        self.checkpoints_panel.busy_guard = lambda: self._agent_busy_for(
+            self.controller.working_dir)
+        self.checkpoints_collapsible = self.panel_bar.add_panel(
+            "Checkpoints", self.checkpoints_panel, status="")
+        self.checkpoints_panel.count_changed.connect(
+            lambda n: self.panel_bar.set_nav_badge("Checkpoints", n))
 
         self.isymcp_panel = ISyMCPControlPanel(self.controller)
         self.isymcp_collapsible = self.panel_bar.add_panel("ISyMCP", self.isymcp_panel, status="")
@@ -701,6 +1352,36 @@ class MainWindow(QMainWindow):
         self.terminal_panel = TerminalPanel(self.controller)
         self.terminal_collapsible = self.panel_bar.add_panel(
             "Terminal", self.terminal_panel, status="")
+
+        self.navegador_panel = NavegadorPanel(self.controller)
+        self.navegador_collapsible = self.panel_bar.add_panel(
+            "Navegador", self.navegador_panel, status="")
+        # Host gráfico del navegador: solo si WebEngine está presente.
+        self.controller.browser_host = (
+            self.navegador_panel if self.navegador_panel.available else None)
+
+        self.iphone_panel = IPhonePanel(self.controller)
+        self.iphone_collapsible = self.panel_bar.add_panel(
+            "iPhone", self.iphone_panel, status="")
+        # Host del iPhone: solo si el hub ISyMCP está presente; la sesión
+        # de espejo la inicia el humano en el panel (Avanzado→iPhone).
+        self.controller.iphone_host = (
+            self.iphone_panel.host if self.iphone_panel.available else None)
+
+        self.subagentes_panel = SubagentesPanel(self.controller)
+        self.subagentes_collapsible = self.panel_bar.add_panel(
+            "Subagentes", self.subagentes_panel, status="")
+        self.config_panel.providers_changed.connect(
+            self.subagentes_panel.refresh_providers)
+
+        self.plan_cola_panel = PlanColaPanel(self.controller)
+        self.plan_cola_panel.session_provider = lambda: self._session_id
+        self.plan_cola_panel.running_provider = lambda: bool(
+            self._running_worker(self.controller.working_dir, self._session_id))
+        self.plan_cola_panel.dispatch_requested.connect(self._dispatch_queued_prompt)
+        self.plan_cola_panel.queue_changed.connect(self._sync_plan_queue_ui)
+        self.plan_cola_panel.plan_approved.connect(self._tell_plan_approved)
+        self.panel_bar.add_panel("Plan y cola", self.plan_cola_panel, status="")
 
         self.settings_panel = SettingsPanel(self.controller)
         self.settings_panel.appearance_changed.connect(self._apply_appearance)
@@ -868,6 +1549,7 @@ class MainWindow(QMainWindow):
         self._sync_permissions()
         self._restore_approvals()
         self.controller.ui_state_bus.emit("session_changed", session=None)
+        self._sync_plan_queue_ui()
         self._update_statusbar()
 
     @staticmethod
@@ -894,6 +1576,8 @@ class MainWindow(QMainWindow):
                 self.chat.end_assistant_stream(self._reasoning_status(item))
             elif item["type"] == "agent_failed":
                 self.chat.add_system_message(item.get("code", "AGENT_INTERNAL_ERROR") + " · " + item.get("message", "") + " · paso " + str(item.get("step", "?")))
+            elif item["type"] == "compaction":
+                self._draw_compaction(item)
             elif item["type"] == "command_decided":
                 self.chat.add_system_message("Comando · " + _status_es(item.get("status", "desconocido")) + " · permiso " + item.get("scope", "sin permiso"))
         if decisions:
@@ -1014,11 +1698,28 @@ class MainWindow(QMainWindow):
         # interleaving, render it once after the prompt instead of duplicating
         # steers before or after that merged row.
         replayed = set()
+        # A /compact turn has no messages: its capsule draws where it
+        # happened (through_seq), not piled after the whole transcript,
+        # and its folded wire is never replayed as if it were new text.
+        compactions = []
+        for turn_id, entries in list(events_by_turn.items()):
+            found = [e["payload"] for e in entries
+                     if e["payload"].get("type") == "compaction"]
+            if found:
+                compactions.append((found[0].get("through_seq") or 0, found[0]))
+                events_by_turn.pop(turn_id, None)
+        compactions.sort(key=lambda item: item[0])
+        all_compactions = list(compactions)
+        def flush_compactions(before_seq=None):
+            while compactions and (before_seq is None or compactions[0][0] < before_seq):
+                _through, payload = compactions.pop(0)
+                add(None, partial(self._draw_compaction, payload))
         running = getattr(self._worker, "saved_turn_id", "") if trail is not None else ""
         if trail is not None and not running and status == "running" and transcript:
             running = transcript[-1].get("turn") or ""  # begun this very instant
         running_drawn = False
         for item in transcript:
+            flush_compactions(item.get("seq") or 0)
             content = item.get("content") or ""
             turn = item.get("turn") or ""
             tokens += max(1, len(content) // 4) if content else 0
@@ -1047,6 +1748,7 @@ class MainWindow(QMainWindow):
             elif item["role"] == "assistant":
                 entries = events_by_turn.pop(turn, []) if turn else []
                 add(record, partial(replay, replay_segments(wires.get(turn, []), entries), entries, content))
+        flush_compactions()
         for turn, entries in events_by_turn.items():
             if turn != running:
                 add(None, partial(replay, replay_segments(wires.get(turn, []), entries), entries))
@@ -1055,6 +1757,13 @@ class MainWindow(QMainWindow):
             add({"role": "user", "content": last_user_prompt},
                 partial(self.chat.add_user_message, last_user_prompt, attachments=getattr(self._worker, "attachments", None) or None),
                 opens=True)
+        if all_compactions:
+            # The meter estimates what the next turn sends: the capsule plus
+            # whatever was said after it, not the whole original transcript.
+            through, payload = all_compactions[-1]
+            tokens = payload.get("tokens_after_est") or tokens
+            tokens += sum(max(1, len(item.get("content") or "") // 4)
+                          for item in transcript if (item.get("seq") or 0) > through)
         self.chat.show_saved_turns([(records, partial(_draw_all, steps)) for records, steps in turns])
         self._last_prompt = last_user_prompt
         self.controller.ui_state_bus.emit("session_changed", session=session_id)
@@ -1064,8 +1773,7 @@ class MainWindow(QMainWindow):
             self.chat.live = True
             self.chat.set_status_working()
             self.context_meter.begin_turn()  # reset above left it at rest: the wave and tok/s go on
-            for text in getattr(self._worker, "waiting_steers", list)():
-                self.chat.add_steer_queued(text)
+            self._sync_plan_queue_ui()
             self.chat.add_system_message("Este turno sigue corriendo en esta conversación; puedes escribir un steer o cambiar de branch sin detenerlo.")
             if trail is not None:
                 self._redraw_running_turn(trail)
@@ -1081,6 +1789,7 @@ class MainWindow(QMainWindow):
                 "Puedes reintentar el último mensaje en el proyecto activo o abrir una carpeta de proyecto concreta antes de continuar.",
                 actions,
             )
+        self._sync_plan_queue_ui()
         if self._worker is None:
             self.chat.set_status_ready()
         self.chat.input.setFocus()
@@ -1800,15 +2509,18 @@ class MainWindow(QMainWindow):
         self.chat.add_system_message("Conversación ramificada desde ese mensaje; la original quedó intacta.")
 
     def _retry_from_message(self, index: int) -> None:
-        """Reintentar regenerando en una rama nueva; el historial no se pierde."""
+        """Reenviar el mensaje en ESTA conversación, debajo del fallo.
+
+        Danny's rule: Reintentar never creates a conversation/branch and
+        never duplicates the user bubble; Ramificar is the separate action
+        for a new chat. Provider/model of this conversation are restored.
+        """
         if self._running_worker(self.controller.working_dir, self._session_id):
             self.chat.add_system_message("Detén el turno de esta conversación antes de reintentar.")
             return
         records = self.chat.message_records()
         if not 0 <= index < len(records):
             return
-        # The prompt to regenerate: the message itself if it is the user's,
-        # otherwise the user prompt that produced this answer.
         prompt_index = index
         while prompt_index >= 0 and records[prompt_index]["role"] != "user":
             prompt_index -= 1
@@ -1816,14 +2528,18 @@ class MainWindow(QMainWindow):
             self.chat.add_system_message("No hay un mensaje tuyo desde el que reintentar.")
             return
         prompt = records[prompt_index]["content"]
-        try:
-            forked = self._fork_conversation(prompt_index)
-        except ValueError as exc:
-            self.chat.add_system_message(str(exc))
-            return
-        self._resume_session(forked, reveal=True)
-        self.chat.add_system_message("Reintentando en una rama nueva; la conversación original quedó intacta.")
-        self._start_agent(prompt)
+        if self._session_id is not None:
+            selected = next((item for item in self.controller.conversations.list()
+                             if item["id"] == self._session_id), None)
+            if selected:
+                provider_index = self.provider_combo.findData(selected["provider"])
+                if provider_index >= 0:
+                    self.provider_combo.setCurrentIndex(provider_index)
+                if selected["model"]:
+                    if self.model_combo.findText(selected["model"]) < 0:
+                        self.model_combo.addItem(model_icon(selected["model"]), selected["model"])
+                    self.model_combo.setCurrentText(selected["model"])
+        self._start_agent(prompt, resent=True)
 
     #: Resuming sends this instead of the original prompt: the failed turn's
     #: wire (tools already done included) is already in the conversation, so
@@ -1903,6 +2619,12 @@ class MainWindow(QMainWindow):
         chosen = Path(workspace or self.controller.working_dir).resolve()
         self.spaces_panel.bind(chosen)
         self.resident_panel.on_workspace_changed()
+        if hasattr(self, "navegador_panel"):
+            self.navegador_panel.clear_grants()  # grants no cruzan de proyecto
+        if hasattr(self, "iphone_panel"):
+            self.iphone_panel.bind_workspace(chosen)  # idem iPhone
+        if hasattr(self, "subagentes_panel"):
+            self.subagentes_panel.bind_workspace(chosen)
         if self._quick_open_dialog is not None:
             self._quick_open_dialog.reject()
         self._switch_draft(None, _payload.get("previous"))
@@ -1916,6 +2638,8 @@ class MainWindow(QMainWindow):
         self.settings_panel.refresh()
         self.tools_panel.refresh_settings()
         self.changes_panel.refresh()
+        if hasattr(self, 'checkpoints_panel'):
+            self.checkpoints_panel.refresh()
         if hasattr(self.tests_panel, "refresh_discovery"):
             self.tests_panel.refresh_discovery()
         if hasattr(self.evidence_panel, "refresh_receipts"):
@@ -1942,6 +2666,8 @@ class MainWindow(QMainWindow):
         # set_current above already rebuilt the sidebar; a second refresh
         # only froze the switch (and the wipe) for another full rebuild.
         self.workspace.set_root(str(chosen))
+        self._composer_files_cache = None
+        self._refresh_command_registry()
         self.chat.bay.set_project(chosen)
         if getattr(self, "worktrees_panel", None) is not None:
             self.worktrees_panel.set_repo(str(chosen))
@@ -1974,6 +2700,8 @@ class MainWindow(QMainWindow):
             sc.activated.connect(callback)
             self._shortcuts.append(sc)
 
+        add_sc("F1", self.open_shortcuts)
+        add_sc("Ctrl+Shift+F", self.focus_transcript_search)
         add_sc("Ctrl+K", self.open_command_palette)
         add_sc("Ctrl+B", self._toggle_workspace)
         add_sc("Ctrl+P", self.open_quick_open)
@@ -1987,6 +2715,16 @@ class MainWindow(QMainWindow):
         add_sc("Ctrl+N", self._new_session)
         add_sc("Ctrl+1", lambda: self.panel_bar.set_view("conversation"))
         add_sc("Ctrl+2", lambda: self.panel_bar.set_view("code"))
+
+    def open_shortcuts(self):
+        dialog = ShortcutsDialog(self)
+        dialog.exec()
+        return dialog
+
+    def focus_transcript_search(self):
+        self.panel_bar.show_title("Conversaciones")
+        self.conversations_panel.search.setFocus()
+        self.conversations_panel.search.selectAll()
 
     def _toggle_workspace(self) -> None:
         shell = self.panel_bar
@@ -2068,7 +2806,7 @@ class MainWindow(QMainWindow):
             self.model_ping_button.setVisible(not compact_text and not self.chat._compact)
             self.model_ping_badge.setVisible(not compact_menu and getattr(self, "_ping_badge_requested", False))
 
-    def _start_agent(self, prompt: str, *, compact_first: bool = False) -> None:
+    def _start_agent(self, prompt: str, *, compact_first: bool = False, resent: bool = False) -> None:
         if self.controller.working_dir.resolve() in {Path.home().resolve(), Path("/")}:
             self.chat.input.setPlainText(prompt)
             self.chat.add_system_message("Abre una carpeta concreta como proyecto (Ctrl+O) antes de enviar. La carpeta personal y la raíz del sistema no se exponen al modelo como proyecto.")
@@ -2098,7 +2836,7 @@ class MainWindow(QMainWindow):
                 return
             # Steer like the TUI: queue it for the next step, never cancel.
             if running.queue_steer(prompt):
-                self.chat.add_steer_queued(prompt)
+                self._sync_plan_queue_ui()
             else:
                 self.chat.input.setPlainText(prompt)
                 self.chat.add_system_message("Cola de steer llena (8); tu texto quedó en la caja.")
@@ -2161,7 +2899,12 @@ class MainWindow(QMainWindow):
                     continue
         self._total_tokens_estimated += max(1, len(prompt) // 4)
         self._update_context_meter(self._total_tokens_estimated)
-        self.chat.add_user_message(prompt, attachments=staged_attachments or None)
+        if resent:
+            # Below the failure, in the same conversation, without duplicating
+            # the original user bubble. The saved turn still records the prompt.
+            self.chat.add_system_message("Reintentando el mensaje anterior en esta conversación…")
+        else:
+            self.chat.add_user_message(prompt, attachments=staged_attachments or None)
         try:
             configured_turns = int(UiPreferences().load().get("max_turns", 0) or 0)
         except (OSError, ValueError):
@@ -2214,9 +2957,28 @@ class MainWindow(QMainWindow):
         worker.approval_requested.connect(lambda *a, w=worker: self._on_approval_requested(*a, worker=w))
         worker.session_done.connect(lambda sid, w=worker: self._on_session_done(sid, worker=w))
         worker.agent_error.connect(lambda msg, w=worker: self._on_agent_error(msg, worker=w))
-        worker.steer_applied.connect(lambda text, w=worker: self.chat.mark_steer_applied(text) if self._is_current_worker(w) else None)
+        worker.steer_applied.connect(lambda text, w=worker: (self.chat.mark_steer_applied(text), self._sync_plan_queue_ui()) if self._is_current_worker(w) else None)
         worker.steer_leftover.connect(lambda text, w=worker: self._on_steer_leftover(text, w))
         worker.finished.connect(lambda w=worker: self._worker_finished(w))
+        same_folder = [w for w in others if Path(w.working_dir).resolve()
+                       == self.controller.working_dir.resolve()]
+        for other in same_folder:
+            checkpoint_core.mark_overlapped(
+                getattr(other, "checkpoint_turn", None))
+        try:
+            worker.checkpoint_turn = checkpoint_core.begin_turn(
+                self.controller.working_dir, session=self._session_id or "",
+                prompt=prompt, provider=str(provider), model=str(model),
+                overlapped=bool(same_folder))
+            if not worker.checkpoint_turn.complete:
+                self.chat.add_system_message(
+                    "[<<] Este turno no se podrá deshacer: "
+                    + checkpoint_core.explain(worker.checkpoint_turn.reasons) + ". El turno sigue igual.")
+        except Exception as exc:  # captura fail-closed, turno no bloqueado
+            worker.checkpoint_turn = None
+            self.chat.add_system_message(
+                f"[<<] No se pudo guardar el estado inicial ({type(exc).__name__}): "
+                "este turno no se podrá deshacer. El turno sigue igual.")
         worker.start()
         self.conversations_panel.set_current(self._session_id, str(self.controller.working_dir.resolve()),
                                              reveal=creating)
@@ -2261,8 +3023,8 @@ class MainWindow(QMainWindow):
     def _on_steer_leftover(self, text: str, worker) -> None:
         # Already persisted for the next turn by ConversationService; say so.
         if self._is_current_worker(worker):
-            self.chat.clear_steer_queue()
-            self.chat.add_system_message(f"Steer guardado para el siguiente turno (llegó al cerrar): {text}")
+            self._sync_plan_queue_ui()
+            self.chat.add_system_message(f"[->] Steer guardado en Plan y cola para el siguiente turno: {text}")
         self.conversations_panel.refresh()
 
     def _on_approval_requested(self, approval_id: str, tool_name: str, args: dict, diff: str, worker=None) -> None:
@@ -2488,6 +3250,7 @@ class MainWindow(QMainWindow):
         self.conversations_panel.refresh()
 
     def _worker_finished(self, worker=None) -> None:
+        self._finish_checkpoint(worker or self._worker)
         self._expire_approvals(worker or self._worker)
         if worker is not None:
             key = self._worker_key(worker.working_dir, worker.session_id)
@@ -2506,9 +3269,15 @@ class MainWindow(QMainWindow):
         self.changes_panel.refresh()
         self.conversations_panel.refresh()
         self.settings_panel.refresh_grants()
+        self._sync_plan_queue_ui()
         if self._pending_new_session:
             self._pending_new_session = False
             self._new_session()
+        elif worker is not None and not getattr(worker, "_cancelled", False) \
+                and not getattr(worker, "last_diagnostic", None):
+            # [>>] queue: el siguiente prompt arranca solo tras un cierre limpio.
+            # Tras Detener o error no se dispara nada: queda visible en el panel.
+            QTimer.singleShot(0, lambda: self._dispatch_queued_prompt())
 
     def _on_agent_error(self, message: str, worker=None) -> None:
         if worker is not None and not self._is_current_worker(worker):
@@ -2651,6 +3420,7 @@ class MainWindow(QMainWindow):
 
     def _shutdown_workers_and_terminal(self) -> list:
         """Stop host terminal and cancel+wait all running QThread workers (bounded)."""
+        self.controller.subagent_manager.cancel_all()
         terminal = getattr(self, "terminal_panel", None)
         if terminal is not None and hasattr(terminal, "shutdown"):
             try:

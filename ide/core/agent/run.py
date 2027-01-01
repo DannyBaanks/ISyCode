@@ -23,7 +23,7 @@ from ..resident import ResidentReader
 from ..tool_execution import ToolExecutionService
 from .. import isycompact
 from ..mincmd import (PROJECT_BOOTSTRAP, compact_history, compact_payload, context_budget, estimate_tokens, page_lines, root_schemas,
-                      translate as translate_root)
+                      scrub_ephemeral_images, translate as translate_root)
 from ..token_usage import compact_tokens, normalize_usage
 from .providers.failures import RETRY_OFFSETS, RETRY_WINDOW, failure_kind, retry_wait, wait_text
 from .providers.pace import PACE
@@ -348,6 +348,16 @@ AVAILABLE_TOOLS = [
         }
     },
     {
+        "type": "function", "function": {
+            "name": "isycode_mcp_chain",
+            "description": "ISyMCP ExecuteChain: REQUIRED for two or more MCP reads, dependent or parallel. One call, steps with $ref, select final fields. Hub enforces read-only tools.",
+            "parameters": {"type": "object", "properties": {
+                "steps": {"type": "array", "minItems": 1, "maxItems": 16},
+                "select": {"type": "object"}},
+                "required": ["steps"], "additionalProperties": False}
+        }
+    },
+    {
         "type": "function",
         "function": {
             "name": "isycode_motor",
@@ -452,12 +462,87 @@ AVAILABLE_TOOLS = [
             }
         }
     },
+    {"type": "function", "function": {"name": "isycode_browser_open",
+        "description": "Open an http/https URL in the IDE embedded ephemeral browser tab. Grant is per tab+origin+conversation; new origin in that tab needs operator approval; file:// denied. nueva=true opens a new tab; without pestana uses the active tab (or creates one).",
+        "parameters": {"type": "object", "properties": {"url": {"type": "string"}, "pestana": {"type": "string"}, "nueva": {"type": "boolean"}},
+                       "required": ["url"], "additionalProperties": False}}},
+    {"type": "function", "function": {"name": "isycode_browser_read",
+        "description": "Accessibility snapshot of the approved tab: refs eN@generation per tab, untrusted content delimited, <=11000 chars.",
+        "parameters": {"type": "object", "properties": {"pestana": {"type": "string"}}, "additionalProperties": False}}},
+    {"type": "function", "function": {"name": "isycode_browser_click",
+        "description": "Click a snapshot ref (eN@generation) in a tab. Needs operator approval every time; stale generation is a hard error.",
+        "parameters": {"type": "object", "properties": {"ref": {"type": "string"}, "pestana": {"type": "string"}},
+                       "required": ["ref"], "additionalProperties": False}}},
+    {"type": "function", "function": {"name": "isycode_browser_type",
+        "description": "Type text into a snapshot ref in a tab. Needs operator approval every time; password fields are denied (human takeover).",
+        "parameters": {"type": "object", "properties": {"ref": {"type": "string"}, "texto": {"type": "string"}, "pestana": {"type": "string"}},
+                       "required": ["ref", "texto"], "additionalProperties": False}}},
+    {"type": "function", "function": {"name": "isycode_browser_state",
+        "description": "Browser tabs (id, title, safe url, origin, control, grants, active) and control state for this conversation.",
+        "parameters": {"type": "object", "properties": {"pestana": {"type": "string"}}, "additionalProperties": False}}},
+    {"type": "function", "function": {"name": "isycode_browser_screenshot",
+        "description": "Screenshot of an approved tab as ONE ephemeral image to the model (sensitive fields masked first). Needs tab grant plus operator approval every time; denied in PLAN, takeover or stopped. If the model has no vision, say so honestly instead of inventing what the image shows.",
+        "parameters": {"type": "object", "properties": {"pestana": {"type": "string"}}, "additionalProperties": False}}},
+    {"type": "function", "function": {"name": "isycode_browser_close",
+        "description": "Close a browser tab and revoke its grants. Without pestana closes the active tab.",
+        "parameters": {"type": "object", "properties": {"pestana": {"type": "string"}}, "additionalProperties": False}}},
+    {"type": "function", "function": {"name": "isycode_subagent_launch",
+        "description": "Launch a bounded background subagent (own conversation, no browser/iPhone grants inherited, no sub-subagents). Operator approval every time, never auto. Defaults to your provider/model/mode; PLAN parent only launches plan children.",
+        "parameters": {"type": "object", "properties": {"tarea": {"type": "string"}, "proveedor": {"type": "string"}, "modelo": {"type": "string"}, "modo": {"type": "string", "enum": ["plan", "coder"]}, "pasos": {"type": "integer", "minimum": 1, "maximum": 50}, "timeout_s": {"type": "integer", "minimum": 10, "maximum": 1800}, "presupuesto_tokens": {"type": "integer", "minimum": 1000, "maximum": 1000000}, "presupuesto_usd": {"type": "number", "minimum": 0, "maximum": 100}}, "required": ["tarea"], "additionalProperties": False}}},
+    {"type": "function", "function": {"name": "isycode_subagent_list",
+        "description": "List this conversation's subagents with status, provider/model, elapsed, usage and last event.",
+        "parameters": {"type": "object", "properties": {}, "additionalProperties": False}}},
+    {"type": "function", "function": {"name": "isycode_subagent_status",
+        "description": "Status of one subagent by id.",
+        "parameters": {"type": "object", "properties": {"id": {"type": "string"}}, "required": ["id"], "additionalProperties": False}}},
+    {"type": "function", "function": {"name": "isycode_subagent_cancel",
+        "description": "Cancel one running subagent by id. Operator approval required.",
+        "parameters": {"type": "object", "properties": {"id": {"type": "string"}}, "required": ["id"], "additionalProperties": False}}},
+    {"type": "function", "function": {"name": "isycode_subagent_result",
+        "description": "Final result of a finished subagent by id (error while still running).",
+        "parameters": {"type": "object", "properties": {"id": {"type": "string"}}, "required": ["id"], "additionalProperties": False}}},
+    {"type": "function", "function": {"name": "isycode_plan_view",
+        "description": "View this conversation's visible plan/tasks and approval state.",
+        "parameters": {"type": "object", "properties": {}, "additionalProperties": False}}},
+    {"type": "function", "function": {"name": "isycode_plan_propose",
+        "description": "Propose a draft plan for this conversation. Executes nothing; the human edits/approves it in Plan y cola.",
+        "parameters": {"type": "object", "properties": {"titulo": {"type": "string"}, "tareas": {"type": "array", "items": {"type": "string"}, "minItems": 1, "maxItems": 50}}, "required": ["titulo", "tareas"], "additionalProperties": False}}},
+    {"type": "function", "function": {"name": "isycode_plan_update",
+        "description": "Update one approved plan task state (pending|in_progress|done|blocked|cancelled) with optional note. Denied while draft/rejected.",
+        "parameters": {"type": "object", "properties": {"id": {"type": "string"}, "estado": {"type": "string", "enum": ["pending", "in_progress", "done", "blocked", "cancelled"]}, "nota": {"type": "string"}}, "required": ["id", "estado"], "additionalProperties": False}}},
+    {"type": "function", "function": {"name": "isycode_iphone_status",
+        "description": "Real iPhone state via ISyMCP/WDA (WDA ready, locked, foreground bundle, screen points, session/grant). Needs a human-started mirror session in Avanzado>iPhone; first use per conversation asks operator approval for the device grant. Takeover returns a blind minimal state.",
+        "parameters": {"type": "object", "properties": {}, "additionalProperties": False}}},
+    {"type": "function", "function": {"name": "isycode_iphone_elements",
+        "description": "UI elements with text on the iPhone screen (untrusted content, delimited). Read-only with device grant; blocked in sensitive apps (Gmail/banking/settings) and takeover.",
+        "parameters": {"type": "object", "properties": {"filtro": {"type": "string"}, "limite": {"type": "integer"}}, "additionalProperties": False}}},
+    {"type": "function", "function": {"name": "isycode_iphone_screenshot",
+        "description": "iPhone screenshot as ONE ephemeral image to the model (pixels = tap points). Operator approval every time, never auto; denied in PLAN, takeover, stopped or sensitive app. No vision: say so, use elementos.",
+        "parameters": {"type": "object", "properties": {}, "additionalProperties": False}}},
+    {"type": "function", "function": {"name": "isycode_iphone_tap",
+        "description": "Tap a point (points) on the real iPhone. Operator approval every time.",
+        "parameters": {"type": "object", "properties": {"x": {"type": "number"}, "y": {"type": "number"}}, "required": ["x", "y"], "additionalProperties": False}}},
+    {"type": "function", "function": {"name": "isycode_iphone_tap_element",
+        "description": "Tap a UI element by its text on the real iPhone. Operator approval every time.",
+        "parameters": {"type": "object", "properties": {"texto": {"type": "string"}, "indice": {"type": "integer"}}, "required": ["texto"], "additionalProperties": False}}},
+    {"type": "function", "function": {"name": "isycode_iphone_swipe",
+        "description": "Swipe on the real iPhone (points). Operator approval every time.",
+        "parameters": {"type": "object", "properties": {"desde_x": {"type": "number"}, "desde_y": {"type": "number"}, "hasta_x": {"type": "number"}, "hasta_y": {"type": "number"}, "segundos": {"type": "number"}}, "required": ["desde_x", "desde_y", "hasta_x", "hasta_y"], "additionalProperties": False}}},
+    {"type": "function", "function": {"name": "isycode_iphone_type",
+        "description": "Type text into the focused iPhone field (never secrets). Operator approval every time; enviar=true presses Return and may send/submit.",
+        "parameters": {"type": "object", "properties": {"texto": {"type": "string"}, "enviar": {"type": "boolean"}}, "required": ["texto"], "additionalProperties": False}}},
+    {"type": "function", "function": {"name": "isycode_iphone_button",
+        "description": "Press home/volume_up/volume_down on the real iPhone (lock is not in the MVP). Operator approval every time; home also escapes a sensitive app.",
+        "parameters": {"type": "object", "properties": {"boton": {"type": "string", "enum": ["home", "volume_up", "volume_down"]}}, "required": ["boton"], "additionalProperties": False}}},
+    {"type": "function", "function": {"name": "isycode_iphone_launch",
+        "description": "Launch an app by name or bundle on the real iPhone. Sensitive apps (Gmail/banking/settings) denied. Operator approval every time.",
+        "parameters": {"type": "object", "properties": {"app": {"type": "string"}}, "required": ["app"], "additionalProperties": False}}},
 ]
 
 
 DEFAULT_SYSTEM_PROMPT = """You are the ISyCode IDE agent.
 
-You see only eight root commands (buscar, leer, editar, ejecutar, git, isymem, isymcp, sistemas), each with an accion and args. Everything else is discovered progressively: isymcp(accion="buscar", args={"query": "..."}) finds hub tools, isymcp(accion="ver") fetches one exact schema, isymcp(accion="usar") executes it via ISyMCP Hub. Tool results arrive compacted with an omission marker; repeat narrower to see the rest.
+You see only root commands (buscar, leer, editar, ejecutar, git, isymem, isymcp, sistemas, plan/navegador/iphone/subagentes when the IDE enables them; iphone needs a human-started mirror session and per-action approval), each with an accion and args. MANDATORY: shell work ALWAYS uses ejecutar(accion="bash2", args={"command":"step1 && step2"}) in ONE call per task, including scripts/tests; never plain bash and never one shell call per step. MCP reads: two or more, dependent or parallel, ALWAYS use isymcp(accion="cadena", args={"steps":[...],"select":{...}}) (ExecuteChain; refs are objects like {"$ref":"top.processes.0.identity.pid"}, never "$ref:..." strings; select values are also {"$ref":"detalle.found"}); isymcp(accion="usar") is only for one mutating/non-chainable call. Everything else is discovered progressively: isymcp(accion="buscar", args={"query": "..."}) finds hub tools, isymcp(accion="ver") fetches one exact schema. Tool results arrive compacted with an omission marker; repeat narrower to see the rest.
 You have access to a sandboxed environment + ISyMCP Hub + OpenISy-style guided motors:
 - File operations (project_tree, read, write, edit, glob, grep)
 - Guided composite motors (isycode_motor) that run multi-step work for you in 1 call:
@@ -548,11 +633,29 @@ class Agent:
         self.phase = "initializing"
         self.tool_execution = ToolExecutionService(context.working_dir, policy_engine, runtime_registry)
     
+    def _plan_queue(self):
+        """Cola persistente de esta conversación, o None sin sesión guardada (un subagente no tiene)."""
+        from ..plan_queue import PlanQueueStore
+        if not PlanQueueStore.accepts(self.ctx.session_id):
+            return None
+        return PlanQueueStore(self.ctx.working_dir)
+
     def queue_steer(self, text: str) -> bool:
-        """Queue a mid-turn instruction; applied at the next step, never cancels."""
+        """Queue a mid-turn instruction; applied at the next step, never cancels.
+
+        Con sesión guardada va a la cola persistente (panel Plan y cola):
+        editar/reordenar/cancelar ahí cambia lo que de verdad se aplicará.
+        """
         text = str(text).strip()
         if not text:
             return False
+        store = self._plan_queue()
+        if store is not None:
+            try:
+                store.enqueue(self.ctx.session_id, text, kind="steer")
+                return True
+            except ValueError:
+                return False
         with self._steer_lock:
             if len(self._pending_steers) >= 8:
                 return False
@@ -560,8 +663,11 @@ class Agent:
         return True
 
     def waiting_steers(self) -> list[str]:
+        store = self._plan_queue()
+        stored = ([q["text"] for q in store.pending(self.ctx.session_id, "steer")]
+                  if store is not None else [])
         with self._steer_lock:
-            return list(self._pending_steers)
+            return stored + list(self._pending_steers)
 
     def drain_steers(self) -> list[str]:
         with self._steer_lock:
@@ -569,7 +675,10 @@ class Agent:
         return pending
 
     def _apply_steers(self) -> list[str]:
-        applied = self.drain_steers()
+        store = self._plan_queue()
+        claimed = ([q["text"] for q in store.claim_steers(self.ctx.session_id)]
+                   if store is not None else [])
+        applied = claimed + self.drain_steers()
         for text in applied:
             self.messages.append({"role": "user", "content": text})
             if self.on_steer_applied is not None:
@@ -636,6 +745,25 @@ class Agent:
             from ..desktop_tools import CI
             tools = tools + [t for t in self.tool_execution.settings.desktop()
                              if self.ctx.mode == "coder" or t["function"]["name"] == CI]
+        if not getattr(self.tool_execution, "browser_enabled", False):
+            # Sin host Qt + WebEngine la raiz navegador ni se ofrece (TUI incluido).
+            from ..browser_snapshot import BROWSER_TOOLS
+            denied = denied | BROWSER_TOOLS
+        if not getattr(self.tool_execution, "subagents_enabled", False):
+            from ..subagents import SUBAGENT_TOOLS
+            denied = denied | SUBAGENT_TOOLS
+        elif self.ctx.mode == "plan":
+            # PLAN sí lanza hijos, pero solo en plan (gate lo exige).
+            denied.discard("isycode_subagent_launch")
+        if not getattr(self.tool_execution, "plan_enabled", False):
+            from ..plan_queue import PLAN_TOOLS
+            denied = denied | PLAN_TOOLS
+        else:
+            denied.difference_update({"isycode_plan_propose", "isycode_plan_update"})
+        if not getattr(self.tool_execution, "iphone_enabled", False):
+            # Sin panel iPhone en la IDE la raiz iphone ni se ofrece.
+            from ..iphone_gate import IPHONE_TOOLS
+            denied = denied | IPHONE_TOOLS
         allowed = {tool["function"]["name"] for tool in tools
                    if tool["function"]["name"] not in denied
                    and self.tool_execution.settings.enabled(tool["function"]["name"])}
@@ -752,6 +880,9 @@ class Agent:
                     if event.kind == "text":
                         said.append(event.text)
                     elif event.kind == "completed":
+                        # Primera respuesta recibida: la captura efímera ya se
+                        # envió una vez; fuera base64 del historial en memoria.
+                        self.messages = scrub_ephemeral_images(self.messages)
                         self._writing_seconds = time.monotonic() - first if first is not None else 0.0
                         if config:
                             usage = normalize_usage(getattr(event.response, "usage", None))
@@ -782,6 +913,7 @@ class Agent:
                     "provider_wait": getattr(exc, "wait", None),
                 }
                 if wait is None:
+                    self.messages = scrub_ephemeral_images(self.messages)
                     raise
                 attempts += 1
                 self.retry_state["attempts"] = attempts
@@ -1018,11 +1150,16 @@ class Agent:
                         if hint:
                             payload["hint"] = hint
                     result_content = json.dumps(payload, ensure_ascii=False)
-                    tool_results.append({
+                    entry = {
                         "tool_call_id": tool_call.id,
                         "name": raw_call.name,
                         "content": result_content,
-                    })
+                    }
+                    if getattr(result, "images", None):
+                        # Solo al wire del provider, una vez; el payload de
+                        # texto (stdout/evidencia) nunca lleva el base64.
+                        entry["images"] = result.images
+                    tool_results.append(entry)
                     if self.emit_tool_text:
                         if result.success:
                             yield f"\n✅ {tool_call.name}: {result.stdout[:200]}"

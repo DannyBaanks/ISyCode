@@ -153,7 +153,13 @@ class AnthropicProvider(BaseProvider):
                     {
                         "type": "tool_result",
                         "tool_use_id": item["tool_call_id"],
-                        "content": item["content"],
+                        "content": ([{"type": "text", "text": item["content"]}] + [
+                            {"type": "image", "source": {
+                                "type": "base64",
+                                "media_type": image.get("media_type", "image/png"),
+                                "data": image["data"]}}
+                            for image in item.get("images") or []]
+                            if item.get("images") else item["content"]),
                     }
                     for item in results
                 ],
