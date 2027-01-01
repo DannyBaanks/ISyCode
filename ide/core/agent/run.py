@@ -906,10 +906,12 @@ class Agent:
             if delay:
                 await self._pause(delay, f"{config.name} deja unos {compact_tokens(PACE.ceiling(config))} tokens por minuto", not_before=delay)
             self._report_progress("finalizing" if final_only else "provider_wait")
-            said, first, self._writing_seconds = [], None, 0.0
+            said, first, heard, self._writing_seconds = [], None, False, 0.0
             stream = provider.stream_completion(self.messages, tools)
             try:
                 async for event in stream:
+                    if event.kind != "completed":
+                        heard = True
                     if first is None and event.kind != "completed":
                         first = time.monotonic()
                     if event.kind == "text":
@@ -929,11 +931,16 @@ class Agent:
                 # Banco de keys: 401/403/429-TPM/cuota con encadenado rota en
                 # silencio a la siguiente key y reintenta la MISMA peticion.
                 # El error solo se manda cuando se acaban todas las keys.
-                # Con texto ya recibido no se rota: repetir duplicaria.
+                # Con texto o reasoning ya recibido no se rota: repetir duplicaria.
                 creds = getattr(provider, "secret_broker", None)
                 rotate = getattr(creds, "rotate", None)
-                if rotate is not None and not "".join(said).strip():
+                if rotate is not None and not heard:
                     new_slot = rotate(kind)
+                    if new_slot is None and creds.bank_exhausted(kind):
+                        # Banco agotado: error ya, sin reconexion de 3 min
+                        # reintentando con la ultima key agotada.
+                        self.messages = scrub_ephemeral_images(self.messages)
+                        raise
                     if new_slot is not None:
                         who = config.name if config else "El proveedor"
                         self._report_progress("retrying", note=(

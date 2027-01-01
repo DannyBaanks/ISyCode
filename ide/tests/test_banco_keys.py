@@ -100,3 +100,50 @@ def test_turno_429_encadena_key2_sin_error_al_usuario(broker, tmp_path):
     assert [h["Authorization"] for h in seen_headers] == ["Bearer fake-key-uno", "Bearer fake-key-dos"]
     assert real.secret_broker.rotations == [(1, "rate", 2)]
     assert reg.list()["mock"]["key_exhausted"] == [1]
+
+
+def _turno_banco(broker, tmp_path, script, keys=3):
+    from tests.test_swarm2_core import _make_agent, _SequenceProvider
+    reg = ProviderRegistry(broker, config_path=tmp_path / "config.yaml")
+    reg.add("mock", "openai", "modelo-fake", endpoint="https://example.invalid/v1",
+            auth="api_key", key_chain=True,
+            api_keys={i: f"fake-key-{i}" for i in range(1, keys + 1)})
+    real = reg.get("mock"); seen = []
+    class Script(_SequenceProvider):
+        async def stream_completion(self, messages, tools=None):
+            seen.append(self.secret_broker.inject_into_headers("mock", {})["Authorization"])
+            async for event in script(len(seen), self):
+                yield event
+    provider = Script([]); provider.config = real.config
+    provider.secret_broker = real.secret_broker
+    return reg, real, seen, _make_agent(tmp_path, provider)
+
+
+def test_agotar_banco_429_manda_error_sin_reusar_key_agotada(broker, tmp_path):
+    """Al acabar las keys el error sale ya: nada de reconexion de 3 min
+    reintentando con la ultima key agotada."""
+    from tests.test_swarm2_core import _collect
+    async def siempre_429(n, self):
+        raise http_failure(self.config, 429, {},
+                           b'{"error":{"message":"tokens per minute"}}')
+        yield
+    reg, real, seen, agent = _turno_banco(broker, tmp_path, siempre_429)
+    with pytest.raises(Exception) as caught:
+        asyncio.run(asyncio.wait_for(_collect(agent.run("hola")), 10))
+    assert getattr(caught.value, "kind", "") == "rate"
+    assert seen == ["Bearer fake-key-1", "Bearer fake-key-2", "Bearer fake-key-3"]
+
+
+def test_reasoning_previo_no_rota_para_no_duplicar(broker, tmp_path):
+    from core.agent.providers.base import CompletionResponse, ProviderEvent
+    from tests.test_swarm2_core import _collect
+    async def reasoning_y_401(n, self):
+        if n == 1:
+            yield ProviderEvent("reasoning", "pensando")
+            raise http_failure(self.config, 401, {}, b"{}")
+        yield ProviderEvent("text", "listo")
+        yield ProviderEvent("completed", response=CompletionResponse("listo", None, "stop"))
+    reg, real, seen, agent = _turno_banco(broker, tmp_path, reasoning_y_401)
+    with pytest.raises(Exception):
+        asyncio.run(_collect(agent.run("hola")))
+    assert len(seen) == 1 and real.secret_broker.rotations == []

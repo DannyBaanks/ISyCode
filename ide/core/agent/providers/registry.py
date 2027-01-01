@@ -94,6 +94,12 @@ class _TurnCredentials:
                 pass  # persistir estado nunca rompe el turno
         return new_slot
 
+    def bank_exhausted(self, kind):
+        """True si encadena, el fallo agota keys y ya no queda siguiente:
+        el error se manda ya, sin reconexion reusando la key agotada."""
+        return bool(self._chain and kind in KEY_ROTATE_KINDS and self._slots
+                    and self._index + 1 >= len(self._slots))
+
     def inject_into_headers(self, name, headers):
         key = self.get(name)
         if not key:
