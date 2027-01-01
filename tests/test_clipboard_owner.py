@@ -82,3 +82,29 @@ def test_every_copy_goes_through_the_owner_and_never_copies_the_key_field():
     assert "API keys are never copied" in helper
     # The model has no clipboard tool.
     assert "clipboard" not in methods["_dispatch_chat_tool"]
+
+
+def test_posix_helpers_in_other_writable_dirs_are_rejected(tmp_path, monkeypatch):
+    """acf: a clipboard helper planted in a group/other-writable PATH dir must
+    never be selected; the copy falls back to the terminal instead."""
+    import os
+    import stat as statmod
+    from isycode.platform_posix_clipboard import _trusted_executable
+    if os.name != "posix":
+        pytest.skip("posix only")
+    planted_dir = tmp_path / "planted"
+    planted_dir.mkdir()
+    os.chmod(planted_dir, 0o777)
+    planted = planted_dir / "xclip"
+    planted.write_text("#!/bin/sh\nexit 0\n")
+    planted.chmod(0o755)
+    monkeypatch.setenv("PATH", str(planted_dir) + os.pathsep + os.environ.get("PATH", ""))
+    assert _trusted_executable("xclip") is None
+    # Same binary in a private dir is trusted.
+    safe_dir = tmp_path / "safe"
+    safe_dir.mkdir(mode=0o700)
+    safe = safe_dir / "xclip"
+    safe.write_text("#!/bin/sh\nexit 0\n")
+    safe.chmod(0o755)
+    monkeypatch.setenv("PATH", str(safe_dir) + os.pathsep + str(planted_dir))
+    assert _trusted_executable("xclip") == str(safe)
