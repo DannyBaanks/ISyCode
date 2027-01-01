@@ -190,3 +190,36 @@ def test_panel_seleccion_y_tarjetas_offscreen(tmp_path):
     assert any("LISTO" in t for t in texts)
     panel.close()
     app.processEvents()
+
+
+def test_arranque_fifo_aunque_el_segundo_hilo_se_adelante(tmp_path, monkeypatch):
+    import threading
+
+    manager = SubagentManager(tmp_path, max_concurrent=1)
+    first, second = [manager.prepare(parent="p", provider="local", model="m", mode="plan",
+                                     task=task, max_steps=1, timeout_s=5, token_budget=1000)
+                     for task in ("uno", "dos")]
+    original = manager._claim_slot
+    second_attempted = threading.Event()
+    order = []
+
+    def reversed_arrival(record):
+        if record is first:
+            assert second_attempted.wait(5)
+        claimed = original(record)
+        if record is second:
+            second_attempted.set()
+        return claimed
+
+    async def runner(record, emit):
+        order.append(record.task)
+        return "listo"
+
+    async def scenario():
+        monkeypatch.setattr(manager, "_claim_slot", reversed_arrival)
+        await asyncio.wait_for(asyncio.gather(manager.start(first, runner),
+                                              manager.start(second, runner)), 10)
+
+    asyncio.run(scenario())
+    assert order == ["uno", "dos"]
+    assert first.status == second.status == "done"

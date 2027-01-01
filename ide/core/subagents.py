@@ -109,6 +109,7 @@ class SubagentManager:
         self._records: dict[str, ChildRecord] = {}
         self._lock = threading.Lock()
         self._seq = 0
+        self._waiting: dict[str, None] = {}
 
     def prepare(self, *, parent, provider, model, mode, task, max_steps,
                 timeout_s, token_budget, usd_budget=0.0) -> ChildRecord:
@@ -199,15 +200,20 @@ class SubagentManager:
                    and (parent is None or r.parent == parent)]
         return sum(1 for child_id in ids if self.cancel(child_id))
 
-    def _slot_available(self, record) -> bool:
+    def _claim_slot(self, record) -> bool:
+        # A worker can reach its loop before a sibling launched earlier.
+        # Reserve in launch order and change state under the same lock.
         with self._lock:
-            running = [r for r in self._records.values() if r.status == "running"]
-            if len(running) < self.max_concurrent:
-                return True
-            queued = sorted((r for r in self._records.values()
-                             if r.status == "queued"), key=lambda r: r.created_at)
-            return bool(queued and queued[0] is record
-                        and len(running) < self.max_concurrent)
+            if record.cancel_event.is_set():
+                raise asyncio.CancelledError()
+            self._waiting.setdefault(record.id, None)  # run() also works without start()
+            running = sum(r.status == "running" for r in self._records.values())
+            if running >= self.max_concurrent or next(iter(self._waiting)) != record.id:
+                return False
+            self._waiting.pop(record.id)
+            record.status = "running"
+            record.started_at = time.time()
+            return True
 
     def _receipt(self, record, action, result, detail="", approval=""):
         try:
@@ -231,15 +237,8 @@ class SubagentManager:
         record._task = asyncio.current_task()
         record._loop = asyncio.get_running_loop()
         try:
-            while not self._slot_available(record):
-                if record.cancel_event.is_set():
-                    raise asyncio.CancelledError()
+            while not self._claim_slot(record):
                 await asyncio.sleep(0.1)
-            if record.cancel_event.is_set():
-                raise asyncio.CancelledError()
-            with self._lock:
-                record.status = "running"
-                record.started_at = time.time()
             self._event(record, "corriendo")
             result = await asyncio.wait_for(
                 runner(record, lambda event: self.emit(record, event)),
@@ -265,6 +264,7 @@ class SubagentManager:
             self._event(record, "falló")
         finally:
             with self._lock:
+                self._waiting.pop(record.id, None)
                 record.ended_at = time.time()
                 if record.status not in TERMINAL:
                     record.status = "failed"
@@ -287,7 +287,19 @@ class SubagentManager:
             else:
                 future.set_result(record)
 
-        threading.Thread(target=work, name=f"subagente-{record.id}", daemon=True).start()
+        thread = threading.Thread(target=work, name=f"subagente-{record.id}", daemon=True)
+        with self._lock:
+            self._waiting[record.id] = None
+        try:
+            thread.start()
+        except RuntimeError as exc:
+            with self._lock:
+                self._waiting.pop(record.id, None)
+                record.status = "failed"
+                record.error = str(exc)[:1000]
+                record.ended_at = time.time()
+            self._receipt(record, "fin", "failed", detail=record.error)
+            raise
         return _Started(future)
 
 
