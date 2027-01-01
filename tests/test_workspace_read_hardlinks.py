@@ -48,3 +48,37 @@ def test_an_ordinary_file_is_still_read(linked):
 
     assert outcome.decision == "ALLOW"
     assert "plain" in json.loads(outcome.text)["text"]
+
+def test_flow_grep_also_skips_hard_linked_files(linked, monkeypatch):
+    # acf_6b74c0ee: Flow mode must not widen the link-count policy.
+    linked.authority.set_mode("flow")
+    outcome = linked.execute("workspace.files.read", {"path": ".", "query": CANARY})
+    matches = json.loads(outcome.text)["matches"]
+
+    assert outcome.decision == "ALLOW"
+    assert [match["path"] for match in matches] == ["plain.txt"]
+
+
+def test_flow_move_refuses_a_hard_linked_alias(tmp_path, monkeypatch):
+    # acf_6b74c0ee: an EXDEV/linked move must never launder a victim inode
+    # into a single-link copy inside the workspace.
+    from isycode.action_runtime import LocalWorkspaceReadOwner
+    from isycode.workspace_write import WorkspaceWriteOwner
+    from isycode.approvals import ActionApprovalStore
+    from isycode.workspace_authority import WorkspaceAuthority
+
+    monkeypatch.setenv("ISYCODE_STATE_HOME", str(tmp_path / "state"))
+    root = tmp_path / "workspace"
+    root.mkdir()
+    outside = tmp_path / "victim.txt"
+    outside.write_text(CANARY + "\n", encoding="utf-8")
+    try:
+        os.link(outside, root / "alias.txt")
+    except OSError:
+        pytest.skip("NOT_DEMONSTRATED: this filesystem does not allow hard links")
+    authority = WorkspaceAuthority(root, state_directory=tmp_path / "authority")
+    authority.set_mode("flow")
+    owner = WorkspaceWriteOwner(root, authority, ActionApprovalStore())
+
+    with pytest.raises(ValueError, match="hard-linked"):
+        owner.preview_move("alias.txt", "renamed.txt")

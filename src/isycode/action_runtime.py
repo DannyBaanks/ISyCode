@@ -3450,8 +3450,10 @@ class LocalWorkspaceReadOwner:
                     continue
                 with os.fdopen(descriptor, "rb") as stream:
                     info = os.fstat(stream.fileno())
+                    # acf_6b74c0ee: hard-linked aliases are rejected in every
+                    # mode; Flow must not widen the link-count policy either.
                     if (not stat.S_ISREG(info.st_mode)
-                            or (not flow_mode and info.st_nlink > 1)
+                            or info.st_nlink > 1
                             or info.st_size > MAX_FILE_BYTES):
                         continue
                     data = stream.read(MAX_FILE_BYTES + 1)

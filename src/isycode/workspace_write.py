@@ -1406,8 +1406,14 @@ class WorkspaceWriteOwner:
         except FileNotFoundError:
             return None
         try:
-            if not stat.S_ISREG(os.fstat(descriptor).st_mode):
+            info = os.fstat(descriptor)
+            if not stat.S_ISREG(info.st_mode):
                 raise ValueError(f"only regular files can be {action}")
+            # acf_6b74c0ee: a hard-linked alias of another user's file must
+            # never be digested, moved, copied or laundered into a single
+            # link, regardless of mode or filesystem boundary.
+            if info.st_nlink > 1:
+                raise ValueError(f"hard-linked files cannot be {action} by ISyCode")
             digest = hashlib.sha256()
             total = 0
             while chunk := os.read(descriptor, 1024 * 1024):
