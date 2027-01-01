@@ -397,14 +397,9 @@ class MainWindow(QMainWindow):
         self.mode_button.hide()
 
     def _gus_session_id(self):
-        """La única conversación larga de GUS en este proyecto (la más antigua)."""
-        rows = [r for r in self.controller.conversations.list(creation_order=True)
-                if r["title"] == "GUS"]
-        if rows:
-            return rows[0]["id"]
         provider = self.provider_combo.currentData() or "" if hasattr(self, "provider_combo") else ""
         model = self.model_combo.currentText().strip() if hasattr(self, "model_combo") else ""
-        return self.controller.conversations.create(title="GUS", provider=provider, model=model)
+        return self.controller.conversations.gus_session(provider=provider, model=model)
 
     def _open_gus_home(self):
         """GUS principal: su conversación persistente + ventana de Tareas a la derecha.

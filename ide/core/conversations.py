@@ -306,6 +306,28 @@ class ConversationStore:
             order = "created, rowid" if creation_order else "updated DESC"
             return [dict(row) for row in db.execute("SELECT * FROM sessions ORDER BY " + order)]
 
+    def gus_session(self, provider="", model="") -> str:
+        """Una identidad por proyecto, independiente del título editable."""
+        with self._connection() as db:
+            db.execute("BEGIN IMMEDIATE")
+            db.execute("""CREATE TABLE IF NOT EXISTS gus_home (
+                singleton INTEGER PRIMARY KEY CHECK(singleton=1),
+                session TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE
+            )""")
+            current = db.execute("SELECT session FROM gus_home").fetchone()
+            if current:
+                return current[0]
+            # Adoptar la sesión histórica antes de crear una nueva.
+            legacy = db.execute("SELECT id FROM sessions WHERE title='GUS' ORDER BY created, rowid LIMIT 1").fetchone()
+            if legacy:
+                session = legacy[0]
+            else:
+                session, now = uuid.uuid4().hex, utc_now()
+                db.execute("INSERT INTO sessions(id,title,created,updated,provider,model) VALUES (?,?,?,?,?,?)",
+                           (session, "GUS", now, now, provider, model))
+            db.execute("INSERT INTO gus_home VALUES (1, ?)", (session,))
+            return session
+
     def rename(self, session: str, title: str) -> str:
         """Rename one conversation in this store; nothing outside it moves."""
         clean = " ".join(str(title or "").split())[:160]

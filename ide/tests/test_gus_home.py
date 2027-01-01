@@ -61,3 +61,16 @@ def test_nueva_tarea_gus_no_crea_conversacion(window, qapp):
     window.gus_tasks.create()
     wait(qapp, 40)
     assert window._session_id == first
+
+
+def test_gus_adopta_historial_y_conserva_id_tras_renombrar(tmp_path):
+    from core.conversations import ConversationStore
+    store = ConversationStore(tmp_path)
+    original = store.create("GUS")
+    assert store.gus_session() == original
+    store.rename(original, "GUS diario")
+    another = store.create("GUS")
+    assert ConversationStore(tmp_path).gus_session() == original
+    assert len(store.list()) == 2
+    store.delete(original)
+    assert store.gus_session() == another
