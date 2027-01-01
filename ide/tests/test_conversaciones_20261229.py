@@ -97,8 +97,8 @@ def test_the_name_and_the_result_of_a_card_can_be_seen(chat, qtbot, width):
     approval = chat.add_approval_card("uno", "edit", {"path": "app.py"}, DIFF)
     qtbot.waitUntil(lambda: good.isVisible() and bad.isVisible())
     qtbot.wait(60)
-    for label, text in ((approval._title_label, "[+/-] DIFF · Editar app.py"), (good.status_label, "✓ completada"),
-                        (bad.status_label, "✗ Falló"), (good.header_label, "[+/-] DIFF · Reemplazar código")):
+    for label, text in ((approval._title_label, "[|=~] DIFF · Editar app.py"), (good.status_label, "✓ completada"),
+                        (bad.status_label, "✗ Falló"), (good.header_label, "[|=~] DIFF · Reemplazar código")):
         assert label.text() == text
         assert label.visibleRegion().boundingRect().width() >= label.fontMetrics().horizontalAdvance(text)
 
@@ -321,7 +321,7 @@ def test_reopening_shows_the_same_cards_as_live(window, qtbot):
     window._resume_session(session)
     cards = [card for bubble in answers(window) for card in bubble._tool_cards]
     assert [(c.header_label.text(), c.args_label.text(), c.status_label.text()) for c in cards] == [
-        ("[+/-] DIFF · Reemplazar código", "Archivo: app.py · cambio aplicado", "✓ completada")]
+        ("[|=~] DIFF · Reemplazar código", "Archivo: app.py · cambio aplicado", "✓ completada")]
     details = cards[0].detail_area.toPlainText()
     assert '"stdout"' not in details and "accion" not in details and "Buenas" in details
 

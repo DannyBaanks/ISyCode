@@ -556,11 +556,11 @@ class ApprovalCard(QFrame):
         elif self.tool_name in {"write", "edit"} or self.arguments.get("approval_kind") in {None, "files"}:
             # WRITE nuevo / EDIT solo agrega / DIFF reemplaza o borra.
             if "before_sha256" in self.arguments and self.arguments.get("before_sha256") is None:
-                title_text = f"[+] WRITE · Crear {Path(file_target).name if not paths else file_target}"
+                title_text = f"[|=+] WRITE · Crear {Path(file_target).name if not paths else file_target}"
             elif removed0:
-                title_text = f"[+/-] DIFF · Editar {Path(file_target).name if not paths else file_target}"
+                title_text = f"[|=~] DIFF · Editar {Path(file_target).name if not paths else file_target}"
             elif added0:
-                title_text = f"[+>] EDIT · Agregar a {Path(file_target).name if not paths else file_target}"
+                title_text = f"[|=>] EDIT · Agregar a {Path(file_target).name if not paths else file_target}"
             else:
                 kind, icon = classify_tool(self.tool_name, self.arguments)
                 title_text = f"{icon} {kind} · {Path(file_target).name if not paths else file_target}"

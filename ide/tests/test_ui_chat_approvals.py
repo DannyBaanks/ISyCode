@@ -262,8 +262,8 @@ def test_multi_tool_steps_auto_collapse_on_reply_and_toggle(qapp):
 
     # Compact by default: one summary/filter line, cards on demand
     assert tool_bubble.tools_box.isHidden() is True
-    assert tool_bubble.tool_filter_buttons["READ"].text() == "1 [=] READ"
-    assert tool_bubble.tool_filter_buttons["EXECUTE"].text() == "1 [>] EXECUTE"
+    assert tool_bubble.tool_filter_buttons["READ"].text() == "1 [O-] READ"
+    assert tool_bubble.tool_filter_buttons["EXECUTE"].text() == "1 [>_] EXECUTE"
 
     # Streaming final text spawns a new bubble below and collapses the previous tool stack
     chat.append_chunk("Resumen final tras revisar los archivos.")

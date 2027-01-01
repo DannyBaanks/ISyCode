@@ -4,14 +4,14 @@ from core.mincmd import root_schemas, translate
 from ui.tool_presentation import classify_tool, compact_tool_summary, present_tool
 
 def test_prefixes_and_one_line_summary():
-    assert classify_tool('bash', {'command': 'x && y'}) == ('EXECUTE', '[>]')
-    assert classify_tool('bash', {'command': 'tools/isywatch/bash2 --stream "x && y"'}) == ('EXECUTE', '[>2]')
+    assert classify_tool('bash', {'command': 'x && y'}) == ('EXECUTE', '[>_]')
+    assert classify_tool('bash', {'command': 'tools/isywatch/bash2 --stream "x && y"'}) == ('EXECUTE', '[>_2]')
     assert classify_tool('read', {})[0] == 'READ'
-    assert classify_tool('edit', {}) == ('DIFF', '[+/-]')
-    assert classify_tool('isycode_mcp_chain', {}) == ('CHAIN', '[->]')
+    assert classify_tool('edit', {}) == ('DIFF', '[|=~]')
+    assert classify_tool('isycode_mcp_chain', {}) == ('CHAIN', '[o-o]')
     cards=[('bash',{'command':'true'}),('read',{}),('glob',{}),('edit',{}),('write',{}),('isycode_mcp_chain',{})]
-    assert compact_tool_summary(cards) == '1 [>] EXECUTE · 2 [=] READ · 1 [+] WRITE · 1 [+/-] DIFF · 1 [->] CHAIN'
-    assert present_tool('edit', {'path':'a.py'})['title'].startswith('[+/-] DIFF ·')
+    assert compact_tool_summary(cards) == '1 [>_] EXECUTE · 2 [O-] READ · 1 [|=+] WRITE · 1 [|=~] DIFF · 1 [o-o] CHAIN'
+    assert present_tool('edit', {'path':'a.py'})['title'].startswith('[|=~] DIFF ·')
 
 def test_bash2_mandatory_and_chain_surface():
     real,args=translate('ejecutar',{'accion':'bash2','args':{'command':'test -f a && cat a'}})
@@ -40,7 +40,7 @@ def test_filter_write_only(qapp=None):
     bubble.add_tool_card('read',{'path':'a.py'})
     write=bubble.add_tool_card('edit',{'path':'a.py','old':'a','new':'b'})
     assert bubble.tools_box.isHidden()  # compact one line by default
-    assert bubble.tool_filter_buttons['DIFF'].text() == '1 [+/-] DIFF'
+    assert bubble.tool_filter_buttons['DIFF'].text() == '1 [|=~] DIFF'
     bubble.tool_filter_buttons['DIFF'].click()
     assert [c.kind for c in bubble._tool_cards if c.isVisible()] == ['DIFF']
     assert write.expand_button.text() == 'Ver diff ▸'
