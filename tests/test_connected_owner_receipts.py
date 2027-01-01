@@ -129,9 +129,12 @@ def test_lsp_owner_persists_receipt_after_read_grant_and_start_approval(tmp_path
     binaries.mkdir()
     paths = {}
     for name in ("bwrap", "node", "pyright-langserver"):
-        path = binaries / name
+        # Windows only reports X_OK for files with a known executable
+        # extension, so the fixtures must carry one there.
+        path = binaries / (name + (".exe" if os.name == "nt" else ""))
         path.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
-        path.chmod(0o700)
+        if os.name != "nt":
+            path.chmod(0o700)
         paths[name] = str(path.resolve())
     server = {
         "id": "pyright", "state": "sandbox_ready",

@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import subprocess
 import os
+import shutil
 import sys
 from pathlib import Path
 
@@ -955,6 +956,12 @@ def trusted_venv(root: Path) -> Path:
         python = bin_dir / "python"
         python.unlink(missing_ok=True)
         python.symlink_to(sys.executable)
+    else:
+        # Windows venvs carry a real (non-symlink) Scripts/python.exe.
+        scripts = venv / "Scripts"
+        scripts.mkdir(exist_ok=True)
+        python = scripts / "python.exe"
+        shutil.copyfile(sys.executable, python)
     return venv
 
 
@@ -1108,7 +1115,10 @@ def test_planted_venv_interpreter_is_never_executed_by_sync(tmp_path, monkeypatc
 
     def runner(args, **kwargs):
         calls.append(list(args))
-        if list(args)[:1] == [str(planted)] and not planted.is_symlink():
+        # On Windows the recreated venv reuses the same Scripts/python.exe
+        # path; only count a call as executing the planted file while its
+        # planted content ("echo pwned") is still on disk.
+        if list(args)[:1] == [str(planted)] and b"pwned" in planted.read_bytes():
             executed_planted.append(list(args))
         if args[1:3] == ["-m", "venv"]:
             trusted_venv(root)  # simulate a real venv being created

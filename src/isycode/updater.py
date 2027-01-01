@@ -995,6 +995,11 @@ class SelfUpdater:
 
     def _environment_has_pip(self, environment_python: Path, root: Path) -> bool:
         """True when the environment can run pip. A uv-created environment has none."""
+        # acf_5d037487: never hand a planted or missing interpreter to the
+        # runner; a venv recreated without its Scripts/python.exe is treated
+        # as pip-less instead of being probed.
+        if not environment_python.is_file():
+            return False
         try:
             probe = self.command_runner(
                 [str(environment_python), "-c", "import pip"],

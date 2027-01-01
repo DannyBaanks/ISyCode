@@ -1480,7 +1480,14 @@ class WorkspaceWriteOwner:
             except FileNotFoundError:
                 return None
         elif use_verified_fs():
+            # acf_6b74c0ee: the link-count policy is enforced on every
+            # filesystem backend, including the verified-FS path used on
+            # Windows where descriptor-relative opens are unavailable.
             try:
+                if target.is_symlink():
+                    return None
+                if os.stat(target).st_nlink > 1:
+                    raise ValueError(f"hard-linked files cannot be {action} by ISyCode")
                 data = VerifiedFS(self.root).read_file(target, MAX_MOVE_BYTES)
             except FileNotFoundError:
                 return None
