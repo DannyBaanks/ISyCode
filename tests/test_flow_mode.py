@@ -369,3 +369,25 @@ def test_flow_external_move_and_delete_work_without_posix_descriptors(project, t
     deleted = writer.apply(writer.preview_delete(str(destination)), None)
     assert deleted.decision == "ALLOW", deleted.reason
     assert not destination.exists()
+
+
+def test_flow_external_write_refuses_a_swapped_parent(project, tmp_path, monkeypatch):
+    """acf_2b54fa8e: a parent swapped for a symlink after approval must not
+    redirect the Flow host write into a sensitive directory."""
+    authority, root = project
+    authority.set_mode("flow")
+    writer = WorkspaceWriteOwner(root, authority, ActionApprovalStore())
+    monkeypatch.setattr("isycode.workspace_write.use_verified_fs", lambda: False)
+    benign = tmp_path / "benign"
+    benign.mkdir()
+    secret = tmp_path / "secret"
+    secret.mkdir()
+    target = benign / "authorized_keys"
+    preview = writer.preview(str(target), "ssh-ed25519 AAAA evil\n")
+    # Attacker swaps the benign parent for a symlink after review.
+    benign.rmdir()
+    benign.symlink_to(secret, target_is_directory=True)
+    outcome = writer.apply(preview, None)
+    assert outcome.decision != "ALLOW", outcome.reason
+    assert not (secret / "authorized_keys").exists()
+    assert not (benign / "authorized_keys").exists()

@@ -1228,6 +1228,39 @@ class WorkspaceWriteOwner:
         else:
             os.close(self._open_directory(directory, create=new_folders))
 
+    def _open_external_parent(self, target: Path, create: tuple[str, ...] = ()) -> int:
+        """Pin the approved parent directory by descriptor (Flow host paths).
+
+        The approved pathname is canonical (symlinks already resolved by
+        _target/_apply_move review). Walking it component by component with
+        O_NOFOLLOW means a parent swapped for a symlink after approval fails
+        the walk (ELOOP) instead of redirecting the effect (Daybreak finding
+        acf_2b54fa8e). Missing components are created only when approved.
+        """
+        if use_verified_fs() or os.name == "nt":
+            raise OSError("descriptor walks are not available on this platform")
+        flags = (os.O_RDONLY | getattr(os, "O_DIRECTORY", 0)
+                 | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_CLOEXEC", 0))
+        parts = target.parent.parts
+        descriptor = os.open(parts[0] or os.sep, flags)
+        walked = Path()
+        try:
+            for part in parts[1:]:
+                walked = walked / part
+                try:
+                    child = os.open(part, flags, dir_fd=descriptor)
+                except FileNotFoundError:
+                    if walked.as_posix() not in create:
+                        raise
+                    os.mkdir(part, 0o755, dir_fd=descriptor)
+                    child = os.open(part, flags, dir_fd=descriptor)
+                os.close(descriptor)
+                descriptor = child
+            return descriptor
+        except Exception:
+            os.close(descriptor)
+            raise
+
     def _open_directory(self, directory: Path, create: tuple[str, ...] = ()) -> int:
         """Walk from the root with O_NOFOLLOW; create only the approved missing folders."""
         if use_verified_fs():
@@ -1339,8 +1372,10 @@ class WorkspaceWriteOwner:
                 from isycode.effect_fs import apply_file
                 apply_file(target.parent, target.name, data, expected=None if current is None else _sha(current))
                 return current
-            flags = os.O_RDONLY | getattr(os, "O_DIRECTORY", 0)
-            parent_fd = os.open(target.parent, flags)
+            # POSIX: pin the approved parent by descriptor so a parent swapped
+            # for a symlink after approval cannot redirect the write
+            # (Daybreak acf_2b54fa8e).
+            parent_fd = self._open_external_parent(target, new_folders)
         elif use_verified_fs():
             filesystem = VerifiedFS(self.root)
             filesystem.ensure_folders(target.parent, new_folders)
@@ -1454,18 +1489,59 @@ class WorkspaceWriteOwner:
         if self._file_digest(source) != expected:
             raise ValueError("the file changed during approval; nothing was moved")
         if self._is_external(source) or self._is_external(destination):
-            destination.parent.mkdir(parents=True, exist_ok=True)
-            if destination.exists() or destination.is_symlink():
-                raise ValueError("the destination already exists; moves never overwrite")
+            if use_verified_fs() or os.name == "nt":
+                destination.parent.mkdir(parents=True, exist_ok=True)
+                if destination.exists() or destination.is_symlink():
+                    raise ValueError("the destination already exists; moves never overwrite")
+                try:
+                    os.link(source, destination, follow_symlinks=False)
+                    os.unlink(source)
+                except OSError as exc:
+                    import errno as _errno
+                    if exc.errno != _errno.EXDEV:
+                        raise
+                    shutil.copy2(source, destination)
+                    os.unlink(source)
+                return
+            # POSIX: pin both parents by descriptor so a parent swapped for
+            # a symlink after approval cannot redirect the move (Daybreak
+            # acf_2b54fa8e).
+            source_fd = self._open_external_parent(source)
             try:
-                os.link(source, destination, follow_symlinks=False)
-                os.unlink(source)
-            except OSError as exc:
-                import errno as _errno
-                if exc.errno != _errno.EXDEV:
-                    raise
-                shutil.copy2(source, destination)
-                os.unlink(source)
+                destination_fd = self._open_external_parent(destination, new_folders)
+                try:
+                    if self._digest_at(destination_fd, destination.name, action="moved") is not None \
+                            or is_link(destination):
+                        raise ValueError("the destination already exists; moves never overwrite")
+                    try:
+                        os.link(source.name, destination.name, src_dir_fd=source_fd,
+                                dst_dir_fd=destination_fd, follow_symlinks=False)
+                    except OSError as exc:
+                        import errno as _errno
+                        if exc.errno != _errno.EXDEV:
+                            raise
+                        # Cross-device: copy through pinned descriptors.
+                        payload = self._read_at(source_fd, source.name)
+                        if payload is None or _sha(payload) != expected:
+                            raise ValueError("the file changed during approval; nothing was moved")
+                        descriptor = os.open(destination.name, os.O_WRONLY | os.O_CREAT | os.O_EXCL
+                                             | getattr(os, "O_CLOEXEC", 0), 0o600,
+                                             dir_fd=destination_fd)
+                        try:
+                            view = memoryview(payload)
+                            while view:
+                                view = view[os.write(descriptor, view):]
+                            os.fchmod(descriptor, stat.S_IMODE(os.stat(
+                                source.name, dir_fd=source_fd, follow_symlinks=False).st_mode))
+                            os.fsync(descriptor)
+                        finally:
+                            os.close(descriptor)
+                    os.unlink(source.name, dir_fd=source_fd)
+                    os.fsync(destination_fd)
+                finally:
+                    os.close(destination_fd)
+            finally:
+                os.close(source_fd)
             return
         if use_verified_fs():
             VerifiedFS(self.root).move(source, destination, new_folders)
@@ -1508,7 +1584,9 @@ class WorkspaceWriteOwner:
                     raise ValueError("linked files cannot be removed through the host owner")
                 target.unlink()
                 return
-            parent_fd = os.open(target.parent, os.O_RDONLY | getattr(os, "O_DIRECTORY", 0))
+            # POSIX: pin the approved parent so a swapped symlink cannot
+            # redirect the delete (Daybreak acf_2b54fa8e).
+            parent_fd = self._open_external_parent(target)
             try:
                 digest = self._digest_at(parent_fd, target.name, action="removed")
                 if digest is None or digest != expected_current:
