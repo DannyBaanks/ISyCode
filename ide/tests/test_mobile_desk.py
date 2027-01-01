@@ -39,8 +39,11 @@ class _Model(BaseHTTPRequestHandler):
             row = {"id": "x", "object": "chat.completion.chunk", "model": "m", "choices": [{"index": 0, "delta": delta, "finish_reason": finish}]}
             self.wfile.write(f"data: {json.dumps(row)}\n\n".encode())
             self.wfile.flush()
-        if "escribe" in said and not answered:
-            name, arguments = ("bash", {"command": "echo hola"}) if "bash" in said else ("write", {"path": "hola.txt", "content": "hola\n"})
+        if ("escribe" in said or said == "pide una prueba") and not answered:
+            if said == "pide una prueba":
+                name, arguments = "terminal", {"accion": "pedir", "args": {"comando": "sh -c 'exit 7'", "motivo": "Prueba de aviso"}}
+            else:
+                name, arguments = ("bash", {"command": "echo hola"}) if "bash" in said else ("write", {"path": "hola.txt", "content": "hola\n"})
             chunk({"tool_calls": [{"index": 0, "id": f"c{time.time_ns()}", "type": "function",
                                    "function": {"name": name, "arguments": json.dumps(arguments)}}]})
             chunk({}, "tool_calls")
@@ -158,6 +161,32 @@ def test_photos_of_the_phone_reach_the_agent_and_not_the_draft(desk):
                 if event["payload"]["type"] == "user_attachments"]
         assert len(kept) == 1 and len(kept[0]) == 1 and Path(kept[0][0]).read_bytes() == b"del cel"
     assert [item["name"] for item in window.chat._pending_attachments] == ["foto.png"]
+
+
+@pytest.mark.skipif(not Path("/bin/bash").exists(), reason="Requiere una terminal bash")
+def test_phone_turn_opens_terminal_and_gets_the_result_after_the_worker_stops(desk, qtbot, monkeypatch):
+    from PySide6.QtCore import Qt
+    from PySide6.QtTest import QTest
+    from core.terminal_watch import NOTICE_HEAD
+
+    monkeypatch.setenv("SHELL", "/bin/bash")
+    window, link, session, ask, one, _two = desk
+    window.panel_bar.close_side(by_person=True)
+    phone = pair(link, "chat", str(one), session)
+    path = "chat/" + chat_id(one, session)
+    ask(phone.post, path + "/send", {"text": "pide una prueba"})
+    until(ask, phone, path, lambda a: a["status"] == "completed")
+    qtbot.waitUntil(lambda: not window._workers, timeout=5000)
+    terminal = window.terminal_panel
+    assert window.panel_bar.side.current == "Terminal" and terminal.request_strip.isVisible()
+    qtbot.waitUntil(lambda: bool(terminal._tracker and terminal._tracker.at_prompt), timeout=15000)
+    terminal.request_strip.place_button.click()
+    assert terminal.input.text() == "sh -c 'exit 7'"
+    QTest.keyClick(terminal.input, Qt.Key.Key_Return)
+    answer = until(ask, phone, path, lambda a: a["status"] == "completed" and
+                   any(b.get("text", "").startswith("Oí: " + NOTICE_HEAD[:20]) for b in a["shown"]), seconds=20)
+    notices = [b["text"] for b in answer["shown"] if b["kind"] == "user" and b["text"].startswith(NOTICE_HEAD)]
+    assert len(notices) == 1 and "código de salida: 7" in notices[0]
 
 
 def test_the_phone_answers_the_same_card_that_the_window_shows(desk, qtbot):
