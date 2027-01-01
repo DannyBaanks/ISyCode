@@ -1334,6 +1334,7 @@ class StreamingAssistantBubble(QFrame):
         self.recommendations: list[str] = []
         self.finished = False
         self._reasoning_buffer = ""
+        self._reasoning_dropped = False
         self._tool_cards: list[ToolCard] = []
         self._tool_filter: str | None = None
         self._tools_user_opened = False
@@ -1545,11 +1546,25 @@ class StreamingAssistantBubble(QFrame):
     def append_reasoning(self, text: str) -> None:
         self.reasoning_toggle.setVisible(True)
         self._reasoning_buffer += text
-        # Re-render from the raw buffer (capped upstream at 32 KB) so paragraph
-        # breaks that arrive split across streaming chunks still separate.
+        # Ventana rodante: al pasar ~32 KB se suelta el inicio y se sigue
+        # escribiendo la cola reciente, con aviso claro de truncado.
+        limit = 32_000
+        if len(self._reasoning_buffer) > limit:
+            tail = self._reasoning_buffer[-limit:]
+            cut = tail.find("\n\n")
+            if 0 <= cut < 2_000:
+                tail = tail[cut + 2:]
+            self._reasoning_buffer = tail
+            self._reasoning_dropped = True
+        # Re-render from the raw buffer so paragraph breaks that arrive
+        # split across streaming chunks still separate.
         bar = self.reasoning_body.verticalScrollBar()
         at_bottom = bar.value() >= bar.maximum() - 4
-        self.reasoning_body.setPlainText(_reasoning_display_text(self._reasoning_buffer))
+        shown = _reasoning_display_text(self._reasoning_buffer)
+        if self._reasoning_dropped:
+            shown = ("[Inicio truncado: se muestran los ultimos ~32 KB "
+                     "del razonamiento y sigue llegando.]\n\n---\n\n" + shown)
+        self.reasoning_body.setPlainText(shown)
         fmt = QTextBlockFormat()
         fmt.setBottomMargin(8)
         fmt.setLineHeight(130, QTextBlockFormat.LineHeightTypes.ProportionalHeight.value)

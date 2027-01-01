@@ -110,15 +110,10 @@ class AgentWorker(QThread):
 
     def _on_reasoning(self, text: str) -> None:
         self._count(len(text))
-        remaining = max(0, 32_000 - self._reasoning_size)
-        if not remaining or self._reasoning_truncated:
-            return
-        part = text.encode("utf-8")[:remaining].decode("utf-8", errors="ignore")
-        self._reasoning_size += len(part.encode("utf-8"))
-        self._reasoning_pending += part
-        if len(text.encode("utf-8")) > remaining:
-            self._reasoning_truncated = True
-            self._reasoning_pending += "\n[Vista de razonamiento limitada a 32 KB.]"
+        # Sin tope aqui: la burbuja muestra una ventana rodante con la cola
+        # reciente; descartar en el hilo congelaba la caja a los 32 KB.
+        self._reasoning_size += len(text.encode("utf-8"))
+        self._reasoning_pending += text
         if self._reasoning_handle is None:
             self._reasoning_handle = self._loop.call_later(0.1, self._flush_reasoning)
 
