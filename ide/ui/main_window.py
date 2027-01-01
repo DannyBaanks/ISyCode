@@ -1543,6 +1543,8 @@ class MainWindow(QMainWindow):
         self.navegador_collapsible = self.panel_bar.add_panel(
             "Navegador", self.navegador_panel, status="")
         self.navegador_panel.agent_activity.connect(lambda text: self.panel_bar.reveal_side("Navegador", text))
+        # «Dar permisos» se ata a la conversacion actual, no a todas.
+        self.navegador_panel.session_provider = lambda: self._session_id
         # Host gráfico del navegador: solo si WebEngine está presente.
         self.controller.browser_host = (
             self.navegador_panel if self.navegador_panel.available else None)

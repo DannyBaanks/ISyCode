@@ -3,8 +3,10 @@
 Sin Qt: el host gráfico (ui/panels/navegador.py) inyecta SNAPSHOT_JS en la
 página y este módulo reduce el resultado a texto acotado para el modelo.
 El contenido de la página es dato no confiable: viaja delimitado y nunca es
-una instrucción. Los refs son eN@g<generation>; una generation vieja es un
-error duro (hay que leer de nuevo), nunca un click a ciegas.
+una instrucción. Los refs son eN@g<generation> en el marco principal y fKeN@g<generation>
+dentro del iframe K (el host lee cada marco con QWebEngineFrame, también
+cross-origin, y el ref lleva su marco); una generation vieja es un error
+duro (hay que leer de nuevo), nunca un click a ciegas.
 """
 from __future__ import annotations
 
@@ -44,7 +46,7 @@ SCREENSHOT_MAX_WIDTH = 1280
 SCREENSHOT_MAX_BYTES = 1_500_000
 
 SNAPSHOT_LIMIT = 11000
-_REF_RE = re.compile(r"^(e\d+)(?:@g(\d+))?$")
+_REF_RE = re.compile(r"^(f\d+)?(e\d+)(?:@g(\d+))?$")
 
 
 class BrowserHostError(Exception):
@@ -89,15 +91,28 @@ def safe_url(url: str) -> str:
 
 
 def parse_ref(ref, generation=None) -> tuple[str, int] | None:
+    """eN o fKeN (iframe K), con o sin @g<generation> -> (ref completo, gen)."""
     match = _REF_RE.match(str(ref or "").strip())
     if not match:
         return None
-    gen = match.group(2)
+    gen = match.group(3)
     if gen is None:
         if type(generation) is not int:
             return None
         gen = generation
-    return match.group(1), int(gen)
+    return (match.group(1) or "") + match.group(2), int(gen)
+
+
+def frame_of_ref(ref) -> str:
+    """'fK' si el ref vive en un iframe, '' en el marco principal."""
+    match = _REF_RE.match(str(ref or "").strip())
+    return (match.group(1) or "") if match else ""
+
+
+def local_ref(ref) -> str:
+    """El ref tal como lo conoce el JS de su marco: f3e7 -> e7."""
+    match = _REF_RE.match(str(ref or "").strip())
+    return match.group(2) if match else str(ref or "")
 
 # Qué campo guarda algo privado: contraseña, tarjeta, código de un solo uso,
 # identificación. La lectura y la captura usan la misma regla. Muchas páginas no
@@ -139,6 +154,7 @@ SNAPSHOT_JS = r"""
     if (/^h[1-6]$/.test(tag)) return 'heading';
     if (tag === 'a') return 'link';
     if (tag === 'button' || tag === 'summary') return 'button';
+    if (tag === 'iframe') return 'iframe';
     if (tag === 'select') return 'combobox';
     if (tag === 'textarea' || el.isContentEditable) return 'textbox';
     if (tag === 'input') {
@@ -158,7 +174,7 @@ SNAPSHOT_JS = r"""
     if (!name) name = el.placeholder || el.title || el.alt || el.name || '';
     return clean(name);
   };
-  const sel = 'h1,h2,h3,h4,h5,h6,a[href],button,input,select,textarea,summary,[role="button"],[role="link"],[role="checkbox"],[role="radio"],[role="tab"],[role="menuitem"],[role="option"],[role="switch"],[role="slider"],[contenteditable=""],[contenteditable="true"]';
+  const sel = 'h1,h2,h3,h4,h5,h6,a[href],button,input,select,textarea,summary,iframe,[role="button"],[role="link"],[role="checkbox"],[role="radio"],[role="tab"],[role="menuitem"],[role="option"],[role="switch"],[role="slider"],[contenteditable=""],[contenteditable="true"]';
   const elements = [], seen = {};
   let n = 0;
   for (const old of deepAll('[data-isy-ref]')) old.removeAttribute('data-isy-ref');
@@ -324,7 +340,16 @@ def reduce_snapshot(raw: dict, generation: int, limit: int = SNAPSHOT_LIMIT) -> 
     scroll = raw.get("scroll") if isinstance(raw.get("scroll"), dict) else {}
     if type(scroll.get("max")) is int and scroll["max"] > 40:
         lines.append(f"desplazamiento: {scroll.get('y')} de {scroll['max']} px")
-    if type(raw.get("frames")) is int and raw["frames"]:
+    detail = raw.get("frames_detail") if isinstance(raw.get("frames_detail"), list) else []
+    for frame in detail:
+        if isinstance(frame, dict) and frame.get("frame"):
+            lines.append(
+                f"iframe {frame['frame']}: {_clean(frame.get('origin'), 200) or 'origen desconocido'} "
+                f"({frame.get('elements', 0)} elementos con ref {frame['frame']}eN; "
+                "click/escribir/scroll/teclas entran ahí con el ratón)")
+    if type(raw.get("frames_unread")) is int and raw["frames_unread"]:
+        lines.append(f"marcos incrustados que esta lectura no pudo ver: {raw['frames_unread']}")
+    elif not detail and type(raw.get("frames")) is int and raw["frames"]:
         lines.append(f"marcos incrustados que esta lectura no ve: {raw['frames']}")
     elements = raw.get("elements") if isinstance(raw.get("elements"), list) else []
     omitted = 0
@@ -334,7 +359,7 @@ def reduce_snapshot(raw: dict, generation: int, limit: int = SNAPSHOT_LIMIT) -> 
     for item in elements:
         if not isinstance(item, dict):
             continue
-        ref = _clean(item.get("ref"), 12)
+        ref = _clean(item.get("ref"), 16)
         role = _clean(item.get("role"), 30) or "elemento"
         name = _hide_cards(_clean(item.get("name")))
         extra = ""
@@ -352,6 +377,9 @@ def reduce_snapshot(raw: dict, generation: int, limit: int = SNAPSHOT_LIMIT) -> 
             extra += " [marcado]"
         if item.get("disabled"):
             extra += " [deshabilitado]"
+        if item.get("frame"):
+            extra += (f" (en iframe {item['frame']}, "
+                      f"origen {_clean(item.get('frame_origin'), 200) or 'desconocido'})")
         line = f"[{ref}@g{generation}] {role} {json.dumps(name, ensure_ascii=False)}{extra}"
         if size + len(line) + len(text) + 220 > limit:
             omitted += 1

@@ -178,11 +178,13 @@ class BrowserDriver(QObject):
             self.press(point)
             self.release(point)
 
-    def wheel(self, pixels):
+    def wheel(self, pixels, at=None):
         target = self._target()
         if target is None:
             return
-        at = QPointF(self.view.width() / 2, self.view.height() / 2)
+        # at: punto bajo el puntero; la rueda cae en el marco que haya ahí
+        # (dentro de un iframe desplaza el iframe, no la página de fuera).
+        at = QPointF(at) if at is not None else QPointF(self.view.width() / 2, self.view.height() / 2)
         everywhere = QPointF(target.mapToGlobal(QPoint(int(at.x()), int(at.y()))))
         size = max(60, abs(int(pixels)) // 12)      # a pasos, como una rueda: de golpe el motor los junta
         rest = [int(pixels)]

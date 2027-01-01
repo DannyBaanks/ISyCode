@@ -2,7 +2,11 @@
 
 Sesión off-the-record (sin cookies persistentes ni caché en disco): nunca el
 perfil personal. Grants por (conversación, pestaña, origen) en
-core/browser_gate.py; este panel es el host gráfico. Takeover ciego por
+core/browser_gate.py; este panel es el host gráfico. «Dar permisos» activa
+AGENTE LIBRE solo en la pestaña activa y la conversación actual, visible y
+con expiración; Revocar/Detener/takeover/cerrar lo apagan. El snapshot lee
+cada iframe (same y cross-origin) con QWebEngineFrame y refs fKeN; el ratón
+de Qt entra por coordenadas sumando el offset del iframe. Takeover ciego por
 pestaña; Detener global cancela todo y revoca todos los permisos. Popups y
 target=_blank abren pestaña nueva SIN grant: el agente no la lee hasta
 abrir con aprobación en esa pestaña. Captura: enmascara campos sensibles,
@@ -21,10 +25,12 @@ from PySide6.QtWidgets import (QApplication, QHBoxLayout, QLabel, QLineEdit,
                                QPushButton, QTabWidget, QVBoxLayout, QWidget)
 
 from core import browser_actions
+from core.browser_receipts import append_receipt
 from core.browser_snapshot import (MASK_SENSITIVE_JS, MAX_TABS,
                                    SCREENSHOT_MAX_BYTES, SCREENSHOT_MAX_WIDTH,
                                    SNAPSHOT_JS, UNMASK_SENSITIVE_JS,
-                                   BrowserHostError, act_js, origin_of, safe_url)
+                                   BrowserHostError, act_js, frame_of_ref,
+                                   local_ref, origin_of, safe_url)
 
 try:
     from PySide6.QtWebEngineCore import (QWebEnginePage, QWebEngineProfile,
@@ -45,7 +51,10 @@ _STATE_STYLE = {
     "AGENTE": "background:#4c1d95;color:#ede9fe",
     "ESPERANDO": "background:#713f12;color:#fef9c3",
     "DETENIDO": "background:#7f1d1d;color:#fee2e2",
+    "AGENTE LIBRE": "background:#9a3412;color:#ffedd5",
 }
+#: AGENTE LIBRE expira solo; renovar es volver a tocar «Dar permisos».
+FREE_TTL_SECONDS = 1800
 
 
 if WEBENGINE_AVAILABLE:
@@ -81,6 +90,10 @@ class NavegadorPanel(QWidget):
         # (conversación, pestaña) -> orígenes concedidos
         self.agent_snapshots = {}   # conversation -> tab -> last read; see core/browser_gate.py
         self._grants: dict[tuple[str, str], set[str]] = {}
+        # (conversación, pestaña) -> vencimiento monotónico de AGENTE LIBRE
+        self._free: dict[tuple[str, str], float] = {}
+        self.session_provider = None  # MainWindow: conversación actual
+        self._last_conversation: dict[str, str] = {}
         self._tabs: dict[str, dict] = {}
         self._next_tab = 1
         self._stopped = False
@@ -158,11 +171,22 @@ class NavegadorPanel(QWidget):
         self.revoke_button = QPushButton("Revocar permisos")
         self.revoke_button.setToolTip("Revoca todos los permisos de todas las pestañas y conversaciones. No cierra pestañas.")
         self.revoke_button.clicked.connect(self.clear_grants)
+        self.free_button = QPushButton("Dar permisos")
+        self.free_button.setCheckable(True)
+        self.free_button.setAccessibleName("Dar permisos al agente en la pestaña activa")
+        self.free_button.setToolTip(
+            "AGENTE LIBRE en la pestaña activa y esta conversación (30 min): "
+            "el agente usa el navegador sin tarjeta por acción, con ratón y "
+            "orígenes nuevos registrados en recibos. Passwords, descargas y "
+            "cámara/mic/geo siguen denegados. Revocar, Detener, Tomar "
+            "control o cerrar la pestaña lo apagan al instante.")
+        self.free_button.clicked.connect(self._toggle_free)
         self.grants_label = QLabel("Permisos: ninguno")
         self.grants_label.setWordWrap(True)
         controls.addWidget(self.takeover_button)
         controls.addWidget(self.stop_button)
         controls.addWidget(self.revoke_button)
+        controls.addWidget(self.free_button)
         controls.addStretch(1)
         layout.addLayout(controls)
         status = QHBoxLayout()      # its own row: beside the chat the buttons need the whole width
@@ -182,6 +206,9 @@ class NavegadorPanel(QWidget):
         self.tabs_widget.currentChanged.connect(lambda _i: self._refresh_status())
         layout.addWidget(self.tabs_widget, 1)
         self._create_tab(activate=True)
+        self._free_timer = QTimer(self)  # cuenta atrás y expiración visibles
+        self._free_timer.timeout.connect(self._refresh_status)
+        self._free_timer.start(30000)
         self._refresh_status()
         app = QApplication.instance()
         if app is not None:
@@ -210,7 +237,8 @@ class NavegadorPanel(QWidget):
         driver = BrowserDriver(view, animated=lambda: motion().level == "full")
         tab = {"id": tab_id, "view": view, "driver": driver, "generation": 1, "takeover": False,
                "waiting": False, "loading": False, "manual_nav": False,
-               "agent_until": 0.0, "agent_allowed": set(),
+               "agent_until": 0.0, "agent_allowed": set(), "free_active": False,
+               "frame_maps": {},
                "popup_pending": popup, "blocked": ""}
         self._tabs[tab_id] = tab
         view.loadStarted.connect(lambda tid=tab_id: self._on_load_started(tid))
@@ -271,9 +299,84 @@ class NavegadorPanel(QWidget):
             return "DETENIDO"
         if tab["waiting"]:
             return "ESPERANDO"
+        if not tab["takeover"] and any(self.has_free(conv, tab["id"])
+                                       for conv, tid in list(self._free) if tid == tab["id"]):
+            return "AGENTE LIBRE"
         if any(r.get("tab") == tab["id"] for r in self._pending):
             return "AGENTE"
         return "HUMANO"
+
+    # -- AGENTE LIBRE («Dar permisos») --------------------------------------
+    def _current_conversation(self, tab_id=""):
+        if self.session_provider is not None:
+            try:
+                value = self.session_provider()
+            except Exception:
+                value = None
+            return str(value) if value else None
+        return self._last_conversation.get(tab_id, "sesion")
+
+    def has_free(self, conversation, tab):
+        expiry = self._free.get((str(conversation or "sesion"), str(tab)))
+        if expiry is None:
+            return False
+        if time.monotonic() >= expiry or self._stopped:
+            self._free.pop((str(conversation or "sesion"), str(tab)), None)
+            return False
+        current = self._tabs.get(str(tab))
+        return current is not None and not current["takeover"]
+
+    def free_remaining(self, conversation, tab):
+        expiry = self._free.get((str(conversation or "sesion"), str(tab)), 0)
+        return max(0, int(expiry - time.monotonic())) if self.has_free(conversation, tab) else 0
+
+    def _clear_free(self, tab_id=None):
+        for key in [k for k in self._free if tab_id is None or k[1] == tab_id]:
+            del self._free[key]
+
+    def _toggle_free(self, checked):
+        tab = self._active_tab()
+        if tab is None:
+            self.free_button.setChecked(False)
+            return
+        if not checked:
+            self._clear_free(tab["id"])  # apagar es total en esa pestaña
+            self._notice(f"AGENTE LIBRE apagado en {tab['id']}: vuelve la tarjeta por acción.")
+            self._receipt_toggle("quitar_permisos", tab)
+            self._refresh_status()
+            return
+        conversation = self._current_conversation(tab["id"])
+        if conversation is None:
+            self.free_button.setChecked(False)
+            self._notice("Dar permisos necesita una conversación abierta: "
+                         "manda un mensaje primero y vuelve a tocarlo.")
+            return
+        if self._stopped or tab["takeover"]:
+            self.free_button.setChecked(False)
+            self._notice("No se puede dar permisos con el navegador detenido o en takeover.")
+            return
+        self._free[(conversation, tab["id"])] = time.monotonic() + FREE_TTL_SECONDS
+        origin = origin_of(tab["view"].url().toString())
+        if origin:
+            self._grants.setdefault((conversation, tab["id"]), set()).add(origin)
+        self._notice(f"AGENTE LIBRE en {tab['id']} para esta conversación "
+                     f"({FREE_TTL_SECONDS // 60} min): sin tarjeta por acción, "
+                     "con ratón; cada acción deja recibo. Passwords, descargas "
+                     "y cámara/mic/geo siguen denegados. Revocar lo corta ya.")
+        self._receipt_toggle("dar_permisos", tab)
+        self._refresh_status()
+
+    def _receipt_toggle(self, action, tab):
+        workspace = getattr(self.controller, "working_dir", None)
+        if workspace is None:
+            return
+        try:
+            append_receipt(workspace, action=action, tab=tab["id"],
+                           origin=origin_of(tab["view"].url().toString()) or "",
+                           approval="operador", result="ok",
+                           detail="AGENTE LIBRE " + ("activado" if action == "dar_permisos" else "apagado"))
+        except OSError:
+            pass
 
     def _remove_tab(self, tab_id, create_if_empty=False):
         tab = self._tabs.pop(tab_id, None)
@@ -281,6 +384,8 @@ class NavegadorPanel(QWidget):
             return False
         for key in [k for k in self._grants if k[1] == tab_id]:
             del self._grants[key]
+        self._clear_free(tab_id)
+        self._last_conversation.pop(tab_id, None)
         for request in list(self._pending):
             if request.get("tab") == tab_id:
                 self._complete(request, error=BrowserHostError(
@@ -347,6 +452,12 @@ class NavegadorPanel(QWidget):
                 self.address.setText(active["view"].url().toString())
             self.takeover_button.setText(
                 "Devolver control" if active["takeover"] else "Tomar control")
+            conversation = self._current_conversation(active["id"])
+            mine = bool(conversation) and self.has_free(conversation, active["id"])
+            self.free_button.setChecked(mine or control == "AGENTE LIBRE")
+            self.free_button.setEnabled(not self._stopped and not active["takeover"])
+            self.free_button.setStyleSheet(
+                "background:#9a3412;color:#ffedd5;font-weight:700" if control == "AGENTE LIBRE" else "")
         else:
             self.state_label.setText("Sin pestañas")
             self.state_label.setStyleSheet(
@@ -356,7 +467,17 @@ class NavegadorPanel(QWidget):
             origins = sorted({o for (_c, t), oo in self._grants.items() if t == tab_id for o in oo})
             if origins:
                 parts.append(f"{tab_id}: {', '.join(origins)}")
-        self.grants_label.setText("Permisos por pestaña: " + ("; ".join(parts) or "ninguno"))
+        free_parts = []
+        for (conversation, tab_id) in sorted(list(self._free)):
+            if self.has_free(conversation, tab_id):
+                mine = conversation == self._current_conversation(tab_id)
+                free_parts.append(f"AGENTE LIBRE en {tab_id} "
+                                  f"({max(1, self.free_remaining(conversation, tab_id) // 60)} min, "
+                                  + ("esta conversación)" if mine else "otra conversación)"))
+        label = "Permisos por pestaña: " + ("; ".join(parts) or "ninguno")
+        if free_parts:
+            label += " · " + "; ".join(free_parts)
+        self.grants_label.setText(label)
         self.stop_button.setText("Reabrir" if self._stopped else "Detener")
         self.new_tab_button.setEnabled(len(self._tabs) < MAX_TABS)
 
@@ -377,6 +498,7 @@ class NavegadorPanel(QWidget):
             return
         tab["takeover"] = not tab["takeover"]
         if tab["takeover"]:
+            self._clear_free(tab["id"])  # takeover apaga AGENTE LIBRE ya
             tab["driver"].hide()
             tab["waiting"] = False
             for request in list(self._pending):
@@ -396,6 +518,7 @@ class NavegadorPanel(QWidget):
             return
         self._stopped = True
         self._grants.clear()
+        self._clear_free()  # Detener apaga AGENTE LIBRE en todas
         for tab in self._tabs.values():
             tab["view"].stop()
             tab["driver"].hide()
@@ -408,7 +531,8 @@ class NavegadorPanel(QWidget):
 
     def clear_grants(self):
         self._grants.clear()
-        self._notice("Permisos revocados en todas las pestañas.")
+        self._clear_free()  # Revocar apaga AGENTE LIBRE al instante
+        self._notice("Permisos revocados en todas las pestañas; AGENTE LIBRE apagado.")
         self._refresh_status()
 
     # -- navegación manual (libre) e interceptores ------------------------
@@ -459,6 +583,10 @@ class NavegadorPanel(QWidget):
             return True
         if time.monotonic() < tab["agent_until"]:
             origin = origin_of(url.toString())
+            if tab.get("free_active"):
+                # Origen nuevo dentro del alcance libre de esta pestaña:
+                # el gate lo concede y lo registra en el recibo al volver.
+                return True
             if origin not in tab["agent_allowed"]:
                 tab["blocked"] = origin or ""
                 self._notice(f"Redirect/navegación del agente a {origin} bloqueada "
@@ -518,6 +646,8 @@ class NavegadorPanel(QWidget):
                 "control": self._tab_control(tab), "takeover": tab["takeover"],
                 "active": active is tab,
                 "grants": sorted(self._grants.get((conversation, tab["id"]), set())),
+                "free": self.has_free(conversation, tab["id"]),
+                "free_seconds": self.free_remaining(conversation, tab["id"]),
             })
         selected = next((t for t in tabs if t["active"]), {})
         return {"available": self.available, "stopped": self._stopped,
@@ -578,6 +708,7 @@ class NavegadorPanel(QWidget):
         tab = self._tabs.get(request.get("tab") or "")
         if tab is not None:
             tab["agent_until"] = 0.0
+            tab["free_active"] = False
             tab["waiting"] = False
             if error is not None:
                 driver = tab["driver"]
@@ -634,6 +765,8 @@ class NavegadorPanel(QWidget):
             self._remove_tab(tab_id, create_if_empty=False)
             self._notice(f"Pestaña {tab_id} cerrada por el agente; permisos revocados.")
             return
+        self._last_conversation[tab["id"]] = conversation
+        tab["free_active"] = self.has_free(conversation, tab["id"])
         self._pending.append(request)
         index = self.tabs_widget.indexOf(tab["view"])
         if index >= 0:
@@ -660,23 +793,7 @@ class NavegadorPanel(QWidget):
             QTimer.singleShot(25000, lambda: self._timeout(request))
             view.setUrl(QUrl(request["url"]))
         elif op == "snapshot":
-            tab["agent_until"] = time.monotonic() + 10
-            generation = tab["generation"]
-            def done(raw):
-                try:
-                    data = json.loads(raw) if isinstance(raw, str) else {}
-                except ValueError:
-                    data = {}
-                if not data:
-                    self._complete(request, error=BrowserHostError(
-                        "BROWSER_SNAPSHOT_FAILED",
-                        "Snapshot vacío; la página pudo navegar. Lee de nuevo."))
-                    return
-                data["generation"] = generation
-                data["tab"] = tab["id"]
-                self._complete(request, result=data)
-            view.page().runJavaScript(SNAPSHOT_JS, _WORLD, done)
-            QTimer.singleShot(10000, lambda: self._timeout(request))
+            self._snapshot(request, tab, conversation)
         elif op == "act":
             tab["agent_until"] = time.monotonic() + 24
             tab["blocked"] = ""
@@ -707,8 +824,194 @@ class NavegadorPanel(QWidget):
         name = " ".join(str(element.get("name") or element.get("role") or "").split())[:40]
         return f"{words} «{name}»" if name and request.get("ref") else words
 
-    def _run(self, request, tab, script, then):
-        """Un guion en la página; sigue solo si la acción sigue viva y salió bien."""
+    # -- iframes: arbol, offsets y JS por marco -----------------------------
+    def _frame_tree(self, tab):
+        """Marcos en orden DFS: principal (clave '') e iframes f1, f2..."""
+        nodes, counter = [], [0]
+        def walk(frame, path, parent_key):
+            if path:
+                counter[0] += 1
+                key = f"f{counter[0]}"
+            else:
+                key = ""
+            try:
+                size = frame.size()
+                node = {"key": key, "frame": frame, "path": path,
+                        "parent": parent_key, "url": frame.url().toString(),
+                        "name": frame.name(), "html_name": frame.htmlName(),
+                        "size": (size.width(), size.height()), "offset": None}
+                children = frame.children() if frame.isValid() else []
+            except RuntimeError:
+                return
+            nodes.append(node)
+            for index, child in enumerate(children):
+                walk(child, path + (index,), key)
+        walk(tab["view"].page().mainFrame(), (), "")
+        return nodes
+
+    def _match_offsets(self, tree, rects_by_key):
+        """Offset de cada marco en el viewport principal (o None si no se ubica)."""
+        offsets = {"": (0.0, 0.0)}
+        children = {}
+        for node in tree:
+            if node["key"]:
+                children.setdefault(node["parent"], []).append(node)
+        for node in tree:
+            kids = children.get(node["key"], [])
+            rects = rects_by_key.get(node["key"]) or []
+            matched = {}
+            if len(rects) == len(kids):
+                matched = {kid["key"]: rect for kid, rect in zip(kids, rects)}
+            else:
+                used = set()
+                for kid in kids:
+                    best, best_score = None, 0
+                    for i, rect in enumerate(rects):
+                        if i in used:
+                            continue
+                        score = (4 if rect.get("src") and rect["src"] == kid["url"] else 0) + \
+                            (2 if rect.get("name") and rect["name"] in {kid["name"], kid["html_name"]} else 0) + \
+                            (2 if abs(rect.get("w", 0) - kid["size"][0]) < 3
+                             and abs(rect.get("h", 0) - kid["size"][1]) < 3 else 0) + \
+                            (1 if rect.get("visible") else 0)
+                        if score > best_score:
+                            best, best_score = i, score
+                    if best is not None:
+                        used.add(best)
+                        matched[kid["key"]] = rects[best]
+            for kid in kids:
+                rect = matched.get(kid["key"])
+                parent = offsets.get(node["key"])
+                offsets[kid["key"]] = ((parent[0] + rect["x"], parent[1] + rect["y"])
+                                       if rect is not None and parent is not None else None)
+        for node in tree:
+            node["offset"] = offsets.get(node["key"])
+        return offsets
+
+    def _refresh_offsets(self, request, tab, conversation, then):
+        """Reubica los iframes ahora (la pagina pudo desplazarlos) y sigue."""
+        tree = self._frame_tree(tab)
+        rects_by_key, remaining = {}, [len(tree)]
+        def one(key, raw):
+            try:
+                data = json.loads(raw) if isinstance(raw, str) else {}
+            except ValueError:
+                data = {}
+            rects_by_key[key] = data.get("frames") or []
+            remaining[0] -= 1
+            if remaining[0] or request.get("done"):
+                return
+            offsets = self._match_offsets(tree, rects_by_key)
+            known = tab["frame_maps"].get(conversation) or {}
+            for node in tree:
+                if node["key"] in known:
+                    known[node["key"]]["offset"] = offsets.get(node["key"])
+            then(offsets)
+        for node in tree:
+            node["frame"].runJavaScript(browser_actions.FRAME_RECTS_JS, _WORLD,
+                                         lambda raw, k=node["key"]: one(k, raw))
+
+    def _frame_node(self, tab, key, conversation):
+        """Nodo del marco de un ref, verificado contra el ultimo snapshot."""
+        tree = self._frame_tree(tab)
+        node = next((n for n in tree if n["key"] == key), None)
+        if node is None or not key:
+            return node
+        known = (tab["frame_maps"].get(conversation) or {}).get(key)
+        if known is None or known.get("path") != node["path"] or \
+                known.get("url") != safe_url(node["url"]):
+            return None  # el iframe navego o cambio: refs viejos, leer de nuevo
+        return node
+
+    def _snapshot(self, request, tab, conversation):
+        """Snapshot de TODOS los marcos: refs eN y fKeN con su origen."""
+        tab["agent_until"] = time.monotonic() + 10
+        generation = tab["generation"]
+        tree = self._frame_tree(tab)
+        snaps, rects_by_key, remaining = {}, {}, [2 * len(tree)]
+        def finish():
+            main = snaps.get("")
+            if not main:
+                self._complete(request, error=BrowserHostError(
+                    "BROWSER_SNAPSHOT_FAILED",
+                    "Snapshot vacio; la pagina pudo navegar. Lee de nuevo."))
+                return
+            offsets = self._match_offsets(tree, rects_by_key)
+            tab["frame_maps"][conversation] = {
+                node["key"]: {"path": node["path"], "url": safe_url(node["url"]),
+                               "origin": origin_of(node["url"]) or "",
+                               "offset": offsets.get(node["key"]),
+                               "size": node["size"], "parent": node["parent"]}
+                for node in tree}
+            per_frame, unread = [], 0
+            for node in tree:
+                data = snaps.get(node["key"])
+                if not data:
+                    if node["key"]:
+                        unread += 1
+                    continue
+                items = []
+                for item in data.get("elements") or []:
+                    if not isinstance(item, dict):
+                        continue
+                    item = dict(item)
+                    if node["key"]:
+                        item["ref"] = node["key"] + str(item.get("ref") or "")
+                        item["frame"] = node["key"]
+                        item["frame_origin"] = origin_of(node["url"]) or ""
+                    items.append(item)
+                per_frame.append((node, data, items))
+            # Cupo total 300: el iframe que es la app (barra de pestanas de
+            # ChatGPT) no queda fuera porque el marco de fuera llene el cupo.
+            caps = {node["key"]: (120 if node["key"] == "" and len(tree) > 1
+                                   else max(40, 180 // max(1, len(tree) - 1)) if node["key"] else 300)
+                    for node, _d, _i in per_frame}
+            spare = 300 - sum(min(caps[n["key"]], len(i)) for n, _d, i in per_frame)
+            for node, _d, items in per_frame:
+                extra = min(spare, max(0, len(items) - caps[node["key"]]))
+                caps[node["key"]] += extra
+                spare -= extra
+            elements, detail, texts = [], [], []
+            for node, data, items in per_frame:
+                taken = items[:caps[node["key"]]]
+                elements.extend(taken)
+                if node["key"]:
+                    detail.append({"frame": node["key"],
+                                   "origin": origin_of(node["url"]) or "",
+                                   "url": safe_url(node["url"]),
+                                   "elements": len(taken),
+                                   "offset": offsets.get(node["key"])})
+                    if data.get("text"):
+                        texts.append(f"[iframe {node['key']} {origin_of(node['url']) or ''}] "
+                                     + str(data["text"])[:1600])
+            main_text = str(main.get("text") or "")
+            text = (main_text[:1200] if texts else main_text)
+            if texts:
+                text = (text + " " + " ".join(texts)).strip()
+            merged = {"url": main.get("url", ""), "title": main.get("title", ""),
+                      "elements": elements, "text": text,
+                      "frames": max(0, len(tree) - 1), "frames_unread": unread,
+                      "frames_detail": detail, "scroll": main.get("scroll") or {},
+                      "generation": generation, "tab": tab["id"]}
+            self._complete(request, result=merged)
+        def one(store, key, raw):
+            try:
+                data = json.loads(raw) if isinstance(raw, str) else {}
+            except ValueError:
+                data = {}
+            store[key] = data.get("frames") or [] if store is rects_by_key else data
+            remaining[0] -= 1
+            if not remaining[0] and not request.get("done"):
+                finish()
+        for node in tree:
+            node["frame"].runJavaScript(SNAPSHOT_JS, _WORLD,
+                                         lambda raw, k=node["key"]: one(snaps, k, raw))
+            node["frame"].runJavaScript(browser_actions.FRAME_RECTS_JS, _WORLD,
+                                         lambda raw, k=node["key"]: one(rects_by_key, k, raw))
+        QTimer.singleShot(10000, lambda: self._timeout(request))
+
+    def _run(self, request, tab, script, then, frame_key="", verify=True):
+        """Un guion en el marco del ref; sigue solo si sigue vivo y salio bien."""
         def back(raw):
             if request.get("done") or tab["id"] not in self._tabs:
                 return
@@ -720,7 +1023,13 @@ class NavegadorPanel(QWidget):
                 then(data)
             else:
                 self._fail(request, data)
-        tab["view"].page().runJavaScript(script, _WORLD, back)
+        node = (self._frame_node(tab, frame_key, request.get("conversation", ""))
+                if verify else next((n for n in self._frame_tree(tab)
+                                     if n["key"] == frame_key), None))
+        if node is None:
+            self._fail(request, {"error": "frame_gone"})
+            return
+        node["frame"].runJavaScript(script, _WORLD, back)
 
     def _fail(self, request, data):
         self._complete(request, error=BrowserHostError(*browser_actions.explain(data)))
@@ -728,20 +1037,42 @@ class NavegadorPanel(QWidget):
     def _act(self, request, tab):
         view, driver = tab["view"], tab["driver"]
         action, ref, text, extra = request["action"], request.get("ref") or "", request.get("text") or "", request.get("extra") or {}
+        conversation = request.get("conversation", "")
+        frame_key, local = frame_of_ref(ref), local_ref(ref)
         alive = lambda: not request.get("done") and tab["id"] in self._tabs and not tab["takeover"]
         finish = lambda **more: QTimer.singleShot(more.pop("after", 700), lambda: self._finish_act(request, tab, more))
         label = self._describe(request, tab)
         zoom = view.zoomFactor()
 
+        def with_offset(data, offsets, key):
+            offset = offsets.get(key)
+            if key and offset is None:
+                return None
+            offset = offset or (0.0, 0.0)
+            return QPointF((data["x"] + offset[0]) * zoom, (data["y"] + offset[1]) * zoom)
+
         def reach(target, then):
-            """Trae el elemento, lleva el puntero y vuelve a mirar: si se movió o lo taparon, no toca."""
+            """Trae el elemento (en su marco), lleva el puntero sumando el
+            offset del iframe y vuelve a mirar: si se movio o lo taparon, no toca."""
+            key, loc = frame_of_ref(target), local_ref(target)
             def arrived(first):
-                def again(now):
-                    if alive():
-                        then(QPointF(now["x"] * zoom, now["y"] * zoom), now)
-                driver.travel(QPointF(first["x"] * zoom, first["y"] * zoom), label, lambda: alive() and self._run(
-                    request, tab, browser_actions.locate_js(target, scroll=False), again))
-            self._run(request, tab, browser_actions.locate_js(target), arrived)
+                def travel(offsets):
+                    point = with_offset(first, offsets, key)
+                    if point is None:
+                        self._fail(request, {"error": "frame_offset"})
+                        return
+                    def again(now):
+                        def done(offsets2):
+                            point2 = with_offset(now, offsets2, key)
+                            if point2 is None:
+                                self._fail(request, {"error": "frame_offset"})
+                            elif alive():
+                                then(point2, now)
+                        self._refresh_offsets(request, tab, conversation, done)
+                    driver.travel(point, label, lambda: alive() and self._run(
+                        request, tab, browser_actions.locate_js(loc, scroll=False), again, key))
+                self._refresh_offsets(request, tab, conversation, travel)
+            self._run(request, tab, browser_actions.locate_js(loc), arrived, key)
 
         if action in {"back", "forward"}:
             getattr(view, action)()
@@ -755,46 +1086,82 @@ class NavegadorPanel(QWidget):
                 if not text:
                     (finish(after=0) if time.monotonic() >= until else QTimer.singleShot(200, look))
                     return
-                def seen(data):
-                    if data["found"] or time.monotonic() >= until:
-                        finish(after=0, found=data["found"])
+                tree = self._frame_tree(tab)  # el texto puede estar en un iframe
+                found, remaining = [False], [len(tree)]
+                def seen(raw):
+                    try:
+                        data = json.loads(raw) if isinstance(raw, str) else {}
+                    except ValueError:
+                        data = {}
+                    found[0] = found[0] or bool(data.get("found"))
+                    remaining[0] -= 1
+                    if remaining[0] or not alive():
+                        return
+                    if found[0] or time.monotonic() >= until:
+                        finish(after=0, found=found[0])
                     else:
                         QTimer.singleShot(300, look)
-                self._run(request, tab, browser_actions.wait_js(text), seen)
+                for node in tree:
+                    node["frame"].runJavaScript(browser_actions.wait_js(text), _WORLD, seen)
             look()
         elif action == "select":
             def choose(*_):
-                self._run(request, tab, browser_actions.select_js(ref, text), lambda d: finish(chosen=d["chosen"]))
+                self._run(request, tab, browser_actions.select_js(local, text),
+                          lambda d: finish(chosen=d["chosen"]), frame_key)
             reach(ref, choose) if view.isVisible() else choose()
         elif action == "scroll" and ref:
-            self._run(request, tab, browser_actions.locate_js(ref), lambda d: (
-                driver.travel(QPointF(d["x"] * zoom, d["y"] * zoom), label, lambda: finish(after=150))
-                if view.isVisible() else finish(after=150)))
+            def located(data):
+                def travel(offsets):
+                    point = with_offset(data, offsets, frame_key)
+                    if point is None:
+                        self._fail(request, {"error": "frame_offset"})
+                    elif view.isVisible():
+                        driver.travel(point, label, lambda: finish(after=150))
+                    else:
+                        finish(after=150)
+                self._refresh_offsets(request, tab, conversation, travel)
+            self._run(request, tab, browser_actions.locate_js(local), located, frame_key)
         elif not view.isVisible():
-            # Panel cerrado por la persona: click y escribir siguen por el camino de siempre.
+            # Panel cerrado: click y escribir por JS en el marco del ref.
             if action in {"click", "type"}:
-                self._run(request, tab, act_js(action, ref, text), lambda _d: finish(after=900))
+                self._run(request, tab, act_js(action, local, text),
+                          lambda _d: finish(after=900), frame_key)
             else:
                 self._fail(request, {"error": "panel_hidden"})
         elif action == "scroll":
+            # Sin ref: desplaza el marco que haya bajo el centro (si la app
+            # vive en un iframe, la rueda y la medicion van a ese iframe).
+            center = (view.width() / zoom / 2, view.height() / zoom / 2)
+            known = tab["frame_maps"].get(conversation) or {}
+            scroll_key, best_area = "", None
+            for key, info in known.items():
+                offset, size = info.get("offset"), info.get("size") or (0, 0)
+                if key and offset and offset[0] <= center[0] < offset[0] + size[0] \
+                        and offset[1] <= center[1] < offset[1] + size[1]:
+                    area = size[0] * size[1]
+                    if best_area is None or area < best_area:
+                        scroll_key, best_area = key, area
             def measured(d):
                 where = extra.get("where")
                 pixels = {"inicio": -d["y"], "fin": d["max"] - d["y"]}.get(
                     where, d["h"] * 0.85 * float(extra.get("pages") or 1) * (-1 if where == "arriba" else 1))
                 driver.say(label)
-                driver.wheel(pixels * zoom)
+                driver.wheel(pixels * zoom, at=QPointF(view.width() / 2, view.height() / 2))
                 def settled(before, tries=0):
                     def now(n):
                         if n["y"] != before and tries < 12:
                             QTimer.singleShot(200, lambda: alive() and settled(n["y"], tries + 1))
                         elif where in {"inicio", "fin"} and abs(n["y"] - (0 if where == "inicio" else n["max"])) > 40:
-                            self._run(request, tab, browser_actions.jump_js(where == "fin"), done)
+                            self._run(request, tab, browser_actions.jump_js(where == "fin"),
+                                      done, scroll_key, verify=False)
                         else:
                             done(n)
-                    self._run(request, tab, browser_actions.SCROLL_STATE_JS, now)
+                    self._run(request, tab, browser_actions.SCROLL_STATE_JS, now,
+                              scroll_key, verify=False)
                 done = lambda n: finish(after=0, scroll=f"{n['y']} de {n['max']} px")
                 QTimer.singleShot(400, lambda: alive() and settled(-1))
-            self._run(request, tab, browser_actions.SCROLL_STATE_JS, measured)
+            self._run(request, tab, browser_actions.SCROLL_STATE_JS, measured,
+                      scroll_key, verify=False)
         elif action == "hover":
             reach(ref, lambda _point, _d: finish())
         elif action in {"click", "dblclick"}:
@@ -803,10 +1170,11 @@ class NavegadorPanel(QWidget):
             def focused(data):
                 clean = text if data.get("multiline") else " ".join(text.splitlines())
                 driver.type(clean, lambda: self._run(
-                    request, tab, browser_actions.value_js(ref),
-                    lambda d: finish(after=250, value_ok=bool(d.get("gone")) or clean.strip() in str(d.get("value") or ""))), alive)
+                    request, tab, browser_actions.value_js(local),
+                    lambda d: finish(after=250, value_ok=bool(d.get("gone")) or clean.strip() in str(d.get("value") or "")),
+                    frame_key), alive)
             reach(ref, lambda point, _d: (driver.click(point), QTimer.singleShot(60, lambda: alive() and self._run(
-                request, tab, browser_actions.focus_js(ref), focused))))
+                request, tab, browser_actions.focus_js(local), focused, frame_key))))
         elif action == "keys":
             keys = browser_actions.parse_keys(text) or []
             def press(active=None):
@@ -824,19 +1192,44 @@ class NavegadorPanel(QWidget):
                     else:
                         finish()
                 each(keys)
-            check = lambda *_: self._run(request, tab, browser_actions.ACTIVE_JS, press)
-            view.setFocus() if not ref else None
-            self._run(request, tab, browser_actions.focus_js(ref), check) if ref else check()
+            if ref:
+                check = lambda *_: self._run(request, tab, browser_actions.ACTIVE_JS, press, frame_key)
+                self._run(request, tab, browser_actions.focus_js(local), check, frame_key)
+            else:
+                view.setFocus()
+                tree = self._frame_tree(tab)  # password con foco en un iframe tambien deniega
+                state, remaining = [False], [len(tree)]
+                def seen(raw):
+                    try:
+                        data = json.loads(raw) if isinstance(raw, str) else {}
+                    except ValueError:
+                        data = {}
+                    state[0] = state[0] or bool(data.get("password"))
+                    remaining[0] -= 1
+                    if not remaining[0] and alive():
+                        press({"password": state[0]})
+                for node in tree:
+                    node["frame"].runJavaScript(browser_actions.ACTIVE_JS, _WORLD, seen)
         elif action == "drag":
             target = extra.get("target") or ""
+            target_key, target_local = frame_of_ref(target), local_ref(target)
             def taken(point, data):
-                if data.get("draggable"):
-                    self._run(request, tab, browser_actions.html_drag_js(ref, target), lambda d: finish(dropped=d["taken"]))
+                if data.get("draggable") and target_key == frame_key:
+                    self._run(request, tab, browser_actions.html_drag_js(local, target_local),
+                              lambda d: finish(dropped=d["taken"]), frame_key)
                     return
                 driver.press(point)
-                self._run(request, tab, browser_actions.locate_js(target, scroll=False), lambda d: driver.travel(
-                    QPointF(d["x"] * zoom, d["y"] * zoom), label,
-                    lambda: (driver.release(QPointF(d["x"] * zoom, d["y"] * zoom)), finish(dropped=True))))
+                def located(d):
+                    def travel(offsets):
+                        point2 = with_offset(d, offsets, target_key)
+                        if point2 is None:
+                            driver.release(point)
+                            self._fail(request, {"error": "frame_offset"})
+                            return
+                        driver.travel(point2, label, lambda: (driver.release(point2), finish(dropped=True)))
+                    self._refresh_offsets(request, tab, conversation, travel)
+                self._run(request, tab, browser_actions.locate_js(target_local, scroll=False),
+                          located, target_key)
             reach(ref, taken)
         else:
             self._fail(request, {})
@@ -851,6 +1244,24 @@ class NavegadorPanel(QWidget):
             QTimer.singleShot(10000, lambda: self._complete(request, result=result()))
         else:
             self._complete(request, result=result())
+
+    def _mask_all(self, tab, script, then):
+        """Enmascara/restaura en TODOS los marcos: un password dentro de un
+        iframe tambien sale en la captura si no se tapa. then(ok, total)."""
+        tree = self._frame_tree(tab)
+        state, remaining = [True, 0], [len(tree)]
+        def one(raw):
+            try:
+                data = json.loads(raw) if isinstance(raw, str) else {}
+            except ValueError:
+                data = {}
+            state[0] = state[0] and bool(data.get("ok"))
+            state[1] += int(data.get("masked") or data.get("restored") or 0)
+            remaining[0] -= 1
+            if not remaining[0]:
+                then(state[0], state[1])
+        for node in tree:
+            node["frame"].runJavaScript(script, _WORLD, one)
 
     def _screenshot(self, request, tab):
         view = tab["view"]
@@ -891,29 +1302,24 @@ class NavegadorPanel(QWidget):
 
         def fail(code, message):
             try:
-                view.page().runJavaScript(UNMASK_SENSITIVE_JS, _WORLD, lambda _r: None)
+                self._mask_all(tab, UNMASK_SENSITIVE_JS, lambda _ok, _n: None)
             except Exception:
                 pass
             restore_selection()
             self._complete(request, error=BrowserHostError(code, message))
 
-        def masked(raw):
-            try:
-                data = json.loads(raw) if isinstance(raw, str) else {}
-            except ValueError:
-                data = {}
-            if not data.get("ok"):
+        def masked(ok, count):
+            if not ok:
                 fail("BROWSER_MASK_FAILED",
                      "No se pudieron enmascarar los campos sensibles; captura denegada.")
                 return
-            count = int(data.get("masked") or 0)
 
             def grab():
                 if tab["id"] not in self._tabs:
                     restore_selection()
                     return
                 if request.get("done"):
-                    view.page().runJavaScript(UNMASK_SENSITIVE_JS, _WORLD, lambda _r: None)
+                    self._mask_all(tab, UNMASK_SENSITIVE_JS, lambda _ok, _n: None)
                     restore_selection()
                     return
                 tab["driver"].pointer.hide()    # el puntero es para la persona, no para la captura
@@ -941,7 +1347,7 @@ class NavegadorPanel(QWidget):
                 width, height = pixmap.width(), pixmap.height()
 
                 finished = []
-                def unmasked(_raw):
+                def unmasked(_ok=True, _n=0):
                     if finished:
                         return
                     finished.append(True)
@@ -955,14 +1361,14 @@ class NavegadorPanel(QWidget):
                         "tab": tab["id"], "url": view.url().toString(),
                         "title": view.title(), "png": png, "width": width,
                         "height": height, "masked": count})
-                view.page().runJavaScript(UNMASK_SENSITIVE_JS, _WORLD, unmasked)
-                QTimer.singleShot(3000, lambda: unmasked(None))
+                self._mask_all(tab, UNMASK_SENSITIVE_JS, unmasked)
+                QTimer.singleShot(3000, lambda: unmasked())
             QTimer.singleShot(150, grab)
         # Pase lo que pase, la página vuelve a su pestaña.
         QTimer.singleShot(19000, lambda: restore_selection() if stage is not None else None)
         # Espera breve a pintar si hubo cambio de pestaña.
-        QTimer.singleShot(700 if stage else 350 if switched else 0, lambda: view.page().runJavaScript(
-            MASK_SENSITIVE_JS, _WORLD, masked))
+        QTimer.singleShot(700 if stage else 350 if switched else 0,
+                          lambda: self._mask_all(tab, MASK_SENSITIVE_JS, masked))
 
     def _timeout(self, request):
         if not request.get("done"):

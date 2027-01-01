@@ -123,6 +123,28 @@ def html_drag_js(ref: str, target: str) -> str:
       return JSON.stringify({ok: true, taken});""", ref=ref, target=target)
 
 
+# Dónde está cada iframe hijo en el viewport de ESTE marco: el host suma el
+# origen de contenido (rect + borde + padding) al punto que devuelve el JS
+# del marco hijo y el ratón de Qt cae dentro del iframe, cross-origin o no.
+# Se listan todos (también ocultos) para que el orden case con children().
+FRAME_RECTS_JS = r"""
+(() => {
+  const out = [];
+  for (const el of document.querySelectorAll('iframe,frame')) {
+    const r = el.getBoundingClientRect();
+    const st = getComputedStyle(el);
+    const px = v => parseFloat(v) || 0;
+    out.push({src: el.src || '', name: el.name || '', id: el.id || '',
+      x: r.left + px(st.borderLeftWidth) + px(st.paddingLeft),
+      y: r.top + px(st.borderTopWidth) + px(st.paddingTop),
+      w: r.width, h: r.height,
+      visible: r.width > 0 && r.height > 0 && st.visibility !== 'hidden' && st.display !== 'none'});
+  }
+  return JSON.stringify({ok: true, frames: out});
+})()
+"""
+
+
 SCROLL_STATE_JS = ("(() => { const d = document.scrollingElement || document.documentElement;"
                    " return JSON.stringify({ok: true, y: Math.round(d.scrollTop),"
                    " max: Math.max(0, Math.round(d.scrollHeight - d.clientHeight)), h: d.clientHeight}); })()")
@@ -184,6 +206,8 @@ ERRORS = {
     "not_editable": ("BROWSER_NOT_EDITABLE", "Ese elemento no acepta texto."),
     "not_select": ("BROWSER_NOT_SELECT", "Ese elemento no es una lista desplegable; usa click."),
     "no_option": ("BROWSER_NO_OPTION", "Esa opción no está en la lista"),
+    "frame_gone": ("BROWSER_REF_STALE", "Ese iframe ya no está o navegó; lee de nuevo."),
+    "frame_offset": ("BROWSER_FRAME_OFFSET", "No se pudo ubicar el iframe en la página para tocar dentro; lee de nuevo."),
     "panel_hidden": ("BROWSER_PANEL_HIDDEN", "El panel del navegador está cerrado y esta acción necesita la página a la vista; "
                                              "pídele a la persona que lo abra."),
 }
