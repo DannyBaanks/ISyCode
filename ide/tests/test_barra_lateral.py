@@ -52,3 +52,14 @@ def test_every_destination_has_its_own_name_and_symbol():
     names, symbols = [row[1] for row in NAVIGATION], [row[2] for row in NAVIGATION]
     assert len(set(names)) == len(names)
     assert len(set(symbols)) == len(symbols)
+
+
+def test_coder_fits_while_the_agent_works(window, qtbot):
+    window._set_mode("coder")
+    window.chat.set_status_working()
+    qtbot.wait(60)
+    button = window.mode_buttons["coder"]
+    assert button.isVisible() and button.isChecked()
+    assert button.width() >= button.fontMetrics().horizontalAdvance("Coder") + 12
+    assert window.chat.stop_button.isVisible()
+    window.chat.set_status_ready()

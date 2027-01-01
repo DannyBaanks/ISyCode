@@ -3,7 +3,7 @@
 Sesión off-the-record (sin cookies persistentes ni caché en disco): nunca el
 perfil personal. Grants por (conversación, pestaña, origen) en
 core/browser_gate.py; este panel es el host gráfico. Takeover ciego por
-pestaña; Detener global cancela todo y revoca todos los grants. Popups y
+pestaña; Detener global cancela todo y revoca todos los permisos. Popups y
 target=_blank abren pestaña nueva SIN grant: el agente no la lee hasta
 abrir con aprobación en esa pestaña. Captura: enmascara campos sensibles,
 PNG acotado, restaura; si no puede enmascarar, deniega. Descargas,
@@ -118,10 +118,10 @@ class NavegadorPanel(QWidget):
         self.reload_button.clicked.connect(lambda: self._manual("reload"))
         self.address = QLineEdit()
         self.address.setAccessibleName("Dirección de la pestaña activa")
-        self.address.setPlaceholderText("https://… (navegación manual libre; el agente necesita grant por pestaña)")
+        self.address.setPlaceholderText("https://… (navegación manual libre; el agente necesita permiso por pestaña)")
         self.address.returnPressed.connect(self._go_manual)
         self.new_tab_button = QPushButton("+ Pestaña")
-        self.new_tab_button.setToolTip(f"Nueva pestaña (máx {MAX_TABS}); nace sin grants para el agente.")
+        self.new_tab_button.setToolTip(f"Nueva pestaña (máx {MAX_TABS}); nace sin permisos para el agente.")
         self.new_tab_button.setAccessibleName("Nueva pestaña del navegador")
         self.new_tab_button.clicked.connect(lambda: self._new_tab_ui())
         self.state_label = QLabel()
@@ -142,12 +142,12 @@ class NavegadorPanel(QWidget):
             "Las demás pestañas siguen su gate.")
         self.takeover_button.clicked.connect(self._toggle_takeover)
         self.stop_button = QPushButton("Detener")
-        self.stop_button.setToolTip("Global: cancela acciones en vuelo en todas las pestañas, revoca todos los grants y exige reabrir.")
+        self.stop_button.setToolTip("Global: cancela acciones en vuelo en todas las pestañas, revoca todos los permisos y exige reabrir.")
         self.stop_button.clicked.connect(self._toggle_stop)
         self.revoke_button = QPushButton("Revocar permisos")
-        self.revoke_button.setToolTip("Revoca todos los grants de todas las pestañas y conversaciones. No cierra pestañas.")
+        self.revoke_button.setToolTip("Revoca todos los permisos de todas las pestañas y conversaciones. No cierra pestañas.")
         self.revoke_button.clicked.connect(self.clear_grants)
-        self.grants_label = QLabel("Grants: ninguno")
+        self.grants_label = QLabel("Permisos: ninguno")
         self.grants_label.setWordWrap(True)
         controls.addWidget(self.takeover_button)
         controls.addWidget(self.stop_button)
@@ -213,7 +213,7 @@ class NavegadorPanel(QWidget):
         tab = self._create_tab(activate=True, popup=True)
         if tab is None:
             return None
-        self._notice(f"Popup en pestaña {tab['id']} sin grant: el agente no la "
+        self._notice(f"Popup en pestaña {tab['id']} sin permiso: el agente no la "
                      "lee hasta abrir con aprobación en esa pestaña.")
         return tab["view"].page()
 
@@ -285,7 +285,7 @@ class NavegadorPanel(QWidget):
         widget = self.tabs_widget.widget(index)
         tab = next((t for t in self._tabs.values() if t["view"] is widget), None)
         if tab is not None:
-            self._notice(f"Pestaña {tab['id']} cerrada; sus grants quedaron revocados.")
+            self._notice(f"Pestaña {tab['id']} cerrada; sus permisos quedaron revocados.")
             self._remove_tab(tab["id"], create_if_empty=True)
 
     # -- estado visible ---------------------------------------------------
@@ -316,7 +316,7 @@ class NavegadorPanel(QWidget):
                 index,
                 f"{tab['id']} · {title or 'Sin título'}\n{safe_url(url) or url}\n"
                 f"Control: {control}{suffix}\n"
-                f"Grants: {', '.join(grants) or 'ninguno (agente sin acceso)'}")
+                f"Permisos: {', '.join(grants) or 'ninguno (agente sin acceso)'}")
         active = self._active_tab()
         if active is not None:
             control = self._tab_control(active)
@@ -337,7 +337,7 @@ class NavegadorPanel(QWidget):
             origins = sorted({o for (_c, t), oo in self._grants.items() if t == tab_id for o in oo})
             if origins:
                 parts.append(f"{tab_id}: {', '.join(origins)}")
-        self.grants_label.setText("Grants por pestaña: " + ("; ".join(parts) or "ninguno"))
+        self.grants_label.setText("Permisos por pestaña: " + ("; ".join(parts) or "ninguno"))
         self.stop_button.setText("Reabrir" if self._stopped else "Detener")
         self.new_tab_button.setEnabled(len(self._tabs) < MAX_TABS)
 
@@ -371,7 +371,7 @@ class NavegadorPanel(QWidget):
     def _toggle_stop(self):
         if self._stopped:
             self._stopped = False
-            self._notice("Navegador reabierto; grants siguen revocados.")
+            self._notice("Navegador reabierto; los permisos siguen revocados.")
             self._refresh_status()
             return
         self._stopped = True
@@ -382,7 +382,7 @@ class NavegadorPanel(QWidget):
         for request in list(self._pending):
             self._complete(request, error=BrowserHostError(
                 "BROWSER_STOPPED", "Detenido por el operador."))
-        self._notice("DETENIDO (global): acciones canceladas y grants revocados.")
+        self._notice("DETENIDO (global): acciones canceladas y permisos revocados.")
         self._refresh_status()
 
     def clear_grants(self):
@@ -441,7 +441,7 @@ class NavegadorPanel(QWidget):
             if origin not in tab["agent_allowed"]:
                 tab["blocked"] = origin or ""
                 self._notice(f"Redirect/navegación del agente a {origin} bloqueada "
-                             f"en {tab_id}: origen sin grant en esa pestaña.")
+                             f"en {tab_id}: origen sin permiso en esa pestaña.")
                 return False
         return True
 
@@ -594,7 +594,7 @@ class NavegadorPanel(QWidget):
                       "title": tab["view"].title(), "closed": True}
             self._complete(request, result=result)
             self._remove_tab(tab_id, create_if_empty=False)
-            self._notice(f"Pestaña {tab_id} cerrada por el agente; grants revocados.")
+            self._notice(f"Pestaña {tab_id} cerrada por el agente; permisos revocados.")
             return
         self._pending.append(request)
         tab["agent_allowed"] = set(self._grants.get((conversation, tab["id"]), set()))

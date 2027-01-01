@@ -241,7 +241,7 @@ QPushButton#composerChipButton {{
     color: {TEXT_FAINT}; padding: 3px 8px; font-size: 13px;
 }}
 QPushButton#composerChipButton:hover {{ background: {SURFACE_3}; color: {TEXT}; }}
-QWidget#modeSegment QPushButton#modeSwitch {{ padding: 2px 10px; font-size: 13px; min-height: 18px; }}
+QWidget#modeSegment QPushButton#modeSwitch {{ min-width: 40px; padding: 2px 5px; font-size: 13px; min-height: 18px; }}
 QPushButton#commandSearch {{
     text-align: left; background: {SURFACE}; border: 1px solid {BORDER}; border-radius: 8px;
     color: {TEXT_FAINT}; padding: 5px 12px; font-size: 13px;

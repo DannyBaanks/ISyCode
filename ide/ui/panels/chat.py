@@ -2762,7 +2762,7 @@ class ChatPanel(QWidget):
         if not queue:
             self.clear_composer_notice("steer")
             return
-        lines = "\n".join(f"[->] steer en cola: {item}" for item in queue)
+        lines = "\n".join(f"[->] Instrucción en cola: {item}" for item in queue)
         self.set_composer_notice("steer", lines + "\nEntra en el siguiente paso, sin detener el turno.")
 
     def set_status_working(self) -> None:
@@ -2772,11 +2772,11 @@ class ChatPanel(QWidget):
         # sending queues an instruction for the next step, never cancels.
         self.send_button.setEnabled(True)
         self.send_button.setVisible(True)
-        self.send_button.setToolTip("Enviar steer · entra en el siguiente paso sin detener el turno")
+        self.send_button.setToolTip("Enviar una instrucción para el siguiente paso")
         self.stop_button.setEnabled(True)
         self.stop_button.setVisible(True)
         self.input.setReadOnly(False)
-        self.input.setPlaceholderText("Escribe un steer… entra en el siguiente paso sin detenerlo")
+        self.input.setPlaceholderText("Añade una instrucción para el siguiente paso…")
 
     def finish_turn(self, happy: bool = True) -> None:
         """The real turn ended; only then does the scenery celebrate or rest."""
