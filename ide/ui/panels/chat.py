@@ -2017,16 +2017,23 @@ class ChatPanel(QWidget):
     READING_WIDTH = 760
     BAY_MIN_HEIGHT = 520
 
+    def _show_retry_now(self, on: bool) -> None:
+        """One more button in the row: Plan/Coder move up so that none is cut."""
+        if on == self.retry_now_button.isHidden():
+            self.retry_now_button.setVisible(on)
+            self._apply_reading_width()
+
     def _fit_controls(self, width):
         narrow = width < 745     # with "Detener" on, the row needs this; two rows also beside the right panel
-        if narrow != self._split_controls:
-            source, dest = ((self.composer_controls, self.mode_row) if narrow
+        split = narrow or not self.retry_now_button.isHidden()
+        if split != self._split_controls:
+            source, dest = ((self.composer_controls, self.mode_row) if split
                             else (self.mode_row, self.composer_controls))
             if source.count() >= 2:
                 # Keep keyboard focus, signals and the selected mode on the same widgets.
                 for index in range(2):
                     dest.insertWidget(index, source.takeAt(0).widget())
-                self._split_controls = narrow
+                self._split_controls = split
         state = self.empty_state
         state.ideas.setVisible(narrow)
         for chip in state.suggestion_buttons:
@@ -2793,8 +2800,7 @@ class ChatPanel(QWidget):
     def set_status_ready(self) -> None:
         free = self._keyboard_is_free()  # hiding the stop button below already moves the focus
         self._progress_timer.stop()
-        if hasattr(self, "retry_now_button"):
-            self.retry_now_button.setVisible(False)
+        self._show_retry_now(False)
         self._progress_phase = ""
         self._set_state("ready", "Listo")
         self.send_button.setEnabled(True)
@@ -2810,8 +2816,7 @@ class ChatPanel(QWidget):
 
     def set_status_error(self, message: str) -> None:
         self._progress_timer.stop()
-        if hasattr(self, "retry_now_button"):
-            self.retry_now_button.setVisible(False)
+        self._show_retry_now(False)
         self._progress_phase = ""
         self._set_state("error", f"Error: {message}")
         self.send_button.setEnabled(True)
@@ -2839,8 +2844,7 @@ class ChatPanel(QWidget):
         if event.get("note") or phase in {"retrying", "compacting", "provider_wait"}:
             self._progress_note = event.get("note", "")
         self._retry_event = event if phase == "retrying" else {}
-        if hasattr(self, "retry_now_button"):
-            self.retry_now_button.setVisible(phase == "retrying" and bool(event.get("can_retry_now")))
+        self._show_retry_now(phase == "retrying" and bool(event.get("can_retry_now")))
         self._progress_timer.start()
         self._render_progress()
         if self.live:

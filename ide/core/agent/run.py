@@ -6,6 +6,7 @@ from typing import AsyncIterator, Optional
 import asyncio
 import uuid
 import json
+import re
 import hashlib
 import shutil
 import threading
@@ -25,6 +26,7 @@ from .. import isycompact
 from ..mincmd import (PROJECT_BOOTSTRAP, compact_history, compact_payload, context_budget, estimate_tokens, page_lines, root_schemas,
                       scrub_ephemeral_images, translate as translate_root)
 from ..token_usage import compact_tokens, normalize_usage
+from . import repeats
 from .providers.failures import RETRY_OFFSETS, RETRY_WINDOW, failure_kind, retry_wait, wait_text
 from .providers.pace import PACE
 
@@ -33,6 +35,10 @@ OUTPUT_LIMIT_REASONS = {"length", "max_tokens", "MAX_TOKENS"}
 
 
 VISION_FOLLOWUP_TOOLS = {"isycode_mcp_discover", "isycode_mcp_describe", "isycode_mcp_execute", "isycode_motor"}
+
+
+#: Un modelo chico a veces escribe la llamada en su respuesta en vez de hacerla.
+_CALL_AS_TEXT = re.compile(r'<tool_call>|<function=|<\|tool_call|^\s*(?:```(?:json)?\s*)?\{\s*"name"\s*:\s*"(?:buscar|leer|editar|ejecutar|git|isymem|isymcp|sistemas|navegador|terminal|iphone|plan|subagentes)"')
 
 
 @dataclass
@@ -1035,6 +1041,14 @@ class Agent:
         max_turns_reached = False
         turn_idx = 0
         length_retries = 0
+        nudges = 0              # respuestas rotas seguidas que el modelo puede corregir
+        guard = repeats.RepeatGuard()
+        final_note = ("The host observed three identical discovery pages in this turn. No new information was obtained. "
+                      "Tools are unavailable for the next response. Give the user a concise answer/plan from the evidence "
+                      "already received, disclose empty or partial views, and do not invent file contents or actions.")
+        def nudge(text):
+            self.messages.append({"role": "user", "content": "[host] " + text})
+            self._report_progress("retrying", note=f"El modelo contestó algo que no se entiende; se lo pido de nuevo ({nudges} de 2)")
         while True:
             self.turn = turn_idx
             if self._turn_limit is not None and turn_idx >= self._turn_limit:
@@ -1043,23 +1057,32 @@ class Agent:
             self._apply_steers()
             # 1. Get model response
             response = None
-            async for event in self._ask_model(final_only):
-                if event.kind == "text":
-                    self._report_progress("text")
-                    yield event.text
-                elif event.kind == "reasoning":
-                    self._report_progress("reasoning")
-                    if self.on_reasoning is not None:
-                        self.on_reasoning(event.text)
-                elif event.kind == "activity":
-                    self._report_progress(event.text, size=event.size, note=event.note)
-                elif event.kind == "completed":
-                    response = event.response
-                    if self.on_usage is not None:
-                        self.on_usage({"provider": self.ctx.provider_name,
-                                       "model": self.ctx.model or "",
-                                       "usage": getattr(response, "usage", None),
-                                       "seconds": round(self._writing_seconds, 3)})
+            try:
+                async for event in self._ask_model(final_only):
+                    if event.kind == "text":
+                        self._report_progress("text")
+                        yield event.text
+                    elif event.kind == "reasoning":
+                        self._report_progress("reasoning")
+                        if self.on_reasoning is not None:
+                            self.on_reasoning(event.text)
+                    elif event.kind == "activity":
+                        self._report_progress(event.text, size=event.size, note=event.note)
+                    elif event.kind == "completed":
+                        response = event.response
+                        if self.on_usage is not None:
+                            self.on_usage({"provider": self.ctx.provider_name,
+                                           "model": self.ctx.model or "",
+                                           "usage": getattr(response, "usage", None),
+                                           "seconds": round(self._writing_seconds, 3)})
+            except ProviderError as exc:
+                # Una llamada mal escrita no tira el trabajo del turno: no se ejecutó, y el modelo puede repetirla.
+                if exc.code != "PROVIDER_TOOL_ARGUMENTS" or nudges >= 2 or final_only:
+                    raise
+                nudges += 1
+                nudge("Tu llamada a herramienta llegó incompleta o con JSON inválido y no se ejecutó. Mándala otra vez, "
+                      "entera: un objeto con accion y args. No repitas lo que ya salió bien.")
+                continue
             if response is None:
                 raise ValueError("El provider no completó la respuesta.")
             if getattr(response, "finish_reason", "") in OUTPUT_LIMIT_REASONS:
@@ -1079,11 +1102,12 @@ class Agent:
             # 2. Handle tool calls
             if response.tool_calls:
                 if final_only:
-                    raise ProviderError("AGENT_REPEATED_DISCOVERY", "El modelo siguió solicitando herramientas después de repetir la misma vista. Turno detenido sin ejecutar nuevas llamadas.")
+                    raise ProviderError("AGENT_REPEATED_DISCOVERY", "El modelo se quedó repitiendo lo mismo y siguió pidiendo herramientas. Detuve el turno sin ejecutar nada más.")
                 if self._turn_limit is not None and turn_idx + 1 >= self._turn_limit:
                     max_turns_reached = True
                     break
                 tool_results = []
+                nudges = 0
                 for raw_call in response.tool_calls:
                     try:
                         translated = translate_root(raw_call.name, raw_call.arguments)
@@ -1100,7 +1124,16 @@ class Agent:
                     tool_call = (ToolCall(translated[0], translated[1], raw_call.id)
                                  if translated else raw_call)
                     self._report_progress("tool")
-                    if vision_done and tool_call.name in VISION_FOLLOWUP_TOOLS and "flowsight" in json.dumps(tool_call.arguments or {}).lower():
+                    times = guard.before(tool_call)
+                    if times >= repeats.END:
+                        final_only = True
+                        final_note = ("The host stopped this turn: the same action was repeated on a page that did not change. "
+                                      "Tools are unavailable for the next response. Tell the user, in their language, what you "
+                                      "achieved, where you got stuck and what they can do. Do not claim the task is done.")
+                    if times >= repeats.REFUSE:
+                        result = ExecutionResult(False, stderr=repeats.refusal(times), returncode=1,
+                                                 error_code="REPEATED_ACTION")
+                    elif vision_done and tool_call.name in VISION_FOLLOWUP_TOOLS and "flowsight" in json.dumps(tool_call.arguments or {}).lower():
                         result = ExecutionResult(
                             False,
                             stderr="VISION_ALREADY_DONE: isycode_see_image ya te dio la visión completa de la imagen en este turno. No llames FlowSight por MCP; responde al usuario con ese resultado. Para un detalle usa isycode_see_image(token=..., crop='x:y:w:h').",
@@ -1128,6 +1161,7 @@ class Agent:
                         result = ExecutionResult(True, stdout=kept)
                     else:
                         result = await self._execute_tool(tool_call)
+                    guard.after(tool_call, result)
                     if result.success and tool_call.name == "isycode_see_image":
                         vision_done = True
                     if result.success and tool_call.name in {"write", "edit", "run_command", "bash"}:
@@ -1175,6 +1209,8 @@ class Agent:
                         hint = error_recovery_hint(tool_call.name, result.error_code or "", result.stderr or "")
                         if hint:
                             payload["hint"] = hint
+                    if repeats.WARN <= times < repeats.REFUSE:
+                        payload["hint"] = repeats.warning(times)
                     result_content = json.dumps(payload, ensure_ascii=False)
                     entry = {
                         "tool_call_id": tool_call.id,
@@ -1201,13 +1237,21 @@ class Agent:
                 self.messages.extend(built_messages)
                 if final_only:
                     # Some providers accept only the first system message.
-                    self.messages[0]["content"] += "\n\nThe host observed three identical discovery pages in this turn. No new information was obtained. Tools are unavailable for the next response. Give the user a concise answer/plan from the evidence already received, disclose empty or partial views, and do not invent file contents or actions."
+                    self.messages[0]["content"] += "\n\n" + final_note
                 # Continue loop with tool results
                 turn_idx += 1
                 continue
             
             # Anthropic uses end_turn and Gemini STOP; no-tool responses end here.
-            if not (response.content or "").strip():
+            said = (response.content or "").strip()
+            if nudges < 2 and not final_only and (not said or _CALL_AS_TEXT.search(said)):
+                nudges += 1
+                if said:
+                    self.messages.append({"role": "assistant", "content": response.content})
+                nudge("Escribiste la llamada como texto y no se ejecutó. Usa la función de verdad, no la escribas en tu respuesta." if said
+                      else "Tu respuesta llegó vacía. Sigue con la siguiente llamada a herramienta o da la respuesta final.")
+                continue
+            if not said:
                 raise ProviderError("PROVIDER_EMPTY_ANSWER", "El provider terminó sin respuesta textual. El razonamiento recibido no sustituye la respuesta final.")
             self.messages.append({"role": "assistant", "content": response.content or ""})
             if self._apply_steers():

@@ -25,6 +25,7 @@ PAGE = """<!doctype html><meta charset=utf-8><title>Prueba</title>
 <button onclick="setTimeout(()=>o.textContent='llegó tarde',600)">Tardar</button>
 <button onclick="tapa.style.display='block'">Abrir aviso</button>
 <div id=tapa style="position:fixed;inset:0;background:#0008;display:none"><button onclick="tapa.style.display='none'">Cerrar aviso</button></div>
+<div id=turnos></div><script>let orden=['9:00','12:15','16:45'];function pinta(){orden.push(orden.shift());turnos.innerHTML=orden.map(h=>`<button onclick="o.textContent='turno ${h}'">Apartar ${h}</button>`).join('')+'<button>Repetido</button><button>Repetido</button>'}pinta();setInterval(pinta,300)</script>
 <div style="height:1500px"></div><button onclick="o.textContent='fondo'">Fondo</button>"""
 SCRIPT = '''
 import asyncio, json, os, re, sys, threading
@@ -79,11 +80,16 @@ step("pegar", "keys", teclas="Ctrl+V")
 step("tardar", "click", ref=r["Tardar"])
 step("esperar", "wait", texto="llegó tarde")
 step("esperar en vano", "wait", texto="nunca", segundos=1)
+step("repintado", "click", ref=r["Apartar 12:15"])
+step("dos iguales", "click", ref=r["Repetido"])
 step("aviso", "click", ref=r["Abrir aviso"])
 step("tapado", "click", ref=r["Buscar"])
 step("cerrar", "click", ref=refs()["Cerrar aviso"])
 step("bajar", "scroll", direccion="fin")
 step("fondo", "click", ref=refs()["Fondo"])
+out["no existe"] = [go("open", url=sys.argv[1] + "nada-404"), "", 0]
+out["leer 404"] = [go("read"), "", 0]
+go("open", url=sys.argv[1])
 panel._toggle_takeover(); step("con mi control", "scroll", direccion="abajo"); panel._toggle_takeover()
 panel._toggle_stop(); step("detenido", "scroll", direccion="abajo"); panel._toggle_stop()
 step("sin permiso", "scroll", direccion="abajo")
@@ -94,8 +100,9 @@ os._exit(0)
 
 class _Page(BaseHTTPRequestHandler):
     def do_GET(self):
-        body = PAGE.encode()
-        self.send_response(200)
+        missing = "404" in self.path
+        body = ("<title>Uy</title><h1>Esa página no existe</h1><p id=o></p>" if missing else PAGE).encode()
+        self.send_response(404 if missing else 200)
         self.send_header("Content-Type", "text/html; charset=utf-8")
         self.send_header("Content-Length", str(len(body)))
         self.end_headers()
@@ -150,6 +157,19 @@ def test_each_act_on_the_page_asks_with_a_card(run, step):
 @pytest.mark.parametrize("step", ["bajar", "esperar"])
 def test_looking_around_asks_nothing_more(run, step):
     assert run["out"][step][2] == 0
+
+
+def test_a_button_painted_again_is_found_by_its_name(run):
+    assert run["out"]["repintado"][:2] == ["si", "turno 12:15"]
+
+
+def test_it_does_not_guess_between_two_equal_buttons(run):
+    assert run["out"]["dos iguales"][0] == "NO BROWSER_REF_STALE"
+
+
+def test_a_page_that_does_not_exist_says_so_and_can_be_read(run):
+    assert '"http": 404' in run["out"]["no existe"][0]
+    assert "Esa página no existe" in run["out"]["leer 404"][0]
 
 
 def test_two_calm_clicks_are_not_a_double_click(run):

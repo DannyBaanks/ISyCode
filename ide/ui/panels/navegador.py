@@ -214,6 +214,7 @@ class NavegadorPanel(QWidget):
                "popup_pending": popup, "blocked": ""}
         self._tabs[tab_id] = tab
         view.loadStarted.connect(lambda tid=tab_id: self._on_load_started(tid))
+        view.page().loadingChanged.connect(lambda info, tid=tab_id: self._on_loading(tid, info))
         view.loadFinished.connect(lambda ok, tid=tab_id: self._on_load_finished(tid, ok))
         view.urlChanged.connect(lambda _u, tid=tab_id: self._refresh_status())
         view.titleChanged.connect(lambda _t, tid=tab_id: self._refresh_status())
@@ -478,9 +479,21 @@ class NavegadorPanel(QWidget):
         tab = self._tabs.get(tab_id)
         if tab is not None:
             tab["loading"] = True
+            tab["http"] = 0
             tab["generation"] += 1
 
+    def _on_loading(self, tab_id, info):
+        tab = self._tabs.get(tab_id)
+        if tab is not None and info.errorDomain() == info.ErrorDomain.HttpStatusCodeDomain:
+            tab["http"] = info.errorCode()      # 404 y parecidos: hay página, y el agente la puede leer
+
     def _on_load_finished(self, tab_id, ok):
+        if not ok:      # el código del sitio puede llegar justo después
+            QTimer.singleShot(0, lambda: self._loaded(tab_id, bool((self._tabs.get(tab_id) or {}).get("http"))))
+        else:
+            self._loaded(tab_id, True)
+
+    def _loaded(self, tab_id, ok):
         tab = self._tabs.get(tab_id)
         if tab is not None:
             tab["loading"] = False
@@ -638,7 +651,7 @@ class NavegadorPanel(QWidget):
             request["on_load"] = lambda ok: self._complete(
                 request,
                 result={"tab": tab_id, "url": view.url().toString(),
-                        "title": view.title(),
+                        "title": view.title(), "http": tab.get("http") or 0,
                         "generation": tab["generation"]} if ok else None,
                 error=None if ok else BrowserHostError(
                     "BROWSER_LOAD_FAILED",

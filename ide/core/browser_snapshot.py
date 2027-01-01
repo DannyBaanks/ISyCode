@@ -159,7 +159,7 @@ SNAPSHOT_JS = r"""
     return clean(name);
   };
   const sel = 'h1,h2,h3,h4,h5,h6,a[href],button,input,select,textarea,summary,[role="button"],[role="link"],[role="checkbox"],[role="radio"],[role="tab"],[role="menuitem"],[role="option"],[role="switch"],[role="slider"],[contenteditable=""],[contenteditable="true"]';
-  const elements = [];
+  const elements = [], seen = {};
   let n = 0;
   for (const old of deepAll('[data-isy-ref]')) old.removeAttribute('data-isy-ref');
   for (const el of deepAll(sel)) {
@@ -170,6 +170,7 @@ SNAPSHOT_JS = r"""
     const ref = 'e' + n;
     el.setAttribute('data-isy-ref', ref);
     const item = {ref, role: roleOf(el), name: nameOf(el), type};
+    seen[ref] = [item.role, item.name];
     if (el.tagName.toLowerCase() === 'a' && el.href) item.href = el.href.slice(0, 300);
     if (type !== 'password' && isPrivate(el)) item.private = true;
     else if ('value' in el && type !== 'password' && !['submit','button','checkbox','radio'].includes(type))
@@ -180,6 +181,22 @@ SNAPSHOT_JS = r"""
     if (el.tagName === 'SELECT') item.options = [...el.options].slice(0, 12).map(o => clean(o.label || o.text, 40));
     elements.push(item);
   }
+  // Muchas páginas repintan sus botones a cada rato. El agente actúa sobre «el botón X» que leyó:
+  // si ese nodo ya no está (o ahora dice otra cosa) vale el único que tenga el mismo papel y nombre.
+  window.__isyRef = ref => {
+    const want = seen[ref];
+    const same = el => want && roleOf(el) === want[0] && nameOf(el) === want[1];
+    const old = deepAll('[data-isy-ref="' + ref + '"]')[0] || null;
+    if (!want || (old && same(old))) return old;
+    // el nombre de un campo puede ser lo que se acaba de escribir en él
+    if (old && old.matches('input,textarea,select,[contenteditable]')) return old;
+    if (!want[1]) return null;
+    const twins = deepAll(sel).filter(el => (el.type || '') !== 'hidden' && visible(el) && same(el));
+    if (twins.length !== 1) return null;
+    if (old) old.removeAttribute('data-isy-ref');
+    twins[0].setAttribute('data-isy-ref', ref);
+    return twins[0];
+  };
   const main = document.querySelector('main,article,[role="main"]') || document.body;
   let whole = main ? String(main.innerText || '') : '';
   for (const el of document.querySelectorAll('[data-sensitive]')) {
@@ -243,7 +260,7 @@ def act_js(action: str, ref: str, text: str = "") -> str:
     payload = json.dumps({"action": action, "ref": ref, "text": text})
     return (
         "(() => { const p = " + payload + ";"
-        " const el = document.querySelector('[data-isy-ref=\"' + p.ref + '\"]');"
+        " const el = window.__isyRef ? window.__isyRef(p.ref) : document.querySelector('[data-isy-ref=\"' + p.ref + '\"]');"
         " if (!el) return JSON.stringify({ok:false,error:'ref_not_found'});"
         " const type = (el.type || '').toLowerCase();"
         " if (p.action === 'type' && type === 'password')"

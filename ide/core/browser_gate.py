@@ -290,6 +290,8 @@ async def execute_browser(service, name, arguments, call_id, approve):
             {"tab": final_tab, "url": safe_url(final_url),
              "origin": final_origin or origin,
              "title": str(result.get("title") or "")[:200],
+             **({"http": result["http"], "nota": "El sitio contestó con un error y mostró su propia página; léela, "
+                 "quizá la dirección no existe."} if result.get("http") else {}),
              "siguiente": f'navegador(accion="leer", args={{"pestana": "{final_tab}"}}) para snapshot con refs'},
             ensure_ascii=False))
 

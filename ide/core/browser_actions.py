@@ -22,7 +22,7 @@ DEEP_JS = r"""
     }
     return out;
   };
-  const byRef = ref => deepAll('[data-isy-ref="' + ref + '"]')[0] || null;
+  const byRef = ref => window.__isyRef ? window.__isyRef(ref) : deepAll('[data-isy-ref="' + ref + '"]')[0] || null;
 """
 
 _POINT_JS = r"""

@@ -75,3 +75,16 @@ def test_coder_fits_while_the_agent_works(window, qtbot):
     assert button.width() >= button.fontMetrics().horizontalAdvance("Coder") + 12
     assert window.chat.stop_button.isVisible()
     window.chat.set_status_ready()
+
+
+def test_no_button_is_cut_while_it_reconnects(window, qtbot):
+    window._set_mode("coder")
+    window.chat.set_status_working()
+    window.chat.set_agent_progress({"phase": "retrying", "can_retry_now": True, "note": "Reintento 1 de 15"})
+    qtbot.wait(60)
+    assert window.chat.retry_now_button.isVisible()
+    button = window.mode_buttons["coder"]
+    assert button.width() >= button.fontMetrics().horizontalAdvance("Coder") + 12
+    window.chat.set_status_ready()
+    qtbot.wait(30)
+    assert not window.chat.retry_now_button.isVisible()
