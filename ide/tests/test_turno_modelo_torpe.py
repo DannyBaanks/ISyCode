@@ -91,6 +91,20 @@ def test_the_same_click_on_a_still_page_stops_asking_the_person(tmp_path, monkey
     assert last["error_code"] == "REPEATED_ACTION"
 
 
+def test_stopping_also_skips_the_rest_of_the_batch(tmp_path, monkeypatch):
+    provider = Torpe(CLICK * END + READ, "Me atoré.")
+    _, ran = _turn(tmp_path, monkeypatch, provider)
+    assert len(ran) == REFUSE - 1
+    assert json.loads(provider.asked[-1][-1]["content"])["error_code"] == "TURN_STOPPED"
+
+
+def test_explaining_the_tool_protocol_is_not_a_request_to_retry(tmp_path, monkeypatch):
+    explanation = "La etiqueta <tool_call> representa una llamada."
+    provider = Torpe(explanation)
+    text, ran = _turn(tmp_path, monkeypatch, provider)
+    assert text == explanation and not ran and len(provider.asked) == 1
+
+
 def test_only_a_few_of_those_clicks_reach_the_page(tmp_path, monkeypatch):
     provider = Torpe(*[CLICK] * (REFUSE + 1), "Me atoré.")
     text, ran = _turn(tmp_path, monkeypatch, provider)

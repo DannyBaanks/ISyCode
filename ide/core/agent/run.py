@@ -38,7 +38,10 @@ VISION_FOLLOWUP_TOOLS = {"isycode_mcp_discover", "isycode_mcp_describe", "isycod
 
 
 #: Un modelo chico a veces escribe la llamada en su respuesta en vez de hacerla.
-_CALL_AS_TEXT = re.compile(r'<tool_call>|<function=|<\|tool_call|^\s*(?:```(?:json)?\s*)?\{\s*"name"\s*:\s*"(?:buscar|leer|editar|ejecutar|git|isymem|isymcp|sistemas|navegador|terminal|iphone|plan|subagentes)"')
+_CALL_AS_TEXT = re.compile(
+    r'^(?:<tool_call>|<function=|<\|tool_call|(?:```(?:json)?\s*)?\{\s*"name"\s*:\s*'
+    r'"(?:buscar|leer|editar|ejecutar|git|isymem|isymcp|sistemas|navegador|terminal|iphone|plan|subagentes)")'
+)
 
 
 @dataclass
@@ -1109,6 +1112,12 @@ class Agent:
                 tool_results = []
                 nudges = 0
                 for raw_call in response.tool_calls:
+                    if final_only:
+                        # Keep the provider protocol balanced without executing the rest of a stopped batch.
+                        tool_results.append({"tool_call_id": raw_call.id, "name": raw_call.name,
+                                             "content": json.dumps({"success": False, "error_code": "TURN_STOPPED",
+                                                                    "stderr": "Turno detenido por repetición."})})
+                        continue
                     try:
                         translated = translate_root(raw_call.name, raw_call.arguments)
                     except ValueError as exc:
