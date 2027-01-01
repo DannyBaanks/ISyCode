@@ -638,7 +638,7 @@ class ApprovalCard(QFrame):
         if self.arguments.get("approval_kind") == "gus_model":
             from ..gus_tasks import ModelChoice
             self.detail_view.setPlainText(detail)
-            self.detail_view.setFixedHeight(140)
+            self.detail_view.setFixedHeight(94)
             self.model_choice = ModelChoice(self.arguments["gus_choices"], self.approve_button)
             layout.addWidget(self.model_choice)
 

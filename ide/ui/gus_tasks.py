@@ -18,13 +18,15 @@ class ModelChoice(QWidget):
         super().__init__()
         self.pairs = choices({"connections": connections})
         self.provider, self.model = QComboBox(), QComboBox()
-        layout = QVBoxLayout(self)
-        layout.setContentsMargins(12, 6, 12, 8)
+        layout = QHBoxLayout(self)
+        layout.setContentsMargins(12, 4, 12, 6)
         for field, label in ((self.provider, "Proveedor"), (self.model, "ID del modelo")):
             field.setAccessibleName(label)
             field.setPlaceholderText(label)
             field.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
-            layout.addWidget(field)
+            field.setToolTip(label)
+            field.currentTextChanged.connect(lambda text, f=field, title=label: f.setToolTip(text or title))
+            layout.addWidget(field, 2 if field is self.provider else 3)
         self.provider.addItems(sorted({p for p, _ in self.pairs}))
         self.provider.setCurrentIndex(-1)
         def load():
