@@ -963,3 +963,15 @@ ISYCODE_IDE_LIVE=1 QT_QPA_PLATFORM=offscreen python -m pytest -q -rs \
 ```
 
 Revisa las omisiones indicadas por `-rs`. Una integración omitida queda sin verificar.
+
+## Compartir un chat con el iPhone
+
+1. Abre una conversación guardada. Mantén pulsado el botón de la barra lateral y selecciona **Compartir chat con iPhone…**. El servicio se abre en `127.0.0.1:8766` mientras el diálogo esté activo.
+2. Usa un proxy privado de confianza con HTTPS que reenvíe las peticiones al puerto local de la IDE. Si ya usas Tailscale en ambos dispositivos, consulta `tailscale serve status`. Con el puerto HTTPS 8443 libre, puedes ejecutar en primer plano `tailscale serve --https=8443 http://127.0.0.1:8766`. Usa la dirección HTTPS que imprima. Comprueba quién tiene acceso en tu red privada. Evita publicar el puerto en Internet.
+3. En ISyCode Móvil abre **Tus computadoras → Chat del IDE**. Introduce esa dirección y el PIN. Caduca a los cinco minutos, al quinto error o al primer canje.
+4. Compara el identificador del diálogo con el **Key ID** del teléfono. Solo si coinciden, pulsa **Compartir este chat**. El PIN por sí solo permite comprobar la conexión.
+5. El teléfono recibe texto reciente y nuevo del hilo elegido, hasta 80 mensajes y 64 000 caracteres. El filtro oculta algunas claves y datos adjuntos. Revisa antes si el propio texto contiene información privada. El historial de herramientas, las aprobaciones y el acceso a archivos quedan en el escritorio.
+6. Revisa cada propuesta. **Copiar al borrador** requiere el chat original y un borrador vacío sin adjuntos. Puedes editar el texto y enviarlo con el botón habitual. **Rechazar** devuelve la propuesta para editarla en el iPhone.
+7. **Dejar de compartir**, cerrar el diálogo, eliminar el chat o cambiar de proyecto revoca el acceso. Cambiar de hilo mantiene fijo el elegido. La clave dura como máximo una hora desde el canje. Si abriste Tailscale Serve en primer plano, ciérralo con Ctrl+C.
+
+Si el puerto está ocupado, cierra el diálogo de la otra instancia. Si el PIN caducó, cierra y vuelve a abrir el diálogo. El servicio no configura red, VPN ni cuentas automáticamente.
