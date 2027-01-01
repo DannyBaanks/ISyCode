@@ -2124,11 +2124,14 @@ class MainWindow(QMainWindow):
             self.modelo_panel.refresh_model(provider, model)
 
     def _set_ping_badge_visible(self, visible: bool) -> None:
-        self._ping_badge_requested = bool(visible)
+        # Danny: los ms de la prueba de modelo solo salen en Conexiones
+        # (pill de salud / navegador de modelos del panel Config), nunca
+        # como pill en el header general de la IDE.
+        self._ping_badge_requested = False
         if hasattr(self, "model_ping_badge_action") and self.model_ping_badge_action is not None:
-            self.model_ping_badge_action.setVisible(visible and self.width() >= 1100)
+            self.model_ping_badge_action.setVisible(False)
         if hasattr(self, "model_ping_badge"):
-            self.model_ping_badge.setVisible(visible and self.width() >= 1100)
+            self.model_ping_badge.setVisible(False)
 
     def _refresh_ping_badge(self) -> None:
         if not hasattr(self, "model_ping_badge"):
@@ -3055,7 +3058,7 @@ class MainWindow(QMainWindow):
             self.connection_menu_button.setVisible(False)
             self.more_menu_button.setVisible(False)
             self.model_ping_button.setVisible(not compact_text and not self.chat._compact)
-            self.model_ping_badge.setVisible(not compact_menu and getattr(self, "_ping_badge_requested", False))
+            self.model_ping_badge.setVisible(False)  # ms solo en Conexiones
 
     def _start_agent(self, prompt: str, *, compact_first: bool = False, resent: bool = False, gus=None) -> None:
         if self.controller.working_dir.resolve() in {Path.home().resolve(), Path("/")}:
