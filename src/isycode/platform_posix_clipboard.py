@@ -1,15 +1,6 @@
 """POSIX clipboard tools; imported only at the composition boundary."""
 import os
 import shutil
-import subprocess
-import sys
-
-TOOL_TIMEOUT_S = 3
-
-
-"""POSIX clipboard tools; imported only at the composition boundary."""
-import os
-import shutil
 import stat
 import subprocess
 import sys
