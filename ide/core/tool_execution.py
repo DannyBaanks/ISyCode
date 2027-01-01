@@ -69,6 +69,8 @@ class ToolExecutionService:
         self._browser_snapshots = {}  # por pestaña: refs/generation no se mezclan
         # iPhone real: solo el host Qt lo enciende e inyecta el panel/host
         # (core nunca importa Qt); la sesión la inicia el humano.
+        # La terminal de la persona: el host la inyecta; el agente solo puede dejar un pedido.
+        self.terminal_host = None
         self.iphone_enabled = False
         self.iphone_host = None
         # Subagentes: solo el host IDE lo enciende e inyecta manager+runner;
@@ -262,6 +264,14 @@ class ToolExecutionService:
             # por conversación + aprobación por acción (core/iphone_gate.py).
             return PolicyDecision(True, RuntimeLayer.LAYER_A,
                                   "iPhone: sesión humana + grant + aprobación por acción")
+        if name == "isycode_terminal_request":
+            if self.terminal_host is None or actor != "AGENT":
+                return self._deny("UNAVAILABLE_TOOL", "La terminal de la persona solo está en la IDE.")
+            if mode != "coder":
+                return self._deny("PLAN_MODE_WRITE_DENIED", "PLAN no pide comandos; escribe en el plan qué habría que correr.")
+            if not self.settings.enabled(name):
+                return self._deny("TOOL_DISABLED", "La herramienta está desactivada en este proyecto.")
+            return PolicyDecision(True, RuntimeLayer.LAYER_A, "Pedido a la terminal de la persona: no ejecuta nada")
         if name in SUBAGENT_TOOLS:
             if not self.subagents_enabled or self.subagent_host is None or actor != "AGENT":
                 return self._deny("UNAVAILABLE_TOOL",
@@ -541,6 +551,9 @@ class ToolExecutionService:
             elif name in BROWSER_TOOLS:
                 from core.browser_gate import execute_browser
                 result = await execute_browser(self, name, arguments, call_id, approve)
+            elif name == "isycode_terminal_request":
+                from core.terminal_watch import execute_request
+                result = execute_request(self, arguments)
             elif name in IPHONE_TOOLS:
                 from core.iphone_gate import execute_iphone
                 result = await execute_iphone(self, name, arguments, call_id, approve, mode=mode)

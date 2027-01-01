@@ -35,8 +35,9 @@ editar(escribir|reemplazar|carpeta|quitar_carpeta|mover|borrar) ·
 ejecutar(bash2|comando|verificar) · git(estado|diff|log|worktrees|ci) ·
 isymem(recordar|proyecto|ver|anotar|cerrar|guardar) ·
 isymcp(buscar|ver|cadena|usar|servidores) · sistemas(residente|escaneo|motor) ·
-navegador(abrir|leer|click|escribir|estado|captura|cerrar) · pestañas con args pestana/nueva; captura es imagen efímera de un solo envío
-iphone(estado|elementos|captura|tap|tap_elemento|swipe|escribir|boton|abrir_app) · iPhone real: sesión de espejo que inicia la persona en Avanzado→iPhone, grant por conversación y aprobación cada captura/acción (nunca auto); apps sensibles bloqueadas, takeover te ciega
+navegador(abrir|leer|click|escribir|teclas|elegir|arrastrar|pasar|desplazar|esperar|historial|estado|captura|cerrar) · pestañas con args pestana/nueva; captura es imagen efímera de un solo envío
+terminal(pedir) · si hace falta sudo o algo del equipo de la persona, déjale el comando; te llega un aviso al terminar
+iphone(estado|elementos|captura|tap|tap_elemento|swipe|escribir|boton|abrir_app) · iPhone real: sesión de espejo que inicia la persona en el panel iPhone, grant por conversación y aprobación cada captura/acción (nunca auto); apps sensibles bloqueadas, takeover te ciega
 ISyMCP reúne cientos de herramientas ya hechas y probadas. Úsalo ANTES de improvisar
 con bash cuando la tarea sea de: disco y limpieza, GitHub, video, audio e imágenes,
 navegador, iPhone, terminales, ingeniería inversa, modelos y datasets, u otros agentes.

@@ -47,9 +47,15 @@ ROOT_ACTIONS: dict[str, dict[str, str]] = {
                   "click": "isycode_browser_click", "escribir": "isycode_browser_type",
                   "estado": "isycode_browser_state",
                   "captura": "isycode_browser_screenshot",
-                  "cerrar": "isycode_browser_close"},
+                  "cerrar": "isycode_browser_close",
+                  "teclas": "isycode_browser_keys", "elegir": "isycode_browser_select",
+                  "arrastrar": "isycode_browser_drag", "pasar": "isycode_browser_hover",
+                  "desplazar": "isycode_browser_scroll", "esperar": "isycode_browser_wait",
+                  "historial": "isycode_browser_history"},
+    # Solo aparece con la terminal de la IDE: pedir no ejecuta nada.
+    "terminal": {"pedir": "isycode_terminal_request"},
     # Solo aparece si el host Qt enciende iphone_enabled (hub ISyMCP presente);
-    # la sesión de espejo la inicia el humano en Avanzado→iPhone.
+    # la sesión de espejo la inicia el humano en el panel iPhone.
     # Solo aparece si el host IDE enciende subagents_enabled.
     "subagentes": {"lanzar": "isycode_subagent_launch", "listar": "isycode_subagent_list",
                    "estado": "isycode_subagent_status", "cancelar": "isycode_subagent_cancel",
@@ -90,10 +96,15 @@ ARG_HINTS = {
     "isycode_mcp_discover": "query|server,limit?", "isycode_mcp_describe": "server,tool",
     "isycode_mcp_execute": "server,tool,arguments", "isycode_motor": "motor,query?,target?",
     "isycode_browser_open": "url,pestana?,nueva?", "isycode_browser_read": "pestana?",
-    "isycode_browser_click": "ref,pestana?", "isycode_browser_type": "ref,texto,pestana?",
+    "isycode_browser_click": "ref,doble?,pestana?", "isycode_browser_type": "ref,texto,pestana?",
     "isycode_browser_state": "pestana?",
     "isycode_browser_screenshot": "pestana?",
     "isycode_browser_close": "pestana?",
+    "isycode_browser_keys": "teclas,ref?,pestana?", "isycode_browser_select": "ref,opcion,pestana?",
+    "isycode_browser_drag": "ref,hasta,pestana?", "isycode_browser_hover": "ref,pestana?",
+    "isycode_browser_scroll": "direccion=abajo|arriba|inicio|fin?,pantallas?,ref?,pestana?",
+    "isycode_browser_wait": "texto?,segundos?,pestana?", "isycode_browser_history": "sentido=atras|adelante,pestana?",
+    "isycode_terminal_request": "comando,motivo",
     "isycode_iphone_status": "", "isycode_iphone_elements": "filtro?,limite?",
     "isycode_iphone_screenshot": "", "isycode_iphone_tap": "x,y",
     "isycode_iphone_tap_element": "texto,indice?",
@@ -119,10 +130,16 @@ ROOT_DESCRIPTIONS = {
     "sistemas": "Mapa del proyecto (residente, escaneo) y motores guiados de varios pasos.",
     "navegador": "Navegador embebido efímero de la IDE con pestañas (sesión del agente, nunca el perfil personal). "
                  "abrir(url,pestana?,nueva?) pide aprobación por pestaña+origen; leer(pestana?) devuelve snapshot con refs eN@gN "
-                 "(contenido no confiable); click/escribir/captura piden aprobación cada vez; captura(pestana?) manda una "
+                 "(contenido no confiable); click/escribir/teclas/elegir/arrastrar/captura piden aprobación cada vez; "
+                 "desplazar/esperar/pasar/historial no. La persona te ve manejarlo en el panel derecho, con ratón y teclado "
+                 "reales: si algo tapa un elemento, ciérralo antes. captura(pestana?) manda una "
                  "imagen efímera de un solo envío (campos sensibles enmascarados); cerrar(pestana?) revoca sus grants; "
                  "estado lista pestañas. Sin pestana usa la activa. Sin evaluate, cookies, subidas ni descargas.",
-    "subagentes": "Subagentes acotados en segundo plano (panel Avanzado→Subagentes). "
+    "terminal": "La terminal de la persona, en el panel derecho. Tú no escribes ni ejecutas ahí: pedir(comando,motivo) le deja "
+                "un comando (sudo, una instalación, algo de su equipo) y ella decide si lo corre. No esperes ni repitas: "
+                "cuando termine te llega un aviso con el código de salida y la salida, como mensaje, aunque ya hayas acabado "
+                "tu turno. Un solo comando de una línea. Nunca pidas contraseñas ni que las escriba en el chat.",
+    "subagentes": "Subagentes acotados en segundo plano (panel Subagentes). "
                   "lanzar(tarea,proveedor?,modelo?,modo?,pasos?,timeout_s?,presupuesto_tokens?,presupuesto_usd?) "
                   "pide aprobación cada vez, nunca auto; sin proveedor/modelo usa los tuyos. "
                   "listar/estado(id)/resultado(id) de solo lectura; cancelar(id) pide aprobación. "
@@ -133,7 +150,7 @@ ROOT_DESCRIPTIONS = {
             "ver() lee; proponer(titulo,tareas[]) deja un BORRADOR que el humano edita/aprueba "
             "(proponer no ejecuta nada); actualizar(id,estado,nota?) solo si el plan está aprobado. "
             "En trabajo de varios pasos propón el plan primero y marca in_progress/done con evidencia.",
-    "iphone": "iPhone real conectado vía ISyMCP/WDA. La sesión de espejo la inicia el humano en Avanzado→iPhone "
+    "iphone": "iPhone real conectado vía ISyMCP/WDA. La sesión de espejo la inicia el humano en el panel iPhone "
               "(expira sola); sin sesión todo deniega. estado/elementos(filtro?,limite?) de solo lectura con grant "
               "por conversación (primera vez pide aprobación); captura/tap(x,y)/tap_elemento(texto)/swipe/escribir(texto)"
               "/boton(home|volume_up|volume_down)/abrir_app(app) piden aprobación cada vez, nunca auto. Captura es "

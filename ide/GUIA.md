@@ -19,7 +19,7 @@ en el menú de Ubuntu. También existe el entorno editable `.venv` de este check
 
 ## ISyMCP y aprobaciones en el chat
 
-En **Avanzado → ISyMCP**, **Iniciar Hub** ejecuta `isymcp panel start` para levantar
+En **ISyCo → ISyMCP**, **Iniciar Hub** ejecuta `isymcp panel start` para levantar
 el panel local en el puerto 8798. **Abrir Hub** lo abre en el navegador.
 **Conectar túnel** ejecuta `isymcp tunnel connect` con el perfil configurado y
 consulta `isymcp tunnel status`. El indicador del puerto solo refleja el panel local.
@@ -340,7 +340,7 @@ Estado global: `~/.isycode-ide`; proyecto: `.isycode-ide`; keyring: `isycode-ide
 
 ### Crear una herramienta con GUS
 
-1. Elige conexión y modelo en el chat. Abre **Avanzado → Herramientas →
+1. Elige conexión y modelo en el chat. Abre **Taller → Herramientas →
    Activar o desactivar herramientas → Añadir herramienta**.
 2. Cuéntale a GUS qué quieres conseguir. Por ejemplo, «Quiero listar mis cinco
    ejecuciones recientes de CI con gh». Solo los mensajes de este diálogo se

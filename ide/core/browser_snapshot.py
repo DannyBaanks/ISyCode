@@ -14,6 +14,8 @@ import re
 from html.parser import HTMLParser
 from urllib.parse import urlsplit
 
+from core.browser_actions import DEEP_JS
+
 BROWSER_OPEN = "isycode_browser_open"
 BROWSER_READ = "isycode_browser_read"
 BROWSER_CLICK = "isycode_browser_click"
@@ -21,11 +23,20 @@ BROWSER_TYPE = "isycode_browser_type"
 BROWSER_STATE = "isycode_browser_state"
 BROWSER_SCREENSHOT = "isycode_browser_screenshot"
 BROWSER_CLOSE = "isycode_browser_close"
-READONLY_BROWSER_TOOLS = {BROWSER_READ, BROWSER_STATE}
+BROWSER_KEYS = "isycode_browser_keys"
+BROWSER_SELECT = "isycode_browser_select"
+BROWSER_DRAG = "isycode_browser_drag"
+BROWSER_HOVER = "isycode_browser_hover"
+BROWSER_SCROLL = "isycode_browser_scroll"
+BROWSER_WAIT = "isycode_browser_wait"
+BROWSER_HISTORY = "isycode_browser_history"
+# Desplazar y esperar solo miran: no tocan nada de la página.
+READONLY_BROWSER_TOOLS = {BROWSER_READ, BROWSER_STATE, BROWSER_SCROLL, BROWSER_WAIT}
 # Captura es consecuente (expone imagen al provider): mutante a efectos de
 # PLAN, aunque no toque la página. Cerrar también muta estado/grants.
 MUTATING_BROWSER_TOOLS = {BROWSER_OPEN, BROWSER_CLICK, BROWSER_TYPE,
-                          BROWSER_SCREENSHOT, BROWSER_CLOSE}
+                          BROWSER_SCREENSHOT, BROWSER_CLOSE, BROWSER_KEYS,
+                          BROWSER_SELECT, BROWSER_DRAG, BROWSER_HOVER, BROWSER_HISTORY}
 BROWSER_TOOLS = READONLY_BROWSER_TOOLS | MUTATING_BROWSER_TOOLS
 
 MAX_TABS = 12
@@ -114,7 +125,7 @@ _PRIVATE_JS = r"""
 # JS inyectado en mundo aislado (ApplicationWorld) por el panel. Devuelve un
 # JSON string. Lo privado ni siquiera sale de la página.
 SNAPSHOT_JS = r"""
-(() => {""" + _PRIVATE_JS + r"""
+(() => {""" + _PRIVATE_JS + DEEP_JS + r"""
   const clean = (s, n) => String(s || '').replace(/\s+/g, ' ').trim().slice(0, n || 160);
   const visible = el => {
     const r = el.getBoundingClientRect();
@@ -129,7 +140,7 @@ SNAPSHOT_JS = r"""
     if (tag === 'a') return 'link';
     if (tag === 'button' || tag === 'summary') return 'button';
     if (tag === 'select') return 'combobox';
-    if (tag === 'textarea') return 'textbox';
+    if (tag === 'textarea' || el.isContentEditable) return 'textbox';
     if (tag === 'input') {
       const t = (el.type || 'text').toLowerCase();
       if (t === 'checkbox') return 'checkbox';
@@ -142,14 +153,16 @@ SNAPSHOT_JS = r"""
   const nameOf = el => {
     const type = (el.type || '').toLowerCase();
     let name = el.getAttribute('aria-label') || el.innerText || '';
+    if (!name && el.labels && el.labels[0]) name = el.labels[0].innerText;
     if (!name && ['submit', 'button'].includes(type)) name = el.value || '';
     if (!name) name = el.placeholder || el.title || el.alt || el.name || '';
     return clean(name);
   };
-  const sel = 'h1,h2,h3,h4,h5,h6,a[href],button,input,select,textarea,summary,[role="button"],[role="link"],[role="checkbox"],[role="radio"],[role="tab"],[role="menuitem"]';
+  const sel = 'h1,h2,h3,h4,h5,h6,a[href],button,input,select,textarea,summary,[role="button"],[role="link"],[role="checkbox"],[role="radio"],[role="tab"],[role="menuitem"],[role="option"],[role="switch"],[role="slider"],[contenteditable=""],[contenteditable="true"]';
   const elements = [];
   let n = 0;
-  for (const el of document.querySelectorAll(sel)) {
+  for (const old of deepAll('[data-isy-ref]')) old.removeAttribute('data-isy-ref');
+  for (const el of deepAll(sel)) {
     if (n >= 300) break;
     const type = (el.type || '').toLowerCase();
     if (type === 'hidden' || !visible(el)) continue;
@@ -164,6 +177,7 @@ SNAPSHOT_JS = r"""
     if (type === 'password') item.password = true;
     if (el.disabled) item.disabled = true;
     if (el.checked) item.checked = true;
+    if (el.tagName === 'SELECT') item.options = [...el.options].slice(0, 12).map(o => clean(o.label || o.text, 40));
     elements.push(item);
   }
   const main = document.querySelector('main,article,[role="main"]') || document.body;
@@ -173,7 +187,10 @@ SNAPSHOT_JS = r"""
     if (hidden.length > 2) whole = whole.split(hidden).join('***');
   }
   const text = clean(whole, 1500);
-  return JSON.stringify({url: location.href, title: clean(document.title, 200), elements, text});
+  const frames = [...document.querySelectorAll('iframe')].filter(visible).length;
+  const d = document.scrollingElement || document.documentElement;
+  const scroll = {y: Math.round(d.scrollTop), max: Math.max(0, Math.round(d.scrollHeight - d.clientHeight))};
+  return JSON.stringify({url: location.href, title: clean(document.title, 200), elements, text, frames, scroll});
 })()
 """
 
@@ -267,6 +284,11 @@ def reduce_snapshot(raw: dict, generation: int, limit: int = SNAPSHOT_LIMIT) -> 
         f"título: {_clean(raw.get('title'), 200)}",
         f"generation: {generation} (refs válidos solo con esta generation; si la página cambia, lee de nuevo)",
     ]
+    scroll = raw.get("scroll") if isinstance(raw.get("scroll"), dict) else {}
+    if type(scroll.get("max")) is int and scroll["max"] > 40:
+        lines.append(f"desplazamiento: {scroll.get('y')} de {scroll['max']} px")
+    if type(raw.get("frames")) is int and raw["frames"]:
+        lines.append(f"marcos incrustados que esta lectura no ve: {raw['frames']}")
     elements = raw.get("elements") if isinstance(raw.get("elements"), list) else []
     omitted = 0
     size = sum(len(x) + 1 for x in lines)
@@ -285,6 +307,8 @@ def reduce_snapshot(raw: dict, generation: int, limit: int = SNAPSHOT_LIMIT) -> 
             extra = f" valor={json.dumps(_hide_cards(_clean(item['value'], 80)), ensure_ascii=False)}"
         if item.get("href"):
             extra += f" href={safe_url(item['href']) or _clean(item['href'], 120)}"
+        if isinstance(item.get("options"), list) and item["options"]:
+            extra += " opciones=" + json.dumps([_clean(o, 40) for o in item["options"][:12]], ensure_ascii=False)
         if item.get("checked"):
             extra += " [marcado]"
         if item.get("disabled"):

@@ -470,8 +470,8 @@ AVAILABLE_TOOLS = [
         "description": "Accessibility snapshot of the approved tab: refs eN@generation per tab, untrusted content delimited, <=11000 chars.",
         "parameters": {"type": "object", "properties": {"pestana": {"type": "string"}}, "additionalProperties": False}}},
     {"type": "function", "function": {"name": "isycode_browser_click",
-        "description": "Click a snapshot ref (eN@generation) in a tab. Needs operator approval every time; stale generation is a hard error.",
-        "parameters": {"type": "object", "properties": {"ref": {"type": "string"}, "pestana": {"type": "string"}},
+        "description": "Click (doble=true: double click) a snapshot ref (eN@generation) in a tab. Needs operator approval every time; stale generation is a hard error.",
+        "parameters": {"type": "object", "properties": {"ref": {"type": "string"}, "doble": {"type": "boolean"}, "pestana": {"type": "string"}},
                        "required": ["ref"], "additionalProperties": False}}},
     {"type": "function", "function": {"name": "isycode_browser_type",
         "description": "Type text into a snapshot ref in a tab. Needs operator approval every time; password fields are denied (human takeover).",
@@ -486,6 +486,30 @@ AVAILABLE_TOOLS = [
     {"type": "function", "function": {"name": "isycode_browser_close",
         "description": "Close a browser tab and revoke its grants. Without pestana closes the active tab.",
         "parameters": {"type": "object", "properties": {"pestana": {"type": "string"}}, "additionalProperties": False}}},
+    {"type": "function", "function": {"name": "isycode_browser_keys",
+        "description": "Press named keys (Enter, Tab, Escape, arrows, Ctrl+A...) in a tab, optionally focusing a ref first. Operator approval every time; no clipboard keys.",
+        "parameters": {'type': 'object', 'properties': {'teclas': {'type': 'string'}, 'ref': {'type': 'string'}, 'pestana': {'type': 'string'}}, 'required': ['teclas'], 'additionalProperties': False}}},
+    {"type": "function", "function": {"name": "isycode_browser_select",
+        "description": "Choose an option of a dropdown ref by its visible text. Operator approval every time.",
+        "parameters": {'type': 'object', 'properties': {'ref': {'type': 'string'}, 'opcion': {'type': 'string'}, 'pestana': {'type': 'string'}}, 'required': ['ref', 'opcion'], 'additionalProperties': False}}},
+    {"type": "function", "function": {"name": "isycode_browser_drag",
+        "description": "Drag one ref onto another. Operator approval every time.",
+        "parameters": {'type': 'object', 'properties': {'ref': {'type': 'string'}, 'hasta': {'type': 'string'}, 'pestana': {'type': 'string'}}, 'required': ['ref', 'hasta'], 'additionalProperties': False}}},
+    {"type": "function", "function": {"name": "isycode_browser_hover",
+        "description": "Move the pointer over a ref to reveal menus. Needs the tab grant.",
+        "parameters": {'type': 'object', 'properties': {'ref': {'type': 'string'}, 'pestana': {'type': 'string'}}, 'required': ['ref'], 'additionalProperties': False}}},
+    {"type": "function", "function": {"name": "isycode_browser_scroll",
+        "description": "Scroll the page or bring a ref into view. Needs the tab grant.",
+        "parameters": {'type': 'object', 'properties': {'direccion': {'type': 'string'}, 'pantallas': {'type': 'number'}, 'ref': {'type': 'string'}, 'pestana': {'type': 'string'}}, 'additionalProperties': False}}},
+    {"type": "function", "function": {"name": "isycode_browser_wait",
+        "description": "Wait for a text to appear, or some seconds (max 20). Needs the tab grant.",
+        "parameters": {'type': 'object', 'properties': {'texto': {'type': 'string'}, 'segundos': {'type': 'number'}, 'pestana': {'type': 'string'}}, 'additionalProperties': False}}},
+    {"type": "function", "function": {"name": "isycode_browser_history",
+        "description": "Go back or forward in a tab, only to granted origins.",
+        "parameters": {'type': 'object', 'properties': {'sentido': {'type': 'string'}, 'pestana': {'type': 'string'}}, 'additionalProperties': False}}},
+    {"type": "function", "function": {"name": "isycode_terminal_request",
+        "description": "Ask the person to run ONE single-line command in their own terminal (sudo, installs). You never run or type it. Returns at once; when it finishes you get a message with exit code and output, even if your turn ended. Never ask for passwords.",
+        "parameters": {'type': 'object', 'properties': {'comando': {'type': 'string'}, 'motivo': {'type': 'string'}}, 'required': ['comando', 'motivo'], 'additionalProperties': False}}},
     {"type": "function", "function": {"name": "isycode_subagent_launch",
         "description": "Launch a bounded background subagent (own conversation, no browser/iPhone grants inherited, no sub-subagents). Operator approval every time, never auto. Defaults to your provider/model/mode; PLAN parent only launches plan children.",
         "parameters": {"type": "object", "properties": {"tarea": {"type": "string"}, "proveedor": {"type": "string"}, "modelo": {"type": "string"}, "modo": {"type": "string", "enum": ["plan", "coder"]}, "pasos": {"type": "integer", "minimum": 1, "maximum": 50}, "timeout_s": {"type": "integer", "minimum": 10, "maximum": 1800}, "presupuesto_tokens": {"type": "integer", "minimum": 1000, "maximum": 1000000}, "presupuesto_usd": {"type": "number", "minimum": 0, "maximum": 100}}, "required": ["tarea"], "additionalProperties": False}}},
@@ -511,7 +535,7 @@ AVAILABLE_TOOLS = [
         "description": "Update one approved plan task state (pending|in_progress|done|blocked|cancelled) with optional note. Denied while draft/rejected.",
         "parameters": {"type": "object", "properties": {"id": {"type": "string"}, "estado": {"type": "string", "enum": ["pending", "in_progress", "done", "blocked", "cancelled"]}, "nota": {"type": "string"}}, "required": ["id", "estado"], "additionalProperties": False}}},
     {"type": "function", "function": {"name": "isycode_iphone_status",
-        "description": "Real iPhone state via ISyMCP/WDA (WDA ready, locked, foreground bundle, screen points, session/grant). Needs a human-started mirror session in Avanzado>iPhone; first use per conversation asks operator approval for the device grant. Takeover returns a blind minimal state.",
+        "description": "Real iPhone state via ISyMCP/WDA (WDA ready, locked, foreground bundle, screen points, session/grant). Needs a human-started mirror session in the iPhone panel; first use per conversation asks operator approval for the device grant. Takeover returns a blind minimal state.",
         "parameters": {"type": "object", "properties": {}, "additionalProperties": False}}},
     {"type": "function", "function": {"name": "isycode_iphone_elements",
         "description": "UI elements with text on the iPhone screen (untrusted content, delimited). Read-only with device grant; blocked in sensitive apps (Gmail/banking/settings) and takeover.",
@@ -542,7 +566,7 @@ AVAILABLE_TOOLS = [
 
 DEFAULT_SYSTEM_PROMPT = """You are the ISyCode IDE agent.
 
-You see only root commands (buscar, leer, editar, ejecutar, git, isymem, isymcp, sistemas, plan/navegador/iphone/subagentes when the IDE enables them; iphone needs a human-started mirror session and per-action approval), each with an accion and args. MANDATORY: shell work ALWAYS uses ejecutar(accion="bash2", args={"command":"step1 && step2"}) in ONE call per task, including scripts/tests; never plain bash and never one shell call per step. MCP reads: two or more, dependent or parallel, ALWAYS use isymcp(accion="cadena", args={"steps":[...],"select":{...}}) (ExecuteChain; refs are objects like {"$ref":"top.processes.0.identity.pid"}, never "$ref:..." strings; select values are also {"$ref":"detalle.found"}); isymcp(accion="usar") is only for one mutating/non-chainable call. Everything else is discovered progressively: isymcp(accion="buscar", args={"query": "..."}) finds hub tools, isymcp(accion="ver") fetches one exact schema. Tool results arrive compacted with an omission marker; repeat narrower to see the rest.
+You see only root commands (buscar, leer, editar, ejecutar, git, isymem, isymcp, sistemas, plan/navegador/iphone/terminal/subagentes when the IDE enables them; iphone needs a human-started mirror session and per-action approval), each with an accion and args. MANDATORY: shell work ALWAYS uses ejecutar(accion="bash2", args={"command":"step1 && step2"}) in ONE call per task, including scripts/tests; never plain bash and never one shell call per step. MCP reads: two or more, dependent or parallel, ALWAYS use isymcp(accion="cadena", args={"steps":[...],"select":{...}}) (ExecuteChain; refs are objects like {"$ref":"top.processes.0.identity.pid"}, never "$ref:..." strings; select values are also {"$ref":"detalle.found"}); isymcp(accion="usar") is only for one mutating/non-chainable call. Everything else is discovered progressively: isymcp(accion="buscar", args={"query": "..."}) finds hub tools, isymcp(accion="ver") fetches one exact schema. Tool results arrive compacted with an omission marker; repeat narrower to see the rest.
 You have access to a sandboxed environment + ISyMCP Hub + OpenISy-style guided motors:
 - File operations (project_tree, read, write, edit, glob, grep)
 - Guided composite motors (isycode_motor) that run multi-step work for you in 1 call:
@@ -760,6 +784,8 @@ class Agent:
             denied = denied | PLAN_TOOLS
         else:
             denied.difference_update({"isycode_plan_propose", "isycode_plan_update"})
+        if getattr(self.tool_execution, "terminal_host", None) is None:
+            denied = denied | {"isycode_terminal_request"}
         if not getattr(self.tool_execution, "iphone_enabled", False):
             # Sin panel iPhone en la IDE la raiz iphone ni se ofrece.
             from ..iphone_gate import IPHONE_TOOLS

@@ -4,7 +4,9 @@ Permisos distintos, nunca mezclados:
 - grant (pestaña, origen, conversación): aprobar abrir concede ese origen
   solo en esa pestaña y conversación. El mismo origen en otra pestaña no
   está concedido. Cerrar la pestaña, Revocar o Detener lo revocan.
-- acción consecuente (click/escribir/captura/cerrar): aprobación
+- mirar (desplazar, esperar, pasar el puntero, atrás/adelante): grant vigente,
+  sin tarjeta; atrás/adelante no sale de los orígenes concedidos.
+- acción consecuente (click/escribir/teclas/elegir/arrastrar/captura/cerrar): aprobación
   kind="browser" cada vez, excluida del modo auto igual que bash. La
   captura además exige grant vigente y es mutante a efectos de PLAN
   (expone una imagen al provider), aunque no toque la página.
@@ -23,10 +25,12 @@ import hashlib
 import json
 import re
 
+from core.browser_actions import parse_keys
 from core.browser_receipts import append_receipt
 from core.browser_snapshot import (
-    BROWSER_CLICK, BROWSER_CLOSE, BROWSER_OPEN, BROWSER_READ,
-    BROWSER_SCREENSHOT, BROWSER_STATE, BROWSER_TYPE, MAX_TABS,
+    BROWSER_CLICK, BROWSER_CLOSE, BROWSER_DRAG, BROWSER_HISTORY, BROWSER_HOVER,
+    BROWSER_KEYS, BROWSER_OPEN, BROWSER_READ, BROWSER_SCREENSHOT, BROWSER_SCROLL,
+    BROWSER_SELECT, BROWSER_STATE, BROWSER_TYPE, BROWSER_WAIT, MAX_TABS,
     SCREENSHOT_MAX_BYTES, SCREENSHOT_MAX_WIDTH, BrowserHostError, origin_of,
     parse_ref, reduce_snapshot, safe_url, snapshot_hash,
 )
@@ -35,7 +39,14 @@ from core.runtime.base import ExecutionResult, ToolCall
 HOST_TIMEOUT = 30.0
 _ACTION = {BROWSER_OPEN: "abrir", BROWSER_READ: "leer", BROWSER_CLICK: "click",
            BROWSER_TYPE: "escribir", BROWSER_STATE: "estado",
-           BROWSER_SCREENSHOT: "captura", BROWSER_CLOSE: "cerrar"}
+           BROWSER_SCREENSHOT: "captura", BROWSER_CLOSE: "cerrar",
+           BROWSER_KEYS: "teclas", BROWSER_SELECT: "elegir", BROWSER_DRAG: "arrastrar",
+           BROWSER_HOVER: "pasar", BROWSER_SCROLL: "desplazar", BROWSER_WAIT: "esperar",
+           BROWSER_HISTORY: "historial"}
+#: Solo mueven la vista o el puntero por una página ya aprobada: no piden tarjeta.
+_NO_CARD = {BROWSER_HOVER, BROWSER_SCROLL, BROWSER_WAIT, BROWSER_HISTORY}
+_TITLE = {BROWSER_CLICK: "Click", BROWSER_TYPE: "Escribir", BROWSER_KEYS: "Pulsar teclas",
+          BROWSER_SELECT: "Elegir de una lista", BROWSER_DRAG: "Arrastrar"}
 _TAB_RE = re.compile(r"^[A-Za-z0-9_-]{1,40}$")
 _PNG_MAGIC = b"\x89PNG\r\n\x1a\n"
 
@@ -418,66 +429,120 @@ async def execute_browser(service, name, arguments, call_id, approve):
                      "sha256": digest, "width": width, "height": height,
                      "bytes": len(png)}])
 
-    # click / escribir
-    parsed = parse_ref(arguments.get("ref"), arguments.get("generation"))
+    # Lo demás actúa sobre la página. Estas no llevan elemento, o puede faltar.
     snap = _snapshots(service).get(tab_id) or {}
-    if parsed is None:
-        return _deny(service, name, "BROWSER_REF_INVALID",
-                     "ref debe ser eN@g<generation> tal como salió en leer.",
-                     tab=tab_id, origin=current_origin, before=current_url)
-    ref, generation = parsed
-    if generation != snap.get("generation") or generation != info.get("generation") \
-            or snap.get("origin") != current_origin:
-        return _deny(service, name, "BROWSER_REF_STALE",
-                     "Ref de una generation vieja o de otra pestaña: lee esa "
-                     "pestaña de nuevo y usa el ref nuevo.",
-                     tab=tab_id, origin=current_origin, ref=ref, before=current_url)
-    element = (snap.get("elements") or {}).get(ref)
-    if element is None:
-        return _deny(service, name, "BROWSER_REF_STALE",
-                     "Ese ref no está en el último snapshot de esa pestaña; lee de nuevo.",
-                     tab=tab_id, origin=current_origin, ref=ref, before=current_url)
-    role = str(element.get("role") or "")
-    el_name = " ".join(str(element.get("name") or "").split())[:160]
+    place = dict(tab=tab_id, origin=current_origin, before=current_url)
+    action, texto, extra = "", "", {}
+
+    def invalid(message):
+        return _deny(service, name, "INVALID_ARGUMENTS", message, **place)
+
+    def element_of(value):
+        """(ref, generation, elemento) del último snapshot, o el ExecutionResult que lo niega."""
+        parsed = parse_ref(value, arguments.get("generation"))
+        if parsed is None:
+            return _deny(service, name, "BROWSER_REF_INVALID",
+                         "ref debe ser eN@g<generation> tal como salió en leer.", **place)
+        found, generation = parsed
+        if generation != snap.get("generation") or generation != info.get("generation") \
+                or snap.get("origin") != current_origin:
+            return _deny(service, name, "BROWSER_REF_STALE",
+                         "Ref de una generation vieja o de otra pestaña: lee esa "
+                         "pestaña de nuevo y usa el ref nuevo.", ref=found, **place)
+        element = (snap.get("elements") or {}).get(found)
+        if element is None:
+            return _deny(service, name, "BROWSER_REF_STALE",
+                         "Ese ref no está en el último snapshot de esa pestaña; lee de nuevo.", ref=found, **place)
+        return found, generation, element
+
+    ref, generation, role, el_name, element = "", int(info.get("generation") or 0), "", "", {}
+    if name in {BROWSER_CLICK, BROWSER_TYPE, BROWSER_SELECT, BROWSER_DRAG, BROWSER_HOVER} \
+            or (name in {BROWSER_KEYS, BROWSER_SCROLL} and arguments.get("ref")):
+        found = element_of(arguments.get("ref"))
+        if isinstance(found, ExecutionResult):
+            return found
+        ref, generation, element = found
+        role = str(element.get("role") or "")
+        el_name = " ".join(str(element.get("name") or "").split())[:160]
+        place.update(ref=ref, role=role, el_name=el_name)
     texto = str(arguments.get("texto") or "")
-    if name == BROWSER_TYPE:
+    if name == BROWSER_CLICK:
+        action = "dblclick" if arguments.get("doble") is True else "click"
+    elif name == BROWSER_TYPE:
+        action = "type"
         if element.get("password") or str(element.get("type") or "") == "password":
             return _deny(service, name, "BROWSER_PASSWORD_DENIED",
                          "El agente no escribe passwords. Pide takeover: "
-                         "el humano escribe y devuelve el control.",
-                         tab=tab_id, origin=current_origin, ref=ref, role=role,
-                         el_name=el_name, before=current_url)
+                         "el humano escribe y devuelve el control.", **place)
         if not texto:
-            return _deny(service, name, "INVALID_ARGUMENTS",
-                         "escribir necesita texto no vacío.",
-                         tab=tab_id, origin=current_origin, ref=ref, role=role,
-                         el_name=el_name, before=current_url)
+            return invalid("escribir necesita texto no vacío.")
         if len(texto) > 4000:
-            return _deny(service, name, "INVALID_ARGUMENTS",
-                         "texto demasiado largo (máx 4000).",
-                         tab=tab_id, origin=current_origin, ref=ref, role=role,
-                         el_name=el_name, before=current_url)
-    if element.get("disabled"):
+            return invalid("texto demasiado largo (máx 4000).")
+    elif name == BROWSER_KEYS:
+        action, texto = "keys", " ".join(str(arguments.get("teclas") or "").split())
+        if parse_keys(texto) is None:
+            return invalid("teclas: una o varias de Enter, Tab, Escape, Espacio, Borrar, Suprimir, flechas "
+                           "(arriba/abajo/izquierda/derecha), Inicio, Fin, RePag, AvPag, Ctrl+A, Ctrl+Z, con Shift/Ctrl/Alt. "
+                           "Las letras van con escribir; copiar y pegar no están.")
+        if element.get("password"):
+            return _deny(service, name, "BROWSER_PASSWORD_DENIED", "El agente no toca contraseñas; pide takeover.", **place)
+    elif name == BROWSER_SELECT:
+        action, texto = "select", " ".join(str(arguments.get("opcion") or "").split())[:200]
+        if not texto:
+            return invalid("elegir necesita opcion, tal como salió en opciones.")
+    elif name == BROWSER_DRAG:
+        action = "drag"
+        target = element_of(arguments.get("hasta"))
+        if isinstance(target, ExecutionResult):
+            return target
+        extra = {"target": target[0]}
+        texto = " ".join(str(target[2].get("name") or target[2].get("role") or "").split())[:160]
+    elif name == BROWSER_HOVER:
+        action = "hover"
+    elif name == BROWSER_SCROLL:
+        action = "scroll"
+        where = str(arguments.get("direccion") or "abajo").strip().lower()
+        try:
+            pages = float(arguments.get("pantallas") or 1)
+        except (TypeError, ValueError):
+            pages = 0
+        if where not in {"abajo", "arriba", "inicio", "fin"} or not 0.1 <= pages <= 20:
+            return invalid("desplazar: direccion=abajo|arriba|inicio|fin y pantallas entre 0.1 y 20, o un ref.")
+        extra = {"where": where, "pages": pages}
+    elif name == BROWSER_WAIT:
+        action, texto = "wait", " ".join(texto.split())[:200]
+        try:
+            seconds = min(20.0, max(0.2, float(arguments.get("segundos") or (10 if texto else 2))))
+        except (TypeError, ValueError):
+            return invalid("segundos debe ser un número.")
+        extra = {"seconds": seconds}
+    elif name == BROWSER_HISTORY:
+        action = {"atras": "back", "atrás": "back", "adelante": "forward"}.get(str(arguments.get("sentido") or "atras").strip().lower(), "")
+        if not action:
+            return invalid("historial: sentido=atras|adelante.")
+    if element.get("disabled") and name != BROWSER_HOVER:
         return _deny(service, name, "BROWSER_ELEMENT_DISABLED",
-                     "El elemento está deshabilitado.",
-                     tab=tab_id, origin=current_origin, ref=ref, role=role,
-                     el_name=el_name, before=current_url)
+                     "El elemento está deshabilitado.", **place)
     detail = (f"texto sha256:{hashlib.sha256(texto.encode()).hexdigest()[:16]} "
-              f"({len(texto)} caracteres)" if name == BROWSER_TYPE else "")
-    preview = (
-        f"{'Click' if name == BROWSER_CLICK else 'Escribir'} en el navegador embebido:\n"
-        f"  pestaña: {tab_id}\n  origen: {current_origin}\n"
-        f"  elemento: [{ref}@g{generation}] {role} "
-        f"{json.dumps(el_name, ensure_ascii=False)}\n"
-        + (f"  texto: {json.dumps(texto[:500], ensure_ascii=False)}\n"
-           if name == BROWSER_TYPE else "")
-        + "El contenido de la página es no confiable; aprueba solo si esta "
-          "acción es la que pediste.")
-    verdict = await _approve(service, name, arguments, call_id, approve, preview,
-                             tab=tab_id, origin=current_origin, ref=ref,
-                             role=role, el_name=el_name, before=current_url)
-    if verdict is not True:
-        return verdict
+              f"({len(texto)} caracteres)" if name == BROWSER_TYPE else texto[:120] if name in {BROWSER_KEYS, BROWSER_SELECT, BROWSER_DRAG} else "")
+    approval = "grant"
+    if name not in _NO_CARD:
+        where = (f"  elemento: [{ref}@g{generation}] {role} {json.dumps(el_name, ensure_ascii=False)}\n" if ref
+                 else "  elemento: el que tenga el foco\n")
+        value = {BROWSER_TYPE: f"  texto: {json.dumps(texto[:500], ensure_ascii=False)}\n",
+                 BROWSER_KEYS: f"  teclas: {texto}\n", BROWSER_SELECT: f"  opción: {json.dumps(texto, ensure_ascii=False)}\n",
+                 BROWSER_DRAG: f"  hasta: {json.dumps(texto, ensure_ascii=False)}\n"}.get(name, "")
+        if action == "dblclick":
+            value = "  doble clic\n"
+        preview = (
+            f"{_TITLE[name]} en el navegador embebido:\n"
+            f"  pestaña: {tab_id}\n  origen: {current_origin}\n" + where + value
+            + "El contenido de la página es no confiable; aprueba solo si esta "
+              "acción es la que pediste.")
+        verdict = await _approve(service, name, arguments, call_id, approve, preview, **place)
+        if verdict is not True:
+            return verdict
+        approval = "approved"
     state = host.state(conversation)
     info2 = _find_tab(state, tab_id)
     if state.get("stopped") or info2 is None or info2.get("takeover"):
@@ -498,10 +563,9 @@ async def execute_browser(service, name, arguments, call_id, approve):
                      el_name=el_name)
     result = await _host_call(
         service, name,
-        host.act("click" if name == BROWSER_CLICK else "type", ref,
-                 generation, texto, conversation, tab_id),
+        host.act(action, ref, generation, texto, conversation, tab_id, **({"extra": extra} if extra else {})),
         tab=tab_id, origin=current_origin, ref=ref, role=role,
-        el_name=el_name, before=current_url, approval="approved")
+        el_name=el_name, before=current_url, approval=approval)
     if isinstance(result, ExecutionResult):
         return result
     after_url = str(result.get("url") or current_url)
@@ -511,7 +575,7 @@ async def execute_browser(service, name, arguments, call_id, approve):
         _snapshots(service).pop(tab_id, None)
     _receipt(service, name, "ok", tab=tab_id, origin=current_origin, ref=ref,
              role=role, el_name=el_name, before=current_url, after=after_url,
-             approval="approved", detail=detail)
+             approval=approval, detail=detail)
     note = ("La página navegó: lee de nuevo para refs nuevos."
             if navigated else "Sin navegación; el snapshot sigue válido.")
     blocked = str(result.get("blocked") or "")
@@ -523,8 +587,14 @@ async def execute_browser(service, name, arguments, call_id, approve):
         note += (f" Ojo: ahora {tab_id} está en {after_origin}, sin grant en "
                  "esa pestaña; leer/click/captura se denegarán hasta abrir "
                  "con aprobación.")
+    if name in {BROWSER_SCROLL, BROWSER_WAIT} and not navigated:
+        note = ("Lee de nuevo para ver lo que apareció." if name == BROWSER_SCROLL else
+                "Lee de nuevo." if result.get("found") is not False else "Ese texto no apareció a tiempo.")
+    elif result.get("changed"):
+        note = "La página cambió de contenido: lee de nuevo antes de seguir." if not navigated else note
     return ExecutionResult(True, stdout=json.dumps(
-        {"ok": True, "tab": tab_id, "ref": f"{ref}@g{generation}", "role": role,
-         "name": el_name, "url": safe_url(after_url), "nota": note,
+        {"ok": True, "tab": tab_id, **({"ref": f"{ref}@g{generation}", "role": role, "name": el_name} if ref else {}),
+         "url": safe_url(after_url), "nota": note,
+         **{k: result[k] for k in ("found", "scroll", "value_ok", "chosen", "dropped") if k in result},
          **({"blocked": blocked} if blocked else {})},
         ensure_ascii=False))

@@ -1,7 +1,7 @@
 """Gate del iPhone: sesión humana + grant + aprobación por acción.
 
 Permisos distintos, nunca mezclados (calca core/browser_gate.py):
-- sesión/espejo: solo el humano lo inicia en Avanzado→iPhone; expira solo
+- sesión/espejo: solo el humano lo inicia en el panel iPhone; expira solo
   y al expirar/detener revoca grants. El agente nunca lo inicia.
 - grant (conversación, dispositivo): la primera acción de una conversación
   pide aprobación kind="iphone" y concede ese dispositivo solo a esa
@@ -198,12 +198,12 @@ async def execute_iphone(service, name, arguments, call_id, approve,
     if state["stopped"]:
         return _deny(service, name, "IPHONE_STOPPED",
                      "iPhone DETENIDO por el operador; debe reabrir el espejo "
-                     "en Avanzado→iPhone.")
+                     "en el panel iPhone.")
     if not state["mirroring"]:
         code = "IPHONE_SESSION_EXPIRED" if state["expired"] else "IPHONE_NO_SESSION"
         return _deny(service, name, code,
                      "Sin sesión de espejo: el humano debe pulsar «Iniciar "
-                     "espejo» en Avanzado→iPhone (el agente no lo inicia).")
+                     "espejo» en el panel iPhone (el agente no lo inicia).")
     if state["takeover"]:
         if name == IPHONE_STATUS:
             _receipt(service, name, "ok", detail="takeover: estado ciego")

@@ -16,10 +16,11 @@ import json
 import time
 from collections import deque
 
-from PySide6.QtCore import QBuffer, QByteArray, QIODevice, Qt, QTimer, QUrl, Signal
+from PySide6.QtCore import QBuffer, QByteArray, QIODevice, QPointF, Qt, QTimer, QUrl, Signal
 from PySide6.QtWidgets import (QApplication, QHBoxLayout, QLabel, QLineEdit,
                                QPushButton, QTabWidget, QVBoxLayout, QWidget)
 
+from core import browser_actions
 from core.browser_snapshot import (MASK_SENSITIVE_JS, MAX_TABS,
                                    SCREENSHOT_MAX_BYTES, SCREENSHOT_MAX_WIDTH,
                                    SNAPSHOT_JS, UNMASK_SENSITIVE_JS,
@@ -34,6 +35,9 @@ try:
 except Exception as exc:  # degradación elegante: panel placeholder, sin raíz
     WEBENGINE_AVAILABLE = False
     WEBENGINE_ERROR = f"{type(exc).__name__}: {exc}"
+
+from ..browser_driver import BrowserDriver
+from ..motion import motion
 
 _WORLD = 1  # ApplicationWorld: mundo aislado, comparte DOM, no el JS de la página
 _STATE_STYLE = {
@@ -66,6 +70,8 @@ if WEBENGINE_AVAILABLE:
 class NavegadorPanel(QWidget):
     _agent_request = Signal(object)
     _waiting_changed = Signal(object)
+    #: Lo que hace el agente, en palabras: abre el panel derecho y se lee en su encabezado.
+    agent_activity = Signal(str)
 
     def __init__(self, controller=None, parent=None):
         super().__init__(parent)
@@ -112,15 +118,21 @@ class NavegadorPanel(QWidget):
         self.back_button.setAccessibleName("Atrás en la pestaña activa")
         self.forward_button = QPushButton("→")
         self.forward_button.setAccessibleName("Adelante en la pestaña activa")
-        self.reload_button = QPushButton("Recargar")
+        self.reload_button = QPushButton("↻")
+        self.reload_button.setAccessibleName("Recargar la pestaña activa")
+        for small, tip in ((self.back_button, "Atrás"), (self.forward_button, "Adelante"), (self.reload_button, "Recargar")):
+            small.setObjectName("browserSmall")
+            small.setToolTip(tip)
         self.back_button.clicked.connect(lambda: self._manual("back"))
         self.forward_button.clicked.connect(lambda: self._manual("forward"))
         self.reload_button.clicked.connect(lambda: self._manual("reload"))
         self.address = QLineEdit()
         self.address.setAccessibleName("Dirección de la pestaña activa")
-        self.address.setPlaceholderText("https://… (navegación manual libre; el agente necesita permiso por pestaña)")
+        self.address.setPlaceholderText("Escribe una dirección")
+        self.address.setToolTip("Tú navegas libre; el agente necesita tu permiso por pestaña y sitio")
         self.address.returnPressed.connect(self._go_manual)
-        self.new_tab_button = QPushButton("+ Pestaña")
+        self.new_tab_button = QPushButton("+")
+        self.new_tab_button.setObjectName("browserSmall")
         self.new_tab_button.setToolTip(f"Nueva pestaña (máx {MAX_TABS}); nace sin permisos para el agente.")
         self.new_tab_button.setAccessibleName("Nueva pestaña del navegador")
         self.new_tab_button.clicked.connect(lambda: self._new_tab_ui())
@@ -131,7 +143,6 @@ class NavegadorPanel(QWidget):
         bar.addWidget(self.reload_button)
         bar.addWidget(self.address, 1)
         bar.addWidget(self.new_tab_button)
-        bar.addWidget(self.state_label)
         layout.addLayout(bar)
 
         controls = QHBoxLayout()
@@ -152,10 +163,13 @@ class NavegadorPanel(QWidget):
         controls.addWidget(self.takeover_button)
         controls.addWidget(self.stop_button)
         controls.addWidget(self.revoke_button)
-        controls.addWidget(self.grants_label, 1)
+        controls.addStretch(1)
+        controls.addWidget(self.state_label)
         layout.addLayout(controls)
+        layout.addWidget(self.grants_label)
         self.notice_label = QLabel("")
         self.notice_label.setWordWrap(True)
+        self.notice_label.hide()
         layout.addWidget(self.notice_label)
 
         self.tabs_widget = QTabWidget(self)
@@ -191,7 +205,8 @@ class NavegadorPanel(QWidget):
         page.featurePermissionRequested.connect(
             lambda url, feature, p=page: self._deny_feature(p, url, feature))
         page.certificateError.connect(lambda error: error.rejectCertificate())
-        tab = {"id": tab_id, "view": view, "generation": 1, "takeover": False,
+        driver = BrowserDriver(view, animated=lambda: motion().level == "full")
+        tab = {"id": tab_id, "view": view, "driver": driver, "generation": 1, "takeover": False,
                "waiting": False, "loading": False, "manual_nav": False,
                "agent_until": 0.0, "agent_allowed": set(),
                "popup_pending": popup, "blocked": ""}
@@ -292,6 +307,7 @@ class NavegadorPanel(QWidget):
     def _notice(self, text):
         if hasattr(self, "notice_label"):
             self.notice_label.setText(text)
+            self.notice_label.setVisible(bool(text))
 
     def _refresh_status(self):
         if not self.available or not hasattr(self, "state_label"):
@@ -358,6 +374,7 @@ class NavegadorPanel(QWidget):
             return
         tab["takeover"] = not tab["takeover"]
         if tab["takeover"]:
+            tab["driver"].hide()
             tab["waiting"] = False
             for request in list(self._pending):
                 if request.get("tab") == tab["id"]:
@@ -378,6 +395,7 @@ class NavegadorPanel(QWidget):
         self._grants.clear()
         for tab in self._tabs.values():
             tab["view"].stop()
+            tab["driver"].hide()
             tab["waiting"] = False
         for request in list(self._pending):
             self._complete(request, error=BrowserHostError(
@@ -512,9 +530,9 @@ class NavegadorPanel(QWidget):
         return await self._call({"op": "snapshot", "tab": tab,
                                  "conversation": conversation})
 
-    async def act(self, action, ref, generation, text, conversation, tab):
+    async def act(self, action, ref, generation, text, conversation, tab, extra=None):
         return await self._call({"op": "act", "action": action, "ref": ref,
-                                 "generation": generation, "text": text,
+                                 "generation": generation, "text": text, "extra": extra or {},
                                  "tab": tab, "conversation": conversation})
 
     async def screenshot(self, conversation, tab):
@@ -546,6 +564,11 @@ class NavegadorPanel(QWidget):
         if tab is not None:
             tab["agent_until"] = 0.0
             tab["waiting"] = False
+            if error is not None:
+                driver = tab["driver"]
+                if driver._held != Qt.MouseButton.NoButton:
+                    driver.release(driver.pointer.at)   # nunca dejar el botón apretado
+                driver._arrived = None
         loop, future = request["loop"], request["future"]
 
         def deliver():
@@ -597,6 +620,10 @@ class NavegadorPanel(QWidget):
             self._notice(f"Pestaña {tab_id} cerrada por el agente; permisos revocados.")
             return
         self._pending.append(request)
+        index = self.tabs_widget.indexOf(tab["view"])
+        if index >= 0:
+            self.tabs_widget.setCurrentIndex(index)     # la persona ve la pestaña que se está usando
+        self.agent_activity.emit(self._describe(request, tab))
         tab["agent_allowed"] = set(self._grants.get((conversation, tab["id"]), set()))
         view = tab["view"]
         self._refresh_status()
@@ -636,41 +663,179 @@ class NavegadorPanel(QWidget):
             view.page().runJavaScript(SNAPSHOT_JS, _WORLD, done)
             QTimer.singleShot(10000, lambda: self._timeout(request))
         elif op == "act":
-            tab["agent_until"] = time.monotonic() + 20
+            tab["agent_until"] = time.monotonic() + 24
             tab["blocked"] = ""
-            script = act_js(request["action"], request["ref"],
-                            request.get("text", ""))
-            def done(raw):
-                try:
-                    data = json.loads(raw) if isinstance(raw, str) else {}
-                except ValueError:
-                    data = {}
-                if not data.get("ok"):
-                    code = {"password": "BROWSER_PASSWORD_DENIED"}.get(
-                        data.get("error"), "BROWSER_REF_STALE")
-                    self._complete(request, error=BrowserHostError(
-                        code, "El elemento ya no está; lee de nuevo."))
-                    return
-                QTimer.singleShot(900, lambda: self._finish_act(request, tab))
-            view.page().runJavaScript(script, _WORLD, done)
-            QTimer.singleShot(20000, lambda: self._timeout(request))
+            QTimer.singleShot(27000, lambda: self._timeout(request))
+            self._act(request, tab)
         elif op == "screenshot":
             tab["agent_until"] = time.monotonic() + 20
             QTimer.singleShot(20000, lambda: self._timeout(request))
             self._screenshot(request, tab)
 
-    def _finish_act(self, request, tab):
-        if request.get("done"):
+    # -- acciones con ratón y teclado ---------------------------------------
+    _DOING = {"click": "Clic en", "dblclick": "Doble clic en", "type": "Escribe en", "keys": "Pulsa", "select": "Elige en",
+              "drag": "Arrastra", "hover": "Apunta a", "scroll": "Desplaza la página", "wait": "Espera",
+              "back": "Vuelve atrás", "forward": "Va adelante"}
+
+    def _describe(self, request, tab):
+        op = request["op"]
+        if op == "open":
+            return f"Abre {origin_of(request['url']) or 'una página'}"
+        if op != "act":
+            return {"snapshot": "Lee la página", "screenshot": "Toma una captura"}.get(op, "Usa el navegador")
+        action = request["action"]
+        words = self._DOING.get(action, "Usa la página")
+        if action == "keys":
+            return f"{words} {request.get('text', '')}"[:80]
+        seen = (self.agent_snapshots.get(request.get("conversation") or "sesion", {}).get(tab["id"]) or {}).get("elements") or {}
+        element = seen.get(request.get("ref") or "") or {}
+        name = " ".join(str(element.get("name") or element.get("role") or "").split())[:40]
+        return f"{words} «{name}»" if name and request.get("ref") else words
+
+    def _run(self, request, tab, script, then):
+        """Un guion en la página; sigue solo si la acción sigue viva y salió bien."""
+        def back(raw):
+            if request.get("done") or tab["id"] not in self._tabs:
+                return
+            try:
+                data = json.loads(raw) if isinstance(raw, str) else {}
+            except ValueError:
+                data = {}
+            if data.get("ok"):
+                then(data)
+            else:
+                self._fail(request, data)
+        tab["view"].page().runJavaScript(script, _WORLD, back)
+
+    def _fail(self, request, data):
+        self._complete(request, error=BrowserHostError(*browser_actions.explain(data)))
+
+    def _act(self, request, tab):
+        view, driver = tab["view"], tab["driver"]
+        action, ref, text, extra = request["action"], request.get("ref") or "", request.get("text") or "", request.get("extra") or {}
+        alive = lambda: not request.get("done") and tab["id"] in self._tabs and not tab["takeover"]
+        finish = lambda **more: QTimer.singleShot(more.pop("after", 700), lambda: self._finish_act(request, tab, more))
+        label = self._describe(request, tab)
+        zoom = view.zoomFactor()
+
+        def reach(target, then):
+            """Trae el elemento, lleva el puntero y vuelve a mirar: si se movió o lo taparon, no toca."""
+            def arrived(first):
+                def again(now):
+                    if alive():
+                        then(QPointF(now["x"] * zoom, now["y"] * zoom), now)
+                driver.travel(QPointF(first["x"] * zoom, first["y"] * zoom), label, lambda: alive() and self._run(
+                    request, tab, browser_actions.locate_js(target, scroll=False), again))
+            self._run(request, tab, browser_actions.locate_js(target), arrived)
+
+        if action in {"back", "forward"}:
+            getattr(view, action)()
+            finish()
+        elif action == "wait":
+            until = time.monotonic() + float(extra.get("seconds") or 2)
+            def look():
+                if not alive():
+                    return
+                tab["agent_until"] = time.monotonic() + 3
+                if not text:
+                    (finish(after=0) if time.monotonic() >= until else QTimer.singleShot(200, look))
+                    return
+                def seen(data):
+                    if data["found"] or time.monotonic() >= until:
+                        finish(after=0, found=data["found"])
+                    else:
+                        QTimer.singleShot(300, look)
+                self._run(request, tab, browser_actions.wait_js(text), seen)
+            look()
+        elif action == "select":
+            def choose(*_):
+                self._run(request, tab, browser_actions.select_js(ref, text), lambda d: finish(chosen=d["chosen"]))
+            reach(ref, choose) if view.isVisible() else choose()
+        elif action == "scroll" and ref:
+            self._run(request, tab, browser_actions.locate_js(ref), lambda d: (
+                driver.travel(QPointF(d["x"] * zoom, d["y"] * zoom), label, lambda: finish(after=150))
+                if view.isVisible() else finish(after=150)))
+        elif not view.isVisible():
+            # Panel cerrado por la persona: click y escribir siguen por el camino de siempre.
+            if action in {"click", "type"}:
+                self._run(request, tab, act_js(action, ref, text), lambda _d: finish(after=900))
+            else:
+                self._fail(request, {"error": "panel_hidden"})
+        elif action == "scroll":
+            def measured(d):
+                where = extra.get("where")
+                pixels = {"inicio": -d["y"], "fin": d["max"] - d["y"]}.get(
+                    where, d["h"] * 0.85 * float(extra.get("pages") or 1) * (-1 if where == "arriba" else 1))
+                driver.say(label)
+                driver.wheel(pixels * zoom)
+                def settled(before, tries=0):
+                    def now(n):
+                        if n["y"] != before and tries < 12:
+                            QTimer.singleShot(200, lambda: alive() and settled(n["y"], tries + 1))
+                        elif where in {"inicio", "fin"} and abs(n["y"] - (0 if where == "inicio" else n["max"])) > 40:
+                            self._run(request, tab, browser_actions.jump_js(where == "fin"), done)
+                        else:
+                            done(n)
+                    self._run(request, tab, browser_actions.SCROLL_STATE_JS, now)
+                done = lambda n: finish(after=0, scroll=f"{n['y']} de {n['max']} px")
+                QTimer.singleShot(400, lambda: alive() and settled(-1))
+            self._run(request, tab, browser_actions.SCROLL_STATE_JS, measured)
+        elif action == "hover":
+            reach(ref, lambda _point, _d: finish())
+        elif action in {"click", "dblclick"}:
+            reach(ref, lambda point, _d: (driver.click(point, double=action == "dblclick"), finish()))
+        elif action == "type":
+            def focused(data):
+                clean = text if data.get("multiline") else " ".join(text.splitlines())
+                driver.type(clean, lambda: self._run(
+                    request, tab, browser_actions.value_js(ref),
+                    lambda d: finish(after=250, value_ok=bool(d.get("gone")) or clean.strip() in str(d.get("value") or ""))), alive)
+            reach(ref, lambda point, _d: (driver.click(point), QTimer.singleShot(60, lambda: alive() and self._run(
+                request, tab, browser_actions.focus_js(ref), focused))))
+        elif action == "keys":
+            keys = browser_actions.parse_keys(text) or []
+            def press(active=None):
+                names = {name for name, _mods in keys}
+                if (active or {}).get("password") and names - {"Key_Tab", "Key_Escape", "Key_Return"}:
+                    self._fail(request, {"error": "password"})
+                    return
+                driver.say(label)
+                def each(rest):
+                    if not alive():
+                        return
+                    if rest:
+                        driver.key(*rest[0])
+                        QTimer.singleShot(40, lambda: each(rest[1:]))
+                    else:
+                        finish()
+                each(keys)
+            check = lambda *_: self._run(request, tab, browser_actions.ACTIVE_JS, press)
+            view.setFocus() if not ref else None
+            self._run(request, tab, browser_actions.focus_js(ref), check) if ref else check()
+        elif action == "drag":
+            target = extra.get("target") or ""
+            def taken(point, data):
+                if data.get("draggable"):
+                    self._run(request, tab, browser_actions.html_drag_js(ref, target), lambda d: finish(dropped=d["taken"]))
+                    return
+                driver.press(point)
+                self._run(request, tab, browser_actions.locate_js(target, scroll=False), lambda d: driver.travel(
+                    QPointF(d["x"] * zoom, d["y"] * zoom), label,
+                    lambda: (driver.release(QPointF(d["x"] * zoom, d["y"] * zoom)), finish(dropped=True))))
+            reach(ref, taken)
+        else:
+            self._fail(request, {})
+
+    def _finish_act(self, request, tab, more=None):
+        if request.get("done") or tab["id"] not in self._tabs:
             return
         view = tab["view"]
+        result = lambda: {"tab": tab["id"], "url": view.url().toString(), "blocked": tab.get("blocked", ""), **(more or {})}
         if tab["loading"]:
-            request["on_load"] = lambda ok: self._complete(
-                request, result={"tab": tab["id"], "url": view.url().toString()})
-            QTimer.singleShot(10000, lambda: self._complete(
-                request, result={"tab": tab["id"], "url": view.url().toString()}))
+            request["on_load"] = lambda ok: self._complete(request, result=result())
+            QTimer.singleShot(10000, lambda: self._complete(request, result=result()))
         else:
-            self._complete(request, result={"tab": tab["id"], "url": view.url().toString(),
-                                            "blocked": tab.get("blocked", "")})
+            self._complete(request, result=result())
 
     def _screenshot(self, request, tab):
         view = tab["view"]
@@ -736,6 +901,7 @@ class NavegadorPanel(QWidget):
                     view.page().runJavaScript(UNMASK_SENSITIVE_JS, _WORLD, lambda _r: None)
                     restore_selection()
                     return
+                tab["driver"].pointer.hide()    # el puntero es para la persona, no para la captura
                 pixmap = view.grab()
                 if pixmap.isNull() or pixmap.width() <= 0:
                     fail("BROWSER_SCREENSHOT_FAILED", "La vista no produjo imagen.")
