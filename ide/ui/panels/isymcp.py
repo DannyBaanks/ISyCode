@@ -817,7 +817,18 @@ class ISyMCPControlPanel(QWidget):
             return
         if not hook.get("enabled"):
             self.hook_preview.setPlainText("Hook desactivado; actívalo antes de ejecutarlo."); return
-        if not self._approve("Ejecutar hook", f"Evento {hook['event']} · matcher {hook['matcher']}\nComando exacto:\n{hook['command']}\n\nSe ejecuta una vez en el workspace, timeout 30 s, entorno mínimo y recibo. ¿Aprobar?"):
+        raw = str(hook.get("raw_command") or "")
+        shown = str(hook.get("command") or "")
+        if not raw or raw != shown:
+            self.hook_preview.setPlainText("Hook no ejecutable: el comando contiene datos redactados o supera 500 caracteres. Edítalo en su archivo fuente y vuelve a cargar.")
+            return
+        dialog = QMessageBox(self)
+        dialog.setWindowTitle("Ejecutar hook")
+        dialog.setTextFormat(Qt.TextFormat.PlainText)
+        dialog.setText(f"Evento {hook['event']} · matcher {hook['matcher']}\nComando exacto:\n{raw}\n\nSe ejecuta una vez en el workspace, timeout 30 s, entorno mínimo y recibo. ¿Aprobar?")
+        dialog.setStandardButtons(QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.Cancel)
+        dialog.setDefaultButton(QMessageBox.StandardButton.Cancel)
+        if dialog.exec() != QMessageBox.StandardButton.Yes:
             return
         self.hook_run_btn.setEnabled(False)
         self.hook_preview.setPlainText("Ejecutando hook aprobado…")
