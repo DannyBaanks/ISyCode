@@ -102,6 +102,23 @@ def command_tool(mode: str | None) -> dict:
     return {**COMMAND_TOOL, "function": function}
 
 
+def _workspace_program_sha256(root: Path, relative: str) -> str:
+    """Digest the approved workspace program through a no-follow fd (acf_7d50fc58)."""
+    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_CLOEXEC", 0)
+    fd = os.open(root / relative, flags)
+    digest = hashlib.sha256()
+    try:
+        info = os.fstat(fd)
+        if not stat.S_ISREG(info.st_mode):
+            raise ValueError("workspace program is not a regular file")
+        with os.fdopen(fd, "rb", closefd=False) as stream:
+            for chunk in iter(lambda: stream.read(1024 * 1024), b""):
+                digest.update(chunk)
+    finally:
+        os.close(fd)
+    return digest.hexdigest()
+
+
 def _no_symlinks(root: Path, relative: str) -> bool:
     current = root
     for part in relative.split("/"):
@@ -206,6 +223,9 @@ class CommandPreview:
     scope: str = "."
     max_stage_bytes: int = COMMAND_DEFAULT_STAGE_BYTES
     host_execution: bool = False
+    # acf_7d50fc58: bind the approved workspace program to its bytes, not just
+    # its path. None for system programs (not workspace-writable).
+    program_sha256: str | None = None
 
 
 _HOST_UNDO_IGNORE_DIRS = frozenset({
@@ -660,6 +680,9 @@ class CommandRunOwner:
         from isycode.rtk_integration import plan as rtk_plan
         rtk = rtk_plan(argv, program)
         identity = sandbox_backend.identity()
+        program_sha = None
+        if program.startswith("/workspace/"):
+            program_sha = _workspace_program_sha256(self.root, program[len("/workspace/"):])
         request = ActionRequest(
             "workspace.command.run", self.root, program,
             {"argv": argv, "program": program, "cwd": cwd, "timeout_s": timeout_s,
@@ -672,7 +695,8 @@ class CommandRunOwner:
                  if max_stage_bytes != COMMAND_DEFAULT_STAGE_BYTES else {}),
              **({"rtk": rtk} if rtk else {})},
             execution_owner="workspace_command")
-        return CommandPreview(request, argv, program, cwd, timeout_s, masks, scope, max_stage_bytes)
+        return CommandPreview(request, argv, program, cwd, timeout_s, masks, scope, max_stage_bytes,
+                              program_sha256=program_sha)
 
     def _scope_masks(self, scope: str) -> tuple[tuple[str, bool], ...]:
         # Always scan the entire workspace root so hardlinks inside a narrowed scope
@@ -977,6 +1001,23 @@ class CommandRunOwner:
         proc = None
         result = None
         try:
+            # acf_7d50fc58: the staged copy must match the approved bytes, or a
+            # program swapped between approval and staging would execute.
+            if preview.program_sha256 is not None:
+                staged_program = staging.root / preview.program.removeprefix("/workspace/")
+                flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_CLOEXEC", 0)
+                fd = os.open(staged_program, flags)
+                digest = hashlib.sha256()
+                try:
+                    if not stat.S_ISREG(os.fstat(fd).st_mode):
+                        raise OSError("the staged program is not a regular file")
+                    with os.fdopen(fd, "rb", closefd=False) as stream:
+                        for chunk in iter(lambda: stream.read(1024 * 1024), b""):
+                            digest.update(chunk)
+                finally:
+                    os.close(fd)
+                if digest.hexdigest() != preview.program_sha256:
+                    raise OSError("the workspace program changed after approval; command was not run")
             proc = await sandbox_backend.start(staging.root, preview.program, preview.argv,
                 preview.cwd, preview.masks, preview.timeout_s, executable=params['executable'],
                 identity=params.get('sandbox_identity'))
