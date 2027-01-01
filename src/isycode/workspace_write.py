@@ -37,6 +37,7 @@ from isycode.approvals import ActionApproval, ActionApprovalStore
 from isycode.security import ActionRequest
 from isycode.staging import remove_spill, spill_bytes
 from isycode.workspace_authority import WorkspaceAuthority
+from isycode.workspace_setup import state_root as _app_state_root
 from isycode.workspace_setup import state_root
 from isycode.winfs import VerifiedFS, is_link, use_verified_fs
 
@@ -411,6 +412,11 @@ class WorkspaceWriteOwner:
                 raise ValueError("path must name a file, not the workspace root")
             if any(WorkspaceReadSystembility.is_sensitive_name(part) for part in resolved.parts):
                 raise ValueError("sensitive paths cannot be written")
+            # acf_bf6ff90e: the effect ledger lives at a predictable private
+            # state path; a Flow model must not rewrite or reset it directly.
+            ledger_dir = (_app_state_root() / "effect-ledger").resolve(strict=False)
+            if ledger_dir == resolved or ledger_dir in resolved.parents:
+                raise ValueError("the effect ledger cannot be written directly")
             if resolved.name.casefold() in WRITE_PROTECTED_NAMES:
                 raise ValueError("workspace identity markers cannot be written")
             return resolved

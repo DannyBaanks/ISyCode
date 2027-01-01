@@ -423,6 +423,15 @@ class EffectLedger:
                 raise LedgerDenied("effect ledger is incomplete; mutations are stopped")
         if not isinstance(loaded["unique_paths"], list):
             raise LedgerDenied("effect ledger paths are unusable; mutations are stopped")
+        # acf_bf6ff90e: reject tampered counters instead of trusting stored
+        # values. A reset or negative ledger must stop mutations, not widen them.
+        if any(not isinstance(item, str) or not item or "\x00" in item
+               for item in loaded["unique_paths"]):
+            raise LedgerDenied("effect ledger paths are unusable; mutations are stopped")
+        if not (type(loaded["delete_ops"]) is int and 0 <= loaded["delete_ops"] <= MAX_DELETE_OPS):
+            raise LedgerDenied("effect ledger delete counter is unusable; mutations are stopped")
+        if not (type(loaded["churn_bytes"]) is int and 0 <= loaded["churn_bytes"] <= MAX_CHURN_BYTES):
+            raise LedgerDenied("effect ledger byte counter is unusable; mutations are stopped")
         return loaded
 
     def _write(self, state: dict) -> None:

@@ -473,3 +473,42 @@ def test_a_command_over_the_cap_is_not_promoted(tmp_path, monkeypatch):
     assert body["staging"]["promoted_count"] == 0
     assert (root / "app.py").read_text(encoding="utf-8") == "keep\n"
     assert "not promoted" in outcome.reason
+
+
+def test_tampered_counters_stop_mutations(tmp_path):
+    # acf_bf6ff90e: a ledger rewritten out-of-band (reset or negative counters)
+    # must fail closed, never widen the caps.
+    root = tmp_path / "ws"; root.mkdir()
+    state = tmp_path / "state"; state.mkdir()
+    ledger = _ledger(root, state)
+    with ledger.exclusive():
+        ledger._write({**ledger._fresh(), "unique_paths": ["a.txt"], "delete_ops": 3,
+                        "churn_bytes": 100, "touched_at": 1})
+    for tampered in (
+        {"delete_ops": -5, "churn_bytes": 100},
+        {"delete_ops": 0, "churn_bytes": -1},
+        {"delete_ops": True, "churn_bytes": 0},
+        {"delete_ops": 0, "churn_bytes": MAX_CHURN_BYTES + 1},
+        {"unique_paths": ["", "ok.txt"], "delete_ops": 0, "churn_bytes": 0},
+    ):
+        # An out-of-band writer replaces the ledger bytes directly.
+        state = json.loads(ledger.path.read_text(encoding="utf-8"))
+        state.update(tampered)
+        ledger.path.write_text(json.dumps(state), encoding="utf-8")
+        with pytest.raises(LedgerDenied):
+            with ledger.exclusive():
+                ledger._read()
+
+
+def test_flow_host_write_cannot_target_the_ledger_file(tmp_path, monkeypatch):
+    # acf_bf6ff90e: Flow grants host writes, but the ledger path is predictable
+    # private state and must stay unwritable by the model.
+    from isycode.workspace_setup import state_root
+    (tmp_path / "ws").mkdir()
+    authority = WorkspaceAuthority(tmp_path / "ws")
+    authority.set_mode("flow")
+    owner = WorkspaceWriteOwner(tmp_path / "ws", authority,
+                               ActionApprovalStore(), owner_id="agent")
+    ledger_path = state_root() / "effect-ledger" / "anything.json"
+    with pytest.raises(ValueError, match="effect ledger"):
+        owner.preview(str(ledger_path), "{}")
