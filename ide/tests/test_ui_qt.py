@@ -69,5 +69,5 @@ def test_tools_panel_records_events(qtbot):
                           "error_code": "", "evidence": {"actor": "CODER"}})
     assert panel.tree.topLevelItemCount() == 1
     item = panel.tree.topLevelItem(0)
-    assert item.text(0) == "[+/-] WRITE · Editar archivo"
+    assert item.text(0) == "[+/-] DIFF · Reemplazar código"
     assert item.text(1) in {"OK", "completado", "✓ completada"}

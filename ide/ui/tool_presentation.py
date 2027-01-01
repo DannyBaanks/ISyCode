@@ -5,6 +5,7 @@ policy, approval or evidence. Unknown/malformed payloads stay unknown.
 """
 from __future__ import annotations
 
+import difflib
 import json
 import shlex
 
@@ -84,13 +85,14 @@ TOOL_KINDS = {
                      "isycode_iphone_elements", "isycode_iphone_screenshot",
                      "isycode_subagent_list", "isycode_subagent_status",
                      "isycode_subagent_result"}),
-    "WRITE": ("[+/-]", {"write", "edit", "isycode_mkdir", "isycode_rmdir", "isycode_move_file",
-                         "isycode_delete_file", "isycode_isymem_note"}),
+    "WRITE": ("[+]", {"write", "isycode_mkdir", "isycode_move_file", "isycode_isymem_note"}),
+    "EDIT": ("[+>]", set()),  # edit con solo adiciones; ver classify_tool
+    "DIFF": ("[+/-]", {"isycode_rmdir", "isycode_delete_file"}),
     "CHAIN": ("[->]", {"isycode_mcp_chain"}),
     "PLAN": ("[#]", {"isycode_plan_view", "isycode_plan_propose", "isycode_plan_update"}),
     "MCP": ("[*]", {"isycode_mcp_execute", "isycode_motor"}),
 }
-KIND_ORDER = ("EXECUTE", "READ", "WRITE", "CHAIN", "PLAN", "MCP", "OTHER")
+KIND_ORDER = ("EXECUTE", "READ", "WRITE", "EDIT", "DIFF", "CHAIN", "PLAN", "MCP", "OTHER")
 
 
 def classify_tool(name, arguments=None):
@@ -101,6 +103,15 @@ def classify_tool(name, arguments=None):
         return "EXECUTE", "[>2]"
     if name == "isycode_mcp_execute" and str(args.get("tool") or "") == "executechain":
         return "CHAIN", "[->]"
+    if name == "edit":
+        # WRITE = archivo nuevo (write); EDIT = solo agrega lineas a uno
+        # existente; DIFF = reemplaza o borra codigo.
+        old, new = args.get("old"), args.get("new")
+        if isinstance(old, str) and isinstance(new, str) and len(new) > len(old):
+            ops = {op for op, *_ in difflib.SequenceMatcher(None, old, new, autojunk=False).get_opcodes()}
+            if ops <= {"equal", "insert"}:
+                return "EDIT", "[+>]"
+        return "DIFF", "[+/-]"
     for kind in KIND_ORDER[:-1]:
         icon, names = TOOL_KINDS[kind]
         if name in names or (kind == "EXECUTE" and str(name).startswith("local_")):
@@ -114,7 +125,7 @@ def tool_prefix(name, arguments=None):
 
 
 def compact_tool_summary(cards):
-    """One line: '1 [>] EXECUTE · 2 [=] READ · 3 [+/-] WRITE'."""
+    """One line: '1 [>] EXECUTE · 2 [=] READ · 1 [+] WRITE · 1 [+/-] DIFF'."""
     counts = {}
     for name, arguments in cards:
         kind, icon = classify_tool(name, arguments)
@@ -160,6 +171,8 @@ def present_tool(name, arguments, result=None):
     args = arguments if isinstance(arguments, dict) else {}
     directory = name == "project_tree" or (name == "glob" and isinstance(args.get("pattern"), str) and args["pattern"] in BROAD_GLOBS)
     title = "Árbol del proyecto" if directory else TITLES.get(name, compact(name, 60))
+    if name == "edit":
+        title = "Agregar líneas" if classify_tool(name, args)[0] == "EDIT" else "Reemplazar código"
     title = tool_prefix(name, args) + " · " + title
     path = compact(args.get("path", "."))
     if directory:

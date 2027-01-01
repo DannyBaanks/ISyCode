@@ -550,7 +550,23 @@ class ApprovalCard(QFrame):
         header.setContentsMargins(14, 10, 10, 10)
         header.setSpacing(8)
         self._header_row = header
-        title = _NameLabel("Ejecutar comando" if command else action if action else f"Editar {Path(file_target).name if not paths else file_target}")
+        added0, removed0 = _diff_counts(self.diff) if not command else (0, 0)
+        if command or action:
+            title_text = "Ejecutar comando" if command else action
+        elif self.tool_name in {"write", "edit"} or self.arguments.get("approval_kind") in {None, "files"}:
+            # WRITE nuevo / EDIT solo agrega / DIFF reemplaza o borra.
+            if "before_sha256" in self.arguments and self.arguments.get("before_sha256") is None:
+                title_text = f"[+] WRITE · Crear {Path(file_target).name if not paths else file_target}"
+            elif removed0:
+                title_text = f"[+/-] DIFF · Editar {Path(file_target).name if not paths else file_target}"
+            elif added0:
+                title_text = f"[+>] EDIT · Agregar a {Path(file_target).name if not paths else file_target}"
+            else:
+                kind, icon = classify_tool(self.tool_name, self.arguments)
+                title_text = f"{icon} {kind} · {Path(file_target).name if not paths else file_target}"
+        else:
+            title_text = f"Editar {Path(file_target).name if not paths else file_target}"
+        title = _NameLabel(title_text)
         title.setObjectName("approvalTitle")
         title.setToolTip(cwd if command else action or file_target)
         self._title_label = title
@@ -911,7 +927,7 @@ class ToolCard(QFrame):
         # At most 22 characters: it keeps its full width and the title gives way.
         self.status_label.setSizePolicy(QSizePolicy.Policy.Minimum, QSizePolicy.Policy.Preferred)
         top.addWidget(self.status_label)
-        self.expand_button = QPushButton("Ver diff ▸" if self.kind == "WRITE" else "Detalles ▸")
+        self.expand_button = QPushButton("Ver diff ▸" if self.kind in {"WRITE", "EDIT", "DIFF"} else "Detalles ▸")
         self.expand_button.setProperty("variant", "ghost")
         self.expand_button.setCursor(Qt.CursorShape.PointingHandCursor)
         self.expand_button.clicked.connect(self._toggle_expand)
@@ -995,7 +1011,7 @@ class ToolCard(QFrame):
         self._expanded = not self._expanded
         self.details.setVisible(self._expanded)
         self.console.setVisible(bool(self.console.text()) and not self._expanded)
-        self.expand_button.setText("Ocultar ▾" if self._expanded else "Ver diff ▸" if self.kind == "WRITE" else "Detalles ▸")
+        self.expand_button.setText("Ocultar ▾" if self._expanded else "Ver diff ▸" if self.kind in {"WRITE", "EDIT", "DIFF"} else "Detalles ▸")
 
     def set_result(self, success: bool, stdout: str = "", stderr: str = "", evidence: dict | None = None, *, cancelled: bool = False, error_code: str = "", returncode=None, presentation: dict | None = None, stdout_truncated=False, stderr_truncated=False) -> None:
         self._success = success
