@@ -654,7 +654,7 @@ class Agent:
         self.on_steer_applied = None
         self.steer_leftovers: list[str] = []
         self._steer_lock = threading.Lock()
-        self._pending_steers: list[str] = []
+        self._pending_steers: list[dict] = []
         self._tight_budget = 20_000 if context.compact_first else None
         self._writing_seconds = 0.0
         self._clock = time.monotonic
@@ -673,11 +673,12 @@ class Agent:
             return None
         return PlanQueueStore(self.ctx.working_dir)
 
-    def queue_steer(self, text: str) -> bool:
+    def queue_steer(self, text: str, attachments=None) -> bool:
         """Queue a mid-turn instruction; applied at the next step, never cancels.
 
         Con sesión guardada va a la cola persistente (panel Plan y cola):
         editar/reordenar/cancelar ahí cambia lo que de verdad se aplicará.
+        Adjuntos ya staged: la cola guarda rutas, nunca base64.
         """
         text = str(text).strip()
         if not text:
@@ -685,14 +686,15 @@ class Agent:
         store = self._plan_queue()
         if store is not None:
             try:
-                store.enqueue(self.ctx.session_id, text, kind="steer")
+                store.enqueue(self.ctx.session_id, text, kind="steer",
+                              attachments=attachments)
                 return True
             except ValueError:
                 return False
         with self._steer_lock:
             if len(self._pending_steers) >= 8:
                 return False
-            self._pending_steers.append(text)
+            self._pending_steers.append({"text": text, "attachments": list(attachments or [])})
         return True
 
     def waiting_steers(self) -> list[str]:
@@ -700,20 +702,35 @@ class Agent:
         stored = ([q["text"] for q in store.pending(self.ctx.session_id, "steer")]
                   if store is not None else [])
         with self._steer_lock:
-            return stored + list(self._pending_steers)
+            return stored + [q["text"] for q in self._pending_steers]
 
-    def drain_steers(self) -> list[str]:
+    def _drain_items(self) -> list[dict]:
         with self._steer_lock:
             pending, self._pending_steers = self._pending_steers, []
         return pending
 
+    def drain_steers(self) -> list[str]:
+        return [q["text"] for q in self._drain_items()]
+
     def _apply_steers(self) -> list[str]:
         store = self._plan_queue()
-        claimed = ([q["text"] for q in store.claim_steers(self.ctx.session_id)]
+        claimed = (store.claim_steers(self.ctx.session_id)
                    if store is not None else [])
-        applied = claimed + self.drain_steers()
-        for text in applied:
-            self.messages.append({"role": "user", "content": text})
+        items = claimed + self._drain_items()
+        applied = []
+        for item in items:
+            text = item["text"]
+            content = text
+            paths = [a["path"] if isinstance(a, dict) else a
+                     for a in item.get("attachments") or []]
+            if paths:
+                # Misma ruta que un turno normal: guía + token FlowSight,
+                # sin mandar la imagen cruda/base64 al proveedor.
+                from ..attachment_router import build_hidden_attachment_prompt
+                content += build_hidden_attachment_prompt(
+                    paths, workspace=Path(self.ctx.working_dir))
+            self.messages.append({"role": "user", "content": content})
+            applied.append(text)
             if self.on_steer_applied is not None:
                 try:
                     self.on_steer_applied(text)

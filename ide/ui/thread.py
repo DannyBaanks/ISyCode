@@ -129,22 +129,24 @@ class AgentWorker(QThread):
     def saved_turn_id(self) -> str:
         return self._service.turn_id
 
-    def queue_steer(self, text: str) -> bool:
+    def queue_steer(self, text: str, attachments=None) -> bool:
         """Steer from the GUI thread; persistente si hay sesión guardada."""
         if self._cancelled or not str(text).strip():
             return False
         if self._session_id:
             try:
                 self._controller.plan_queue_store.enqueue(
-                    self._session_id, str(text).strip(), kind="steer")
+                    self._session_id, str(text).strip(), kind="steer",
+                    attachments=attachments)
                 return True
             except ValueError:
                 return False
         if self._agent is not None:
-            return self._agent.queue_steer(text)
+            return self._agent.queue_steer(text, attachments=attachments)
         if len(self._early_steers) >= 8:
             return False
-        self._early_steers.append(str(text).strip())
+        self._early_steers.append({"text": str(text).strip(),
+                                   "attachments": list(attachments or [])})
         return True
 
     def waiting_steers(self) -> list[str]:
@@ -152,7 +154,8 @@ class AgentWorker(QThread):
         if self._session_id:
             return [q["text"] for q in self._controller.plan_queue_store.pending(
                 self._session_id, "steer")]
-        return self._agent.waiting_steers() if self._agent is not None else list(self._early_steers)
+        return (self._agent.waiting_steers() if self._agent is not None
+                else [q["text"] if isinstance(q, dict) else q for q in self._early_steers])
 
     def retry_now(self) -> bool:
         """Skip the reconnection wait if the provider did not ask for it."""
@@ -367,8 +370,11 @@ class AgentWorker(QThread):
             agent.on_reasoning = self._on_reasoning
             agent.on_usage = lambda event: self.usage_reported.emit(event)
             agent.steer_applied_hook = lambda text: self.steer_applied.emit(text)
-            for text in self._early_steers:
-                agent.queue_steer(text)
+            for item in self._early_steers:
+                if isinstance(item, dict):
+                    agent.queue_steer(item["text"], attachments=item.get("attachments"))
+                else:
+                    agent.queue_steer(item)
             self._early_steers = []
             stream = (self._service.run_agent(agent, self.prompt, attachments=self.attachments)
                       if self._session_id else agent.run(self.prompt))

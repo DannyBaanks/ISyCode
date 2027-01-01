@@ -571,7 +571,9 @@ class PlanColaPanel(QWidget):
         box = QVBoxLayout(card)
         box.setContentsMargins(8, 6, 8, 6)
         box.setSpacing(4)
-        head = QLabel(f"{QUEUE_ICONS[item['kind']]} {index + 1}. {_QUEUE_LABELS[item['kind']]} · {item['text']}")
+        atts = item.get("attachments") or []
+        att_text = (" · [adjunto: " + ", ".join(a.get("name", "archivo") for a in atts) + "]") if atts else ""
+        head = QLabel(f"{QUEUE_ICONS[item['kind']]} {index + 1}. {_QUEUE_LABELS[item['kind']]} · {item['text']}{att_text}")
         head.setWordWrap(True)
         box.addWidget(head)
         row = QHBoxLayout()

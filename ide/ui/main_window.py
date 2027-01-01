@@ -691,19 +691,54 @@ class MainWindow(QMainWindow):
             self.conversations_panel.search.setText(arg.strip())
             self.conversations_panel.search.setFocus()
 
+    def _stage_pending_attachments(self):
+        """Foto pegada/archivos del composer -> staged en disco (0600).
+
+        Devuelve (rutas, error). Si algo falla, el borrador conserva sus
+        adjuntos: nada se pierde ni se manda a medias.
+        """
+        pending = list(getattr(self.chat, "_pending_attachments", []) or [])
+        if not pending:
+            return [], ""
+        from core.attachment_router import stage_attachment
+        staged = []
+        try:
+            for att in pending:
+                if att.get("kind") == "bytes":
+                    staged.append(str(stage_attachment(
+                        self.controller.working_dir, raw_bytes=att["raw"],
+                        filename=att.get("name"))))
+                else:
+                    staged.append(str(stage_attachment(
+                        self.controller.working_dir, source_path=att["path"],
+                        filename=att.get("name"))))
+        except (OSError, ValueError, KeyError) as exc:
+            return [], str(exc)
+        self.chat.take_pending_attachments()
+        return staged, ""
+
     def _command_steer(self, arg=""):
         text = (arg or "").strip()
-        if not text:
+        if not text and not self.chat._pending_attachments:
             self.chat.add_system_message("Uso: /steer <instrucción para el siguiente paso>")
             return
+        text = text or "Revisa los archivos adjuntos."
         running = self._running_worker(self.controller.working_dir, self._session_id)
         if running is None:
             self._handle_prompt_submitted(text)
-        elif running.queue_steer(text):
+            return
+        staged, error = self._stage_pending_attachments()
+        if error:
+            self._restore_draft("/steer " + text)
+            self.chat.add_system_message(f"[!] Adjunto no válido: {error}. Quedó en el borrador.")
+            return
+        if running.queue_steer(text, attachments=staged or None):
             self._sync_plan_queue_ui()
         else:
             self._restore_draft("/steer " + text)
-            self.chat.add_system_message("Cola de steer llena (8); tu texto quedó en la caja.")
+            if staged:
+                self.chat.attach_files(staged)
+            self.chat.add_system_message("Cola de steer llena (8); tu texto y adjuntos quedaron en la caja.")
 
     def _command_queue(self, arg=""):
         """/queue <texto>: prompt del siguiente turno. Sin texto: panel."""
@@ -716,11 +751,19 @@ class MainWindow(QMainWindow):
                 "[>>] /queue necesita una conversación guardada; envía un mensaje primero. Tu texto quedó en la caja.")
             self._restore_draft("/queue " + text)
             return
+        staged, error = self._stage_pending_attachments()
+        if error:
+            self._restore_draft("/queue " + text)
+            self.chat.add_system_message(f"[>>] Adjunto no válido: {error}. Quedó en el borrador.")
+            return
         try:
-            self.controller.plan_queue_store.enqueue(self._session_id, text, kind="queue")
+            self.controller.plan_queue_store.enqueue(
+                self._session_id, text, kind="queue", attachments=staged or None)
         except ValueError as exc:
             self._restore_draft("/queue " + text)
-            self.chat.add_system_message(f"[>>] {exc}; tu texto quedó en la caja.")
+            if staged:
+                self.chat.attach_files(staged)
+            self.chat.add_system_message(f"[>>] {exc}; tu texto y adjuntos quedaron en la caja.")
             return
         self._sync_plan_queue_ui()
         running = self._running_worker(self.controller.working_dir, self._session_id)
@@ -811,7 +854,11 @@ class MainWindow(QMainWindow):
             except ValueError:
                 pending = []
         self.panel_bar.set_nav_badge("Plan y cola", len(pending))
-        self.chat.set_steer_queue([q["text"] for q in pending if q["kind"] == "steer"])
+        self.chat.set_steer_queue([
+            q["text"] + (" [adjunto: " + ", ".join(
+                a.get("name", "archivo") for a in q.get("attachments") or []) + "]"
+                if q.get("attachments") else "")
+            for q in pending if q["kind"] == "steer"])
         self._sync_plan_approved_banner()
 
     def _dispatch_queued_prompt(self, item_id=""):
@@ -827,7 +874,8 @@ class MainWindow(QMainWindow):
             self._sync_plan_queue_ui()
             return False
         self._sync_plan_queue_ui()
-        self._start_agent(item["text"])
+        self._start_agent(item["text"], attachments=[
+            a["path"] for a in item.get("attachments") or []] or None)
         if not self._running_worker(self.controller.working_dir, self._session_id):
             # No arrancó (sin modelo, Git ocupado…): no se pierde el prompt.
             self.controller.plan_queue_store.restore_queue(self._session_id, item["id"])
@@ -1208,11 +1256,6 @@ class MainWindow(QMainWindow):
                               "Quita algunos o mándalos en dos mensajes.")
             return
         if mentions:
-            running = self._running_worker(self.controller.working_dir, self._session_id)
-            if running is not None:
-                self._keep_unsent(prompt, "Con el agente trabajando no se pueden adjuntar archivos con @. "
-                                  "Tu texto sigue aquí: mándalo cuando termine.")
-                return
             pending = {str(Path(a.get("path", "")).resolve())
                        for a in self.chat._pending_attachments if a.get("path")}
             fresh = [p for p in paths if p not in pending]
@@ -3094,7 +3137,7 @@ class MainWindow(QMainWindow):
             self.model_ping_button.setVisible(not compact_text and not self.chat._compact)
             self.model_ping_badge.setVisible(False)  # ms solo en Conexiones
 
-    def _start_agent(self, prompt: str, *, compact_first: bool = False, resent: bool = False, gus=None) -> None:
+    def _start_agent(self, prompt: str, *, compact_first: bool = False, resent: bool = False, gus=None, attachments=None) -> None:
         if self.controller.working_dir.resolve() in {Path.home().resolve(), Path("/")}:
             self.chat.input.setPlainText(prompt)
             self.chat.add_system_message("Abre una carpeta concreta como proyecto (Ctrl+O) antes de enviar. La carpeta personal y la raíz del sistema no se exponen al modelo como proyecto.")
@@ -3113,21 +3156,26 @@ class MainWindow(QMainWindow):
             self.chat.input.setPlainText(prompt)
             self.chat.add_system_message(str(exc))
             return
-        if review and (running is not None or self.chat._pending_attachments):
+        if review and (running is not None or self.chat._pending_attachments or attachments):
             self.chat.input.setPlainText(prompt)
             self.chat.add_system_message("Envía la revisión en un turno propio, sin adjuntos. Conservé el borrador.")
             return
         if running is not None:
-            if self.chat._pending_attachments:
-                self.chat.input.setPlainText(prompt)
-                self.chat.add_system_message("Espera a que termine el turno para enviar adjuntos. Los conservé en el borrador.")
-                return
             # Steer like the TUI: queue it for the next step, never cancel.
-            if running.queue_steer(prompt):
+            # La foto pegada viaja staged; la cola guarda rutas, no base64.
+            staged, error = self._stage_pending_attachments()
+            if error:
+                self.chat.input.setPlainText(prompt)
+                self.chat.add_system_message(f"[!] Adjunto no válido: {error}. Quedó en el borrador.")
+                return
+            staged = list(attachments or []) + staged
+            if running.queue_steer(prompt, attachments=staged or None):
                 self._sync_plan_queue_ui()
             else:
                 self.chat.input.setPlainText(prompt)
-                self.chat.add_system_message("Cola de steer llena (8); tu texto quedó en la caja.")
+                if staged:
+                    self.chat.attach_files(staged)
+                self.chat.add_system_message("Cola de steer llena (8); tu texto y adjuntos quedaron en la caja.")
             return
         if self._provider_replacement_required:
             self.chat.input.setPlainText(prompt)
@@ -3149,6 +3197,13 @@ class MainWindow(QMainWindow):
             self.chat.input.setPlainText(prompt)
             self.chat.add_system_message(str(exc))
             self.open_providers()
+            return
+        staged_pending, stage_error = self._stage_pending_attachments()
+        if stage_error:
+            self.chat.input.setPlainText(prompt)
+            if attachments:
+                self.chat.attach_files(list(attachments))
+            self.chat.add_system_message(f"[!] Adjunto no válido: {stage_error}. Quedó en el borrador.")
             return
         creating = self._session_id is None
         if creating:
@@ -3172,19 +3227,7 @@ class MainWindow(QMainWindow):
         self._tool_cards.clear()
 
         self._last_prompt = prompt
-        pending_atts = self.chat.take_pending_attachments() if hasattr(self.chat, "take_pending_attachments") else []
-        staged_attachments: list[str] = []
-        if pending_atts:
-            from core.attachment_router import stage_attachment
-            for att in pending_atts:
-                try:
-                    if att.get("kind") == "bytes":
-                        staged = stage_attachment(self.controller.working_dir, raw_bytes=att["raw"], filename=att.get("name"))
-                    else:
-                        staged = stage_attachment(self.controller.working_dir, source_path=att["path"], filename=att.get("name"))
-                    staged_attachments.append(str(staged))
-                except (OSError, ValueError):
-                    continue
+        staged_attachments = list(attachments or []) + staged_pending
         self._total_tokens_estimated += max(1, len(prompt) // 4)
         self._update_context_meter(self._total_tokens_estimated)
         if resent:

@@ -73,7 +73,7 @@ class FakeWorker(QObject):
     def start(self):
         self._running = True
 
-    def queue_steer(self, text):
+    def queue_steer(self, text, attachments=None):
         if self._cancelled or not self._running:
             return False
         self.steers.append(text)
