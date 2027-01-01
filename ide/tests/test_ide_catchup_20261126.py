@@ -109,7 +109,9 @@ def test_isymcp_hub_replaces_cambios_and_obsidian_isymem_graph_loads(qtbot, tmp_
     # Left nav has ISyMCP Hub instead of redundant Cambios
     assert "ISyMCP" in win.panel_bar.nav_buttons
     assert "Cambios" not in win.panel_bar.nav_buttons
-    assert win.isymcp_panel.tabs.count() == 3
+    tabs = win.isymcp_panel.tabs
+    assert [tabs.tabText(i) for i in range(tabs.count())] == [
+        "Servidores MCP", "Skills", "Hooks", "Memoria", "Conectores"]
     assert win.isymcp_panel.conn_table.rowCount() >= 6
 
     # Obsidian isymem graph loaded nodes & edges

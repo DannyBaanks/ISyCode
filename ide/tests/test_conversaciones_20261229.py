@@ -92,10 +92,13 @@ def test_the_name_and_the_result_of_a_card_can_be_seen(chat, qtbot, width):
     good.set_result(True, "")
     bad = chat.add_tool_call("read", {"path": "no.py"})
     bad.set_result(False, "", "no está", error_code="FILE_NOT_FOUND")
+    assert not good.isVisible() and not bad.isVisible()
+    chat._streaming_bubble.tools_toggle.click()
     approval = chat.add_approval_card("uno", "edit", {"path": "app.py"}, DIFF)
+    qtbot.waitUntil(lambda: good.isVisible() and bad.isVisible())
     qtbot.wait(60)
     for label, text in ((approval._title_label, "Editar app.py"), (good.status_label, "✓ completada"),
-                        (bad.status_label, "✗ Falló"), (good.header_label, "Editar archivo")):
+                        (bad.status_label, "✗ Falló"), (good.header_label, "[+/-] WRITE · Editar archivo")):
         assert label.text() == text
         assert label.visibleRegion().boundingRect().width() >= label.fontMetrics().horizontalAdvance(text)
 
@@ -318,7 +321,7 @@ def test_reopening_shows_the_same_cards_as_live(window, qtbot):
     window._resume_session(session)
     cards = [card for bubble in answers(window) for card in bubble._tool_cards]
     assert [(c.header_label.text(), c.args_label.text(), c.status_label.text()) for c in cards] == [
-        ("Editar archivo", "Archivo: app.py · cambio aplicado", "✓ completada")]
+        ("[+/-] WRITE · Editar archivo", "Archivo: app.py · cambio aplicado", "✓ completada")]
     details = cards[0].detail_area.toPlainText()
     assert '"stdout"' not in details and "accion" not in details and "Buenas" in details
 

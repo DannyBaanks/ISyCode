@@ -653,7 +653,8 @@ class ApprovalCard(QFrame):
         base_label = QLineEdit(f"SHA-256 {'del ejecutable' if command else 'de la base'}: {base or ('varias bases en el diff' if paths else 'archivo nuevo')}")
         base_label.setReadOnly(True)
         theme.set_role(base_label, "mono")
-        base_label.setVisible(not action)
+        if action:
+            base_label.hide()   # never show() here: without a parent yet it would open a window of its own
         technical_layout.addWidget(base_label)
         if command:
             argv_label = QLabel("Argumentos: " + (json.dumps(argv, ensure_ascii=False) if isinstance(argv, (list, dict)) else str(argv)))

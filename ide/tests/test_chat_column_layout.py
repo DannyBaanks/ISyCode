@@ -55,6 +55,8 @@ def test_tool_and_recovery_cards_align_with_composer(qapp, width, height):
             card = panel.add_tool_call("bash", {"command": COMMAND})
             card.set_result(True, stdout=OUTPUT)
             cards.append(card)
+        assert not cards[-1].isVisible()
+        panel._streaming_bubble.tools_toggle.click()
         recovery = panel.add_recovery_card(
             "Error en el turno del agente",
             "AGENT_INTERNAL_ERROR · https://github.com/DannyBaanks/ISyCode/actions/"
@@ -62,6 +64,7 @@ def test_tool_and_recovery_cards_align_with_composer(qapp, width, height):
             [("Reintentar mismo modelo", lambda: None)],
         )
         QTest.qWait(200)
+        assert cards[-1].isVisible()
         composer = _edges(panel, panel.composer_box)
         # Same centred column: identical left and right edges, never wider.
         assert _edges(panel, cards[-1]) == composer
