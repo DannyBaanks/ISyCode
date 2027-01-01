@@ -104,7 +104,8 @@ def test_turno_429_encadena_key2_sin_error_al_usuario(broker, tmp_path):
 
 def _turno_banco(broker, tmp_path, script, keys=3):
     from tests.test_swarm2_core import _make_agent, _SequenceProvider
-    reg = ProviderRegistry(broker, config_path=tmp_path / "config.yaml")
+    # _make_agent crea su propio config.yaml. Mantener separado el banco real.
+    reg = ProviderRegistry(broker, config_path=tmp_path / "bank.yaml")
     reg.add("mock", "openai", "modelo-fake", endpoint="https://example.invalid/v1",
             auth="api_key", key_chain=True,
             api_keys={i: f"fake-key-{i}" for i in range(1, keys + 1)})
@@ -147,3 +148,31 @@ def test_reasoning_previo_no_rota_para_no_duplicar(broker, tmp_path):
     with pytest.raises(Exception):
         asyncio.run(_collect(agent.run("hola")))
     assert len(seen) == 1 and real.secret_broker.rotations == []
+
+
+def test_429_tras_razonar_rota_sin_repetir_y_persiste_agotamiento(broker, tmp_path):
+    from core.agent.providers.base import ProviderError, ProviderEvent
+    from tests.test_swarm2_core import _collect
+
+    async def limit(n, provider):
+        for part in (["abc"] if n == 1 else ["a", "bc", "def"]):
+            yield ProviderEvent("reasoning", part)
+        raise http_failure(provider.config, 429, {}, b"{}")
+
+    reg, real, seen, agent = _turno_banco(broker, tmp_path, limit)
+    chunks = []
+    agent.on_reasoning = chunks.append
+    with pytest.raises(Exception) as error:
+        asyncio.run(asyncio.wait_for(_collect(agent.run("hola")), 5))
+    assert error.value.kind == "rate"
+    assert seen == [f"Bearer fake-key-{i}" for i in (1, 2, 3)]
+    assert "".join(chunks) == "abcdef"
+    assert reg.list()["mock"]["key_exhausted"] == [1, 2, 3]
+    with pytest.raises(ProviderError, match="Reactivar"):
+        reg.get("mock")
+    assert reg.active_key("mock") is None
+    assert "Reactivar" in str(error.value)
+    with pytest.raises(ProviderError, match="Reactivar"):
+        reg.from_config(real.config)
+    reg.reset_key_bank("mock")
+    assert reg.get("mock").secret_broker.current_slot == 1

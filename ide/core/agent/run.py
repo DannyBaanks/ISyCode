@@ -1,7 +1,7 @@
 """Agent loop - OpenCode style with IsyVM execution semantics."""
 
 from __future__ import annotations
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import AsyncIterator, Optional
 import asyncio
 import uuid
@@ -27,7 +27,7 @@ from ..mincmd import (PROJECT_BOOTSTRAP, compact_history, compact_payload, conte
                       count_ephemeral_images, scrub_ephemeral_images, translate as translate_root)
 from ..token_usage import compact_tokens, normalize_usage
 from . import repeats
-from .providers.failures import RETRY_OFFSETS, RETRY_WINDOW, failure_kind, retry_wait, wait_text
+from .providers.failures import ProviderHTTPError, RETRY_OFFSETS, RETRY_WINDOW, failure_kind, retry_wait, wait_text
 from .providers.pace import PACE
 
 #: How each protocol says that the answer ran out of output tokens.
@@ -895,6 +895,8 @@ class Agent:
         chosen = self.ctx.provider_config or getattr(self._get_provider(), "config", None)
         tools = None if final_only or getattr(chosen, "supports_tools", True) is False else self._available_tools()
         attempts, shortened, first_failure = 0, False, None
+        reasoning_prefix = ""
+        replay = ""
         while True:
             provider = self._get_provider()
             config = getattr(provider, "config", None)
@@ -914,6 +916,20 @@ class Agent:
                         heard = True
                     if first is None and event.kind != "completed":
                         first = time.monotonic()
+                    if event.kind == "reasoning":
+                        # Una key nueva puede repetir el prefijo con otros cortes de streaming.
+                        if replay:
+                            common = 0
+                            for previous, current in zip(replay, event.text):
+                                if previous != current:
+                                    break
+                                common += 1
+                            replay = replay[common:] if common == len(event.text) else ""
+                            if common == len(event.text):
+                                continue
+                            event = replace(event, text=event.text[common:])
+                        if len(reasoning_prefix) < 32000:
+                            reasoning_prefix += event.text[:32000 - len(reasoning_prefix)]
                     if event.kind == "text":
                         said.append(event.text)
                     elif event.kind == "completed":
@@ -931,17 +947,27 @@ class Agent:
                 # Banco de keys: 401/403/429-TPM/cuota con encadenado rota en
                 # silencio a la siguiente key y reintenta la MISMA peticion.
                 # El error solo se manda cuando se acaban todas las keys.
-                # Con texto o reasoning ya recibido no se rota: repetir duplicaria.
+                # Ante TPM, conserva la salida parcial y cambia de clave sin esperar.
                 creds = getattr(provider, "secret_broker", None)
                 rotate = getattr(creds, "rotate", None)
-                if rotate is not None and not heard:
+                if rotate is not None and (not heard or kind == "rate"):
                     new_slot = rotate(kind)
                     if new_slot is None and creds.bank_exhausted(kind):
                         # Banco agotado: error ya, sin reconexion de 3 min
                         # reintentando con la ultima key agotada.
                         self.messages = scrub_ephemeral_images(self.messages)
+                        if isinstance(exc, ProviderHTTPError):
+                            raise ProviderHTTPError(
+                                exc.code, f"Banco de claves agotado (HTTP {exc.status}). "
+                                "Usa Reactivar todas en Proveedores o guarda otra clave.",
+                                status=exc.status, kind=kind, wait=exc.wait) from exc
                         raise
                     if new_slot is not None:
+                        self.messages = scrub_ephemeral_images(self.messages)
+                        if not exact and "".join(said).strip():
+                            self.messages.append({"role": "assistant", "content": "".join(said)[-12000:]})
+                            self.messages.append({"role": "user", "content": "[host] Continúa desde ahí, sin repetir lo ya dicho."})
+                        replay = reasoning_prefix
                         who = config.name if config else "El proveedor"
                         self._report_progress("retrying", note=(
                             f"{who}: Key {creds.rotations[-1][0]} agotada ({kind}); "

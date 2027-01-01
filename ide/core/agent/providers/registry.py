@@ -11,7 +11,7 @@ from urllib.parse import urlsplit
 
 import yaml
 
-from .base import ProviderConfig, BaseProvider
+from .base import ProviderConfig, BaseProvider, ProviderError
 from .openai import OpenAIProvider
 from .anthropic import AnthropicProvider
 from .google import GoogleProvider
@@ -81,7 +81,11 @@ class _TurnCredentials:
         """Avanza a la siguiente key del banco; None si no hay o no encadena."""
         if not self._chain or kind not in KEY_ROTATE_KINDS:
             return None
+        if not self._slots:
+            return None
         if self._index + 1 >= len(self._slots):
+            if self._on_rotate is not None:
+                self._on_rotate(self._name, self.current_slot, kind, None)
             return None
         exhausted = self._slots[self._index][0]
         self._index += 1
@@ -287,11 +291,18 @@ class ProviderRegistry:
             raise ValueError("Usa el conector restringido claude-subscription o Anthropic API; el transporte Claude legado está deshabilitado.")
         if config.provider_type in SUBSCRIPTION_ENDPOINTS:
             return SubscriptionProvider(config, None)
-        order = [config.key_active] + [s for s in (1, 2, 3) if s != config.key_active]
+        # Un turno en cola puede haber capturado la configuración antes de otro 429.
+        bank = self.list().get(config.name, {}) if config.key_chain else {}
+        active = bank.get("key_active", config.key_active)
+        exhausted = bank.get("key_exhausted", config.key_exhausted)
+        order = [active] + [s for s in (1, 2, 3) if s != active]
         slots = [(s, self.secret_broker.get_slot(config.name, s)) for s in order
-                 if s not in config.key_exhausted]
+                 if s not in exhausted]
         slots = [(s, k) for s, k in slots if k]
-        if not slots:  # todas agotadas: la activa igual se intenta y el error es real
+        if not slots and config.key_chain and exhausted:
+            raise ProviderError("KEY_BANK_EXHAUSTED",
+                                "Banco de claves agotado. Usa Reactivar todas en Proveedores o guarda una clave nueva.")
+        if not slots:
             key = self.secret_broker.get_slot(config.name, config.key_active)
             slots = [(config.key_active, key)] if key else []
         credentials = _TurnCredentials(
@@ -307,7 +318,9 @@ class ProviderRegistry:
             if not isinstance(cfg, dict):
                 return
             exhausted = sorted({*(cfg.get("key_exhausted") or []), exhausted_slot})
-            cfg["key_exhausted"], cfg["key_active"] = exhausted, new_slot
+            cfg["key_exhausted"] = exhausted
+            if new_slot is not None:
+                cfg["key_active"] = new_slot
             self._save_config()
 
     def reset_key_bank(self, name):
@@ -322,6 +335,14 @@ class ProviderRegistry:
     def active_key(self, name):
         cfg = self.list().get(name, {})
         slot = cfg.get("key_active", 1)
+        if cfg.get("key_chain"):
+            exhausted = cfg.get("key_exhausted", ())
+            for index in dict.fromkeys((slot, 1, 2, 3)):
+                if index not in exhausted:
+                    key = self.secret_broker.get_slot(name, index)
+                    if key:
+                        return key
+            return None
         return self.secret_broker.get_slot(name, slot) or self.secret_broker.get(name)
 
     def has_key(self, name: str) -> bool:
