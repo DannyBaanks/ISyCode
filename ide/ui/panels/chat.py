@@ -52,7 +52,7 @@ from ..icons import icon, model_icon
 from ..motion import motion
 from ..scenery import FaroCover, ProjectBay
 from ..tool_details import command_line, console_html, details_html
-from ..tool_presentation import KIND_ORDER, classify_tool, compact_tool_summary, present_tool
+from ..tool_presentation import KIND_ORDER, classify_tool, compact_kinds, present_tool
 
 
 _CODE_BLOCK = re.compile(r"<pre><code[^>]*>(.*?)</code></pre>", re.DOTALL)
@@ -884,6 +884,8 @@ CONSOLE_LINES = 6   # of the output, on the card itself
 class ToolCard(QFrame):
     """Compact tool-call card with expandable details."""
 
+    kind_changed = Signal()
+
     def __init__(self, tool_name: str, arguments: dict, parent=None):
         super().__init__(parent)
         self.setObjectName("toolCard")
@@ -1017,7 +1019,13 @@ class ToolCard(QFrame):
         self._success = success
         self._result = stdout or stderr
         self.setProperty("state", "cancelled" if cancelled else "ok" if success else "fail")
+        kind, icon = classify_tool(self._tool_name, self._arguments, evidence)
+        if kind != self.kind:
+            self.kind, self.kind_icon = kind, icon
+            self.kind_changed.emit()
+            presentation = None
         view = presentation or present_tool(self._tool_name, self._arguments, {
+            "evidence": evidence,
             "success": success, "stdout": stdout, "stderr": stderr,
             "error_code": "CANCELLED" if cancelled else error_code, "returncode": returncode})
         self._present(view, "warn" if cancelled else "ok" if success else "err")
@@ -1504,7 +1512,7 @@ class StreamingAssistantBubble(QFrame):
         ok = sum(1 for c in self._tool_cards if c._success and c._result is not None)
         fail = sum(1 for c in self._tool_cards if not c._success and c._result is not None)
         arrow = "▾" if self.tools_box.isVisible() else "▸"
-        compact = compact_tool_summary([(c._tool_name, c._arguments) for c in self._tool_cards])
+        compact = compact_kinds((c.kind, c.kind_icon) for c in self._tool_cards)
         summary = f"{arrow} {n} paso{'s' if n != 1 else ''} de herramientas"
         if ok or fail:
             parts = []
@@ -1602,10 +1610,17 @@ class StreamingAssistantBubble(QFrame):
         self.copy_btn.setText("Copiado ✓")
         self._copy_timer.start(1500)
 
+    def _tool_kind_changed(self):
+        if self._tool_filter and not any(c.kind == self._tool_filter for c in self._tool_cards):
+            self._tool_filter = None
+        self._apply_tool_filter()
+        self._refresh_tools_toggle_label()
+
     def add_tool_card(self, tool_name: str, arguments: dict) -> ToolCard:
         card = ToolCard(tool_name, arguments, self)
         self.tools_container.addWidget(card)
         self._tool_cards.append(card)
+        card.kind_changed.connect(self._tool_kind_changed)
         self._apply_tool_filter()
         self._refresh_tools_toggle_label()
         return card

@@ -97,7 +97,7 @@ TOOL_KINDS = {
 KIND_ORDER = ("EXECUTE", "READ", "WRITE", "EDIT", "DIFF", "CHAIN", "PLAN", "MCP", "OTHER")
 
 
-def classify_tool(name, arguments=None):
+def classify_tool(name, arguments=None, evidence=None):
     """Return (kind, ascii_icon) for the compact summary/filter row."""
     args = arguments if isinstance(arguments, dict) else {}
     command = str(args.get("command") or "")
@@ -105,6 +105,16 @@ def classify_tool(name, arguments=None):
         return "EXECUTE", "[>_2]"
     if name == "isycode_mcp_execute" and str(args.get("tool") or "") == "executechain":
         return "CHAIN", "[o-o]"
+    if name == "write":
+        proposal = (evidence or {}).get("proposal") or args
+        if isinstance(proposal, dict) and proposal.get("before_sha256"):
+            before, after = proposal.get("before"), args.get("content")
+            if isinstance(before, str) and isinstance(after, str) and len(after) > len(before):
+                # Solo inserciones si todas las líneas originales siguen en orden.
+                remaining = iter(after.splitlines())
+                if all(line in remaining for line in before.splitlines()):
+                    return "EDIT", "[|=>]"
+            return "DIFF", "[|=~]"
     if name == "edit":
         # WRITE = archivo nuevo (write); EDIT = solo agrega lineas a uno
         # existente; DIFF = reemplaza o borra codigo.
@@ -128,9 +138,12 @@ def tool_prefix(name, arguments=None):
 
 def compact_tool_summary(cards):
     """One line: '1 [>_] EXECUTE · 2 [O-] READ · 1 [|=+] WRITE · 1 [|=~] DIFF'."""
+    return compact_kinds(classify_tool(name, arguments) for name, arguments in cards)
+
+
+def compact_kinds(kinds):
     counts = {}
-    for name, arguments in cards:
-        kind, icon = classify_tool(name, arguments)
+    for kind, icon in kinds:
         prev_count, prev_icon = counts.get(kind, (0, icon))
         # Keep the [>_2] marker when any EXECUTE in the group ran via bash2.
         counts[kind] = (prev_count + 1, "[>_2]" if "[>_2]" in (prev_icon, icon) else icon)
@@ -173,9 +186,10 @@ def present_tool(name, arguments, result=None):
     args = arguments if isinstance(arguments, dict) else {}
     directory = name == "project_tree" or (name == "glob" and isinstance(args.get("pattern"), str) and args["pattern"] in BROAD_GLOBS)
     title = "Árbol del proyecto" if directory else TITLES.get(name, compact(name, 60))
-    if name == "edit":
-        title = "Agregar líneas" if classify_tool(name, args)[0] == "EDIT" else "Reemplazar código"
-    title = tool_prefix(name, args) + " · " + title
+    kind, icon = classify_tool(name, args, (result or {}).get("evidence"))
+    if kind in {"EDIT", "DIFF"}:
+        title = "Agregar líneas" if kind == "EDIT" else "Reemplazar código"
+    title = f"{icon} {kind} · {title}"
     path = compact(args.get("path", "."))
     if directory:
         subject = "Carpeta: " + ("raíz del proyecto" if path in {".", ""} else path)

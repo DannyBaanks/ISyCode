@@ -34,3 +34,29 @@ def test_filtros_y_aprobacion(qapp=None):
     assert card2._title_label.text().startswith('[|=+] WRITE')
     card3=ApprovalCard('3','edit',{'path':'a.py','before_sha256':'abc'},'--- a/a.py\n+++ b/a.py\n@@ -1 +1,2 @@\n x=1\n+y=2')
     assert card3._title_label.text().startswith('[|=>] EDIT')
+
+
+@pytest.mark.parametrize("before,after,expected", [
+    (None, "x", "WRITE"), ("a = 1", "b = 2", "DIFF"),
+    ("a\nc", "a\nb\nc", "EDIT"), ("a\nb", "b", "DIFF"),
+])
+def test_write_se_clasifica_con_recibo_real(tmp_path, before, after, expected):
+    from PySide6.QtWidgets import QApplication
+    from core.proposals import ProposalService
+    from ui.panels.chat import StreamingAssistantBubble
+    app = QApplication.instance() or QApplication([])
+    if before is not None:
+        (tmp_path / "demo.py").write_text(before)
+    args = {"path": "demo.py", "content": after}
+    service = ProposalService(tmp_path)
+    proposal = service.prepare("write", args)
+    receipt = service.apply(proposal)
+    evidence = {"proposal": {**receipt, "before": proposal.before}}
+    bubble = StreamingAssistantBubble()
+    card = bubble.add_tool_card("write", args)
+    bubble.add_tool_card("read", {"path": "demo.py"})
+    card.set_result(True, evidence=evidence)
+    assert card.kind == expected
+    assert expected in card.header_label.text()
+    assert expected in bubble.tools_toggle.toolTip()
+    assert expected in bubble.tool_filter_buttons[expected].text()

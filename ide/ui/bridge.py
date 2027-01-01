@@ -93,7 +93,7 @@ class ObservableAgent(Agent):
             "evidence": evidence,
             "project_view": discovery,
             "presentation": present_tool(tool_call.name, tool_call.arguments, {
-                "success": result.success, "stdout": result.stdout, "stderr": result.stderr,
+                "success": result.success, "stdout": result.stdout, "stderr": result.stderr, "evidence": evidence,
                 "returncode": result.returncode, "error_code": result.error_code}),
         })
         return result
