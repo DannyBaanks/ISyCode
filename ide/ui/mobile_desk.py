@@ -14,6 +14,7 @@ from pathlib import Path
 from PySide6.QtCore import QObject, Qt, QThread, Signal
 
 from core import mobile_tailscale as tailscale
+from core.attachment_router import stage_attachment
 from core.conversations import ConversationStore
 from core.mobile_api import MobileApi
 from core.mobile_link import Devices, LinkError, MobileLink
@@ -286,15 +287,17 @@ class MobileDesk(QObject):
                 worker.cancel()
         self._here(halt)
 
-    def send(self, folder: str, session: str, text: str, provider: str = "", model: str = "") -> str:
-        return self._here(lambda: self._send(Path(folder).resolve(), session, text, provider, model), 20)
+    def send(self, folder: str, session: str, text: str, provider: str = "", model: str = "", files=()) -> str:
+        return self._here(lambda: self._send(Path(folder).resolve(), session, text, provider, model, files), 20)
 
-    def _send(self, folder: Path, session: str, text: str, provider: str, model: str) -> str:
+    def _send(self, folder: Path, session: str, text: str, provider: str, model: str, files) -> str:
         window = self.window
         if folder in {Path.home().resolve(), Path("/")}:
             raise LinkError(409, "La carpeta personal no se abre como proyecto. Elige otra en la PC.")
         running = window._running_worker(folder, session)
         if running is not None:
+            if files:
+                raise LinkError(409, "Mientras el agente trabaja solo recibe texto. Manda el archivo cuando termine.")
             if not running.queue_steer(text):
                 raise LinkError(409, "Ya hay 8 mensajes esperando. Espera a que el agente lea alguno.")
             if window._is_current_worker(running):
@@ -323,7 +326,7 @@ class MobileDesk(QObject):
         if config.provider_type == "claude":
             raise LinkError(409, "Esa conexión de Claude ya no se usa. Elige otra.")
         if on_screen:
-            self._send_on_screen(text, provider, model)
+            self._send_on_screen(text, provider, model, files)
             return session
         if not session:
             session = store.create(branch=_branch(folder))
@@ -332,11 +335,13 @@ class MobileDesk(QObject):
             steps = int(UiPreferences().load().get("max_turns", 0) or 0)
         except (OSError, ValueError):
             steps = 0
-        window._launch_worker(AgentWorker(controller, text, provider, model, max_turns=steps or None, session_id=session))
+        kept = [str(stage_attachment(folder, raw_bytes=raw, filename=name)) for name, raw in files]
+        window._launch_worker(AgentWorker(controller, text, provider, model, max_turns=steps or None, session_id=session,
+                                          attachments=kept or None))
         window.conversations_panel.refresh()
         return session
 
-    def _send_on_screen(self, text: str, provider: str, model: str) -> None:
+    def _send_on_screen(self, text: str, provider: str, model: str, files) -> None:
         """The conversation that is open at the desk: it goes on there, in front of the person."""
         window = self.window
         if (window.provider_combo.currentData(), window.model_combo.currentText().strip()) != (provider, model):
@@ -350,7 +355,7 @@ class MobileDesk(QObject):
         chat = window.chat
         # What the person was writing or attaching at the desk is not part of this message.
         draft, cursor, held = chat.input.toPlainText(), chat.input.textCursor().position(), chat._pending_attachments
-        chat._pending_attachments = []
+        chat._pending_attachments = [{"kind": "bytes", "raw": raw, "name": name} for name, raw in files]
         try:
             window._start_agent(text)
         finally:

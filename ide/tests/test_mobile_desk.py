@@ -1,9 +1,12 @@
 """The phone and the real window at once: real HTTP, real turns, real approval cards, a scripted model."""
+import base64
 import json
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+from pathlib import Path
 
 import pytest
 
@@ -137,6 +140,23 @@ def test_a_new_conversation_in_another_folder_leaves_the_window_where_it_was(des
     ask(phone.post, f"chat/{made['id']}/stop")
     until(ask, phone, "chat/" + made["id"], lambda a: a["status"] == "cancelled")
     assert ConversationStore(one).transcript(session) == []
+
+
+def test_photos_of_the_phone_reach_the_agent_and_not_the_draft(desk):
+    window, link, session, ask, one, two = desk
+    window.chat.attach_image_bytes(b"de la PC", "foto.png")
+    phone = pair(link)
+    sent = {"text": "mira", "files": [{"name": "playa.jpg", "data": base64.b64encode(b"del cel").decode()}]}
+    made = ask(phone.post, "chats", dict(sent, folder=folder_id(two), provider="mock", model="mock-model"))["id"]
+    for path, folder in (("chat/" + chat_id(one, session), one), ("chat/" + made, two)):
+        if folder == one:
+            ask(phone.post, path + "/send", sent)
+        answer = until(ask, phone, path, lambda a: a["status"] == "completed")
+        assert answer["shown"][0]["files"] == ["playa.jpg"]
+        kept = [event["payload"]["paths"] for event in ConversationStore(folder).events(path.partition(".")[2])
+                if event["payload"]["type"] == "user_attachments"]
+        assert len(kept) == 1 and len(kept[0]) == 1 and Path(kept[0][0]).read_bytes() == b"del cel"
+    assert [item["name"] for item in window.chat._pending_attachments] == ["foto.png"]
 
 
 def test_the_phone_answers_the_same_card_that_the_window_shows(desk, qtbot):

@@ -7,6 +7,8 @@ the core: the conversation store, the reviewed Git actions and the files of the 
 from __future__ import annotations
 
 import asyncio
+import base64
+import binascii
 import difflib
 import hashlib
 import json
@@ -30,9 +32,11 @@ MAX_TEXT = 60_000        # one message
 MAX_OUTPUT = 8_000       # what a tool printed
 MAX_DIFF = 200_000
 MAX_FILE = 400_000
+MAX_ATTACHED = 4, 8_000_000     # files of one message, and their bytes together
 TURNS = 30               # turns of a conversation at once; the phone asks for more as it scrolls up
 PAUSE = 0.2              # a streamed answer reaches the phone at most five times a second
 PRIVATE = {".isycode-ide", ".isyvm", ".isyroot"}
+_KEPT = re.compile(r"^\d{10,}_[0-9a-f]{32}_")     # what the IDE adds to the name of an attachment that it keeps
 _KEY_BLOCK = re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY-----.*?(?:-----END [A-Z ]*PRIVATE KEY-----|\Z)", re.S)
 _DATA = re.compile(r"(?i)\bdata:[a-z]+/[^\s,;]{0,80}(?:;[^\s,]{0,80})?,[A-Za-z0-9+/=_-]{200,}")
 _BEARER = re.compile(r"(?i)\bbearer\s+[A-Za-z0-9._~+/=-]{8,}")
@@ -306,7 +310,7 @@ class MobileApi:
         said = [item for item in items if item["role"] == "user"]
         if said:
             first = said[0]
-            attached = [Path(path).name for entry in entries if entry["payload"].get("type") == "user_attachments"
+            attached = [_KEPT.sub("", Path(path).name) for entry in entries if entry["payload"].get("type") == "user_attachments"
                         for path in entry["payload"].get("paths", [])]
             blocks.append({"id": f"m{first['seq']}", "turn": turn, "kind": "user", "text": clean(first["content"]),
                            "files": attached[:20], "when": first["created"]})
@@ -422,7 +426,7 @@ class MobileApi:
             match route:
                 case ["chats"]:
                     row = self._folder(device, str(body.get("folder") or ""))
-                    session = self.desk.send(row["path"], "", self._text(body), *self._model(body))
+                    session = self.desk.send(row["path"], "", self._text(body), *self._model(body), self._attached(body))
                     return {"id": chat_id(row["path"], session)}
                 case ["chat", identifier, action]:
                     return self._act(device, identifier, action, body)
@@ -443,6 +447,26 @@ class MobileApi:
         return text.strip()
 
     @staticmethod
+    def _attached(body) -> list[tuple[str, bytes]]:
+        """Photos and files of the phone. The name is only a name: where they are kept is decided by the IDE."""
+        rows, (most, heaviest) = body.get("files") or [], MAX_ATTACHED
+        if not isinstance(rows, list) or len(rows) > most:
+            raise LinkError(422, f"Manda hasta {most} archivos por mensaje.")
+        found = []
+        for row in rows:
+            name, data = (row.get("name"), row.get("data")) if isinstance(row, dict) else (None, None)
+            if not isinstance(name, str) or not isinstance(data, str) or not name.strip():
+                raise LinkError(422, "Un archivo llegó incompleto. Mándalo otra vez.")
+            try:
+                raw = base64.b64decode(data, validate=True)
+            except (binascii.Error, ValueError):
+                raise LinkError(422, "Un archivo llegó incompleto. Mándalo otra vez.") from None
+            found.append((Path(name.replace("\\", "/")).name[-120:] or "archivo", raw))
+        if sum(len(raw) for _name, raw in found) > heaviest:
+            raise LinkError(413, "Los archivos pesan demasiado. Manda menos, o una foto más chica.")
+        return found
+
+    @staticmethod
     def _model(body) -> tuple[str, str]:
         provider, model = body.get("provider") or "", body.get("model") or ""
         if not isinstance(provider, str) or not isinstance(model, str) or bool(provider) != bool(model):
@@ -452,7 +476,7 @@ class MobileApi:
     def _act(self, device, identifier, action, body) -> dict:
         folder, row = self._chat(device, identifier)
         if action == "send":
-            self.desk.send(folder, row["id"], self._text(body), *self._model(body))
+            self.desk.send(folder, row["id"], self._text(body), *self._model(body), self._attached(body))
         elif action == "stop":
             self.desk.stop(folder, row["id"])
         elif action == "rename":

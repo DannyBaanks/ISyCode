@@ -30,6 +30,7 @@ CODE_TRIES = 5
 IDLE_SECONDS = {"chat": 24 * 3600, "todo": 90 * 24 * 3600}
 MAX_DEVICES = 8
 MAX_BODY = 262_144
+MAX_UPLOAD = 12_000_000     # a message with its photos, only from a phone that is already paired
 WAIT_SECONDS = 25
 
 
@@ -223,6 +224,8 @@ class MobileLink:
 
     # --- requests -----------------------------------------------------------------------------
     def handle(self, method: str, target: str, headers, read_body) -> tuple[int, dict]:
+        if self.closing:    # a connection that was already open outlives the server
+            raise LinkError(503, "El IDE se está cerrando.")
         if self.owner is not None and (headers.get("Tailscale-User-Login") or "").casefold() != self.owner.casefold():
             raise LinkError(403, "Esa cuenta de Tailscale no es la de esta computadora.")
         if "Origin" in headers or "Transfer-Encoding" in headers:
@@ -233,13 +236,13 @@ class MobileLink:
             raise LinkError(404, "Esta versión del IDE no conoce esa función.")
         if (method, parts[1:]) == ("GET", ["hello"]):
             return 200, {"app": "isycode-ide", "version": self.version, "computer": platform.node()}
-        body = read_body() if method == "POST" else {}
         if (method, parts[1:]) == ("POST", ["pair"]):
-            return 201, self._pair(body)
+            return 201, self._pair(read_body(MAX_BODY))
         authorization = headers.get("Authorization") or ""
         device = self.devices.find(authorization[7:]) if authorization.startswith("Bearer ") else None
         if device is None:
             raise LinkError(401, "Este teléfono ya no está conectado. Escribe /movil en la PC y pon el código nuevo.")
+        body = read_body(MAX_UPLOAD if parts[-1] in {"chats", "send"} else MAX_BODY) if method == "POST" else {}
         if (method, parts[1:]) == ("POST", ["unpair"]):
             self.revoke(device["id"])
             return 200, {}
@@ -253,7 +256,7 @@ class MobileLink:
         request = body.pop("request_id", None)
         if not isinstance(request, str) or not re.fullmatch(r"[0-9a-fA-F-]{16,64}", request):
             raise LinkError(422, "Falta el identificador de la acción.")
-        key, mark = (device["id"], request), json.dumps([route, body], sort_keys=True)
+        key, mark = (device["id"], request), _digest(json.dumps([route, body], sort_keys=True))
         with self._lock:
             known = self._answers.get(key)
             if known is None:
@@ -292,11 +295,11 @@ class _Handler(BaseHTTPRequestHandler):
     def log_message(self, *_arguments):
         pass  # never request lines nor keys
 
-    def _body(self) -> dict:
+    def _body(self, limit: int) -> dict:
         if self.headers.get_content_type() != "application/json":
             raise LinkError(415, "La app mandó algo que el IDE no entiende.")
         length = int(self.headers.get("Content-Length") or 0)
-        if not 0 < length <= MAX_BODY:
+        if not 0 < length <= limit:
             self.close_connection = True
             raise LinkError(413, "Ese mensaje es demasiado grande.")
         body = json.loads(self.rfile.read(length).decode("utf-8"))

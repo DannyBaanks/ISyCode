@@ -1,4 +1,5 @@
 """The service that the phone talks to, over real HTTP and real Git, with a small double of the window."""
+import base64
 import json
 import subprocess
 import threading
@@ -80,9 +81,9 @@ class Desk:
         self.sent.append((identifier, approve))
         return True
 
-    def send(self, folder, session, text, provider, model):
+    def send(self, folder, session, text, provider, model, files):
         time.sleep(0.05)
-        self.sent.append((folder, session, text, provider, model))
+        self.sent.append((folder, session, text, provider, model, *files))
         return session or ConversationStore(folder).create(title=text)
 
     def busy(self, _folder):
@@ -401,3 +402,35 @@ def test_a_computer_without_a_person_is_refused(monkeypatch):
     Cli(monkeypatch, login="tagged-devices")
     with pytest.raises(tailscale.TailscaleError):
         tailscale.look()
+
+
+def test_a_connection_that_was_open_gets_nothing_after_the_link_is_closed(place):
+    import http.client
+    _desk, link, *_ = place
+    phone = pair(link)
+    wire = http.client.HTTPConnection("127.0.0.1", link.port, timeout=10)
+    sent = {"Tailscale-User-Login": OWNER, "Authorization": "Bearer " + phone.token}
+    wire.request("GET", "/v2/home", headers=sent)
+    first = wire.getresponse()
+    assert first.status == 200 and first.read()
+    link.stop()
+    wire.request("GET", "/v2/home", headers=sent)
+    assert wire.getresponse().status == 503
+    wire.close()
+
+
+def test_photos_travel_with_the_message_and_only_from_a_paired_phone(place):
+    desk, link, one, _two = place
+    phone = pair(link)
+    photo = b"\xff\xd8" + bytes(range(256)) * 2000
+    sent = {"folder": folder_id(one), "text": "mira", "files": [{"name": "../../etc/fo\\to.jpg", "data": base64.b64encode(photo).decode()}]}
+    phone.post("chats", sent)
+    assert desk.sent[-1][5:] == (("to.jpg", photo),)
+    for wrong in ([{"name": "a", "data": "no es base64"}], [{"name": "a"}], "x", [{"name": "a", "data": ""}] * 5, [{"name": " ", "data": ""}]):
+        assert phone.call("POST", "chats", dict(sent, files=wrong))[0] == 422
+    heavy = [{"name": "a", "data": base64.b64encode(bytes(8_000_001)).decode()}]
+    assert phone.call("POST", "chats", dict(sent, files=heavy))[0] == 413
+    with pytest.raises((AssertionError, OSError)):          # a stranger is refused before its body is read
+        status, _body = Phone(link).call("POST", "chats", dict(sent, files=heavy))
+        assert status != 401
+    assert len(desk.sent) == 1

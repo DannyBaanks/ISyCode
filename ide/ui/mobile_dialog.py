@@ -129,6 +129,7 @@ class MobileDialog(QDialog):
     @staticmethod
     def _choice(text, enabled) -> QPushButton:
         button = QPushButton(text)
+        button.setObjectName("modeSwitch")
         button.setCheckable(True)
         button.setAutoDefault(False)
         button.setEnabled(enabled)
@@ -157,7 +158,8 @@ class MobileDialog(QDialog):
         self.left = self._label("", "muted")
         side.addWidget(self.left)
         side.addSpacing(8)
-        side.addWidget(self._label("En ISyCode Móvil toca Conectar mi PC y escribe el código, o escanea el QR.", "secondary"))
+        self.how = self._label("En ISyCode Móvil toca Conectar mi PC y escribe el código, o escanea el QR.", "secondary")
+        side.addWidget(self.how)
         self.address = self._label("", "muted")
         self.address.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
         side.addWidget(self.address)
@@ -307,7 +309,8 @@ class MobileDialog(QDialog):
         self._known = {device["id"] for device in rows}
         if new and self.pages.currentIndex() == 1:
             self.code.setText("Listo")
-            self.qr.hide()
+            for widget in (self.qr, self.how, self.address):
+                widget.hide()
             self.left.setText(f"{new[0]['name']} ya está conectado. Puedes cerrar esta ventana.")
             self.again.show()
             self.again.setText("Conectar otro teléfono")
