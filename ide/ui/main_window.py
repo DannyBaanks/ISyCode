@@ -136,6 +136,7 @@ class MainWindow(QMainWindow):
         self._last_prompt: str = ""
         self._discovered_models: dict[str, list[str]] = {}
         self._session_id: str | None = None
+        self._mobile_dialog = None
         self._bash_allow_session: tuple[str, str] | None = None
         # Permiso Bash por (sesión, carpeta): en paralelo no se pisan.
         self._bash_allow_sessions: set[tuple[str, str]] = set()
@@ -430,6 +431,7 @@ class MainWindow(QMainWindow):
         menu.addAction("GitHub y carpetas", lambda: self.panel_bar.show_title("GitHub"))
         menu.addAction("Vista Conversación", lambda: self.panel_bar.set_view("conversation"))
         menu.addAction("Vista Código + chat", lambda: self.panel_bar.set_view("code"))
+        menu.addAction("Compartir chat con iPhone…", self._share_mobile_chat)
         menu.addAction("Abrir proyecto…", self._open_workspace)
         menu.addAction("Paleta de comandos…", self.open_command_palette)
         menu.addAction("Abrir archivo rápido…", self.open_quick_open)
@@ -441,6 +443,34 @@ class MainWindow(QMainWindow):
         menu.addSeparator()
         menu.addAction("Cerrar ventanas de panel", self.close_all_panel_windows)
         return menu
+
+    def _share_mobile_chat(self) -> None:
+        if self._mobile_dialog is not None:
+            self._mobile_dialog.showNormal()
+            self._mobile_dialog.raise_()
+            self._mobile_dialog.activateWindow()
+            return
+        if not self._session_id:
+            self.chat.add_system_message("Abre una conversación guardada antes de compartirla con el iPhone.")
+            return
+        from .mobile_share_dialog import MobileShareDialog
+        try:
+            dialog = MobileShareDialog(self, self._session_id, self.panel_bar.conversation_title.text())
+        except (OSError, ValueError, RuntimeError):
+            self.chat.add_system_message(
+                "No se pudo compartir el chat. Revisa la conversación y si otro IDE usa el puerto 8766.")
+            return
+        self._mobile_dialog = dialog
+        dialog.finished.connect(self._mobile_share_finished)
+        dialog.show()
+
+    def _mobile_share_finished(self) -> None:
+        if self.sender() is self._mobile_dialog:
+            self._mobile_dialog = None
+
+    def _stop_mobile_share(self) -> None:
+        if self._mobile_dialog is not None:
+            self._mobile_dialog.reject()
 
     def _populate_panels_menu(self) -> None:
         """One entry per panel; each opens its own window."""
@@ -2350,6 +2380,9 @@ class MainWindow(QMainWindow):
         except ValueError as exc:
             self.chat.add_system_message(str(exc))
             return
+        if (self._mobile_dialog is not None and self._mobile_dialog.session == session_id
+                and Path(folder).resolve() == self.controller.working_dir.resolve()):
+            self._stop_mobile_share()
         if was_active:
             self._new_session()
         self.chat.forget_draft(self._worker_key(folder, session_id))
@@ -2616,6 +2649,7 @@ class MainWindow(QMainWindow):
 
     def _on_workspace_changed(self, *, workspace=None, **_payload) -> None:
         """Refresh every workspace-bound panel from one observable state event."""
+        self._stop_mobile_share()
         chosen = Path(workspace or self.controller.working_dir).resolve()
         self.spaces_panel.bind(chosen)
         self.resident_panel.on_workspace_changed()
@@ -3468,6 +3502,7 @@ class MainWindow(QMainWindow):
             self._restart_requested = False
             event.ignore()
             return
+        self._stop_mobile_share()
         still_running = self._shutdown_workers_and_terminal()
         if still_running:
             if retries < self.CLOSE_MAX_RETRIES:
