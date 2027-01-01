@@ -12,6 +12,7 @@ Supports ANY file extension pasted or attached in the chat composer:
 from __future__ import annotations
 
 import asyncio
+from isycode_ide import __version__
 import hashlib
 import json
 import mimetypes
@@ -483,7 +484,7 @@ async def see_image_with_flowsight(
         init = await _rpc("initialize", {
             "protocolVersion": "2024-11-05",
             "capabilities": {},
-            "clientInfo": {"name": "isycode-ide-flowsight", "version": "1.0.0"},
+            "clientInfo": {"name": "isycode-ide-flowsight", "version": __version__},
         })
         if "error" in init:
             raise RuntimeError(f"FlowSight init error: {init['error']}")

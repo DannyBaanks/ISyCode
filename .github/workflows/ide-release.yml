@@ -34,7 +34,7 @@ jobs:
       - name: Install ISyCode IDE + PyInstaller
         run: |
           python -m pip install --upgrade pip
-          pip install -e ".[ui]"
+          pip install -e ".[ui,browser]"
 
       # Ship isycompact inside the IDE bundle; the spec refuses to build
       # without it when ISYCODE_REQUIRE_ISYCOMPACT is set below.
@@ -101,7 +101,7 @@ jobs:
       - name: Install ISyCode IDE + PyInstaller + Pillow
         run: |
           python -m pip install --upgrade pip
-          pip install -e ".[ui]" pillow
+          pip install -e ".[ui,browser]" pillow
 
       # Ship isycompact inside the IDE bundle; the spec refuses to build
       # without it when ISYCODE_REQUIRE_ISYCOMPACT is set below.
@@ -153,7 +153,7 @@ jobs:
       - name: Install ISyCode IDE + PyInstaller + Pillow
         run: |
           python -m pip install --upgrade pip
-          pip install -e ".[ui]" pillow
+          pip install -e ".[ui,browser]" pillow
 
       # Ship isycompact inside the IDE bundle; the spec refuses to build
       # without it when ISYCODE_REQUIRE_ISYCOMPACT is set below.

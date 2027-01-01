@@ -70,3 +70,12 @@ def test_native_packages_start_qt_before_upload():
     for platform in ("linux", "windows", "macos"):
         job = source.split(f"  build-{platform}:\n")[1].split("uses: actions/upload-artifact")[0]
         assert "--ui-check" in job
+
+
+def test_browser_is_installed_in_ci_and_all_desktop_builds():
+    ci = WORKFLOW.with_name("ide-ci.yml").read_text()
+    assert ".[dev,ui,browser]" in ci
+    assert "from PySide6.QtWebEngineWidgets import QWebEngineView" in ci
+    for platform in ("linux", "windows", "macos"):
+        job = _workflow_source().split(f"  build-{platform}:\n")[1].split("uses: actions/upload-artifact")[0]
+        assert ".[ui,browser]" in job

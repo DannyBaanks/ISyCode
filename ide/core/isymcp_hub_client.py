@@ -7,6 +7,7 @@ execute tools exposed by any MCP server registered in the local ISyMCP Hub.
 from __future__ import annotations
 
 import asyncio
+from isycode_ide import __version__
 import json
 import os
 import re
@@ -287,7 +288,7 @@ class ISyMCPHubClient:
                 "params": {
                     "protocolVersion": "2024-11-05",
                     "capabilities": {},
-                    "clientInfo": {"name": "isycode-ide", "version": "1.0.0"},
+                    "clientInfo": {"name": "isycode-ide", "version": __version__},
                 },
             })
             init_resp = await _read_response(1)

@@ -180,7 +180,7 @@ class IPhonePanel(QWidget):
             use_mjpeg = (not getattr(self.host, "client_injected", False)
                          and os.environ.get("ISYCODE_IPHONE_MJPEG", "1") != "0")
         self.use_mjpeg = bool(use_mjpeg)
-        self._source = "—" 
+        self._source = "—"
         self._worker = None
         self._frame_times = deque(maxlen=30)
         self._last_frame_at = 0.0

@@ -80,7 +80,9 @@ def use_spanish(app):
 
 def main(workspace: str | Path | None = None) -> int:
     app = QApplication(sys.argv)
+    from isycode_ide import __version__
     app.setApplicationName("ISyCode IDE")
+    app.setApplicationVersion(__version__)
     app.setDesktopFileName("isycode-ide")
     app.setOrganizationName("ISyCo")
     
