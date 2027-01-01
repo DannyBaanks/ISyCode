@@ -94,7 +94,8 @@ class PtyShell:
             raise PtyShellError("PTY shells require a POSIX host (pty/fcntl/termios unavailable)")
         self._argv = list(argv) if argv else default_shell(env)
         self._cwd = Path(cwd) if cwd is not None else None
-        self._env = dict(os.environ if env is None else env)
+        from core.bash2 import agent_env
+        self._env = agent_env() if env is None else dict(env)
         # A predictable, locale-safe environment: the GUI decodes UTF-8.
         self._env.setdefault("TERM", "xterm-256color")
         self._env.setdefault("LANG", "C.UTF-8")

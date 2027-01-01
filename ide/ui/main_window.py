@@ -5,7 +5,7 @@ from __future__ import annotations
 from functools import partial
 from pathlib import Path
 
-from PySide6.QtCore import Qt, QTimer, QSize, QRectF, QProcess
+from PySide6.QtCore import Qt, QTimer, QSize, QRectF, QProcess, QProcessEnvironment
 from PySide6.QtGui import QKeySequence, QShortcut, QPixmap, QPainter, QPen, QColor
 from PySide6.QtWidgets import (QApplication, QCheckBox, QComboBox, QDialog, QFileDialog, QFrame, QHBoxLayout, QLabel,
                                 QInputDialog, QMainWindow, QMenu, QMessageBox,
@@ -1250,6 +1250,11 @@ class MainWindow(QMainWindow):
             self._restore_draft("!" + command)      # it may have been a message, not a command
             return
         process = QProcess(self)
+        from core.bash2 import agent_env as _agent_env
+        _qenv = QProcessEnvironment()
+        for _k, _v in _agent_env().items():
+            _qenv.insert(_k, _v)
+        process.setProcessEnvironment(_qenv)
         process.setWorkingDirectory(str(self.controller.working_dir))
         process.setProcessChannelMode(QProcess.ProcessChannelMode.MergedChannels)
         state = {"command": command, "output": bytearray(), "truncated": False}
