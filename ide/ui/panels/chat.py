@@ -24,7 +24,7 @@ from pathlib import Path
 
 from markdown_it import MarkdownIt
 from PySide6.QtCore import QBuffer, QIODevice, QPoint, QRect, QSize, Qt, QTimer, Signal
-from PySide6.QtGui import QColor, QDesktopServices, QFontMetrics, QGuiApplication, QImage, QKeySequence, QPainter, QPen, QShortcut, QTextCursor, QPixmap
+from PySide6.QtGui import QColor, QDesktopServices, QFontMetrics, QGuiApplication, QImage, QKeySequence, QPainter, QPen, QShortcut, QTextBlockFormat, QTextCursor, QPixmap
 from PySide6.QtWidgets import (
     QApplication,
     QFileDialog,
@@ -1314,6 +1314,12 @@ class MessageBubble(QFrame):
             outer.addLayout(column, 1)
 
 
+def _reasoning_display_text(raw: str) -> str:
+    """Paragraphs of reasoning breathe: blank-line breaks become a subtle ASCII rule."""
+    paragraphs = [part.strip() for part in re.split(r"\n[ \t]*\n+", raw.replace("\r\n", "\n")) if part.strip()]
+    return "\n\n---\n\n".join(paragraphs)
+
+
 class StreamingAssistantBubble(QFrame):
     """Assistant bubble that renders streaming markdown and hosts tool cards."""
 
@@ -1539,10 +1545,21 @@ class StreamingAssistantBubble(QFrame):
     def append_reasoning(self, text: str) -> None:
         self.reasoning_toggle.setVisible(True)
         self._reasoning_buffer += text
+        # Re-render from the raw buffer (capped upstream at 32 KB) so paragraph
+        # breaks that arrive split across streaming chunks still separate.
+        bar = self.reasoning_body.verticalScrollBar()
+        at_bottom = bar.value() >= bar.maximum() - 4
+        self.reasoning_body.setPlainText(_reasoning_display_text(self._reasoning_buffer))
+        fmt = QTextBlockFormat()
+        fmt.setBottomMargin(8)
+        fmt.setLineHeight(130, QTextBlockFormat.LineHeightTypes.ProportionalHeight.value)
         cursor = self.reasoning_body.textCursor()
+        cursor.select(QTextCursor.SelectionType.Document)
+        cursor.mergeBlockFormat(fmt)
         cursor.movePosition(QTextCursor.MoveOperation.End)
-        cursor.insertText(text)
         self.reasoning_body.setTextCursor(cursor)
+        if at_bottom:
+            bar.setValue(bar.maximum())
 
     def finish_reasoning(self, status="turno cerrado · puede ser parcial") -> None:
         if self._reasoning_buffer:
