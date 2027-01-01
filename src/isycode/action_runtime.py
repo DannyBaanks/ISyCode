@@ -1601,10 +1601,11 @@ class LSPStartSystembility:
             return SystembilityResult(self.name, True, "not applicable to this action")
         try:
             from isycode.lsp import discover_servers
+            from isycode.command_runner import sandbox_executable
             servers = discover_servers()
             server = next((item for item in servers
                            if item.get("id") == request.parameters.get("server_id")), None)
-            sandbox = str(Path(shutil.which("bwrap") or "").resolve(strict=True))
+            sandbox = sandbox_executable() or ""
         except (OSError, RuntimeError, ValueError):
             return SystembilityResult(self.name, False, "sandboxed LSP adapter is unavailable")
         if server is None or server.get("state") != "sandbox_ready":
@@ -1653,8 +1654,9 @@ class GritPeersSystembility:
             return SystembilityResult(self.name, True, "not applicable to this action")
         try:
             from isycode.grit import discover_grit, has_grit_registry
+            from isycode.command_runner import sandbox_executable
             info = discover_grit()
-            sandbox = str(Path(shutil.which("bwrap") or "").resolve(strict=True))
+            sandbox = sandbox_executable() or ""
         except (OSError, RuntimeError, ValueError):
             return SystembilityResult(self.name, False, "sandboxed grit peer registry is unavailable")
         if info is None or info.get("state") != "sandbox_ready":
