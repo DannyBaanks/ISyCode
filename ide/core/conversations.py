@@ -385,6 +385,14 @@ class ConversationStore:
         with self._connection() as db:
             return [dict(row) for row in db.execute("SELECT * FROM messages WHERE session=? ORDER BY seq", (session,))]
 
+    def recent_chat_text(self, session: str) -> list[dict]:
+        """Newest first, excluding turn metadata, wire payloads and tool events."""
+        with self._connection() as db:
+            return [dict(row) for row in db.execute(
+                """SELECT seq,role,substr(content,1,64001) AS content FROM messages
+                   WHERE session=? AND role IN ('user','assistant') ORDER BY seq DESC LIMIT 80""",
+                (session,))]
+
     def search_transcripts(self, query: str, *, limit: int = 80) -> list[dict]:
         """Search saved user/assistant text; return one best snippet per session."""
         needle = " ".join(str(query or "").split())
