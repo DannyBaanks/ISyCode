@@ -24,7 +24,7 @@ from ..resident import ResidentReader
 from ..tool_execution import ToolExecutionService
 from .. import isycompact
 from ..mincmd import (PROJECT_BOOTSTRAP, compact_history, compact_payload, context_budget, estimate_tokens, page_lines, root_schemas,
-                      scrub_ephemeral_images, translate as translate_root)
+                      count_ephemeral_images, scrub_ephemeral_images, translate as translate_root)
 from ..token_usage import compact_tokens, normalize_usage
 from . import repeats
 from .providers.failures import RETRY_OFFSETS, RETRY_WINDOW, failure_kind, retry_wait, wait_text
@@ -490,7 +490,7 @@ AVAILABLE_TOOLS = [
         "description": "Browser tabs (id, title, safe url, origin, control, grants, active) and control state for this conversation.",
         "parameters": {"type": "object", "properties": {"pestana": {"type": "string"}}, "additionalProperties": False}}},
     {"type": "function", "function": {"name": "isycode_browser_screenshot",
-        "description": "Screenshot of an approved tab as ONE ephemeral image to the model (sensitive fields masked first). Needs tab grant plus operator approval every time; denied in PLAN, takeover or stopped. If the model has no vision, say so honestly instead of inventing what the image shows.",
+        "description": "Screenshot of an approved tab read LOCALLY by FlowSight: model receives OCR/structure text, NOT raw image to provider (sensitive fields masked first). Needs tab grant plus operator approval every time; denied in PLAN, takeover or stopped. If FlowSight unavailable, error is explicit and raw image is not sent.",
         "parameters": {"type": "object", "properties": {"pestana": {"type": "string"}}, "additionalProperties": False}}},
     {"type": "function", "function": {"name": "isycode_browser_close",
         "description": "Close a browser tab and revoke its grants. Without pestana closes the active tab.",
@@ -947,6 +947,15 @@ class Agent:
                             f"{who}: Key {creds.rotations[-1][0]} agotada ({kind}); "
                             f"encadenando Key {new_slot} sin interrumpir"))
                         continue
+                # Imagen efimera + fallo: no reenviar la misma imagen 15 veces.
+                # Degradar una vez a placeholder de texto y reintentar ya;
+                # si sigue fallando, clasifica normal (rate/server) o falla.
+                if not heard and count_ephemeral_images(self.messages):
+                    self.messages = scrub_ephemeral_images(self.messages)
+                    self._report_progress("retrying", note=(
+                        "La llamada con captura fallo; degrado la imagen a texto "
+                        "(placeholder+hash) y reintento sin imagen cruda"))
+                    continue
                 if kind == "context" and not shortened and not exact:
                     shortened, self._tight_budget = True, max(4000, size // 2)
                     continue

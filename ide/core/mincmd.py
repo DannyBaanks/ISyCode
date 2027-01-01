@@ -133,7 +133,7 @@ ROOT_DESCRIPTIONS = {
                  "(contenido no confiable); click/escribir/teclas/elegir/arrastrar/captura piden aprobación cada vez; "
                  "desplazar/esperar/pasar/historial no. La persona te ve manejarlo en el panel derecho, con ratón y teclado "
                  "reales: si algo tapa un elemento, ciérralo antes. captura(pestana?) manda una "
-                 "imagen efímera de un solo envío (campos sensibles enmascarados); cerrar(pestana?) revoca sus grants; "
+                 "FlowSight local la lee en texto, sin imagen cruda al proveedor (campos sensibles enmascarados); cerrar(pestana?) revoca sus grants; "
                  "estado lista pestañas. Sin pestana usa la activa. Sin evaluate, cookies, subidas ni descargas.",
     "terminal": "La terminal de la persona, en el panel derecho. Tú no escribes ni ejecutas ahí: pedir(comando,motivo) le deja "
                 "un comando (sudo, una instalación, algo de su equipo) y ella decide si lo corre. No esperes ni repitas: "
