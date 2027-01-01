@@ -385,8 +385,11 @@ async def gus_reply(roots, text: str, *,
                     output = await remember(function.get("arguments"))
                     used.append(name)
                 elif name == ISYMEM_TOOL_NAME and remember is not None and resolve_isymem_dir(state.workspace) is not None:
+                    # acf_a8a8cd56: GUS's model may query the shared bank but not
+                    # mutate it; writes go through the gated memory_remember path.
                     output = await asyncio.to_thread(
-                        execute_isymem_tool, function.get("arguments"), workspace_root=state.workspace)
+                        execute_isymem_tool, function.get("arguments"),
+                        workspace_root=state.workspace, allow_writes=False)
                     used.append(name)
                 else:
                     output = json.dumps({"error": f"{name} is not one of GUS's tools"})

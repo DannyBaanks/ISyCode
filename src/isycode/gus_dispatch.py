@@ -108,8 +108,11 @@ class GusToolDispatcher:
         if name == MEMORY_TOOL_NAME:
             return await self._memory(arguments)
         if name == ISYMEM_TOOL_NAME and resolve_isymem_dir(self.roots.visible) is not None:
+            # acf_a8a8cd56: GUS work may read the shared bank; persistent writes
+            # stay behind the gated memory_remember path.
             return await asyncio.to_thread(
-                execute_isymem_tool, arguments, workspace_root=self.roots.visible)
+                execute_isymem_tool, arguments, workspace_root=self.roots.visible,
+                allow_writes=False)
         if name in {WRITE_TOOL_NAME, EDIT_TOOL_NAME}:
             return await self._write(name, arguments)
         if name in {DELETE_TOOL_NAME, MOVE_TOOL_NAME}:
