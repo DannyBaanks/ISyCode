@@ -166,7 +166,10 @@ def test_clipboard_read_has_receipt_and_keeps_payload_out_of_journal(tmp_path, m
     root.mkdir()
     authority = WorkspaceAuthority(root)
     authority.set_grant("clipboard.paste", enabled=True, targets=["clipboard"])
-    monkeypatch.setattr("isycode.clipboard_owner.read_system_clipboard", lambda: ("image/png", PNG))
+    monkeypatch.setattr(
+        "isycode.clipboard_owner.read_system_clipboard",
+        lambda helper: ("image/png", PNG),
+    )
     outcome, mime, data = ClipboardOwner(root, authority).paste()
     assert outcome.decision == "ALLOW" and outcome.receipt and data == PNG
     assert ActionAuditJournal(root).verify().receipts == 1

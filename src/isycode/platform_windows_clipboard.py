@@ -32,6 +32,24 @@ def system_clipboard_command():
     return [str(executable)] if executable.is_file() else None
 
 
+def system_clipboard_reader():
+    return "windows-native"
+
+
+def clipboard_helper_is_trusted(helper, *, write):
+    if not write:
+        return helper in {"windows-native", "unavailable"}
+    if helper in {"terminal", "unavailable"}:
+        return True
+    command = system_clipboard_command()
+    return (isinstance(helper, str) and command is not None
+            and helper.casefold() == command[0].casefold())
+
+
+def clipboard_subprocess_options():
+    return {"close_fds": True}
+
+
 def encode_text(text):
     # clip.exe accepts UTF-16LE; a BOM becomes an unwanted clipboard character.
     return text.encode('utf-16-le')
@@ -85,7 +103,9 @@ def _desktop_name():
     return '\\'.join(names)
 
 
-def read_system_clipboard():
+def read_system_clipboard(helper=None):
+    if helper is not None and not clipboard_helper_is_trusted(helper, write=False):
+        raise ValueError('clipboard reader identity changed')
     # A delayed-render clipboard owner can block GetClipboardData. Terminate
     # only this read worker on timeout, without hanging the product's UI thread.
     startup = subprocess.STARTUPINFO()

@@ -1131,26 +1131,44 @@ class LocalMCPSystembility:
 
 
 class ClipboardSystembility:
-    """One bounded copy, described only by source, size and digest."""
+    """One bounded clipboard action bound to a protected native helper."""
 
     name = "ClipboardBoundary"
 
     def evaluate(self, request: ActionRequest,
                  authority: AuthorityDecision) -> SystembilityResult:
+        try:
+            from isycode.platform_clipboard import clipboard_helper_is_trusted
+            helper_valid = clipboard_helper_is_trusted(
+                request.parameters.get("helper"),
+                write=request.action_id == "clipboard.copy",
+            )
+        except (OSError, RuntimeError, TypeError, ValueError):
+            helper_valid = False
         if request.action_id == "clipboard.paste":
-            valid = (request.target == "clipboard" and request.parameters == {"source": "user_paste", "max_bytes": 8 * 1024 * 1024})
-            return SystembilityResult(self.name, valid, "bounded user-initiated clipboard read" if valid else "clipboard paste shape is invalid")
+            params = request.parameters
+            valid = (request.target == "clipboard"
+                     and set(params) == {"source", "max_bytes", "helper"}
+                     and params.get("source") == "user_paste"
+                     and params.get("max_bytes") == 8 * 1024 * 1024
+                     and helper_valid)
+            return SystembilityResult(
+                self.name, valid,
+                "bounded user-initiated clipboard read through a trusted helper"
+                if valid else "clipboard paste shape or helper identity is invalid")
         if request.action_id != "clipboard.copy":
             return SystembilityResult(self.name, True, "not applicable to this action")
         params = request.parameters
         size, digest = params.get("size"), params.get("sha256")
-        valid = (set(params) == {"source", "size", "sha256"} and request.target == "clipboard"
+        valid = (set(params) == {"source", "size", "sha256", "helper"}
+                 and request.target == "clipboard" and helper_valid
                  and params.get("source") in {"selection", "file_path", "content_box"}
                  and type(size) is int and 1 <= size <= 1024 * 1024
                  and isinstance(digest, str) and re.fullmatch(r"[0-9a-f]{64}", digest) is not None)
         return SystembilityResult(self.name, valid,
-                                  "user-initiated copy; the text itself is never recorded" if valid
-                                  else "clipboard request shape is invalid")
+                                  "user-initiated copy bound to a trusted helper; "
+                                  "text is not recorded" if valid
+                                  else "clipboard request shape or helper identity is invalid")
 
 
 class ProviderAuthSystembility:

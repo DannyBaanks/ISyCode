@@ -1,9 +1,11 @@
 """Copy an explicitly chosen text range, complete box or file path.
 
-``clipboard.copy`` runs only from a user gesture in the TUI — Ctrl+C on a selection, a copy-menu choice, or the Copy path button — never from a model tool. It
-needs a ``clipboard.copy`` grant for the ``clipboard`` target and passes
-IsySentinel like every other effect. Requests and receipts carry only the
-source, size and a digest; the copied text never enters the journal.
+``clipboard.copy`` runs only from a user gesture in the TUI — Ctrl+C on a
+selection, a copy-menu choice, or the Copy path button — never from a model
+tool. It needs a ``clipboard.copy`` grant for the ``clipboard`` target and
+passes IsySentinel like every other effect. Requests and receipts carry only
+the source, size, digest and selected helper; copied text never enters the
+journal.
 
 The terminal escape sequence (OSC 52) is not supported by every terminal
 (GNOME Terminal ignores it), so the system clipboard tool is tried first:
@@ -28,33 +30,45 @@ MAX_COPY_BYTES = 1024 * 1024
 TOOL_TIMEOUT_S = 3
 
 
-from isycode.platform_clipboard import (system_clipboard_command, read_system_clipboard, encode_text)
+from isycode.platform_clipboard import (
+    clipboard_subprocess_options,
+    encode_text,
+    read_system_clipboard,
+    system_clipboard_command,
+    system_clipboard_reader,
+)
 
 
 class ClipboardOwner:
-    """The only execution owner for clipboard.copy."""
+    """The only execution owner for clipboard.copy and clipboard.paste."""
 
-    def __init__(self, root: Path, authority: WorkspaceAuthority,
-                 command_finder: Callable[[], list[str] | None] = system_clipboard_command):
+    def __init__(self, root: Path, authority: WorkspaceAuthority):
         self.root = root.resolve(strict=True)
         self.gate = ProductActionGate(self.root, authority, owner_id=OWNER_ID)
-        self._command_finder = command_finder
 
     def paste(self) -> tuple[ActionOutcome, str, bytes]:
-        """Authorize before probing or reading the OS clipboard; never journal bytes."""
+        """Bind a protected helper before reading; never journal clipboard bytes."""
+        helper = system_clipboard_reader() or "unavailable"
         request = ActionRequest("clipboard.paste", self.root, CLIPBOARD_TARGET,
-                                {"source": "user_paste", "max_bytes": 8 * 1024 * 1024}, execution_owner="clipboard")
+                                {"source": "user_paste", "max_bytes": 8 * 1024 * 1024,
+                                 "helper": helper}, execution_owner="clipboard")
         _, decision = self.gate.authorize(request)
         if not decision.allowed:
-            return ActionOutcome("Nothing pasted.", "DENY", None, "; ".join(c.reason for c in decision.checks if not c.passed)), "", b""
+            reason = "; ".join(c.reason for c in decision.checks if not c.passed)
+            return ActionOutcome("Nothing pasted.", "DENY", None, reason), "", b""
         try:
-            mime, data = read_system_clipboard()
+            mime, data = read_system_clipboard(helper)
         except (OSError, ValueError, subprocess.SubprocessError):
-            return ActionOutcome("Nothing pasted.", "ERROR", None, "clipboard unavailable, unsupported, too large or timed out"), "", b""
+            reason = "clipboard unavailable, unsupported, too large or timed out"
+            return ActionOutcome("Nothing pasted.", "ERROR", None, reason), "", b""
         receipt = ActionReceipt("rcpt_" + secrets.token_hex(8), request.action_id, request.digest,
                                 "ALLOW", "SUCCESS", hashlib.sha256(data).hexdigest())
         if not self.gate.persist_receipt(request, receipt):
-            return ActionOutcome("Nothing pasted.", "NOT_VERIFIABLE", None, "durable action journal unavailable"), "", b""
+            outcome = ActionOutcome(
+                "Nothing pasted.", "NOT_VERIFIABLE", None,
+                "durable action journal unavailable",
+            )
+            return outcome, "", b""
         return ActionOutcome(mime, "ALLOW", receipt, "clipboard read"), mime, data
 
     def copy(self, text: str, *, source: str,
@@ -64,20 +78,25 @@ class ClipboardOwner:
         data = text.encode("utf-8")
         if len(data) > MAX_COPY_BYTES:
             return ActionOutcome("Nothing copied.", "DENY", None, "selection exceeds 1 MiB")
+        command = system_clipboard_command()
+        helper = command[0] if command else (
+            "terminal" if terminal_write is not None else "unavailable"
+        )
         request = ActionRequest(
             "clipboard.copy", self.root, CLIPBOARD_TARGET,
-            {"source": source, "size": len(data), "sha256": hashlib.sha256(data).hexdigest()},
+            {"source": source, "size": len(data), "sha256": hashlib.sha256(data).hexdigest(),
+             "helper": helper},
             execution_owner="clipboard")
         _, decision = self.gate.authorize(request)
         if not decision.allowed:
             return ActionOutcome("Nothing copied.", "DENY", None,
                                  "; ".join(check.reason for check in decision.checks if not check.passed))
         method = "terminal"
-        command = self._command_finder()
         if command:
             try:
                 subprocess.run(command, input=encode_text(text), stdout=subprocess.DEVNULL,
-                               stderr=subprocess.DEVNULL, timeout=TOOL_TIMEOUT_S, check=True)
+                               stderr=subprocess.DEVNULL, timeout=TOOL_TIMEOUT_S, check=True,
+                               **clipboard_subprocess_options())
                 method = Path(command[0]).name
             except (OSError, subprocess.SubprocessError):
                 command = None
