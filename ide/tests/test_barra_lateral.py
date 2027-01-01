@@ -49,7 +49,7 @@ def test_opening_every_section_keeps_the_size_of_the_window(window, qtbot):
 
 def test_each_section_can_be_reached_and_seen(window, qtbot):
     shell = window.panel_bar
-    for title in ("ISyMCP", "GUS", "Checkpoints"):
+    for title in ("ISyMCP", "Checkpoints"):
         shell.show_title(title)
         qtbot.wait(20)
         button = shell.nav_buttons[title]

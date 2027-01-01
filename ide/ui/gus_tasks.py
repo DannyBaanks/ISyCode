@@ -60,7 +60,7 @@ class GusTasks(QWidget):
         theme.set_role(title, "pageTitle")
         top.addWidget(title)
         top.addStretch()
-        new = QPushButton("Nueva tarea")
+        new = QPushButton("Pedir a GUS")
         new.setIcon(icon("plus"))
         new.clicked.connect(self.create)
         top.addWidget(new)
@@ -94,9 +94,8 @@ class GusTasks(QWidget):
         self.refresh()
 
     def create(self):
-        self.main._new_session()
-        self.main.gus_switch.setChecked(True)
-        self.main._choose_gus(True)
+        # Una sola conversación larga de GUS: pedir otra tarea no crea otro chat.
+        self.main._open_gus_home()
 
     def refresh(self):
         if not self.isVisible():

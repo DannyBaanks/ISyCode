@@ -396,6 +396,37 @@ class MainWindow(QMainWindow):
         self.mode_button = QPushButton()
         self.mode_button.hide()
 
+    def _gus_session_id(self):
+        """La única conversación larga de GUS en este proyecto (la más antigua)."""
+        rows = [r for r in self.controller.conversations.list(creation_order=True)
+                if r["title"] == "GUS"]
+        if rows:
+            return rows[0]["id"]
+        provider = self.provider_combo.currentData() or "" if hasattr(self, "provider_combo") else ""
+        model = self.model_combo.currentText().strip() if hasattr(self, "model_combo") else ""
+        return self.controller.conversations.create(title="GUS", provider=provider, model=model)
+
+    def _open_gus_home(self):
+        """GUS principal: su conversación persistente + ventana de Tareas a la derecha.
+
+        Danny le dice qué hacer en ese chat; GUS coordina y, antes de lanzar cada
+        subagente, la tarjeta existente le pide elegir proveedor/modelo. Sin ampliar
+        permisos: mismo gate de subagentes y misma aprobación por encargo."""
+        session = self._gus_session_id()
+        if session != self._session_id:
+            self._resume_session(session, reveal=True)
+        if self._session_id != session:
+            return
+        switch = getattr(self, "gus_switch", None)
+        if switch is not None:
+            switch.setChecked(True)
+        self.ui_preferences.save(gus=True)
+        self.panel_bar.show_title("Conversaciones")
+        self.panel_bar.open_side("Tareas")
+        self.panel_bar.nav_buttons["GUS"].setChecked(True)
+        self.panel_bar.conversation_title.setText("GUS")
+        self.chat.input.setFocus()
+
     def _choose_gus(self, enabled):
         self.ui_preferences.save(gus=enabled)
         if enabled:
@@ -1353,6 +1384,7 @@ class MainWindow(QMainWindow):
         self.panel_bar.finish_pages()
         if hasattr(self.workspace, "git_state_changed"):
             self.workspace.git_state_changed.connect(self._refresh_local_git_indicator)
+        self.panel_bar.gus_requested.connect(self._open_gus_home)
         self.panel_bar.view_changed.connect(self._remember_view)
         self.panel_bar.side_changed.connect(self._remember_side)
         self.main_split = self.panel_bar.columns

@@ -201,8 +201,11 @@ def test_paneles_gui_offscreen_y_slash(tmp_path, monkeypatch):
     from ui.app import AppController
     from ui.main_window import MainWindow
     from ui.shell import SECTION_TITLES, NAVIGATION
-    for title in ("ishyp", "Casos/Audit", "Hive/isymem", "GUS"):
+    for title in ("ishyp", "Casos/Audit", "Hive/isymem"):
         assert title in SECTION_TITLES
+    from ui.shell import PRIMARY_TITLES
+    assert PRIMARY_TITLES[0] == "GUS"  # arriba de Conversaciones, no en secciones
+    for title in ("ishyp", "Casos/Audit", "Hive/isymem", "GUS"):
         assert title in {row[0] for row in NAVIGATION}
     controller = AppController(tmp_path / "ws")
     win = MainWindow(controller)
@@ -211,7 +214,7 @@ def test_paneles_gui_offscreen_y_slash(tmp_path, monkeypatch):
         assert title in titles
     registry = win._refresh_command_registry()
     expected = {"ishyp": "ishyp", "cases": "Casos/Audit", "audit": "Casos/Audit",
-                "hive": "Hive/isymem", "isymem": "Hive/isymem", "gus": "GUS"}
+                "hive": "Hive/isymem", "isymem": "Hive/isymem", "gus": "Conversaciones"}  # /gus: chat persistente + Tareas
     for slash, title in expected.items():
         spec = registry.get(slash)
         assert spec is not None, slash

@@ -15,7 +15,7 @@ from .side_panel import DEFAULT_WIDTH, MIN_WIDTH, SIDE_TITLES, SidePanel, SideRa
 
 # Every destination has its own symbol: with the narrow rail the icon is all there is.
 NAVIGATION = [
-    ("Conversaciones", "Conversación", "chat"), ("Editor", "Código", "code"),
+    ("GUS", "GUS", "brain"), ("Conversaciones", "Conversación", "chat"), ("Editor", "Código", "code"),
     ("GitHub", "Git", "github"), ("Procesos", "Procesos", "run"),
     ("Espacios", "Espacios", "find-folder"), ("Plan y cola", "Plan y cola", "ok"),
     ("Subagentes", "Subagentes", "sparkles"),
@@ -27,15 +27,15 @@ NAVIGATION = [
     ("Tareas", "Tareas", "fork"), ("Terminal", "Terminal", "terminal"), ("Policy", "Políticas", "lock"),
     ("Status", "Estado", "laptop"),
     ("ishyp", "ishyp", "play"), ("Casos/Audit", "Casos/Audit", "tag"),
-    ("Hive/isymem", "Hive/isymem", "book"), ("GUS", "GUS", "star"),
+    ("Hive/isymem", "Hive/isymem", "book"),
     ("Config", "Conexiones", "user"), ("Ajustes", "Ajustes", "settings"),
 ]
 
-PRIMARY_TITLES = ("Conversaciones", "Editor", "GitHub", "Procesos", "Espacios",
+PRIMARY_TITLES = ("GUS", "Conversaciones", "Editor", "GitHub", "Procesos", "Espacios",
                   "Plan y cola", "Subagentes")
 #: Nothing hides behind a drawer: two columns under the chat history, always in sight.
 SECTIONS = (
-    ("ISyCo", ("Sistemas", "ISyMCP", "ishyp", "GUS", "Hive/isymem", "Casos/Audit")),
+    ("ISyCo", ("Sistemas", "ISyMCP", "ishyp", "Hive/isymem", "Casos/Audit")),
     ("Taller", ("Modelo", "Tool calls", "Tests", "Evidence", "Checkpoints", "Policy", "Status")),
 )
 SECTION_TITLES = tuple(title for _group, titles in SECTIONS for title in titles)
@@ -92,6 +92,7 @@ class _SectionList(QScrollArea):
 
 class DesktopShell(QWidget):
     view_changed = Signal(str)
+    gus_requested = Signal()   # GUS no es una página: es la conversación persistente + Tareas
     side_changed = Signal(dict)     # {"side_open", "side_tab", "side_width"}, to remember them
 
     def __init__(self, parent=None):
@@ -409,6 +410,13 @@ class DesktopShell(QWidget):
         return self._nav_labels.get(title, "Memoria local" if title == "Resident" else title)
 
     def show_title(self, title):
+        if title == "GUS":
+            # Tercera captura como principal: chat de GUS con Tareas a la derecha,
+            # nunca primero la página de tareas (queda secundaria en el panel derecho).
+            if "GUS" in self.nav_buttons:
+                self.nav_buttons["GUS"].setChecked(True)
+            self.gus_requested.emit()
+            return
         panel = self._by_title.get(title)
         if panel is not None:
             self.show_panel(panel)
