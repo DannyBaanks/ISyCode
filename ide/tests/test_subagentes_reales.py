@@ -23,6 +23,7 @@ class FakeProvider:
 
     def __init__(self, script):
         self.children = 0
+        self.model_ids = []
         outer = self
 
         class Handler(BaseHTTPRequestHandler):
@@ -31,6 +32,7 @@ class FakeProvider:
 
             def do_POST(self):
                 body = json.loads(self.rfile.read(int(self.headers["content-length"])))
+                outer.model_ids.append(body["model"])
                 messages = body["messages"]
                 child = "SUBAGENTE acotado" in json.dumps(messages[0], ensure_ascii=False)
                 outer.children += child

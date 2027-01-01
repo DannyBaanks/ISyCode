@@ -81,6 +81,7 @@ class AgentWorker(QThread):
         self._reasoning_handle = None
         self.allow_bash_session = False
         self._early_steers: list[str] = []
+        self.gus_models = None
 
     def _count(self, chars: int, *, last=False) -> None:
         """Characters received, for the wave of the counter: at most twelve signals a second."""
@@ -213,7 +214,23 @@ class AgentWorker(QThread):
         elif event["type"] == "tool_result":
             self.tool_result.emit(event)
 
-    async def _handle_approval(self, tool_call) -> bool | str:
+    async def _choose_delegate(self, preview):
+        from core.gus import choices
+        answer = await self._handle_approval(preview)
+        if self._cancelled:
+            raise asyncio.CancelledError
+        if answer is False:
+            return None
+        if not isinstance(answer, tuple) or answer not in choices(self.gus_models):
+            raise ValueError("Elige un proveedor y un modelo de la lista para este encargo.")
+        if self._controller.working_dir != self._working_dir or self._controller.mode() != self._mode:
+            raise ValueError("Cambió el proyecto o el modo. Vuelve a proponer el encargo.")
+        config = self._controller.provider_registry.get_config(*answer)
+        if (config.name, config.model) != answer or config.provider_type == "claude":
+            raise ValueError("El modelo elegido ya no está disponible.")
+        return config
+
+    async def _handle_approval(self, tool_call) -> bool | str | tuple:
         """Invoked by ObservableAgent when a modifying tool is proposed."""
         with self._approval_lock:
             if self._cancelled or self._loop is None or self._loop.is_closed():
@@ -335,6 +352,9 @@ class AgentWorker(QThread):
                 agent.tool_execution.iphone_host = iphone_host
             agent.tool_execution.terminal_host = getattr(self._controller, "terminal_host", None)
             manager = getattr(self._controller, "subagent_manager", None)
+            agent.gus = self.gus_models is not None
+            if agent.gus and manager is None:
+                raise ValueError("GUS necesita el servicio de subagentes del IDE.")
             if manager is not None:
                 from core.subagents import SubagentHost
                 from .subagent_runner import deny_approval, make_runner
@@ -344,6 +364,7 @@ class AgentWorker(QThread):
                     parent=self._session_id or agent.session_id,
                     parent_provider=self.provider, parent_model=self.model,
                     parent_mode=self._mode,
+                    choose_model=self._choose_delegate if agent.gus else None,
                     runner_factory=make_runner(self._controller, deny_approval))
             if self.approval_mode == "ask":
                 agent.tool_execution.grants = _AskEveryTime(self._working_dir)

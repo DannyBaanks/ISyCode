@@ -1,6 +1,6 @@
-"""El panel de la derecha: navegador, iPhone y terminal junto a la conversación.
+"""El panel de la derecha: navegador, iPhone, terminal y tareas junto a la conversación.
 
-Un riel con los tres iconos siempre a la vista lo abre y lo cierra. Cada herramienta vive una sola
+Un riel con los cuatro iconos siempre a la vista lo abre y lo cierra. Cada herramienta vive una sola
 vez en la ventana: aquí. El agente puede pedir que se abra para que la persona vea lo que hace,
 pero no si ella lo cerró en ese turno ni si tapa una terminal que está usando.
 """
@@ -13,9 +13,9 @@ from PySide6.QtWidgets import (QFrame, QHBoxLayout, QLabel, QPushButton, QSizePo
 from . import theme
 from .icons import icon
 
-SIDE_TITLES = ("Navegador", "iPhone", "Terminal")
-_ICONS = {"Navegador": "globe", "iPhone": "phone", "Terminal": "terminal"}
-SHORTCUTS = {"Navegador": "Ctrl+3", "iPhone": "Ctrl+4", "Terminal": "Ctrl+5"}
+SIDE_TITLES = ("Navegador", "iPhone", "Terminal", "Tareas")
+_ICONS = {"Navegador": "globe", "iPhone": "phone", "Terminal": "terminal", "Tareas": "fork"}
+SHORTCUTS = {"Navegador": "Ctrl+3", "iPhone": "Ctrl+4", "Terminal": "Ctrl+5", "Tareas": "Ctrl+6"}
 TOGGLE_SHORTCUT = "Ctrl+Shift+B"
 RAIL_WIDTH = 76
 MIN_WIDTH = 360
@@ -23,7 +23,7 @@ DEFAULT_WIDTH = 480
 
 
 class SideRail(QFrame):
-    """Los tres iconos con su nombre. El punto dice que el agente está usando esa herramienta."""
+    """Los cuatro iconos con su nombre. El punto dice que el agente está usando esa herramienta."""
 
     picked = Signal(str)
 

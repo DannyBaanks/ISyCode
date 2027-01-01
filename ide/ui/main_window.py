@@ -354,6 +354,13 @@ class MainWindow(QMainWindow):
         self.mode_segment = mode_segment
         # Mode, connection and model live in the composer, like Claude or ChatGPT.
         composer_controls.addWidget(mode_segment)
+        self.gus_switch = QPushButton("GUS")
+        self.gus_switch.setObjectName("modeSwitch")
+        self.gus_switch.setCheckable(True)
+        self.gus_switch.setChecked(self.ui_preferences.load().get("gus", False))
+        self.gus_switch.setToolTip("El modelo del chat coordina. Tú eliges el modelo de cada encargo antes de enviarlo.")
+        self.gus_switch.clicked.connect(self._choose_gus)
+        composer_controls.addWidget(self.gus_switch)
         self.permissions = QToolButton()
         self.permissions.setObjectName("composerChip")
         self.permissions.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
@@ -388,6 +395,13 @@ class MainWindow(QMainWindow):
         self.mode_badge.hide()
         self.mode_button = QPushButton()
         self.mode_button.hide()
+
+    def _choose_gus(self, enabled):
+        self.ui_preferences.save(gus=enabled)
+        if enabled:
+            self.panel_bar.show_title("Conversaciones")
+            self.panel_bar.open_side("Tareas")
+            self.chat.input.setFocus()
 
     def _set_permissions(self, mode):
         self._permissions = mode
@@ -1325,7 +1339,14 @@ class MainWindow(QMainWindow):
         self.hive_panel = HivePanel(self.controller)
         self.panel_bar.add_panel("Hive/isymem", self.hive_panel, status="")
         self.gus_panel = GusPanel(self.controller)
-        self.panel_bar.add_panel("GUS", self.gus_panel, status="")
+        from .gus_tasks import GusTasks
+        from PySide6.QtWidgets import QTabWidget
+        tabs = QTabWidget()
+        tabs.addTab(GusTasks(self), "Tareas de GUS")
+        tabs.addTab(self.gus_panel, "Mantenimiento")
+        self.panel_bar.add_panel("GUS", tabs, status="")
+        self.gus_tasks = GusTasks(self)
+        self.panel_bar.add_panel("Tareas", self.gus_tasks, status="")
 
         self.processes_panel = ProcessesPanel(self.controller)
         self.panel_bar.add_panel("Procesos", self.processes_panel, status="")
@@ -2979,7 +3000,7 @@ class MainWindow(QMainWindow):
             self.model_ping_button.setVisible(not compact_text and not self.chat._compact)
             self.model_ping_badge.setVisible(not compact_menu and getattr(self, "_ping_badge_requested", False))
 
-    def _start_agent(self, prompt: str, *, compact_first: bool = False, resent: bool = False) -> None:
+    def _start_agent(self, prompt: str, *, compact_first: bool = False, resent: bool = False, gus=None) -> None:
         if self.controller.working_dir.resolve() in {Path.home().resolve(), Path("/")}:
             self.chat.input.setPlainText(prompt)
             self.chat.add_system_message("Abre una carpeta concreta como proyecto (Ctrl+O) antes de enviar. La carpeta personal y la raíz del sistema no se exponen al modelo como proyecto.")
@@ -3083,8 +3104,10 @@ class MainWindow(QMainWindow):
         except (OSError, ValueError):
             configured_turns = 0
         turns_text = f"máximo de pasos: {configured_turns}" if configured_turns > 0 else "pasos: sin límite"
+        use_gus = self.gus_switch.isChecked() if gus is None else gus
+        role = "GUS coordina" if use_gus else "Inicio de turno"
         self.chat.add_system_message(
-            f"Inicio de turno · provider: {provider}, modelo: {model}, "
+            f"{role} · provider: {provider}, modelo: {model}, "
             f"modo: {self.controller.mode()}, {turns_text}")
         others = [w for w in self._workers.values() if w.isRunning()]
         if others:
@@ -3110,6 +3133,8 @@ class MainWindow(QMainWindow):
             max_turns=(configured_turns if configured_turns > 0 else None),
             session_id=self._session_id,
             attachments=staged_attachments or None, compact_first=compact_first)
+        if use_gus:
+            self._worker.gus_models = self.mobile.models()
         self._worker.approval_mode = self._permissions
         session_key = (self._session_id, str(self.controller.working_dir.resolve()))
         self._worker.allow_bash_session = (
@@ -3125,6 +3150,8 @@ class MainWindow(QMainWindow):
         others = [w for w in self._workers.values() if w.isRunning()]
         worker.trail = TurnTrail().follow(worker)
         self.panel_bar.turn_started()
+        if getattr(worker, "gus_models", None) is not None and worker is self._worker:
+            self.panel_bar.reveal_side("Tareas")
         self.mobile.follow(worker)
         self._workers[self._worker_key(worker.working_dir, worker.session_id)] = worker
         worker.text_chunk.connect(lambda chunk, w=worker: self._on_chunk(chunk) if self._is_current_worker(w) else None)
@@ -3209,6 +3236,8 @@ class MainWindow(QMainWindow):
 
     def _on_approval_requested(self, approval_id: str, tool_name: str, args: dict, diff: str, worker=None) -> None:
         kind = args.get("approval_kind")
+        if kind == "gus_model":
+            args = dict(args, gus_choices=worker.gus_models["connections"])
         if kind in {"bash", "share_output"}:
             worker = worker or self._worker
             if not worker:
@@ -3288,6 +3317,7 @@ class MainWindow(QMainWindow):
         owner = worker or self._worker
         self._waiting_approvals[approval_id] = (owner, tool_name, args, diff, None)
         self._show_approval(approval_id)
+        self.mobile.touch()
 
     def _show_approval(self, approval_id: str) -> None:
         owner, tool_name, args, diff, _card = self._waiting_approvals[approval_id]
@@ -3315,7 +3345,7 @@ class MainWindow(QMainWindow):
 
     def _approval_answered(self, card, approved) -> None:
         self._flight = None
-        if card.arguments.get("approval_kind") == "command" or not motion().moves():
+        if card.arguments.get("approval_kind") in {"command", "gus_model"} or not motion().moves():
             return
         if approved:  # the lines only fly once the change was really applied
             self._flight = (card.diff, card.last_place)

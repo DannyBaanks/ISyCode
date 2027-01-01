@@ -494,7 +494,7 @@ def _diff_counts(diff: str) -> tuple[int, int]:
 
 
 #: Actions that do not edit a file say what they are instead of "Editar archivo +0 −0".
-_APPROVAL_TITLES = {"browser": "Navegador del agente", "iphone": "iPhone del agente", "subagent": "Subagente",
+_APPROVAL_TITLES = {"gus_model": "GUS · ¿Quién hace esta tarea?", "browser": "Navegador del agente", "iphone": "iPhone del agente", "subagent": "Subagente",
                     "mcp": "Herramienta de ISyMCP", "memory_disclosure": "Compartir memoria", "plan": "Cambiar el plan"}
 
 
@@ -635,6 +635,12 @@ class ApprovalCard(QFrame):
         lines = detail.count("\n") + 1
         self.detail_view.setFixedHeight(min(260, max(40, lines * 18 + 16)))
         layout.addWidget(self.detail_view)
+        if self.arguments.get("approval_kind") == "gus_model":
+            from ..gus_tasks import ModelChoice
+            self.detail_view.setPlainText(detail)
+            self.detail_view.setFixedHeight(140)
+            self.model_choice = ModelChoice(self.arguments["gus_choices"], self.approve_button)
+            layout.addWidget(self.model_choice)
 
         # Technical identity stays one click away instead of on the card.
         base = self.arguments.get("executable_sha256") if command else self.arguments.get("before_sha256")
@@ -788,6 +794,11 @@ class ApprovalCard(QFrame):
     def _choose(self, approved: bool | str) -> None:
         if self._decided:
             return
+        if hasattr(self, "model_choice") and approved:
+            if approved is True:
+                approved = self.model_choice.value()
+            if not approved or approved not in self.model_choice.pairs:
+                return
         self._decided = True
         # Where the diff was, so its lines can leave from there.
         self.last_place = QRect(self.detail_view.mapTo(self.window(), QPoint(0, 0)), self.detail_view.size())
@@ -809,6 +820,8 @@ class ApprovalCard(QFrame):
     def _collapse_decided(self, *, approved: bool = False) -> None:
         """Hide approved cards (the ToolCard already records execution) and compact rejected/expired ones."""
         self._decided_expanded = False
+        if hasattr(self, "model_choice"):
+            self.model_choice.hide()
         self.detail_view.hide()
         self.approve_button.hide()
         self.reject_button.hide()

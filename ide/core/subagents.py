@@ -354,6 +354,7 @@ class SubagentHost:
     parent_mode: str
     runner_factory: object  # callable(record, approve) -> async runner
     available: bool = True
+    choose_model: object = None  # GUS only. A person binds one approved launch to its exact config.
 
 
 def _deny(code, message):
@@ -452,7 +453,26 @@ async def execute_subagent(service, name, arguments, call_id, approve, mode="cod
         f" · máx {manager.max_concurrent} concurrentes\n"
         "No hereda permisos de navegador ni iPhone y no lanza otros. Lo que pida "
         "permiso te sale en otra tarjeta; si este turno ya terminó, se niega.")
-    if await approve(preview) is not True:
+    selected = None
+    if host.choose_model is not None:
+        if set(args) != {"tarea", "modo"}:
+            return _deny("INVALID_ARGUMENTS", "GUS solo puede proponer el encargo y el modo.")
+        preview.name = "user.ask"
+        preview.approval_kind = "gus_model"
+        preview.force_ask = True
+        preview.prepared_diff = (
+            f"{task}\n\n{child_mode.upper()} · {max_steps} pasos · {timeout_s} s · {token_budget} tokens\n"
+            f"El informe vuelve a GUS ({host.parent_provider} · {host.parent_model}). "
+            "Sin acceso delegado al navegador, iPhone ni otros agentes.")
+        selected = await host.choose_model(preview)
+        accepted = selected is not None
+        if accepted:
+            provider, model = selected.name, selected.model
+    else:
+        accepted = await approve(preview) is True
+    if not accepted:
+        if host.choose_model is not None:
+            return _deny("USER_REJECTED", "Encargo rechazado antes de elegir un modelo.")
         try:
             record = manager.prepare(parent=host.parent, provider=provider,
                                      model=model, mode=child_mode, task=task,
@@ -463,6 +483,9 @@ async def execute_subagent(service, name, arguments, call_id, approve, mode="cod
         except ValueError:
             pass
         return _deny("USER_REJECTED", "El operador rechazó lanzar el subagente.")
+    if selected is not None:
+        if not service.settings.enabled(name) or not service.subagents_enabled or manager.workspace != service.workspace:
+            return _deny("TOOL_DISABLED", "El proyecto o los permisos cambiaron mientras elegías el modelo.")
     try:
         record = manager.prepare(parent=host.parent, provider=provider,
                                  model=model, mode=child_mode, task=task,
@@ -471,7 +494,8 @@ async def execute_subagent(service, name, arguments, call_id, approve, mode="cod
     except ValueError as exc:
         return _deny("SUBAGENT_LIMIT", str(exc))
     manager._receipt(record, "lanzar", "aprobado", approval="aprobada")
-    runner = host.runner_factory(record, approval_channel(approve))
+    runner = (host.runner_factory(record, approval_channel(approve), selected)
+              if selected is not None else host.runner_factory(record, approval_channel(approve)))
     manager.start(record, runner)
     return ExecutionResult(True, stdout=json.dumps(
         {"lanzado": record.public(),

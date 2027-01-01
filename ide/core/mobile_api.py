@@ -140,6 +140,12 @@ class MobileApi:
                     return self._until_news(link, device, query, lambda: self._home(device))
                 case ["chat", identifier]:
                     return self._read_chat(link, device, identifier, query)
+                case ["folder", identifier, "gus"]:
+                    from core.gus import task_rows
+                    row = self._folder(device, identifier)
+                    jobs = task_rows(ConversationStore(row["path"]))
+                    self._still_mine(link, device)
+                    return {"tasks": [dict(job, session=chat_id(row["path"], job["session"])) for job in jobs]}
                 case ["models"]:
                     return self.desk.models()
                 case ["folder", identifier, "git"]:
@@ -424,6 +430,14 @@ class MobileApi:
     def write(self, link, device: dict, route: list[str], body: dict) -> dict:
         try:
             match route:
+                case ["gus", "chats"]:
+                    folder = self._folder(device, str(body.get("folder") or ""))["path"]
+                    session = self.desk.send(folder, "", self._text(body), *self._model(body), self._attached(body), gus=True)
+                    return {"id": chat_id(folder, session)}
+                case ["gus", identifier, "send"]:
+                    folder, row = self._chat(device, identifier)
+                    self.desk.send(folder, row["id"], self._text(body), *self._model(body), self._attached(body), gus=True)
+                    return {}
                 case ["chats"]:
                     row = self._folder(device, str(body.get("folder") or ""))
                     session = self.desk.send(row["path"], "", self._text(body), *self._model(body), self._attached(body))
@@ -503,6 +517,13 @@ class MobileApi:
             raise LinkError(410, "Esa pregunta ya se contestó o el turno terminó.")
         if approve and not self._question(item)["whole"]:
             raise LinkError(409, "Ese cambio es muy largo para revisarlo aquí. Apruébalo en la PC.")
+        if approve and item["kind"] == "gus_model":
+            pair = (body.get("provider"), body.get("model"))
+            if not all(isinstance(part, str) and part for part in pair):
+                raise LinkError(422, "Elige el proveedor y el ID del modelo para este encargo.")
+            if not self.desk.choose_delegate(identifier, pair):
+                raise LinkError(410, "Esa pregunta ya se contestó o el turno terminó.")
+            return {}
         if not self.desk.answer(identifier, approve):
             raise LinkError(410, "Esa pregunta ya se contestó o el turno terminó.")
         return {}

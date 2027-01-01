@@ -208,9 +208,14 @@ class ConversationStore:
         self.path = project_state(self.workspace) / "conversations.sqlite3"
 
     @contextmanager
-    def _connection(self):
+    def _connection(self, *, readonly=False):
         if self.path.is_symlink() or self.path.parent.resolve() != self.workspace / ".isycode-ide":
             raise ValueError("El historial no puede atravesar enlaces simbólicos.")
+        if readonly:
+            with closing(sqlite3.connect(self.path.as_uri() + "?mode=ro", uri=True, timeout=0.1)) as db:
+                db.row_factory = sqlite3.Row
+                yield db
+            return
         self.path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
         with closing(sqlite3.connect(self.path, timeout=10)) as db, db:
             db.row_factory = sqlite3.Row
@@ -590,7 +595,7 @@ class ConversationStore:
             return row["status"]
 
     def append_event(self, session, turn, event):
-        if not isinstance(event, dict) or event.get("type") not in {"tool_started", "tool_finished", "proposal_prepared", "proposal_decided", "command_decided", "provider_reasoning", "agent_failed", "user_attachments", "usage", "user_steer"}:
+        if not isinstance(event, dict) or event.get("type") not in {"tool_started", "tool_finished", "proposal_prepared", "proposal_decided", "command_decided", "provider_reasoning", "agent_failed", "user_attachments", "usage", "user_steer", "gus_task"}:
             raise ValueError("Evento de conversación no válido.")
         payload = json.dumps(event, ensure_ascii=False)
         if len(payload.encode()) > 65536:

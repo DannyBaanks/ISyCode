@@ -2,6 +2,17 @@
 /home/danny/.local/bin/isycode-ide /ruta/al/proyecto
 ```
 
+## GUS en la conversación principal
+
+1. Abre un proyecto y activa **GUS** junto a Plan y Coder. El botón recuerda tu preferencia. El proveedor y el ID de modelo del chat identifican al coordinador. Puedes cambiarlos antes del siguiente turno.
+2. Escribe el objetivo. Para un encargo, GUS propone de una a tres tareas. También puede pedir una aclaración. Cada tarjeta muestra la tarea, el modo, los límites y el destino del informe.
+3. Elige **Proveedor** e **ID del modelo** para esa tarea y pulsa **Aceptar y enviar**. El selector usa las conexiones configuradas y los modelos descubiertos. Si falta uno, descúbrelo en Conexiones antes del turno. **Rechazar** descarta solo ese encargo. Cada decisión vale una vez, incluso con permisos automáticos.
+4. Abre **Tareas** con Ctrl+6. Puedes filtrar por estado, leer la entrega, volver al chat o detener todo el turno. La vista GUS conserva el mantenedor en **Mantenimiento**.
+
+En Plan todos los subagentes trabajan en Plan. En Coder solo el primero puede modificar el proyecto. Los cambios que necesiten permiso se consultan aparte. Cada subagente tiene una sesión propia en la carpeta del proyecto, con límites de 12 pasos, 300 segundos y 64 000 tokens según el uso informado. No puede delegar, controlar el navegador ni manejar el iPhone. El coordinador recibe hasta 6 000 caracteres del resultado de cada subagente. Revisa el encargo y el proveedor antes de compartir datos.
+
+Con **/movil todo** puedes consultar el tablero desde el iPhone. Con **/movil** solo puedes responder solicitudes del chat compartido. Si respondes desde la PC, el teléfono deja de aceptar esa misma solicitud.
+
 ## Inicio rápido (30 segundos)
 
 1. **Abrir proyecto:** inicia ISyCode IDE con `/ruta/al/proyecto`.

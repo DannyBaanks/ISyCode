@@ -28,7 +28,7 @@ DOING = {"provider_wait": "Esperando al modelo", "project": "Viendo el proyecto"
          "tool_arguments": "Preparando una acción", "text": "Escribiendo", "reasoning": "Pensando",
          "finalizing": "Cerrando la respuesta", "approval": "Esperando tu permiso", "retrying": "Reintentando",
          "compacting": "Resumiendo la conversación", "stopping": "Deteniendo"}
-KINDS = {"bash": "Ejecutar en Bash", "share_output": "Compartir esta salida con el modelo", "command": "Ejecutar comando",
+KINDS = {"gus_model": "GUS · ¿Quién hace esta tarea?", "bash": "Ejecutar en Bash", "share_output": "Compartir esta salida con el modelo", "command": "Ejecutar comando",
          "browser": "Navegador del agente", "iphone": "iPhone del agente", "subagent": "Subagente",
          "mcp": "Herramienta de ISyMCP", "memory_disclosure": "Compartir memoria con el modelo", "plan": "Cambiar el plan"}
 
@@ -201,6 +201,29 @@ class MobileDesk(QObject):
             return rows
         return self._here(look)
 
+    def choose_delegate(self, identifier: str, pair: tuple) -> bool:
+        from core.gus import choices
+        def choose():
+            entry = self.window._waiting_approvals.get(identifier)
+            if not entry:
+                return False
+            owner, _, args, _, card = entry
+            if not owner or not owner.isRunning() or args.get("approval_kind") != "gus_model":
+                return False
+            if pair not in choices(owner.gus_models):
+                raise LinkError(422, "Ese modelo no se ofreció con ese proveedor.")
+            try:
+                if card is not None:
+                    if card._decided:
+                        return False
+                    card._choose(pair)
+                    return card._decided
+            except RuntimeError:
+                pass
+            self.window._waiting_approvals.pop(identifier, None)
+            return owner.resolve_approval(identifier, pair)
+        return self._here(choose)
+
     def answer(self, identifier: str, approve: bool) -> bool:
         """The same as pressing the button of the card, once. The phone never allows "for the whole conversation"."""
         def press():
@@ -211,6 +234,8 @@ class MobileDesk(QObject):
                 return True
             entry = self.window._waiting_approvals.get(identifier)
             if entry is None:
+                return False
+            if approve and entry[2].get("approval_kind") == "gus_model":
                 return False
             owner, card = entry[0], entry[4]
             try:
@@ -287,15 +312,17 @@ class MobileDesk(QObject):
                 worker.cancel()
         self._here(halt)
 
-    def send(self, folder: str, session: str, text: str, provider: str = "", model: str = "", files=()) -> str:
-        return self._here(lambda: self._send(Path(folder).resolve(), session, text, provider, model, files), 20)
+    def send(self, folder: str, session: str, text: str, provider: str = "", model: str = "", files=(), *, gus=False) -> str:
+        return self._here(lambda: self._send(Path(folder).resolve(), session, text, provider, model, files, gus), 20)
 
-    def _send(self, folder: Path, session: str, text: str, provider: str, model: str, files) -> str:
+    def _send(self, folder: Path, session: str, text: str, provider: str, model: str, files, gus=False) -> str:
         window = self.window
         if folder in {Path.home().resolve(), Path("/")}:
             raise LinkError(409, "La carpeta personal no se abre como proyecto. Elige otra en la PC.")
         running = window._running_worker(folder, session)
         if running is not None:
+            if gus and getattr(running, "gus_models", None) is None:
+                raise LinkError(409, "Espera al fin del turno actual o abre otro chat para usar GUS.")
             if files:
                 raise LinkError(409, "Mientras el agente trabaja solo recibe texto. Manda el archivo cuando termine.")
             if not running.queue_steer(text):
@@ -326,7 +353,7 @@ class MobileDesk(QObject):
         if config.provider_type == "claude":
             raise LinkError(409, "Esa conexión de Claude ya no se usa. Elige otra.")
         if on_screen:
-            self._send_on_screen(text, provider, model, files)
+            self._send_on_screen(text, provider, model, files, gus)
             return session
         if not session:
             session = store.create(branch=_branch(folder))
@@ -338,11 +365,13 @@ class MobileDesk(QObject):
         kept = [str(stage_attachment(folder, raw_bytes=raw, filename=name)) for name, raw in files]
         worker = AgentWorker(controller, text, provider, model, max_turns=steps or None, session_id=session,
             attachments=kept or None)
+        if gus:
+            worker.gus_models = self.models()
         window._launch_worker(worker, text, provider, model)
         window.conversations_panel.refresh()
         return session
 
-    def _send_on_screen(self, text: str, provider: str, model: str, files) -> None:
+    def _send_on_screen(self, text: str, provider: str, model: str, files, gus=False) -> None:
         """The conversation that is open at the desk: it goes on there, in front of the person."""
         window = self.window
         if (window.provider_combo.currentData(), window.model_combo.currentText().strip()) != (provider, model):
@@ -358,7 +387,7 @@ class MobileDesk(QObject):
         draft, cursor, held = chat.input.toPlainText(), chat.input.textCursor().position(), chat._pending_attachments
         chat._pending_attachments = [{"kind": "bytes", "raw": raw, "name": name} for name, raw in files]
         try:
-            window._start_agent(text)
+            window._start_agent(text, gus=gus)
         finally:
             chat._pending_attachments = held
             chat._render_attachments_strip()

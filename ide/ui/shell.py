@@ -24,7 +24,7 @@ NAVIGATION = [
     ("Navegador", "Navegador", "globe"), ("iPhone", "iPhone", "phone"),
     ("Checkpoints", "Checkpoints", "refresh"),
     ("Tests", "Pruebas", "tests"), ("Evidence", "Evidencia", "evidence"),
-    ("Terminal", "Terminal", "terminal"), ("Policy", "Políticas", "lock"),
+    ("Tareas", "Tareas", "fork"), ("Terminal", "Terminal", "terminal"), ("Policy", "Políticas", "lock"),
     ("Status", "Estado", "laptop"),
     ("ishyp", "ishyp", "play"), ("Casos/Audit", "Casos/Audit", "tag"),
     ("Hive/isymem", "Hive/isymem", "book"), ("GUS", "GUS", "star"),

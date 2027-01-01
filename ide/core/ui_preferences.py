@@ -13,6 +13,7 @@ class UiPreferences:
         "last_workspace": "",
         "github_auto_verify": None,
         "animations": "auto",  # auto follows the system; full, still (no movement) or off
+        "gus": False,
         "side_open": False,     # right panel: browser, iPhone and terminal
         "side_tab": "Navegador",
         "side_width": 480,
@@ -22,7 +23,7 @@ class UiPreferences:
     }
 
     motion_levels = ("auto", "full", "still", "off")
-    side_tabs = ("Navegador", "iPhone", "Terminal")
+    side_tabs = ("Navegador", "iPhone", "Terminal", "Tareas")
 
     def _side_ok(self, key, value) -> bool:
         if key == "side_tab":
@@ -57,7 +58,7 @@ class UiPreferences:
             values["animations"] = data["animations"]
         if type(data.get("max_turns")) is int and 0 <= data["max_turns"] <= 1000:
             values["max_turns"] = data["max_turns"]
-        for key in ("side_open", "side_tab", "side_width", "terminal_tell", "terminal_output"):
+        for key in ("gus", "side_open", "side_tab", "side_width", "terminal_tell", "terminal_output"):
             if key in data and self._side_ok(key, data[key]):
                 values[key] = data[key]
         return values
@@ -68,7 +69,7 @@ class UiPreferences:
             for key, value in updates.items():
                 if key not in self.defaults:
                     raise ValueError("Preferencia desconocida.")
-                if key.startswith(("side_", "terminal_")) and not self._side_ok(key, value):
+                if (key == "gus" or key.startswith(("side_", "terminal_"))) and not self._side_ok(key, value):
                     raise ValueError("Preferencia del panel derecho no válida.")
                 if key == "view" and value not in {"conversation", "code"}:
                     raise ValueError("Vista no válida.")
