@@ -1479,6 +1479,7 @@ class MainWindow(QMainWindow):
         self.plan_cola_panel.session_provider = lambda: self._session_id
         self.plan_cola_panel.running_provider = lambda: bool(
             self._running_worker(self.controller.working_dir, self._session_id))
+        self.plan_cola_panel.groups_provider = self._conversation_groups
         self.plan_cola_panel.dispatch_requested.connect(self._dispatch_queued_prompt)
         self.plan_cola_panel.queue_changed.connect(self._sync_plan_queue_ui)
         self.plan_cola_panel.plan_approved.connect(self._tell_plan_approved)

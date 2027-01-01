@@ -105,6 +105,16 @@ class PlanQueueStore:
             conv = self._load()["conversations"].get(session) or _empty()
             return copy.deepcopy(conv)
 
+    def all_snapshots(self) -> dict:
+        """Todos los planes/colas del workspace, por conversación (solo lectura)."""
+        with state_lock(self.path.with_suffix(".lock")):
+            data = self._load()
+        out = {}
+        for session, conv in data["conversations"].items():
+            if isinstance(conv, dict) and isinstance(conv.get("plan"), dict)                     and isinstance(conv.get("queue"), list):
+                out[str(session)] = copy.deepcopy(conv)
+        return out
+
     # -- plan -------------------------------------------------------------
     def propose_plan(self, session, title, tasks, *, actor="agent") -> dict:
         title = _clean_text(title, limit=240, field="título del plan")

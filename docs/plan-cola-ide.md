@@ -2,6 +2,13 @@
 
 Panel en navegación principal (**Plan y cola**, `/tareas`, `/queue` sin texto).
 
+Vista compacta en acordeón anidado: cada repo que lanzó planes es una caja
+`[+] <repo> · N planes` (con `[!] borrador` y `[>>] en cola` si aplica); al
+desplegarla lista sus planes y al seleccionar uno su lista de tareas aparece
+en la caja de detalle debajo. La cola de la derecha es la de la conversación
+del plan seleccionado; **Enviar ahora** solo se habilita en la conversación
+actual abierta.
+
 ## Plan / tareas
 
 - El agente usa la raíz `plan`: `ver`, `proponer(titulo, tareas[])`,
