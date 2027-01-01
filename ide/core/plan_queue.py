@@ -52,7 +52,8 @@ def _clean_text(value, *, limit=MAX_TEXT, field="texto") -> str:
 
 def _empty() -> dict:
     return {"plan": {"title": "", "status": "empty", "tasks": [],
-                      "updated_at": 0, "approved_at": 0, "proposed_by": ""},
+                      "updated_at": 0, "approved_at": 0, "proposed_by": "",
+                      "banner_dismissed_at": 0},
             "queue": []}
 
 
@@ -134,7 +135,7 @@ class PlanQueueStore:
         def apply(conv):
             conv["plan"] = {"title": title, "status": "draft", "tasks": cleaned,
                              "updated_at": _now(), "approved_at": 0,
-                             "proposed_by": actor}
+                             "proposed_by": actor, "banner_dismissed_at": 0}
             return conv["plan"]
         return self._mutate(session, apply)
 
@@ -145,8 +146,16 @@ class PlanQueueStore:
                 raise ValueError("No hay plan que aprobar")
             plan["status"] = "approved"
             plan["approved_at"] = _now()
+            plan["banner_dismissed_at"] = 0
             plan["updated_at"] = _now()
             return plan
+        return self._mutate(session, apply)
+
+    def dismiss_plan_banner(self, session) -> dict:
+        """[x] del banner 'Aprobaste el plan': cierre persistente de ese plan."""
+        def apply(conv):
+            conv["plan"]["banner_dismissed_at"] = _now()
+            return conv["plan"]
         return self._mutate(session, apply)
 
     def reject_plan(self, session) -> dict:

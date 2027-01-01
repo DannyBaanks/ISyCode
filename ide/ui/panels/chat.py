@@ -2458,6 +2458,8 @@ class ChatPanel(QWidget):
         text: str,
         action_label: str | None = None,
         callback=None,
+        dismissible: bool = False,
+        on_dismiss=None,
     ) -> QFrame:
         """Show or update a persistent notice anchored right above the prompt composer."""
         if key in self._composer_notices:
@@ -2482,6 +2484,18 @@ class ChatPanel(QWidget):
                 btn.clicked.connect(lambda _checked=False, cb=callback: cb())
             row.addWidget(btn)
             notice.action_button = btn
+        notice.close_button = None
+        if dismissible:
+            close = QPushButton("[x]", notice)
+            close.setAccessibleName("Cerrar aviso")
+            close.setToolTip("Cerrar este aviso")
+            def _dismiss(_checked=False, k=key, cb=on_dismiss):
+                self.clear_composer_notice(k)
+                if callable(cb):
+                    cb()
+            close.clicked.connect(_dismiss)
+            row.addWidget(close)
+            notice.close_button = close
         if key == "plan_mode":
             label.setToolTip(text)
             if self._split_controls:

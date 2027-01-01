@@ -708,16 +708,70 @@ class MainWindow(QMainWindow):
         text = f"Aprobé el plan «{title}». Empieza por la primera tarea pendiente y marca cada avance en el plan."
         running = self._running_worker(self.controller.working_dir, self._session_id)
         if running is not None and running.queue_steer(text):
+            # El agente ya lo oyó: el banner no debe resucitar al terminar.
+            try:
+                self.controller.plan_queue_store.dismiss_plan_banner(self._session_id)
+            except (ValueError, AttributeError):
+                pass
             self._sync_plan_queue_ui()
             self.plan_cola_panel.notice.setText("[x] Aprobado. El agente lo sabrá en su siguiente paso.")
             return
+        self.plan_cola_panel.notice.setText("[x] Aprobado. En la conversación tienes el botón para empezar.")
+        self._sync_plan_approved_banner()
+
+    def _sync_plan_approved_banner(self) -> None:
+        """Banner 'Aprobaste el plan' solo en la conversación que lanzó el plan.
+
+        Se deriva del store de la conversación abierta: al cambiar de chat o
+        de repo desaparece, al volver reaparece, y [x]/Empezar lo cierran de
+        forma persistente para ese plan. Mientras el turno corre no se muestra.
+        """
+        if not hasattr(self, "chat"):
+            return
+        session = self._session_id
+        folder = str(self.controller.working_dir.resolve())
+        plan = {}
+        if session:
+            try:
+                plan = self.controller.plan_queue_store.snapshot(session).get("plan") or {}
+            except (ValueError, AttributeError):
+                plan = {}
+        if (plan.get("status") != "approved" or plan.get("banner_dismissed_at")
+                or self._running_worker(self.controller.working_dir, session)):
+            self.chat.clear_composer_notice("plan_approved")
+            return
+        title = str(plan.get("title") or "")
+        scope = (folder, session, title, plan.get("approved_at"))
+        current = self.chat._composer_notices.get("plan_approved")
+        if current is not None and getattr(current, "plan_scope", None) == scope:
+            return
+        text = (f"Aprobé el plan «{title}». Empieza por la primera tarea pendiente "
+                "y marca cada avance en el plan.")
+
+        def _still_here():
+            return (self._session_id == session
+                    and str(self.controller.working_dir.resolve()) == folder)
+
+        def _dismiss():
+            if _still_here():
+                try:
+                    self.controller.plan_queue_store.dismiss_plan_banner(session)
+                except (ValueError, AttributeError):
+                    pass
 
         def _start():
+            if not _still_here():
+                self._sync_plan_approved_banner()
+                return
+            _dismiss()
             self.chat.clear_composer_notice("plan_approved")
             self._handle_prompt_submitted(text, expanded=True)
-        self.plan_cola_panel.notice.setText("[x] Aprobado. En la conversación tienes el botón para empezar.")
-        self.chat.set_composer_notice("plan_approved", f"Aprobaste el plan «{title}». El agente empieza cuando tú digas.",
-                                      "Empezar", _start)
+
+        notice = self.chat.set_composer_notice(
+            "plan_approved",
+            f"Aprobaste el plan «{title}». El agente empieza cuando tú digas.",
+            "Empezar", _start, dismissible=True, on_dismiss=_dismiss)
+        notice.plan_scope = scope
 
     def _sync_plan_queue_ui(self):
         """Panel, aviso del composer y badge del rail leen la misma cola."""
@@ -732,6 +786,7 @@ class MainWindow(QMainWindow):
                 pending = []
         self.panel_bar.set_nav_badge("Plan y cola", len(pending))
         self.chat.set_steer_queue([q["text"] for q in pending if q["kind"] == "steer"])
+        self._sync_plan_approved_banner()
 
     def _dispatch_queued_prompt(self, item_id=""):
         """Reclama un queue y lo arranca; si no arranca, vuelve a la cola."""
@@ -2868,6 +2923,7 @@ class MainWindow(QMainWindow):
         self.setWindowTitle(f"ISyCode IDE — {self.controller.working_dir}")
         self._update_statusbar()
         self.controller.ui_state_bus.emit("session_changed", session=None)
+        self._sync_plan_queue_ui()
 
     def _open_file(self, path: str) -> None:
         if self.editor_panel.open_file(path):
