@@ -109,7 +109,7 @@ def test_panel_plan_cola_offscreen(tmp_path):
     panel.session_provider = lambda: session
     panel.refresh(force=True)
     assert "borrador sin aprobar" in panel.plan_status.text()
-    assert "1 steer" in panel.queue_status.text() and "1 queue" in panel.queue_status.text()
+    assert panel.queue_status.text() == "Siguiente paso: 1 · Siguiente turno: 1"
     panel.approve_plan()
     assert controller.plan_queue_store.snapshot(session)["plan"]["status"] == "approved"
     panel.new_task.setText("tres"); panel.add_task()

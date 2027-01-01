@@ -26,12 +26,13 @@ def test_opening_advanced_keeps_the_height_of_the_window(window, qtbot):
     qtbot.wait(40)
     assert window.panel_bar.advanced_box.isVisible()
     assert (window.width(), window.height()) == (1366, 768)
+    window.isymcp_panel.mcp_path_label.setText("Configuración MCP: /" + "carpeta/" * 24 + "mcp.json")
     for title in ADVANCED_TITLES:
         if title in {"Terminal", "Navegador", "iPhone"}:
             continue
         window.panel_bar.show_title(title)
         qtbot.wait(5)
-        assert window.height() == 768, title
+        assert (window.width(), window.height()) == (1366, 768), title
 
 
 def test_each_advanced_page_can_be_reached_and_seen(window, qtbot):

@@ -25,6 +25,9 @@ _PLAN_LABELS = {"empty": "[=] sin plan", "draft": "[?] borrador sin aprobar",
                 "approved": "[x] aprobado", "rejected": "[-] rechazado"}
 
 
+_QUEUE_LABELS = {"steer": "Siguiente paso", "queue": "Siguiente turno"}
+
+
 class PlanColaPanel(QWidget):
     dispatch_requested = Signal(str)   # item_id de queue: enviar ahora
     queue_changed = Signal()
@@ -43,11 +46,9 @@ class PlanColaPanel(QWidget):
         theme.set_role(title, "cardTitle")
         layout.addWidget(title)
         hint = QLabel(
-            "[=] El agente propone tareas con plan(proponer) y tú las editas/apruebas; "
-            "solo actualiza estados con el plan aprobado. "
-            "[->] steer entra en el siguiente paso sin detener el turno; "
-            "[>>] queue espera como prompt completo del siguiente turno. "
-            "Todo persiste por conversación.")
+            "Revisa y edita las tareas antes de aprobar el plan. Puedes añadir instrucciones "
+            "al siguiente paso del agente o dejar un mensaje para el siguiente turno. "
+            "La cola se guarda en esta conversación.")
         hint.setWordWrap(True)
         theme.set_role(hint, "secondary")
         layout.addWidget(hint)
@@ -127,7 +128,7 @@ class PlanColaPanel(QWidget):
         box = QVBoxLayout(card)
         box.setContentsMargins(12, 12, 12, 12)
         box.setSpacing(8)
-        label = QLabel("[>>] COLA DE PROMPTS")
+        label = QLabel("[>>] MENSAJES EN COLA")
         theme.set_role(label, "sectionLabel")
         box.addWidget(label)
         self.queue_status = QLabel("")
@@ -137,15 +138,15 @@ class PlanColaPanel(QWidget):
         scroll, self.queue_box = self._scroll_box()
         box.addWidget(scroll, 1)
         self.new_prompt = QLineEdit()
-        self.new_prompt.setPlaceholderText("Prompt para encolar…")
-        self.new_prompt.setAccessibleName("Prompt para encolar")
+        self.new_prompt.setPlaceholderText("Mensaje para encolar…")
+        self.new_prompt.setAccessibleName("Mensaje para encolar")
         self.new_prompt.returnPressed.connect(self.enqueue_prompt)
         box.addWidget(self.new_prompt)
         row = QHBoxLayout()
         self.kind_combo = QComboBox()
-        self.kind_combo.addItem("[>>] queue · siguiente turno", "queue")
-        self.kind_combo.addItem("[->] steer · siguiente paso", "steer")
-        self.kind_combo.setAccessibleName("Tipo de encolado: queue o steer")
+        self.kind_combo.addItem("[>>] Siguiente turno", "queue")
+        self.kind_combo.addItem("[->] Siguiente paso", "steer")
+        self.kind_combo.setAccessibleName("Cuándo enviar el mensaje")
         row.addWidget(self.kind_combo, 1)
         enqueue_button = QPushButton("[+] Encolar")
         enqueue_button.setProperty("variant", "accent")
@@ -230,14 +231,14 @@ class PlanColaPanel(QWidget):
         if result is not None:
             self.new_prompt.clear()
             self.notice.setText(
-                f"{QUEUE_ICONS[kind]} Encolado como {kind}: "
-                + ("entra en el siguiente paso del turno vivo." if kind == "steer"
-                   else "se enviará al terminar el turno actual (o con Enviar ahora)."))
+                f"{QUEUE_ICONS[kind]} Mensaje en cola. "
+                + ("Se aplicará en el siguiente paso." if kind == "steer"
+                   else "Se enviará al terminar el turno actual o al pulsar Enviar ahora."))
         return result
 
     def edit_queue_item(self, item):
         text, ok = QInputDialog.getMultiLineText(
-            self, "Editar prompt encolado", f"{QUEUE_ICONS[item['kind']]} {item['kind']}:",
+            self, "Editar mensaje en cola", f"{QUEUE_ICONS[item['kind']]} {_QUEUE_LABELS[item['kind']]}:",
             item["text"])
         if ok and text.strip():
             self._run(lambda s, st: st.update_queue(s, item["id"], text=text))
@@ -281,11 +282,10 @@ class PlanColaPanel(QWidget):
         steers = sum(1 for q in pending if q["kind"] == "steer")
         queues = len(pending) - steers
         self.queue_status.setText(
-            f"[->] {steers} steer · [>>] {queues} queue · "
-            "steer entra en el siguiente paso; queue arranca el siguiente turno.")
+            f"Siguiente paso: {steers} · Siguiente turno: {queues}")
         self._clear(self.queue_box)
         if not pending:
-            self._insert(self.queue_box, QLabel("[>>] Cola vacía. Encola un prompt o usa /queue <texto>."))
+            self._insert(self.queue_box, QLabel("[>>] Cola vacía. Añade un mensaje o usa /queue <texto>."))
         for index, item in enumerate(pending):
             self._insert(self.queue_box, self._queue_row(item, index, len(pending), running))
 
@@ -346,27 +346,27 @@ class PlanColaPanel(QWidget):
         box = QVBoxLayout(card)
         box.setContentsMargins(8, 6, 8, 6)
         box.setSpacing(4)
-        head = QLabel(f"{QUEUE_ICONS[item['kind']]} {index + 1}. {item['kind']} · {item['text']}")
+        head = QLabel(f"{QUEUE_ICONS[item['kind']]} {index + 1}. {_QUEUE_LABELS[item['kind']]} · {item['text']}")
         head.setWordWrap(True)
         box.addWidget(head)
         row = QHBoxLayout()
         other = "queue" if item["kind"] == "steer" else "steer"
-        row.addWidget(self._small(f"[{QUEUE_ICONS[other]}] a {other}",
-                                  f"Convertir a {other}",
+        row.addWidget(self._small(f"{QUEUE_ICONS[other]} {_QUEUE_LABELS[other]}",
+                                  f"Enviar en el siguiente {'paso' if other == 'steer' else 'turno'}",
                                   lambda: self._run(lambda s, st: st.update_queue(s, item["id"], kind=other))))
-        row.addWidget(self._small("[~] Editar", "Editar prompt encolado",
+        row.addWidget(self._small("[~] Editar", "Editar mensaje en cola",
                                   lambda: self.edit_queue_item(item)))
         row.addWidget(self._small("[^]", "Subir en la cola",
                                   lambda: self._run(lambda s, st: st.move_queue(s, item["id"], -1))))
         row.addWidget(self._small("[v]", "Bajar en la cola",
                                   lambda: self._run(lambda s, st: st.move_queue(s, item["id"], 1))))
         if item["kind"] == "queue":
-            send = self._small("[>] Enviar ahora", "Enviar este prompt ahora",
+            send = self._small("[>] Enviar ahora", "Enviar este mensaje ahora",
                                lambda: self.dispatch_requested.emit(item["id"]))
             send.setEnabled(not running)
             send.setToolTip("Enviar ahora" if not running else "Espera a que termine el turno; se enviará solo")
             row.addWidget(send)
-        row.addWidget(self._small("[-] Cancelar", "Cancelar prompt encolado",
+        row.addWidget(self._small("[-] Cancelar", "Cancelar mensaje en cola",
                                   lambda: self._run(lambda s, st: st.cancel_queue(s, item["id"]))))
         row.addStretch(1)
         box.addLayout(row)
