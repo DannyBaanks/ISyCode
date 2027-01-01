@@ -16,6 +16,7 @@ import re
 import threading
 import uuid
 
+from isycode.tool_history import sanitize_historical_text
 from isycode.workspace_setup import ensure_state_root
 
 MAX_FIELD_CHARS = 12000
@@ -201,6 +202,10 @@ class SessionContextFile:
         )
 
     def append_tool(self, tool_name: str, args_summary: str = "", result_summary: str = "") -> bool:
+        # acf_d44f8a33: the canonical file is replayed as a system message to
+        # later providers, so raw tool data is redacted before it is persisted.
+        args_summary = sanitize_historical_text(str(args_summary or ""))
+        result_summary = sanitize_historical_text(str(result_summary or ""))
         lines = [f"### Tool `{tool_name or 'tool'}` ({_now_iso()})"]
         args_clipped = _clip(args_summary, MAX_TOOL_ARGS_CHARS)
         if args_clipped:
@@ -244,7 +249,8 @@ class SessionContextFile:
         meta = f" · model: {tag}" if tag else ""
         parts = [f"### Interrupted ({_now_iso()} · {kind}{meta})"]
         if error_reason:
-            parts.append(f"- status: {_clip(error_reason, 400)}")
+            # acf_d44f8a33: raw exception text can carry secrets; redact it too.
+            parts.append(f"- status: {_clip(sanitize_historical_text(str(error_reason)), 400)}")
         if crash_log:
             parts.append(f"- crash_log: {_clip(crash_log, 400)}")
         reason_clipped = _clip_tail(partial_reasoning, MAX_REASONING_CHARS)
