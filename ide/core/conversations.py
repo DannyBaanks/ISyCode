@@ -385,6 +385,16 @@ class ConversationStore:
         with self._connection() as db:
             return [dict(row) for row in db.execute("SELECT * FROM messages WHERE session=? ORDER BY seq", (session,))]
 
+    def stamp(self, session: str, without_turn: str = "") -> tuple:
+        """Changes when something saved in this conversation does, except the turn that is still running."""
+        with self._connection() as db:
+            return (tuple(db.execute("SELECT COUNT(*),MAX(seq),SUM(LENGTH(content)) FROM messages WHERE session=? AND "
+                                     "(turn!=? OR role='user')", (session, without_turn)).fetchone()),
+                    tuple(db.execute("SELECT COUNT(*),MAX(updated) FROM turns WHERE session=? AND id!=?",
+                                     (session, without_turn)).fetchone()),
+                    tuple(db.execute("SELECT COUNT(*),MAX(seq) FROM events WHERE session=? AND turn!=?",
+                                     (session, without_turn)).fetchone()))
+
     def recent_chat_text(self, session: str) -> list[dict]:
         """Newest first, excluding turn metadata, wire payloads and tool events."""
         with self._connection() as db:
