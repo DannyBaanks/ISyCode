@@ -203,7 +203,27 @@ SNAPSHOT_JS = r"""
     const hidden = String(el.innerText || '').trim();
     if (hidden.length > 2) whole = whole.split(hidden).join('***');
   }
-  const text = clean(whole, 1500);
+  // En páginas largas, después de bajar, lee lo que se ve en lugar de repetir la cabecera.
+  // No vuelvas a introducir valores de formularios ni contenido marcado como privado.
+  let text = clean(whole, 3240);
+  if (main && scrollY > 0 && text.length > 3200) {
+    const walker = document.createTreeWalker(main, NodeFilter.SHOW_TEXT);
+    const range = document.createRange();
+    let excerpt = '';
+    for (let i = 0; i < 30000 && excerpt.length < 3240; i++) {
+      const node = walker.nextNode();
+      if (!node) break;
+      const el = node.parentElement;
+      if (!el || !node.data.trim() || el.closest('[data-sensitive],input,textarea,select,[contenteditable],script,style')) continue;
+      range.selectNodeContents(node);
+      const rect = range.getBoundingClientRect();
+      if (rect.height && rect.bottom > 0 && rect.top < innerHeight && rect.right > 0 &&
+          rect.left < innerWidth && getComputedStyle(el).visibility === 'visible') {
+        excerpt += ' ' + node.data;
+      }
+    }
+    if (excerpt.trim()) text = clean(excerpt, 3240);
+  }
   const frames = [...document.querySelectorAll('iframe')].filter(visible).length;
   const d = document.scrollingElement || document.documentElement;
   const scroll = {y: Math.round(d.scrollTop), max: Math.max(0, Math.round(d.scrollHeight - d.clientHeight))};
@@ -308,6 +328,8 @@ def reduce_snapshot(raw: dict, generation: int, limit: int = SNAPSHOT_LIMIT) -> 
         lines.append(f"marcos incrustados que esta lectura no ve: {raw['frames']}")
     elements = raw.get("elements") if isinstance(raw.get("elements"), list) else []
     omitted = 0
+    # Reserva espacio para la lectura incluso cuando cientos de enlaces llenan el cupo.
+    text = _hide_cards(_clean(raw.get("text"), 3240))[:3200]
     size = sum(len(x) + 1 for x in lines)
     for item in elements:
         if not isinstance(item, dict):
@@ -331,12 +353,11 @@ def reduce_snapshot(raw: dict, generation: int, limit: int = SNAPSHOT_LIMIT) -> 
         if item.get("disabled"):
             extra += " [deshabilitado]"
         line = f"[{ref}@g{generation}] {role} {json.dumps(name, ensure_ascii=False)}{extra}"
-        if size + len(line) + 220 > limit:
+        if size + len(line) + len(text) + 220 > limit:
             omitted += 1
             continue
         lines.append(line)
         size += len(line) + 1
-    text = _hide_cards(_clean(raw.get("text"), 1200))
     if text:
         block = f"texto: {text}"
         if size + len(block) + 120 <= limit:

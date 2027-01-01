@@ -1,6 +1,7 @@
 """Lo que el agente recibe de una página, con el motor real, una página real y el panel sin mostrar."""
 import json
 import os
+import re
 import subprocess
 import sys
 import textwrap
@@ -108,7 +109,8 @@ def seen(tmp_path_factory):
 
 def test_private_fields_never_reach_the_model(seen):
     assert seen["open"]
-    text = seen["read"]
+    # El puerto efímero puede contener el CVV de prueba (por ejemplo, 39737).
+    text = re.sub(r"(http://(?:127\.0\.0\.1|localhost):)\d+/", r"\1PORT/", seen["read"])
     for secret in (CARD, CARD.replace(" ", ""), CARD.replace(" ", "-"), CODE, "737", "hunter2", "4455", "9,876.54"):
         assert secret not in text, secret
     # What is not private is still useful.

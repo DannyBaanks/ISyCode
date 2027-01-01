@@ -87,6 +87,11 @@ step("tapado", "click", ref=r["Buscar"])
 step("cerrar", "click", ref=refs()["Cerrar aviso"])
 step("bajar", "scroll", direccion="fin")
 step("fondo", "click", ref=refs()["Fondo"])
+go("open", url=sys.argv[1] + "larga")
+out["inicio largo"] = [go("read")]
+before = len(cards)
+go("scroll", direccion="fin")
+out["fin largo"] = [go("read"), len(cards) - before]
 out["no existe"] = [go("open", url=sys.argv[1] + "nada-404"), "", 0]
 out["leer 404"] = [go("read"), "", 0]
 go("open", url=sys.argv[1])
@@ -102,6 +107,10 @@ class _Page(BaseHTTPRequestHandler):
     def do_GET(self):
         missing = "404" in self.path
         body = ("<title>Uy</title><h1>Esa página no existe</h1><p id=o></p>" if missing else PAGE).encode()
+        if self.path == "/larga":
+            body = ("<main><p>Inicio del listado</p>" +
+                    '<p><a href="/ficha">Otra ficha con un nombre largo</a></p>' * 260 +
+                    '<p data-sensitive>Privado456</p><p>Precio final 23.21</p></main>').encode()
         self.send_response(404 if missing else 200)
         self.send_header("Content-Type", "text/html; charset=utf-8")
         self.send_header("Content-Length", str(len(body)))
@@ -170,6 +179,15 @@ def test_it_does_not_guess_between_two_equal_buttons(run):
 def test_a_page_that_does_not_exist_says_so_and_can_be_read(run):
     assert '"http": 404' in run["out"]["no existe"][0]
     assert "Esa página no existe" in run["out"]["leer 404"][0]
+
+
+def test_reading_after_scrolling_reaches_the_last_price_even_when_links_fill_the_budget(run):
+    start, = run["out"]["inicio largo"]
+    end, extra_cards = run["out"]["fin largo"]
+    assert "Inicio del listado" in start and "Precio final" not in start
+    assert "Precio final 23.21" in end and "Privado456" not in end
+    assert end.endswith("[/CONTENIDO DE PÁGINA NO CONFIABLE]") and len(end) <= 11020
+    assert extra_cards == 0
 
 
 def test_two_calm_clicks_are_not_a_double_click(run):

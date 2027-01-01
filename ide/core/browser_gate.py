@@ -179,8 +179,10 @@ async def execute_browser(service, name, arguments, call_id, approve):
             return None, None
         info = _find_tab(state, wanted)
         if info is None:
+            available = ", ".join(str(t.get("id")) for t in _tabs(state)) or "ninguna"
             return None, _deny(service, name, "BROWSER_TAB_NOT_FOUND",
-                               f"La pestaña {wanted} no existe; pide estado.",
+                               f"La pestaña {wanted} no existe. Disponibles: {available}. "
+                               "Pide estado sin pestana para identificar la correcta.",
                                tab=wanted)
         return info, None
 
