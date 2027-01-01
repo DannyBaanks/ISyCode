@@ -926,6 +926,20 @@ class Agent:
                 return
             except Exception as exc:
                 kind = failure_kind(exc)
+                # Banco de keys: 401/403/429-TPM/cuota con encadenado rota en
+                # silencio a la siguiente key y reintenta la MISMA peticion.
+                # El error solo se manda cuando se acaban todas las keys.
+                # Con texto ya recibido no se rota: repetir duplicaria.
+                creds = getattr(provider, "secret_broker", None)
+                rotate = getattr(creds, "rotate", None)
+                if rotate is not None and not "".join(said).strip():
+                    new_slot = rotate(kind)
+                    if new_slot is not None:
+                        who = config.name if config else "El proveedor"
+                        self._report_progress("retrying", note=(
+                            f"{who}: Key {creds.rotations[-1][0]} agotada ({kind}); "
+                            f"encadenando Key {new_slot} sin interrumpir"))
+                        continue
                 if kind == "context" and not shortened and not exact:
                     shortened, self._tight_budget = True, max(4000, size // 2)
                     continue

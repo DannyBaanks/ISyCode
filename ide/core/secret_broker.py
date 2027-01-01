@@ -68,7 +68,7 @@ class SecretBroker:
             atomic_write(self._index_file, json.dumps(sorted(names)) + "\n")
 
     def set(self, provider: str, key: str) -> str:
-        if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,63}", provider):
+        if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.:-]{0,70}", provider):
             raise ValueError("Nombre de provider inválido.")
         key = key.strip()
         if not key or any(ord(char) < 32 for char in key):
@@ -89,6 +89,31 @@ class SecretBroker:
             except OSError:
                 pass  # Secret is still durable; only the optional name index failed.
         return storage
+
+    # --- Banco de keys: hasta 3 slots por conexion. Slot 1 es el historico
+    # provider:{name}; 2 y 3 viven como provider:{name}:keyN en el keyring.
+    MAX_SLOTS = 3
+
+    @staticmethod
+    def _slot_name(provider: str, slot: int) -> str:
+        if slot not in (1, 2, 3):
+            raise ValueError("El banco admite Key 1, Key 2 y Key 3.")
+        return provider if slot == 1 else f"{provider}:key{slot}"
+
+    def set_slot(self, provider: str, slot: int, key: str) -> str:
+        return self.set(self._slot_name(provider, slot), key)
+
+    def get_slot(self, provider: str, slot: int) -> Optional[str]:
+        return self.get(self._slot_name(provider, slot))
+
+    def has_slot(self, provider: str, slot: int) -> bool:
+        return self.get_slot(provider, slot) is not None
+
+    def slots_present(self, provider: str) -> list[int]:
+        return [s for s in (1, 2, 3) if self.has_slot(provider, s)]
+
+    def remove_slot(self, provider: str, slot: int) -> bool:
+        return self.remove(self._slot_name(provider, slot))
 
     def get(self, provider: str) -> Optional[str]:
         if provider in self._cache:
@@ -122,6 +147,12 @@ class SecretBroker:
             return {"available": False, "backend": "error", "detail": "Keyring no disponible en este entorno; las claves solo viven en memoria de esta sesión."}
 
     def remove(self, provider: str) -> bool:
+        if ":key" not in provider:
+            for slot in (2, 3):
+                try:
+                    self.remove_slot(provider, slot)
+                except ValueError:
+                    pass
         removed = provider in self._cache
         if KEYRING_AVAILABLE:
             try:

@@ -226,7 +226,7 @@ class ProviderService:
                 return ConnectionReport(name, report["state"], "Sesión del conector comprobada; generación aún sin verificar.", tuple(report["models"]))
             except (ValueError, OSError):
                 return ConnectionReport(name, "connector_error", "Revisa el CLI y el perfil privado en Suscripciones.")
-        key = key or self.registry.secret_broker.get(name)
+        key = key or self.registry.active_key(name)
         if config.auth == "api_key" and not key:
             return ConnectionReport(name, "credentials_required", "Falta una clave API. Configurar no equivale a conectar.")
         headers = {"Accept": "application/json"}
@@ -351,7 +351,7 @@ class ProviderService:
         that key (pasted, or brought with consent from another program) and
         only reads account state here. Never returns credential material.
         """
-        key = self.registry.secret_broker.get(name)
+        key = self.registry.active_key(name)
         if not key:
             return {"state": "credentials_required", "message": "Falta la clave API de UTIM."}
         headers = {"X-API-Key": key, "Accept": "application/json"}
@@ -382,7 +382,7 @@ class ProviderService:
         solo; aquí solo se comprueba que responde y cuántos modelos ofrece.
         Nunca devuelve material de credencial.
         """
-        key = self.registry.secret_broker.get(name)
+        key = self.registry.active_key(name)
         if not key:
             return {"state": "credentials_required", "message": "Falta la clave local de FreeLLMAPI."}
         headers = {"Authorization": f"Bearer {key}", "Accept": "application/json"}
