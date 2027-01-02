@@ -181,6 +181,11 @@ def test_installers_verify_existing_source_before_package_install(tmp_path, shel
     else:
         venv = checkout / ".venv" / "Scripts"
         venv.mkdir(parents=True)
+        # A trusted venv since acf_5d037487: without a pyvenv.cfg whose
+        # home points outside the checkout, install.ps1 discards the planted
+        # environment instead of dispatching the package install to it.
+        (checkout / ".venv" / "pyvenv.cfg").write_text(
+            "home = /usr/bin\n", encoding="utf-8")
         for name in ("python.exe", "isycode.exe"):
             binary = venv / name
             binary.write_text(package_step, encoding="utf-8")
