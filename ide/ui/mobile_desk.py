@@ -355,6 +355,7 @@ class MobileDesk(QObject):
         if on_screen:
             self._send_on_screen(text, provider, model, files, gus)
             return session
+        kept = self._keep(folder, files)    # first: a file that is refused must not leave an empty conversation behind
         if not session:
             session = store.create(branch=_branch(folder))
         controller = window.controller if here else self._controller_for(folder)
@@ -362,7 +363,6 @@ class MobileDesk(QObject):
             steps = int(UiPreferences().load().get("max_turns", 0) or 0)
         except (OSError, ValueError):
             steps = 0
-        kept = [str(stage_attachment(folder, raw_bytes=raw, filename=name)) for name, raw in files]
         worker = AgentWorker(controller, text, provider, model, max_turns=steps or None, session_id=session,
             attachments=kept or None)
         if gus:
@@ -370,6 +370,13 @@ class MobileDesk(QObject):
         window._launch_worker(worker, text, provider, model)
         window.conversations_panel.refresh()
         return session
+
+    @staticmethod
+    def _keep(folder: Path, files) -> list[str]:
+        try:
+            return [str(stage_attachment(folder, raw_bytes=raw, filename=name)) for name, raw in files]
+        except ValueError as exc:
+            raise LinkError(422, f"{exc}.") from None
 
     def _send_on_screen(self, text: str, provider: str, model: str, files, gus=False) -> None:
         """The conversation that is open at the desk: it goes on there, in front of the person."""

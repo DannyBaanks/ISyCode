@@ -146,11 +146,24 @@ def test_a_new_conversation_in_another_folder_leaves_the_window_where_it_was(des
     assert ConversationStore(one).transcript(session) == []
 
 
+PHOTO = b"\xff\xd8\xff" + b"del cel"
+
+
+def test_a_photo_that_is_not_one_is_refused_and_leaves_no_empty_conversation(desk):
+    _window, link, _session, ask, _one, two = desk
+    phone = pair(link)
+    sent = {"folder": folder_id(two), "text": "mira", "provider": "mock", "model": "mock-model",
+            "files": [{"name": "playa.jpg", "data": base64.b64encode(b"no soy una foto").decode()}]}
+    status, answer = ask(phone.call, "POST", "chats", sent)
+    assert status == 422 and ".jpg" in answer["error"]
+    assert ConversationStore(two).list() == []
+
+
 def test_photos_of_the_phone_reach_the_agent_and_not_the_draft(desk):
     window, link, session, ask, one, two = desk
     window.chat.attach_image_bytes(b"de la PC", "foto.png")
     phone = pair(link)
-    sent = {"text": "mira", "files": [{"name": "playa.jpg", "data": base64.b64encode(b"del cel").decode()}]}
+    sent = {"text": "mira", "files": [{"name": "playa.jpg", "data": base64.b64encode(PHOTO).decode()}]}
     made = ask(phone.post, "chats", dict(sent, folder=folder_id(two), provider="mock", model="mock-model"))["id"]
     for path, folder in (("chat/" + chat_id(one, session), one), ("chat/" + made, two)):
         if folder == one:
@@ -159,7 +172,7 @@ def test_photos_of_the_phone_reach_the_agent_and_not_the_draft(desk):
         assert answer["shown"][0]["files"] == ["playa.jpg"]
         kept = [event["payload"]["paths"] for event in ConversationStore(folder).events(path.partition(".")[2])
                 if event["payload"]["type"] == "user_attachments"]
-        assert len(kept) == 1 and len(kept[0]) == 1 and Path(kept[0][0]).read_bytes() == b"del cel"
+        assert len(kept) == 1 and len(kept[0]) == 1 and Path(kept[0][0]).read_bytes() == PHOTO
     assert [item["name"] for item in window.chat._pending_attachments] == ["foto.png"]
 
 
