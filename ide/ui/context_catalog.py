@@ -161,5 +161,6 @@ SCREENS = {
     "ishyp": (Action("Comprobar de nuevo", "click", "refresh_button"), Action("Ver sistemas", "page", "Sistemas")),
     "Casos/Audit": (Action("Comprobar de nuevo", "click", "refresh_button"), Action("Ver evidencia", "page", "Evidence")),
     "Hive/isymem": (Action("Comprobar de nuevo", "click", "refresh_button"), Action("Ver memoria", "page", "Resident")),
-    "GUS": (Action("Comprobar de nuevo", "click", "refresh_button"), Action("Ver sistemas", "page", "Sistemas")),
+    "GUS": (Action("Comprobar de nuevo", "click", "window.gus_panel.refresh_button"), Action("Ver sistemas", "page", "Sistemas")),
+    "Tareas": (Action("Pedir a GUS", "call", "create"), Action("Filtrar las tareas", "focus", "filter")),
 }

@@ -563,7 +563,8 @@ class ApprovalCard(QFrame):
                 title_text = f"[|=>] EDIT · Agregar a {Path(file_target).name if not paths else file_target}"
             else:
                 kind, icon = classify_tool(self.tool_name, self.arguments)
-                title_text = f"{icon} {kind} · {Path(file_target).name if not paths else file_target}"
+                name = Path(file_target).name if not paths else file_target
+                title_text = f"{icon} {kind} · {name}" if kind != "OTHER" else f"Editar {name}"
         else:
             title_text = f"Editar {Path(file_target).name if not paths else file_target}"
         title = _NameLabel(title_text)

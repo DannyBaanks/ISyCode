@@ -41,6 +41,7 @@ separadas muestran los mismos widgets y conservan su estado.
 | Casos/Audit | Casos y auditoría del proyecto |
 | Hive/isymem | Estado de la hive y de la memoria |
 | GUS | Destino, rama y generaciones de GUS |
+| Tareas | Filtro, lista de encargos de GUS y detalle |
 
 ## Superficies compartidas
 

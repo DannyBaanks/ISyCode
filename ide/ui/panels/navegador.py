@@ -189,11 +189,11 @@ class NavegadorPanel(QWidget):
         controls.addWidget(self.takeover_button)
         controls.addWidget(self.stop_button)
         controls.addWidget(self.revoke_button)
-        controls.addWidget(self.free_button)
         controls.addStretch(1)
         layout.addLayout(controls)
         status = QHBoxLayout()      # its own row: beside the chat the buttons need the whole width
         status.addWidget(self.state_label)
+        status.addWidget(self.free_button)      # junto al estado: arriba no caben cuatro botones en 1366
         status.addWidget(self.grants_label, 1)
         layout.addLayout(status)
         self.notice_label = QLabel("")

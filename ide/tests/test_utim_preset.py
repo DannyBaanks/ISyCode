@@ -24,6 +24,7 @@ class _Broker:
     def get(self, name): return "clave-de-prueba"
 class _Registry:
     secret_broker = _Broker()
+    def active_key(self, name): return self.secret_broker.get(name)
 
 def test_utim_account_parses_plan_and_quota(monkeypatch):
     import core.provider_service as ps

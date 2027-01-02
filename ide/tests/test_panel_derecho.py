@@ -48,7 +48,7 @@ def test_the_controls_of_the_person_are_whole_at_1366(window, qtbot):
     shell, nav = window.panel_bar, window.navegador_panel
     shell.open_side("Navegador")
     qtbot.wait(40)
-    for button in (nav.takeover_button, nav.stop_button, nav.revoke_button):
+    for button in (nav.takeover_button, nav.stop_button, nav.revoke_button, nav.free_button):
         assert button.isVisible() and _inside(window, button)
         assert button.width() >= button.sizeHint().width(), button.text()
 
