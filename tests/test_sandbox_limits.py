@@ -246,6 +246,16 @@ def test_fake_bwrap_in_other_writable_dir_is_rejected(tmp_path, monkeypatch):
     safe.chmod(0o755)
     assert _trusted_path(str(safe)) == str(safe.resolve())
 
+    # Exercise the resolver used in production, not only the path predicate.
+    # Simulate the unrelated seccomp/Python prerequisites (no process starts).
+    import sys
+    monkeypatch.setattr(ctypes.util, "find_library", lambda name: "libseccomp-test")
+    monkeypatch.setattr(posix_sandbox, "PYTHON", sys.executable)
+    monkeypatch.setattr("isycode.platform_posix_sandbox.shutil.which", lambda _: str(planted))
+    assert posix_sandbox.sandbox_executable() is None
+    monkeypatch.setattr("isycode.platform_posix_sandbox.shutil.which", lambda _: str(safe))
+    assert posix_sandbox.sandbox_executable() == str(safe.resolve())
+
 
 def test_trusted_path_accepts_user_owned_group_writable_dir(tmp_path):
     import os

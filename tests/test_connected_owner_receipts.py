@@ -7,6 +7,8 @@ import os
 from pathlib import Path
 from typing import Any
 
+import pytest
+
 from isycode.action_audit import ActionAuditJournal
 from isycode.action_runtime import (
     GatewayMCPInvocationOwner,
@@ -116,7 +118,12 @@ def test_semantic_gateway_owner_persists_identity_bound_receipt(tmp_path, monkey
     _assert_durable_receipt(root, result, "gateway.semantic.read", 1, state)
 
 
-def test_lsp_owner_persists_receipt_after_read_grant_and_start_approval(tmp_path, monkeypatch):
+@pytest.mark.parametrize("scenario", [
+    "ready", "sandbox-unavailable", "sandbox-mismatch",
+    "missing-read-grant", "missing-start-grant", "missing-approval",
+])
+def test_lsp_owner_persists_receipt_after_read_grant_and_start_approval(
+        tmp_path, monkeypatch, scenario):
     import isycode.lsp as lsp
 
     root = tmp_path / "workspace"
@@ -143,17 +150,23 @@ def test_lsp_owner_persists_receipt_after_read_grant_and_start_approval(tmp_path
         "server_executable": paths["pyright-langserver"],
     }
     monkeypatch.setattr(lsp, "discover_servers", lambda: [server])
-    monkeypatch.setattr("isycode.action_runtime.shutil.which", lambda name: paths.get(name))
-    authority.set_grant("workspace.files.read", enabled=True, path_prefixes=[root])
-    authority.set_grant("lsp.start", enabled=True, executables=[paths["bwrap"]])
+    # Stub availability, not the Sentinel or the grants: the transport below
+    # is already simulated, so host bwrap/seccomp/LPAC must not decide this test.
+    available = {"sandbox-unavailable": None, "sandbox-mismatch": paths["node"]}.get(
+        scenario, paths["bwrap"])
+    monkeypatch.setattr("isycode.command_runner.sandbox_executable", lambda: available)
+    if scenario != "missing-read-grant":
+        authority.set_grant("workspace.files.read", enabled=True, path_prefixes=[root])
+    if scenario != "missing-start-grant":
+        authority.set_grant("lsp.start", enabled=True, executables=[paths["bwrap"]])
     request = ActionRequest(
         "lsp.start", root, "pyright",
         {"operation": "workspace/symbol", "server_id": "pyright", "query": "Fixture",
-         "workspace_root": str(root), "executable": paths["bwrap"],
+         "workspace_root": str(root.resolve()), "executable": paths["bwrap"],
          "server_executable": paths["pyright-langserver"],
          "node_executable": paths["node"]},
         execution_owner="lsp_symbols")
-    approval = approvals.issue(request)
+    approval = None if scenario == "missing-approval" else approvals.issue(request)
     calls: list[tuple[Path, str, dict[str, Any]]] = []
 
     async def fake_symbols(workspace: Path, query: str, selected: dict[str, Any]):
@@ -164,6 +177,27 @@ def test_lsp_owner_persists_receipt_after_read_grant_and_start_approval(tmp_path
     owner = LPSSymbolOwner(root, authority, approvals)
     result = asyncio.run(owner.search("pyright", "Fixture", approval, [server]))
 
+    if scenario != "ready":
+        expected_reason = {
+            "sandbox-unavailable": "LSP request does not match the sandbox owner",
+            "sandbox-mismatch": "LSP request does not match the sandbox owner",
+            "missing-read-grant": "workspace.files.read grant required",
+            "missing-start-grant": "no explicit workspace grant",
+            "missing-approval": "fresh request-bound approval is required",
+        }[scenario]
+        assert result.decision == "DENY", result.reason
+        assert expected_reason in result.reason, result.reason
+        assert calls == []
+        assert result.receipt is None
+        report = ActionAuditJournal.for_read_only_inspection(
+            root, state_directory=state / "action-audit").verify()
+        assert report.status == "PASS"
+        assert report.decisions == (1 if scenario == "missing-read-grant" else 2)
+        assert report.receipts == 0
+        assert report.unverifiable == 0
+        return
+
+    assert result.decision == "ALLOW", result.reason
     assert calls == [(root.resolve(), "Fixture", server)]
     expected = '{"symbols": [{"name": "FixtureSymbol"}]}'
     assert result.receipt is not None and result.receipt.verify(request, expected)
