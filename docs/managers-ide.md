@@ -12,7 +12,9 @@ Slash: `/mcp`, `/skills`, `/hooks`, `/memoria` (alias `/memory`).
 - Hooks: lectura de `.isycode/hooks.json` y settings de Claude. Activar/
   desactivar vive en el estado de la IDE y no edita la fuente. Ejecutar es
   manual, una vez, con aprobación, timeout, entorno mínimo y recibo. La IDE
-  todavía no los dispara automáticamente por evento.
+  todavía no los dispara automáticamente por evento. Si el comando no puede
+  mostrarse tal cual (secretos redactados o más de 500 caracteres), no se
+  ejecuta nunca: hay que editarlo en su archivo fuente y volver a cargar.
 - Memoria: búsqueda y edición acotada a `.md` en `docs/agent/memory` y
   `.isycode/memory`, sin symlinks ni sensibles, máximo 256 KiB, control de
   cambios por hash y rechazo si parece contener un secreto.

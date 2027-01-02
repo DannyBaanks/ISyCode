@@ -88,6 +88,29 @@ def _public_version_line(output: bytes) -> str:
     return first
 
 
+# A `--version` probe runs third-party code with the user's permissions.
+# It must never inherit the full host environment: discovery used to pass
+# env=None (full inheritance), which handed planted PATH binaries every
+# credential in the process environment (finding acf_83c03376). The probe
+# now gets a minimal scrubbed environment; `probe_env` entries are layered
+# on top.
+_SAFE_ENV_KEYS = (
+    "PATH", "HOME", "LANG", "LC_ALL", "TERM",
+    "SYSTEMROOT", "SYSTEMDRIVE", "COMSPEC", "PATHEXT", "TMP", "TEMP",
+)
+
+
+def _scrubbed_env(extra: tuple[tuple[str, str], ...] = ()) -> dict[str, str] | None:
+    if os.name != "posix":
+        return {**{key: os.environ[key] for key in _SAFE_ENV_KEYS if key in os.environ},
+                **dict(extra)}
+    # POSIX: keep only allow-listed keys; never inherit anything else.
+    env = {key: os.environ[key] for key in ("PATH", "HOME", "LANG", "LC_ALL", "TERM")
+           if key in os.environ}
+    env.update(dict(extra))
+    return env
+
+
 def _run_probe(path: Path, *, timeout: float, env: tuple[tuple[str, str], ...] = ()) -> tuple[bool, str]:
     if timeout <= 0 or timeout > 10:
         raise ValueError("probe timeout is outside the allowed range")
@@ -99,7 +122,7 @@ def _run_probe(path: Path, *, timeout: float, env: tuple[tuple[str, str], ...] =
             stdout=subprocess.PIPE,
             stderr=subprocess.STDOUT,
             shell=False,
-            env={**os.environ, **dict(env)} if env else None,
+            env=_scrubbed_env(env),
             start_new_session=(os.name == "posix"),
         )
         output, _ = process.communicate(timeout=timeout)
@@ -133,15 +156,37 @@ def _run_probe(path: Path, *, timeout: float, env: tuple[tuple[str, str], ...] =
 
 
 def probe_one(executable_name: str, *, timeout: float = 3.0) -> ProbeResult:
-    """Probe one executable name with exactly `--version`, never a shell."""
+    """Resolve one executable name on PATH without executing it.
+
+    Discovery is static: a PATH match is reported as `installed` with its
+    resolved path; `answered` stays False until the user explicitly runs the
+    `--version` probe via `verify_probe`. Executing PATH-selected binaries
+    automatically let a planted executable run with host permissions
+    (finding acf_83c03376).
+    """
     path = _resolved_executable(executable_name)
     if path is None:
         return ProbeResult(executable_name, None, False, "")
-    answered, line = _run_probe(path, timeout=timeout)
-    return ProbeResult(executable_name, path, answered, line)
+    return ProbeResult(executable_name, path, False, "")
+
+
+def verify_probe(result: ProbeResult, *, timeout: float = 3.0) -> ProbeResult:
+    """Run the explicit `--version` probe for an already-resolved executable.
+
+    Called only from an explicit user action (never from discovery). The
+    executable still runs with the user's permissions; the scrubbed
+    environment limits inherited credential exposure.
+    """
+    if result.executable is None:
+        return result
+    entry = CATALOG.get(result.harness_id)
+    env = entry.probe_env if entry is not None else ()
+    answered, line = _run_probe(result.executable, timeout=timeout, env=env)
+    return ProbeResult(result.harness_id, result.executable, answered, line)
 
 
 def probe_catalog_entry(harness_id: str, *, timeout: float = 3.0) -> ProbeResult:
+    """Resolve one catalog entry's first PATH match without executing it."""
     entry = CATALOG.get(harness_id)
     if entry is None:
         raise ValueError("unknown harness id")
@@ -149,14 +194,19 @@ def probe_catalog_entry(harness_id: str, *, timeout: float = 3.0) -> ProbeResult
         path = _resolved_executable(executable_name)
         if path is None:
             continue
-        answered, line = _run_probe(path, timeout=timeout, env=entry.probe_env)
-        # Cursor probes only the first executable found on PATH, even if it fails.
-        return ProbeResult(harness_id, path, answered, line)
+        # First PATH match wins, matching the previous resolution order, but
+        # no binary is executed during discovery.
+        return ProbeResult(harness_id, path, False, "")
     return ProbeResult(harness_id, None, False, "")
 
 
 async def probe_catalog(*, timeout: float = 3.0) -> dict[str, ProbeResult]:
-    """Probe all catalog harnesses concurrently on worker threads."""
+    """Resolve all catalog harnesses on PATH concurrently; never execute.
+
+    Static discovery: each result reports the resolved executable path with
+    `answered=False`. Version verification is a separate explicit user
+    action (`verify_probe`).
+    """
     results = await asyncio.gather(*(
         asyncio.to_thread(probe_catalog_entry, harness_id, timeout=timeout)
         for harness_id in CATALOG_IDS
@@ -165,7 +215,13 @@ async def probe_catalog(*, timeout: float = 3.0) -> dict[str, ProbeResult]:
 
 
 def unlock_dotfolder(result: ProbeResult, *, home: Path | None = None) -> Path | None:
-    if not result.answered or result.harness_id not in CATALOG:
+    """Return the harness's real dotfolder when its binary is present.
+
+    Requires only static presence (resolved executable on PATH plus a real
+    dotfolder): discovery no longer executes the binary, so `answered` is no
+    longer a precondition for reading configuration evidence.
+    """
+    if result.executable is None or result.harness_id not in CATALOG:
         return None
     base = Path(home) if home is not None else Path.home()
     candidate = base / CATALOG[result.harness_id].dotfolder
@@ -219,5 +275,5 @@ def validate_picked_root(candidate: Path) -> Path:
 
 __all__ = [
     "CATALOG", "HarnessCatalogEntry", "ProbeResult", "probe_catalog", "probe_catalog_entry",
-    "probe_one", "unlock_dotfolder", "validate_picked_root",
+    "probe_one", "unlock_dotfolder", "validate_picked_root", "verify_probe",
 ]

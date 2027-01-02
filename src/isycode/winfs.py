@@ -35,13 +35,12 @@ def use_verified_fs() -> bool:
     return os.name == "nt" or os.open not in os.supports_dir_fd
 
 
-def _windows_final_path(fd: int) -> str:  # pragma: no cover - Windows only
+def _final_path_by_handle(handle) -> str:  # pragma: no cover - Windows only
+    """Canonical final path of an open Win32 handle (junctions resolved)."""
     import ctypes
-    import msvcrt
     from ctypes import wintypes
-
-    handle = msvcrt.get_osfhandle(fd)
-    get_final = ctypes.windll.kernel32.GetFinalPathNameByHandleW
+    kernel32 = ctypes.windll.kernel32
+    get_final = kernel32.GetFinalPathNameByHandleW
     get_final.argtypes = [wintypes.HANDLE, wintypes.LPWSTR, wintypes.DWORD, wintypes.DWORD]
     get_final.restype = wintypes.DWORD
     buffer = ctypes.create_unicode_buffer(32768)
@@ -52,6 +51,53 @@ def _windows_final_path(fd: int) -> str:  # pragma: no cover - Windows only
     if path.startswith("\\\\?\\UNC\\"):
         return "\\\\" + path[8:]
     return path[4:] if path.startswith("\\\\?\\") else path
+
+
+def _windows_final_path(fd: int) -> str:  # pragma: no cover - Windows only
+    import ctypes
+    import msvcrt
+    return _final_path_by_handle(msvcrt.get_osfhandle(fd))
+
+
+def _windows_delete_on_close(path: Path, is_inside) -> None:
+    """Handle-bound delete: the verified handle is marked for deletion, not
+    the mutable pathname (Daybreak finding csf_1b20e78d, TOCTOU on junctions).
+    The DELETE handle's own final path is checked against the workspace root
+    at open time, so a junction swapped in afterwards deletes nothing.
+    """
+    # pragma: no cover - Windows only
+    import ctypes
+    from ctypes import wintypes
+    kernel32 = ctypes.windll.kernel32
+    kernel32.CreateFileW.restype = wintypes.HANDLE
+    kernel32.CreateFileW.argtypes = [wintypes.LPCWSTR, wintypes.DWORD, wintypes.DWORD,
+                                     ctypes.c_void_p, wintypes.DWORD, wintypes.DWORD,
+                                     wintypes.HANDLE]
+    GENERIC_DELETE = 0x00010000
+    FILE_SHARE_ALL = 0x7
+    OPEN_EXISTING = 3
+    FILE_FLAG_OPEN_REPARSE_POINT = 0x00200000
+    handle = kernel32.CreateFileW(str(path), GENERIC_DELETE, FILE_SHARE_ALL, None,
+                                  OPEN_EXISTING, FILE_FLAG_OPEN_REPARSE_POINT, None)
+    if not handle or handle == wintypes.HANDLE(-1).value:
+        raise OSError("the file could not be opened for deletion")
+    try:
+        if not is_inside(_final_path_by_handle(handle)):
+            raise OSError("the opened file resolved outside the workspace")
+
+        class _FileDispositionInfo(ctypes.Structure):
+            _fields_ = [("delete", ctypes.c_ubyte)]
+
+        FileDispositionInfo = 4
+        info = _FileDispositionInfo(1)
+        kernel32.SetFileInformationByHandle.restype = wintypes.BOOL
+        kernel32.SetFileInformationByHandle.argtypes = [
+            wintypes.HANDLE, wintypes.INT, ctypes.c_void_p, wintypes.DWORD]
+        if not kernel32.SetFileInformationByHandle(
+                handle, FileDispositionInfo, ctypes.byref(info), ctypes.sizeof(info)):
+            raise OSError("delete-on-close was refused")
+    finally:
+        kernel32.CloseHandle(handle)
 
 
 def default_final_path(fd: int) -> str:
@@ -260,6 +306,14 @@ class VerifiedFS:
 
     def remove(self, target: Path) -> None:
         self.check_chain(target)
+        if os.name == "nt":  # pragma: no cover - Windows only
+            # Handle-bound delete: the pathname is never re-resolved after
+            # verification, so a junction swapped into the parent chain cannot
+            # redirect the unlink (Daybreak csf_1b20e78d).
+            _windows_delete_on_close(target, self._inside)
+            return
+        # POSIX without dir_fd support still resolves by pathname; the chain
+        # check above is the best available guarantee there.
         os.unlink(target)
 
 

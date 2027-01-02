@@ -788,6 +788,7 @@ class MultiHarnessScreen(ModalScreen[str | None]):
                                      id=f"harness-section-text-{harness_id}",
                                      classes="harness-section-text")
                         with Horizontal(classes="harness-actions"):
+                            yield Button(tr("Verify version"), id=self._verify_button_id(harness_id))
                             yield Button(tr("Choose folder…"), id=self._pick_button_id(harness_id))
                             copy_button = Button(tr("Copy model"), id=self._copy_button_id(harness_id))
                             copy_button.display = False
@@ -832,8 +833,14 @@ class MultiHarnessScreen(ModalScreen[str | None]):
             note.append("  ·  " + tr("folder unavailable"), style="#9295a2")
             return note
         note.append("  ·  " + tr("ready"), style=CYAN)
-        version = section.get("version_line") or "version answered"
-        note.append("\n" + str(version), style="#a5a9ba")
+        version = section.get("version_line")
+        if version:
+            note.append("\n" + str(version), style="#a5a9ba")
+        else:
+            executable = section.get("executable")
+            if executable:
+                note.append("\n" + str(executable), style="#a5a9ba")
+                note.append("\n" + tr("version unverified · Verify version runs the binary"), style="#9295a2")
         settings = section.get("settings", [])
         if not settings:
             note.append("\nNo reviewed settings", style="#9295a2")
@@ -867,6 +874,10 @@ class MultiHarnessScreen(ModalScreen[str | None]):
         return content
 
     @staticmethod
+    def _verify_button_id(harness_id: str) -> str:
+        return f"harness-verify-{harness_id}"
+
+    @staticmethod
     def _pick_button_id(harness_id: str) -> str:
         return f"harness-pick-{harness_id}"
 
@@ -888,8 +899,8 @@ class MultiHarnessScreen(ModalScreen[str | None]):
             if not section.get("unlocked"):
                 lines.append(f"{harness_id} · no automatic folder")
                 continue
-            version = section.get("version_line") or "version answered"
-            lines.append(f"{harness_id} · {version}")
+            version = section.get("version_line")
+            lines.append(f"{harness_id} · {version if version else 'installed · version unverified'}")
             settings = section.get("settings", [])
             if not settings:
                 lines.append("  no reviewed semantic settings")
@@ -993,6 +1004,10 @@ class MultiHarnessScreen(ModalScreen[str | None]):
             semantic_id = event.button.id.removeprefix("harness-compose-")
             if semantic_id in SEED_OPTIONS:
                 self.dismiss("compose:" + semantic_id)
+        elif event.button.id and event.button.id.startswith("harness-verify-"):
+            harness_id = event.button.id.removeprefix("harness-verify-")
+            if harness_id in CATALOG_IDS:
+                self.dismiss("verify:" + harness_id)
         elif event.button.id and event.button.id.startswith("harness-pick-"):
             harness_id = event.button.id.removeprefix("harness-pick-")
             if harness_id in CATALOG_IDS:

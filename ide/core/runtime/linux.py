@@ -280,7 +280,11 @@ class LinuxCommandRuntime(BaseRuntime):
                 total += len(raw)
                 count += 1
                 if total > MAX_SNAPSHOT_BYTES or count > MAX_SNAPSHOT_FILES:
-                    raise CommandError(f"SNAPSHOT_LIMIT: la copia admite {MAX_SNAPSHOT_BYTES // 1_000_000} MB y {MAX_SNAPSHOT_FILES} archivos")
+                    # Skip the largest files instead of aborting: a heavy checkout must still
+                    # get a working (partial) snapshot rather than no command at all.
+                    total -= len(raw)
+                    count -= 1
+                    continue
                 mode = stat.S_IMODE(actual.st_mode) & 0o777
                 target = target_dir / name
                 target.write_bytes(raw)

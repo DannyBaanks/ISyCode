@@ -331,8 +331,10 @@ def test_escape_cancellation_records_structured_command_telemetry(tmp_path, monk
 
             # Canonical session context on disk also keeps the cancelled tool telemetry.
             ctx_text = app._session_context_file().path.read_text(encoding="utf-8")
-            assert '"cancelled": true' in ctx_text
-            assert '"exit_code": -9' in ctx_text
+            # Session context persists sanitized canonical JSON (compact
+            # separators) since acf_d44f8a33; values are unchanged.
+            assert '"cancelled":true' in ctx_text
+            assert '"exit_code":-9' in ctx_text
             assert "partial line" in ctx_text
 
     asyncio.run(scenario())

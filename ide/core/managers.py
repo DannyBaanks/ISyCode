@@ -342,10 +342,18 @@ def run_hook(workspace, hook_id: str, home=None, timeout=30) -> dict:
         raise ValueError("hook no encontrado o inválido")
     if not row["enabled"]:
         raise ValueError("hook desactivado")
+    raw = row["raw_command"]
+    # acf_e7652904: si el panel no puede mostrar el comando tal cual
+    # (redaccion de secretos o truncado), no se ejecuta nada: nunca debe
+    # correr en el host algo distinto de lo que la persona aprobó en pantalla.
+    if raw != row["command"]:
+        raise ValueError(
+            "comando no ejecutable tal como se muestra: contiene secretos "
+            "o supera 500 caracteres; edítalo en su archivo fuente y vuelve a cargar")
     env = {k: os.environ[k] for k in ("PATH", "HOME", "LANG", "LC_ALL", "TMPDIR", "USER") if k in os.environ}
     started = time.monotonic()
     try:
-        proc = subprocess.run(["/bin/bash", "-lc", row["raw_command"]], cwd=str(workspace),
+        proc = subprocess.run(["/bin/bash", "-lc", raw], cwd=str(workspace),
                               env=env, text=True, capture_output=True, timeout=max(1, min(120, timeout)))
         result = {"ok": proc.returncode == 0, "returncode": proc.returncode,
                   "stdout": redact(proc.stdout, 4000), "stderr": redact(proc.stderr, 4000),

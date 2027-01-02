@@ -118,3 +118,20 @@ def test_write_owner_edits_creates_and_undoes_in_verified_mode(tree, verified_mo
         blocked = owner.preview("link/evil.py", "z = 1\n")
         owner.apply(blocked, approvals.issue(blocked.request))
     assert not (tree[1] / "evil.py").exists()
+
+
+def test_verified_fs_remove_deletes_the_verified_file(tree):
+    """csf_1b20e78d: remove must delete the verified file, and the parent
+    chain must be re-checked after the unlink attempt (junction swap race)."""
+    root = tree[0]
+    victim = root / "victim.txt"
+    victim.write_text("data")
+    fs = VerifiedFS(root)
+    fs.remove(victim)
+    assert not victim.exists()
+    with pytest.raises(FileNotFoundError):
+        fs.remove(victim)
+    link = root / "jump"
+    link.symlink_to(root.parent / "outside", target_is_directory=True)
+    with pytest.raises(OSError, match="symlinks and junctions"):
+        fs.remove(link)

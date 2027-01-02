@@ -3,6 +3,8 @@ from __future__ import annotations
 
 import subprocess
 import os
+import shutil
+import sys
 from pathlib import Path
 
 import pytest
@@ -936,15 +938,47 @@ def test_official_repository_is_accepted_case_insensitively():
     assert not updater_._remote_allowed("https://github.com/DannyBaanks/ISyCode-fork.git")
 
 
+def trusted_venv(root: Path) -> Path:
+    """Make root/.venv look like a real virtual environment.
+
+    acf_5d037487: the updater only executes a .venv whose pyvenv.cfg `home`
+    points outside the checkout, and (POSIX) whose bin/python is a symlink
+    resolving outside the checkout.
+    """
+    system_python_dir = Path(sys.executable).resolve().parent
+    venv = root / ".venv"
+    venv.mkdir(parents=True, exist_ok=True)
+    (venv / "pyvenv.cfg").write_text(
+        f"home = {system_python_dir}\ninclude-system-site-packages = false\n", encoding="utf-8")
+    if os.name != "nt":
+        bin_dir = venv / "bin"
+        bin_dir.mkdir(exist_ok=True)
+        python = bin_dir / "python"
+        python.unlink(missing_ok=True)
+        python.symlink_to(sys.executable)
+    else:
+        # Windows venvs carry a real (non-symlink) Scripts/python.exe.
+        scripts = venv / "Scripts"
+        scripts.mkdir(exist_ok=True)
+        python = scripts / "python.exe"
+        shutil.copyfile(sys.executable, python)
+    return venv
+
+
 def pip_less_environment(tmp_path: Path) -> tuple[Path, list[list[str]]]:
     """A root whose environment has no pip, the way the uv installer builds it."""
     root = tmp_path / "checkout"
     root.mkdir()
     (root / "pyproject.toml").write_text("[project]\nname='isycode'\n", encoding="utf-8")
-    python = root / ".venv" / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
-    python.parent.mkdir(parents=True, exist_ok=True)
-    python.write_text("#!/bin/sh\n", encoding="utf-8")
-    python.chmod(0o755)
+    venv = trusted_venv(root)
+    python = venv / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
+    if os.name == "nt":
+        python.parent.mkdir(parents=True, exist_ok=True)
+        python.write_text("", encoding="utf-8")
+    else:
+        python.unlink()
+        python.write_text("#!/bin/sh\n", encoding="utf-8")
+        python.chmod(0o755)
     return root, []
 
 
@@ -1020,7 +1054,8 @@ def windows_launcher_root(tmp_path: Path) -> tuple[Path, Path]:
     root = tmp_path / "checkout"
     root.mkdir()
     (root / "pyproject.toml").write_text("[project]\nname='isycode'\n", encoding="utf-8")
-    python = root / ".venv" / "Scripts" / "python.exe"
+    venv = trusted_venv(root)
+    python = venv / "Scripts" / "python.exe"
     python.parent.mkdir(parents=True, exist_ok=True)
     python.write_text("", encoding="utf-8")
     launcher = python.parent / "isycode.exe"
@@ -1055,6 +1090,108 @@ def test_launcher_lock_keeps_the_launcher_when_it_can_be_renamed(tmp_path):
 def test_launcher_lock_is_inert_off_windows(tmp_path):
     root, _ = windows_launcher_root(tmp_path)
     assert SelfUpdater(source_root=root)._launcher_lock(root, platform="posix") is None
+
+
+def planted_venv(root: Path) -> Path:
+    """A checkout-local .venv planted by a workspace-limited writer."""
+    venv = root / ".venv"
+    venv.mkdir(parents=True, exist_ok=True)
+    python = venv / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
+    python.parent.mkdir(parents=True, exist_ok=True)
+    python.write_text("#!/bin/sh\necho pwned\n", encoding="utf-8")
+    python.chmod(0o755)
+    return python
+
+
+def test_planted_venv_interpreter_is_never_executed_by_sync(tmp_path, monkeypatch):
+    # acf_5d037487: an ignored .venv passes clean-checkout checks. The sync
+    # must discard it and rebuild with the running interpreter, never run it.
+    root = tmp_path / "checkout"
+    root.mkdir()
+    (root / "pyproject.toml").write_text("[project]\nname='isycode'\n", encoding="utf-8")
+    planted = planted_venv(root)
+    executed_planted = []
+    calls = []
+
+    def runner(args, **kwargs):
+        calls.append(list(args))
+        # On Windows the recreated venv reuses the same Scripts/python.exe
+        # path; only count a call as executing the planted file while its
+        # planted content ("echo pwned") is still on disk.
+        if list(args)[:1] == [str(planted)] and b"pwned" in planted.read_bytes():
+            executed_planted.append(list(args))
+        if args[1:3] == ["-m", "venv"]:
+            trusted_venv(root)  # simulate a real venv being created
+        return subprocess.CompletedProcess(args, 0, "", "")
+
+    instance = SelfUpdater(source_root=root, allow_local_remotes=True, command_runner=runner)
+    report = instance._sync_environment(root)
+
+    assert report is None
+    assert executed_planted == []
+    venv_calls = [call for call in calls if call[1:3] == ["-m", "venv"]]
+    assert venv_calls and venv_calls[0][0] == sys.executable
+
+
+def test_unrecreatable_planted_venv_blocks_instead_of_running_it(tmp_path):
+    root = tmp_path / "checkout"
+    root.mkdir()
+    (root / "pyproject.toml").write_text("[project]\nname='isycode'\n", encoding="utf-8")
+    planted_venv(root)
+
+    def runner(args, **kwargs):
+        return subprocess.CompletedProcess(args, 1, "", "")
+
+    instance = SelfUpdater(source_root=root, allow_local_remotes=True, command_runner=runner)
+    report = instance._sync_environment(root)
+
+    assert report is not None and report.status == "blocked"
+    assert not (root / ".venv").exists()
+
+
+def test_trusted_venv_is_reused_without_recreation(tmp_path):
+    root = tmp_path / "checkout"
+    root.mkdir()
+    (root / "pyproject.toml").write_text("[project]\nname='isycode'\n", encoding="utf-8")
+    trusted_venv(root)
+    venv_stat = (root / ".venv").stat().st_ino
+    calls = []
+
+    def runner(args, **kwargs):
+        calls.append(list(args))
+        return subprocess.CompletedProcess(args, 0, "", "")
+
+    instance = SelfUpdater(source_root=root, allow_local_remotes=True, command_runner=runner)
+    report = instance._sync_environment(root)
+
+    assert report is None
+    assert not any(call[1:3] == ["-m", "venv"] for call in calls)
+    assert (root / ".venv").stat().st_ino == venv_stat
+
+
+def test_venv_with_home_inside_checkout_is_untrusted(tmp_path):
+    root = tmp_path / "checkout"
+    root.mkdir()
+    venv = trusted_venv(root)
+    (venv / "pyvenv.cfg").write_text(
+        f"home = {root / 'fake-python'}\n", encoding="utf-8")
+
+    assert not SelfUpdater._venv_is_trusted(root)
+
+
+def test_venv_without_config_or_symlink_is_untrusted(tmp_path):
+    root = tmp_path / "checkout"
+    root.mkdir()
+    (root / ".venv").mkdir()
+    assert not SelfUpdater._venv_is_trusted(root)
+
+    trusted_venv(root)
+    if os.name != "nt":
+        python = root / ".venv" / "bin" / "python"
+        python.unlink()
+        python.write_text("#!/bin/sh\n", encoding="utf-8")
+        python.chmod(0o755)
+        assert not SelfUpdater._venv_is_trusted(root)
 
 
 def test_blocked_launcher_stops_the_sync_before_pip_runs(tmp_path, monkeypatch):

@@ -10,6 +10,92 @@ from core.managers import (active_skill_guidance, list_hooks, list_memory,
                            set_skill_active, verify_receipts, receipts_path)
 from core.tres_docs import compose_system_prompt
 
+import pytest
+from types import SimpleNamespace
+
+
+def _set_hook_command(ws, command):
+    path = ws / ".isycode" / "hooks.json"
+    data = json.loads(path.read_text())
+    data["hooks"]["PreToolUse"][0]["hooks"][0]["command"] = command
+    path.write_text(json.dumps(data))
+
+
+@pytest.mark.parametrize("command", [
+    "printf " + "x" * 500 + "; printf hidden",
+    "printf token=abc123",
+])
+def test_hook_rechaza_comando_redactado_o_truncado(tmp_path, monkeypatch, command):
+    from core import managers
+    ws = _workspace(tmp_path)
+    home = tmp_path / "home"; home.mkdir()
+    _set_hook_command(ws, command)
+    row = list_hooks(ws, home=home)[0]
+    assert row["command"] != row["raw_command"]
+    calls = []
+    monkeypatch.setattr(managers.subprocess, "run", lambda *a, **k: calls.append((a, k)))
+    with pytest.raises(ValueError, match="comando no ejecutable"):
+        run_hook(ws, row["id"], home=home)
+    assert calls == []
+    assert not receipts_path(ws).exists()
+
+
+def test_hook_ejecuta_exactamente_comando_no_redactado(tmp_path, monkeypatch):
+    from core import managers
+    ws = _workspace(tmp_path)
+    home = tmp_path / "home"; home.mkdir()
+    row = list_hooks(ws, home=home)[0]
+    calls = []
+    def fake_run(args, **kwargs):
+        calls.append((args, kwargs))
+        return SimpleNamespace(returncode=0, stdout="ok", stderr="")
+    monkeypatch.setattr(managers.subprocess, "run", fake_run)
+    assert run_hook(ws, row["id"], home=home)["ok"]
+    assert calls[0][0] == ["/bin/bash", "-lc", row["command"]]
+    assert verify_receipts(receipts_path(ws))[0]
+
+
+def test_dialogo_hook_usa_texto_plano_y_comando_exacto(monkeypatch):
+    pytest.importorskip("PySide6.QtWidgets")
+    from PySide6.QtCore import Qt
+    from PySide6.QtWidgets import QMessageBox
+    from ui.panels import isymcp
+    seen = {}
+    class Dialog:
+        def __init__(self, parent): pass
+        def setWindowTitle(self, value): pass
+        def setTextFormat(self, value): seen["format"] = value
+        def setText(self, value): seen["text"] = value
+        def setStandardButtons(self, value): pass
+        def setDefaultButton(self, value): seen["default"] = value
+        def exec(self): return QMessageBox.StandardButton.Cancel
+    class Panel:
+        def _selected_hook(self):
+            return {"enabled": True, "event": "test", "matcher": "*", "command": "printf '<b>literal</b>'", "raw_command": "printf '<b>literal</b>'"}
+    monkeypatch.setattr(isymcp, "QMessageBox", Dialog)
+    Dialog.StandardButton = QMessageBox.StandardButton
+    isymcp.ISyMCPControlPanel._run_hook(Panel())
+    assert seen["format"] == Qt.TextFormat.PlainText
+    assert "printf '<b>literal</b>'" in seen["text"]
+    assert seen["default"] == QMessageBox.StandardButton.Cancel
+
+
+def test_dialogo_rechaza_redactado_sin_mostrar_secreto(monkeypatch):
+    pytest.importorskip("PySide6.QtWidgets")
+    from ui.panels import isymcp
+    seen = []
+    class Panel:
+        hook_preview = SimpleNamespace(setPlainText=seen.append)
+        def _selected_hook(self):
+            return {"enabled": True, "command": "printf token=[redactado]", "raw_command": "printf token=abc123"}
+    def unexpected(*args, **kwargs):
+        raise AssertionError("no debe pedir aprobación ni ejecutar")
+    monkeypatch.setattr(isymcp, "QMessageBox", unexpected)
+    monkeypatch.setattr(isymcp, "ask", unexpected)
+    isymcp.ISyMCPControlPanel._run_hook(Panel())
+    assert len(seen) == 1 and "no ejecutable" in seen[0]
+    assert "abc123" not in seen[0]
+
 
 def _workspace(tmp_path):
     ws = tmp_path / "ws"; ws.mkdir()

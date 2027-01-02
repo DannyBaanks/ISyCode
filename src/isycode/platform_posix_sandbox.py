@@ -39,6 +39,36 @@ PYTHON = "/usr/bin/python3"
 ETC_FILES = ("ld.so.cache", "ld.so.conf", "ld.so.conf.d", "alternatives", "passwd", "group",
              "nsswitch.conf", "localtime")
 
+def _trusted_path(found: str) -> str | None:
+    """Accept a resolved executable only when its location is structurally trusted.
+
+    bwrap becomes the sandbox boundary itself: a fake `bwrap` planted in a
+    group/other-writable PATH directory is arbitrary host code replacing the
+    security perimeter (Daybreak finding csf_a6a81e04). The binary must be a
+    regular executable owned by the user or root inside a directory that is
+    not writable by others.
+    """
+    try:
+        path = Path(found).resolve(strict=True)
+        info = path.stat()
+        parent = os.stat(path.parent)
+    except (OSError, RuntimeError):
+        return None
+    if not stat.S_ISREG(info.st_mode) or not os.access(path, os.X_OK):
+        return None
+    if info.st_uid not in (os.getuid(), 0):
+        return None
+    # Other-writable is always untrusted. Group-writable is untrusted unless the
+    # directory belongs to the current user: macOS per-user temp directories
+    # (/private/var/folders/...) are group-writable but user-controlled, so the
+    # planted-binary threat (csf_a6a81e04) does not apply to them.
+    if parent.st_mode & 0o002:
+        return None
+    if (parent.st_mode & 0o020) and parent.st_uid != os.getuid():
+        return None
+    return str(path)
+
+
 def sandbox_executable() -> str | None:
     """The resolved bubblewrap path when every sandbox ingredient is present."""
     if os.name != "posix" or resource is None or not hasattr(resource, "setrlimit"):
@@ -46,10 +76,7 @@ def sandbox_executable() -> str | None:
     found = shutil.which("bwrap")
     if not found or not ctypes.util.find_library("seccomp") or not os.access(PYTHON, os.X_OK):
         return None
-    try:
-        return str(Path(found).resolve(strict=True))
-    except (OSError, RuntimeError):
-        return None
+    return _trusted_path(found)
 
 
 def memory_limit_bytes() -> int:

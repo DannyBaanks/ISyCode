@@ -858,6 +858,74 @@ class SelfUpdater:
         scripts = "Scripts/python.exe" if os.name == "nt" else "bin/python"
         return root / ".venv" / scripts
 
+    @staticmethod
+    def _venv_is_trusted(root: Path, platform: str | None = None) -> bool:
+        """True when an existing .venv looks like a real virtual environment.
+
+        `.venv` is Git-ignored, so its content is invisible to clean-checkout
+        checks: a planted `.venv/bin/python` would run as the user on the next
+        update or reinstall (finding acf_5d037487). Trust is established from
+        structure, not from the predictable path: a venv created by venv/uv has
+        a `pyvenv.cfg` whose `home` points to a Python outside the checkout,
+        and on POSIX `bin/python` is a symlink resolving outside the checkout.
+        Anything else is discarded before any interpreter is executed.
+        """
+        venv_dir = root / ".venv"
+        if not venv_dir.is_dir() or venv_dir.is_symlink():
+            return False
+        config = venv_dir / "pyvenv.cfg"
+        try:
+            text = config.read_text(encoding="utf-8", errors="strict")
+        except (OSError, UnicodeError):
+            return False
+        home = ""
+        for line in text.splitlines():
+            key, sep, value = line.partition("=")
+            if sep and key.strip() == "home":
+                home = value.strip()
+                break
+        if not home:
+            return False
+        try:
+            home_resolved = Path(home).resolve()
+            root_resolved = root.resolve()
+            if root_resolved == home_resolved or root_resolved in home_resolved.parents:
+                return False
+        except OSError:
+            return False
+        if (platform or os.name) != "nt":
+            interpreter = venv_dir / "bin" / "python"
+            if not interpreter.is_symlink():
+                return False
+            try:
+                target = interpreter.resolve(strict=False)
+            except OSError:
+                return False
+            if target == root_resolved or root_resolved in target.parents:
+                return False
+        return True
+
+    def _recreate_environment(self, root: Path, venv_dir: Path) -> bool:
+        """Discard an untrusted .venv and rebuild it with the running interpreter.
+
+        Returns True when a fresh environment is in place. Only the checkout's
+        own ignored `.venv` is ever removed, and only when it failed the trust
+        check; the failure is reported to the user by the caller.
+        """
+        try:
+            if venv_dir.is_symlink() or venv_dir.is_file():
+                venv_dir.unlink()
+            else:
+                shutil.rmtree(venv_dir, ignore_errors=True)
+            if venv_dir.exists() or venv_dir.is_symlink():
+                return False
+            created = self.command_runner([sys.executable, "-m", "venv", str(venv_dir)],
+                                          cwd=str(root), env=os.environ.copy(),
+                                          text=True, capture_output=True, timeout=180, check=False)
+            return created.returncode == 0
+        except (OSError, subprocess.TimeoutExpired):
+            return False
+
     def _bootstrap(self, check_only: bool) -> UpdateReport:
         destination = self._data_root() / "source"
         if destination.exists() or destination.is_symlink():
@@ -927,6 +995,11 @@ class SelfUpdater:
 
     def _environment_has_pip(self, environment_python: Path, root: Path) -> bool:
         """True when the environment can run pip. A uv-created environment has none."""
+        # acf_5d037487: never hand a planted or missing interpreter to the
+        # runner; a venv recreated without its Scripts/python.exe is treated
+        # as pip-less instead of being probed.
+        if not environment_python.is_file():
+            return False
         try:
             probe = self.command_runner(
                 [str(environment_python), "-c", "import pip"],
@@ -944,6 +1017,16 @@ class SelfUpdater:
             return None
         environment_python = self._environment_python(root)
         try:
+            if not self._venv_is_trusted(root):
+                # acf_5d037487: the ignored .venv is invisible to clean-checkout
+                # checks. An existing environment that does not look like a real
+                # venv is discarded and rebuilt; its interpreter is never run.
+                if not self._recreate_environment(root, root / ".venv"):
+                    return UpdateReport("blocked", (
+                        "El entorno virtual existente no parece legítimo y no se pudo recrear.",
+                        f"Entorno: {root / '.venv'}",
+                        "Revisa esa carpeta manualmente y vuelve a ejecutar `isycode actualizar`.",
+                    ))
             if not environment_python.is_file():
                 created = self.command_runner([sys.executable, "-m", "venv", str(root / ".venv")],
                                               cwd=str(root), env=os.environ.copy(),

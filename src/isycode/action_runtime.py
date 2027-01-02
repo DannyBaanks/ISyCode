@@ -1601,10 +1601,11 @@ class LSPStartSystembility:
             return SystembilityResult(self.name, True, "not applicable to this action")
         try:
             from isycode.lsp import discover_servers
+            from isycode.command_runner import sandbox_executable
             servers = discover_servers()
             server = next((item for item in servers
                            if item.get("id") == request.parameters.get("server_id")), None)
-            sandbox = str(Path(shutil.which("bwrap") or "").resolve(strict=True))
+            sandbox = sandbox_executable() or ""
         except (OSError, RuntimeError, ValueError):
             return SystembilityResult(self.name, False, "sandboxed LSP adapter is unavailable")
         if server is None or server.get("state") != "sandbox_ready":
@@ -1653,8 +1654,9 @@ class GritPeersSystembility:
             return SystembilityResult(self.name, True, "not applicable to this action")
         try:
             from isycode.grit import discover_grit, has_grit_registry
+            from isycode.command_runner import sandbox_executable
             info = discover_grit()
-            sandbox = str(Path(shutil.which("bwrap") or "").resolve(strict=True))
+            sandbox = sandbox_executable() or ""
         except (OSError, RuntimeError, ValueError):
             return SystembilityResult(self.name, False, "sandboxed grit peer registry is unavailable")
         if info is None or info.get("state") != "sandbox_ready":
@@ -3450,8 +3452,10 @@ class LocalWorkspaceReadOwner:
                     continue
                 with os.fdopen(descriptor, "rb") as stream:
                     info = os.fstat(stream.fileno())
+                    # acf_6b74c0ee: hard-linked aliases are rejected in every
+                    # mode; Flow must not widen the link-count policy either.
                     if (not stat.S_ISREG(info.st_mode)
-                            or (not flow_mode and info.st_nlink > 1)
+                            or info.st_nlink > 1
                             or info.st_size > MAX_FILE_BYTES):
                         continue
                     data = stream.read(MAX_FILE_BYTES + 1)

@@ -141,13 +141,14 @@ _SECCOMP_BOOTSTRAP = network_deny_bootstrap(32)
 def discover_servers() -> list[dict[str, Any]]:
     """Inspect known LSP executables without starting them."""
     found: list[dict[str, Any]] = []
-    bwrap = shutil.which("bwrap")
+    from isycode.command_runner import sandbox_executable
+    bwrap = sandbox_executable()
     node = shutil.which("node")
     pyright = shutil.which("pyright-langserver")
     if pyright:
         script = Path(pyright).resolve(strict=True)
         node_path = Path(node).resolve(strict=True) if node else None
-        sandbox = Path(bwrap).resolve(strict=True) if bwrap else None
+        sandbox = bwrap
         package_root = script.parent
         ready = bool(node_path and sandbox and ctypes.util.find_library("seccomp")
                      and resource is not None
@@ -196,7 +197,7 @@ def discover_servers() -> list[dict[str, Any]]:
                       "command": executable, "server_executable": str(script),
                       "runtime_executable": runtime,
                       "node_executable": str(node_path) if node_path else "",
-                      "sandbox_executable": str(Path(bwrap).resolve()) if bwrap else "",
+                      "sandbox_executable": bwrap or "",
                       "capability": "workspace/symbol" if ready else ""})
     return found
 

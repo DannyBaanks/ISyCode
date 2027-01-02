@@ -420,8 +420,14 @@ def _build_isymem_tokens(arguments: dict) -> list[str]:
     raise ValueError(f"unsupported isymem action: {action!r}")
 
 
-def execute_isymem_tool(arguments: object, *, workspace_root: Path | str) -> str:
-    """Validate and run an ``isymem`` tool call from an assistant (JSON string output)."""
+def execute_isymem_tool(arguments: object, *, workspace_root: Path | str,
+                        allow_writes: bool = True) -> str:
+    """Validate and run an ``isymem`` tool call from an assistant (JSON string output).
+
+    ``allow_writes=False`` restricts the call to read-only actions: lower-trust
+    model surfaces (GUS) must not mutate the shared cross-workspace bank without
+    an ActionRequest, an Authority decision and a receipt (acf_a8a8cd56).
+    """
     if isinstance(arguments, str):
         try:
             payload = json.loads(arguments or "{}")
@@ -439,6 +445,11 @@ def execute_isymem_tool(arguments: object, *, workspace_root: Path | str) -> str
         return json.dumps({"error": str(exc)})
     action = str(payload.get("action") or "").strip().lower()
     if action in ISYMEM_WRITE_ACTIONS:
+        if not allow_writes:
+            return json.dumps({
+                "error": ("this surface may only read the shared memory; "
+                          "use memory_remember or /isymem to write"),
+            })
         combined = "\n".join(str(payload.get(k) or "") for k in ("target", "title", "text", "project"))
         if _contains_secret_text(combined):
             return json.dumps({"error": "secrets or tokens cannot be stored in shared isymem memory"})

@@ -339,12 +339,36 @@ fi
 VENV_DIR="$TARGET_DIR/.venv"
 log_info "Configurando entorno virtual aislado (.venv)..."
 
+# .venv es ignorado por Git, así que un checkout "limpio" puede contener un
+# entorno plantado. Verificamos estructura antes de ejecutar su intérprete.
+venv_is_trusted() {
+    [ -d "$1" ] || return 1
+    [ -L "$1" ] && return 1
+    [ -f "$1/pyvenv.cfg" ] || return 1
+    home=$(sed -n 's/^home[[:space:]]*=[[:space:]]*//p' "$1/pyvenv.cfg" | head -1)
+    [ -n "$home" ] || return 1
+    case "$(cd "$home" 2>/dev/null && pwd)" in
+        "$TARGET_DIR"|"$TARGET_DIR"/*) return 1 ;;
+    esac
+    [ -L "$1/bin/python" ] || return 1
+    case "$(cd "$(dirname "$(readlink "$1/bin/python")")" 2>/dev/null && pwd)" in
+        "$TARGET_DIR"|"$TARGET_DIR"/*) return 1 ;;
+    esac
+    return 0
+}
+
 PKG_SPEC="$TARGET_DIR"
 if [ "$WITH_TEST" = true ]; then
     PKG_SPEC="$TARGET_DIR[test]"
 fi
 
 if [ "$HAS_UV" = true ]; then
+    if [ -d "$VENV_DIR" ] && ! venv_is_trusted "$VENV_DIR"; then
+        # .venv es ignorado por Git: un entorno plantado no lo detecta el
+        # chequeo de checkout limpio. Se descarta y recrea antes de ejecutar nada.
+        log_warn "El entorno virtual existente no parece legítimo; recreándolo..."
+        rm -rf "$VENV_DIR"
+    fi
     if [ ! -d "$VENV_DIR" ]; then
         # --seed installs pip inside the environment. Without it the environment
         # has no pip, and the updater cannot sync dependencies with it.
@@ -357,6 +381,10 @@ if [ "$HAS_UV" = true ]; then
         "$VENV_DIR/bin/python" -m pip install --upgrade --disable-pip-version-check --quiet -e "$PKG_SPEC" || die "Error instalando dependencias con pip."
     fi
 else
+    if [ -d "$VENV_DIR" ] && ! venv_is_trusted "$VENV_DIR"; then
+        log_warn "El entorno virtual existente no parece legítimo; recreándolo..."
+        rm -rf "$VENV_DIR"
+    fi
     if [ ! -d "$VENV_DIR" ]; then
         "$PYTHON_BIN" -m venv "$VENV_DIR" || die "No se pudo crear el entorno virtual en $VENV_DIR"
     fi

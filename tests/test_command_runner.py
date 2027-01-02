@@ -384,3 +384,25 @@ def test_m03_command_approval_does_not_authorize_a_mixed_diff(sandbox):
     assert "workspace.files.delete" in promotion["reason"]
     assert original.read_text(encoding="utf-8") == "keep this"
     assert not (owner.root / "new.txt").exists()
+
+
+def test_a_workspace_program_swapped_after_approval_is_denied(sandbox):
+    # acf_7d50fc58: the approval binds the program bytes, not only its path.
+    owner, authority, approvals, fake, _ = sandbox
+    _grant(authority, fake)
+    script = owner.root / "run.sh"
+    script.write_text("#!/bin/sh\necho approved-bytes\n", encoding="utf-8")
+    script.chmod(0o755)
+    preview = owner.prepare(["./run.sh"])
+    assert preview.program_sha256 is not None
+    # A concurrent writer replaces the program after review.
+    script.write_text("#!/bin/sh\necho swapped-bytes\n", encoding="utf-8")
+    outcome = asyncio.run(owner.run(preview, approvals.issue(preview.request)))
+    assert outcome.decision == "DENY"
+    assert "changed after review" in (outcome.reason or "")
+    # A pristine program still runs and its staged bytes match the approval.
+    script.write_text("#!/bin/sh\necho approved-bytes\n", encoding="utf-8")
+    preview2 = owner.prepare(["./run.sh"])
+    result = asyncio.run(owner.run(preview2, approvals.issue(preview2.request)))
+    assert result.decision == "ALLOW"
+    assert "approved-bytes" in json.loads(result.text)["output"]

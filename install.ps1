@@ -214,6 +214,27 @@ $venvDir = Join-Path $targetDir ".venv"
 $venvPython = Join-Path $venvDir "Scripts\python.exe"
 $venvIsycode = Join-Path $venvDir "Scripts\isycode.exe"
 
+# .venv es ignorado por Git: un checkout "limpio" puede contener un entorno
+# plantado. Verificamos pyvenv.cfg antes de ejecutar su intérprete.
+function Test-VenvTrusted {
+    param([string]$VenvDir, [string]$CheckoutRoot)
+    $config = Join-Path $VenvDir "pyvenv.cfg"
+    if (-not (Test-Path -LiteralPath $config)) { return $false }
+    $homeValue = (Get-Content -LiteralPath $config | Select-String -Pattern '^home\s*=\s*(.+)$').Matches.Groups[1].Value.Trim()
+    if ([string]::IsNullOrWhiteSpace($homeValue)) { return $false }
+    try {
+        $homeFull = [System.IO.Path]::GetFullPath($homeValue)
+        $rootFull = [System.IO.Path]::GetFullPath($CheckoutRoot).TrimEnd('\') + '\'
+        if ($homeFull.StartsWith($rootFull, [System.StringComparison]::OrdinalIgnoreCase)) { return $false }
+    } catch { return $false }
+    return $true
+}
+
+if ((Test-Path -LiteralPath $venvPython) -and -not (Test-VenvTrusted -VenvDir $venvDir -CheckoutRoot $targetDir)) {
+    Write-Warning "El entorno virtual existente no parece legítimo; recreándolo..."
+    Remove-Item -LiteralPath $venvDir -Recurse -Force
+}
+
 Write-Info "Configurando entorno virtual aislado (.venv)..."
 if (-not (Test-Path -LiteralPath $venvPython)) {
     $venvCreateArgs = if ($systemPython -eq "py") { @("-3", "-m", "venv", $venvDir) } else { @("-m", "venv", $venvDir) }

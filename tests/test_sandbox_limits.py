@@ -222,3 +222,51 @@ def test_real_sandbox_bounds_tmpfs_memory_and_hides_secrets(tmp_path, monkeypatc
     # RLIMIT_FSIZE stops one file at 512 MiB; the tmpfs itself stops at 1 GiB.
     assert int(lines["FILL"].split()[0]) <= SANDBOX_TMP_BYTES, output
     assert (root / ".env").read_text(encoding="utf-8") == "TOKEN=supersecret\n"
+
+
+def test_fake_bwrap_in_other_writable_dir_is_rejected(tmp_path, monkeypatch):
+    """csf_a6a81e04: a planted bwrap must never become the sandbox boundary."""
+    import os
+    import ctypes.util
+    if os.name != "posix":
+        pytest.skip("posix only")
+    from isycode.platform_posix_sandbox import _trusted_path
+    planted_dir = tmp_path / "planted"
+    planted_dir.mkdir()
+    os.chmod(planted_dir, 0o777)
+    planted = planted_dir / "bwrap"
+    planted.write_text("#!/bin/sh\nexit 0\n")
+    planted.chmod(0o755)
+    assert _trusted_path(str(planted)) is None
+    safe_dir = tmp_path / "safe"
+    safe_dir.mkdir()
+    os.chmod(safe_dir, 0o700)
+    safe = safe_dir / "bwrap"
+    safe.write_text("#!/bin/sh\nexit 0\n")
+    safe.chmod(0o755)
+    assert _trusted_path(str(safe)) == str(safe.resolve())
+
+    # Exercise the resolver used in production, not only the path predicate.
+    # Simulate the unrelated seccomp/Python prerequisites (no process starts).
+    import sys
+    monkeypatch.setattr(ctypes.util, "find_library", lambda name: "libseccomp-test")
+    monkeypatch.setattr(posix_sandbox, "PYTHON", sys.executable)
+    monkeypatch.setattr("isycode.platform_posix_sandbox.shutil.which", lambda _: str(planted))
+    assert posix_sandbox.sandbox_executable() is None
+    monkeypatch.setattr("isycode.platform_posix_sandbox.shutil.which", lambda _: str(safe))
+    assert posix_sandbox.sandbox_executable() == str(safe.resolve())
+
+
+def test_trusted_path_accepts_user_owned_group_writable_dir(tmp_path):
+    import os
+
+    from isycode.platform_posix_sandbox import _trusted_path
+
+    # macOS per-user temp dirs are group-writable but owned by the user.
+    mac_dir = tmp_path / "mac"
+    mac_dir.mkdir()
+    os.chmod(mac_dir, 0o770)
+    mac = mac_dir / "bwrap"
+    mac.write_text("#!/bin/sh\nexit 0\n")
+    mac.chmod(0o755)
+    assert _trusted_path(str(mac)) == str(mac.resolve())

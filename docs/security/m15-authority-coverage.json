@@ -2089,84 +2089,84 @@
     },
     {
       "file": "isycode/action_runtime.py",
-      "line": 2753,
+      "line": 2755,
       "callable": "isycode.action_runtime.LPSSymbolOwner.search",
       "action": "workspace.files.read",
       "owner": "lsp_symbols"
     },
     {
       "file": "isycode/action_runtime.py",
-      "line": 2879,
+      "line": 2881,
       "callable": "isycode.action_runtime.GritPeersOwner.claims",
       "action": "workspace.files.read",
       "owner": "grit_peers"
     },
     {
       "file": "isycode/action_runtime.py",
-      "line": 3275,
+      "line": 3277,
       "callable": "isycode.action_runtime.LocalWorkspaceReadOwner.execute_image_read",
       "action": "workspace.files.read",
       "owner": "workspace_read"
     },
     {
       "file": "isycode/action_runtime.py",
-      "line": 2534,
+      "line": 2536,
       "callable": "isycode.action_runtime.SessionDeleteOwner.delete",
       "action": "session.delete",
       "owner": "session_delete"
     },
     {
       "file": "isycode/action_runtime.py",
-      "line": 2606,
+      "line": 2608,
       "callable": "isycode.action_runtime.GatewayMCPInvocationOwner.invoke",
       "action": "mcp.invoke",
       "owner": "gateway_mcp"
     },
     {
       "file": "isycode/action_runtime.py",
-      "line": 2676,
+      "line": 2678,
       "callable": "isycode.action_runtime.GatewaySemanticOwner.invoke",
       "action": "gateway.semantic.read",
       "owner": "gateway_semantic"
     },
     {
       "file": "isycode/action_runtime.py",
-      "line": 2762,
+      "line": 2764,
       "callable": "isycode.action_runtime.LPSSymbolOwner.search",
       "action": "lsp.start",
       "owner": "lsp_symbols"
     },
     {
       "file": "isycode/action_runtime.py",
-      "line": 2813,
+      "line": 2815,
       "callable": "isycode.action_runtime.LPSSymbolOwner.diagnostics",
       "action": "workspace.files.read",
       "owner": "lsp_symbols"
     },
     {
       "file": "isycode/action_runtime.py",
-      "line": 2821,
+      "line": 2823,
       "callable": "isycode.action_runtime.LPSSymbolOwner.diagnostics",
       "action": "lsp.diagnostics",
       "owner": "lsp_symbols"
     },
     {
       "file": "isycode/action_runtime.py",
-      "line": 2887,
+      "line": 2889,
       "callable": "isycode.action_runtime.GritPeersOwner.claims",
       "action": "grit.claims.read",
       "owner": "grit_peers"
     },
     {
       "file": "isycode/action_runtime.py",
-      "line": 2956,
+      "line": 2958,
       "callable": "isycode.action_runtime.ProviderNetworkOwner.execute",
       "action": "provider.request",
       "owner": "provider_network"
     },
     {
       "file": "isycode/action_runtime.py",
-      "line": 3056,
+      "line": 3058,
       "callable": "isycode.action_runtime.LocalWorkspaceReadOwner._execute",
       "action": null,
       "owner": "workspace_read"
@@ -2250,28 +2250,28 @@
     },
     {
       "file": "isycode/command_runner.py",
-      "line": 663,
+      "line": 686,
       "callable": "isycode.command_runner.CommandRunOwner.prepare",
       "action": "workspace.command.run",
       "owner": "workspace_command"
     },
     {
       "file": "isycode/command_runner.py",
-      "line": 626,
+      "line": 646,
       "callable": "isycode.command_runner.CommandRunOwner.prepare",
       "action": "workspace.command.run",
       "owner": "workspace_command"
     },
     {
       "file": "isycode/command_runner.py",
-      "line": 1099,
+      "line": 1140,
       "callable": "isycode.command_runner.CommandRunOwner._revoked_effect",
       "action": "workspace.files.delete",
       "owner": "workspace_write"
     },
     {
       "file": "isycode/command_runner.py",
-      "line": 1104,
+      "line": 1145,
       "callable": "isycode.command_runner.CommandRunOwner._revoked_effect",
       "action": "workspace.files.write",
       "owner": "workspace_write"
@@ -2551,14 +2551,14 @@
     },
     {
       "file": "isycode/tui_app_sessions.py",
-      "line": 1711,
+      "line": 1731,
       "callable": "isycode.tui_app_sessions.SessionMixin._delete_chat_session",
       "action": "session.delete",
       "owner": "session_delete"
     },
     {
       "file": "isycode/tui_app_sessions.py",
-      "line": 1759,
+      "line": 1779,
       "callable": "isycode.tui_app_sessions.SessionMixin._delete_iteration_session",
       "action": "session.delete",
       "owner": "session_delete"
@@ -2607,49 +2607,49 @@
     },
     {
       "file": "isycode/workspace_write.py",
-      "line": 571,
+      "line": 577,
       "callable": "isycode.workspace_write.WorkspaceWriteOwner.preview_undo",
       "action": "workspace.files.restore",
       "owner": "workspace_write"
     },
     {
       "file": "isycode/workspace_write.py",
-      "line": 605,
+      "line": 611,
       "callable": "isycode.workspace_write.WorkspaceWriteOwner.preview_delete",
       "action": "workspace.files.delete",
       "owner": "workspace_write"
     },
     {
       "file": "isycode/workspace_write.py",
-      "line": 628,
+      "line": 634,
       "callable": "isycode.workspace_write.WorkspaceWriteOwner._preview_move",
       "action": "workspace.files.move",
       "owner": "workspace_write"
     },
     {
       "file": "isycode/workspace_write.py",
-      "line": 820,
+      "line": 826,
       "callable": "isycode.workspace_write.WorkspaceWriteOwner.preview_turn_undo",
       "action": "workspace.turn.undo",
       "owner": "workspace_write"
     },
     {
       "file": "isycode/workspace_write.py",
-      "line": 520,
+      "line": 526,
       "callable": "isycode.workspace_write.WorkspaceWriteOwner.preview",
       "action": "workspace.config.write",
       "owner": "workspace_config"
     },
     {
       "file": "isycode/workspace_write.py",
-      "line": 523,
+      "line": 529,
       "callable": "isycode.workspace_write.WorkspaceWriteOwner.preview",
       "action": "workspace.files.write",
       "owner": "workspace_write"
     },
     {
       "file": "isycode/workspace_write.py",
-      "line": 597,
+      "line": 603,
       "callable": "isycode.workspace_write.WorkspaceWriteOwner.preview_delete",
       "action": "workspace.files.delete",
       "owner": "workspace_write"
@@ -2665,7 +2665,7 @@
     },
     {
       "file": "isycode/action_runtime.py",
-      "line": 3056,
+      "line": 3058,
       "callable": "isycode.action_runtime.LocalWorkspaceReadOwner._execute",
       "action": null,
       "owner": "workspace_read"

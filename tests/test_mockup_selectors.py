@@ -305,7 +305,8 @@ async def test_harness_preview_preserves_read_only_folder_callback():
         first = screen.query_one(".harness-section")
         first.collapsed = False
         await pilot.pause()
-        button = first.query_one(Button)
+        button = first.query_one("#" + MultiHarnessScreen._pick_button_id(
+            first.id.removeprefix("harness-fold-")))
         button.focus()
         await pilot.pause()
         visible_inside(screen, "#harness-card", "#harness-close")
