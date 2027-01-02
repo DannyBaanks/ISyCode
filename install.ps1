@@ -220,10 +220,10 @@ function Test-VenvTrusted {
     param([string]$VenvDir, [string]$CheckoutRoot)
     $config = Join-Path $VenvDir "pyvenv.cfg"
     if (-not (Test-Path -LiteralPath $config)) { return $false }
-    $home = (Get-Content -LiteralPath $config | Select-String -Pattern '^home\s*=\s*(.+)$').Matches.Groups[1].Value.Trim()
-    if ([string]::IsNullOrWhiteSpace($home)) { return $false }
+    $homeValue = (Get-Content -LiteralPath $config | Select-String -Pattern '^home\s*=\s*(.+)$').Matches.Groups[1].Value.Trim()
+    if ([string]::IsNullOrWhiteSpace($homeValue)) { return $false }
     try {
-        $homeFull = [System.IO.Path]::GetFullPath($home)
+        $homeFull = [System.IO.Path]::GetFullPath($homeValue)
         $rootFull = [System.IO.Path]::GetFullPath($CheckoutRoot).TrimEnd('\') + '\'
         if ($homeFull.StartsWith($rootFull, [System.StringComparison]::OrdinalIgnoreCase)) { return $false }
     } catch { return $false }
