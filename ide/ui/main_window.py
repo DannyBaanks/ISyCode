@@ -5,7 +5,7 @@ from __future__ import annotations
 from functools import partial
 from pathlib import Path
 
-from PySide6.QtCore import Qt, QTimer, QSize, QRectF, QProcess
+from PySide6.QtCore import Qt, QTimer, QSize, QRectF, QProcess, QProcessEnvironment
 from PySide6.QtGui import QKeySequence, QShortcut, QPixmap, QPainter, QPen, QColor
 from PySide6.QtWidgets import (QApplication, QCheckBox, QComboBox, QDialog, QFileDialog, QFrame, QHBoxLayout, QLabel,
                                 QInputDialog, QMainWindow, QMenu, QMessageBox,
@@ -19,6 +19,7 @@ from .thread import AgentWorker
 from .panels.chat import ChatPanel
 from .token_meter import TokenMeter
 from .turn_trail import TurnTrail
+from .mobile_desk import MobileDesk
 from .panels.config import ConfigPanel
 from .panels.conversations import ConversationsPanel
 from .panels.github import GitHubPanel
@@ -34,6 +35,7 @@ from .panels.changes import ChangesPanel
 from .panels.checkpoints import CheckpointsPanel
 from .panels.isymcp import ISyMCPControlPanel
 from .panels.workspace import WorkspacePanel
+from .side_panel import SHORTCUTS as SIDE_SHORTCUTS, TOGGLE_SHORTCUT
 from .shell import DesktopShell
 from .shortcuts_dialog import ShortcutsDialog
 from .effects import BeamWipe, LandingLines
@@ -55,6 +57,7 @@ from core.desktop_tools import talks_to_github
 from core import checkpoints as checkpoint_core
 from core import pr_review
 from core.provider_service import ModelPingStore, PingResult, ProviderService
+from core.terminal_watch import NOTICE_HEAD
 from core.ui_preferences import UiPreferences
 from core.composer_commands import (
     MAX_MENTIONS, CommandRegistry, MentionNotAFile, append_receipt as append_composer_receipt,
@@ -136,12 +139,16 @@ class MainWindow(QMainWindow):
         self._last_prompt: str = ""
         self._discovered_models: dict[str, list[str]] = {}
         self._session_id: str | None = None
+        self._mobile_dialog = None
         self._bash_allow_session: tuple[str, str] | None = None
         # Permiso Bash por (sesión, carpeta): en paralelo no se pisan.
         self._bash_allow_sessions: set[tuple[str, str]] = set()
         # Change approvals nobody has answered yet, with the turn that waits on each:
         # clearing the transcript drops the card, never the question.
         self._waiting_approvals: dict[str, tuple] = {}
+        # Questions that open their own window instead of a card: same tuple, with the dialog at the end.
+        self._asking: dict[str, tuple] = {}
+        self.mobile = MobileDesk(self)
         self._provider_replacement_required = False
         self._pending_new_session = False
         self._close_retries = 0
@@ -149,6 +156,8 @@ class MainWindow(QMainWindow):
         self._quick_open_dialog = None
         self._command_registry = None
         self._composer_files_cache = None
+        self._terminal_steers: dict = {}    # notices of the terminal inside a running turn
+        self._terminal_waiting: dict[str, list[str]] = {}   # and for conversations not on screen
         self._shell_process = None
         self._shell_state = None
         self.ui_preferences = UiPreferences()
@@ -169,6 +178,7 @@ class MainWindow(QMainWindow):
         self._refresh_project_selector()
         self._refresh_provider_models()
         self._load_appearance()
+        self._restore_side()
         self._refresh_local_git_indicator()
         saved = self.controller.conversations.list()
         if saved:
@@ -181,6 +191,7 @@ class MainWindow(QMainWindow):
                 f"El workspace actual es {self.controller.working_dir}. Selecciona un proyecto vinculado o abre una carpeta de proyecto para habilitar el agente y evitar errores de alcance.",
                 [("Abrir proyecto…", self._open_workspace), ("Ir a GitHub", lambda: self.panel_bar.show_title("GitHub"))],
             )
+        QTimer.singleShot(800, self.mobile, self.mobile.resume)
 
     def showEvent(self, event):
         super().showEvent(event)
@@ -343,6 +354,13 @@ class MainWindow(QMainWindow):
         self.mode_segment = mode_segment
         # Mode, connection and model live in the composer, like Claude or ChatGPT.
         composer_controls.addWidget(mode_segment)
+        self.gus_switch = QPushButton("GUS")
+        self.gus_switch.setObjectName("modeSwitch")
+        self.gus_switch.setCheckable(True)
+        self.gus_switch.setChecked(self.ui_preferences.load().get("gus", False))
+        self.gus_switch.setToolTip("El modelo del chat coordina. Tú eliges el modelo de cada encargo antes de enviarlo.")
+        self.gus_switch.clicked.connect(self._choose_gus)
+        composer_controls.addWidget(self.gus_switch)
         self.permissions = QToolButton()
         self.permissions.setObjectName("composerChip")
         self.permissions.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
@@ -377,6 +395,39 @@ class MainWindow(QMainWindow):
         self.mode_badge.hide()
         self.mode_button = QPushButton()
         self.mode_button.hide()
+
+    def _gus_session_id(self):
+        provider = self.provider_combo.currentData() or "" if hasattr(self, "provider_combo") else ""
+        model = self.model_combo.currentText().strip() if hasattr(self, "model_combo") else ""
+        return self.controller.conversations.gus_session(provider=provider, model=model)
+
+    def _open_gus_home(self):
+        """GUS principal: su conversación persistente + ventana de Tareas a la derecha.
+
+        Danny le dice qué hacer en ese chat; GUS coordina y, antes de lanzar cada
+        subagente, la tarjeta existente le pide elegir proveedor/modelo. Sin ampliar
+        permisos: mismo gate de subagentes y misma aprobación por encargo."""
+        session = self._gus_session_id()
+        if session != self._session_id:
+            self._resume_session(session, reveal=True)
+        if self._session_id != session:
+            return
+        switch = getattr(self, "gus_switch", None)
+        if switch is not None:
+            switch.setChecked(True)
+        self.ui_preferences.save(gus=True)
+        self.panel_bar.show_title("Conversaciones")
+        self.panel_bar.open_side("Tareas")
+        self.panel_bar.nav_buttons["GUS"].setChecked(True)
+        self.panel_bar.conversation_title.setText("GUS")
+        self.chat.input.setFocus()
+
+    def _choose_gus(self, enabled):
+        self.ui_preferences.save(gus=enabled)
+        if enabled:
+            self.panel_bar.show_title("Conversaciones")
+            self.panel_bar.open_side("Tareas")
+            self.chat.input.setFocus()
 
     def _set_permissions(self, mode):
         self._permissions = mode
@@ -430,6 +481,8 @@ class MainWindow(QMainWindow):
         menu.addAction("GitHub y carpetas", lambda: self.panel_bar.show_title("GitHub"))
         menu.addAction("Vista Conversación", lambda: self.panel_bar.set_view("conversation"))
         menu.addAction("Vista Código + chat", lambda: self.panel_bar.set_view("code"))
+        menu.addAction("Conectar iPhone…", self._command_mobile)
+        menu.addAction("Compartir chat con iPhone…", self._share_mobile_chat)
         menu.addAction("Abrir proyecto…", self._open_workspace)
         menu.addAction("Paleta de comandos…", self.open_command_palette)
         menu.addAction("Abrir archivo rápido…", self.open_quick_open)
@@ -441,6 +494,58 @@ class MainWindow(QMainWindow):
         menu.addSeparator()
         menu.addAction("Cerrar ventanas de panel", self.close_all_panel_windows)
         return menu
+
+    def _command_mobile(self, arg="") -> None:
+        """/movil: this conversation. /movil todo: everything. /movil apagar: disconnect every phone."""
+        from .mobile_dialog import MobileDialog
+        word = (arg or "").strip().casefold()
+        if word in {"apagar", "off", "quitar"}:
+            self.mobile.shut()
+            self.chat.add_system_message("El iPhone ya no está conectado. Con /movil lo vuelves a conectar.")
+            return
+        if word not in {"", "todo", "completo", "all"}:
+            self.chat.add_system_message("Uso: /movil para este chat, /movil todo para todo ISyCode, /movil apagar para desconectar.")
+            return
+        # A draft has no id yet. Give it one without sending it or widening the phone's scope.
+        if not word and not self._session_id:
+            folder = self.controller.working_dir.resolve()
+            if folder in {Path.home().resolve(), Path("/")}:
+                self.chat.add_system_message("Abre una carpeta de proyecto antes de conectar este chat.")
+                return
+            self._session_id = self.controller.conversations.create(
+                provider=self.provider_combo.currentData() or "", model=self.model_combo.currentText().strip())
+            self.conversations_panel.set_current(self._session_id, str(folder), reveal=True)
+            self.controller.ui_state_bus.emit("session_changed", session=self._session_id)
+        MobileDialog(self, self.mobile, everything=bool(word), folder=str(self.controller.working_dir.resolve()),
+                     session=self._session_id or "", title=self.panel_bar.conversation_title.text()).show()
+
+    def _share_mobile_chat(self) -> None:
+        if self._mobile_dialog is not None:
+            self._mobile_dialog.showNormal()
+            self._mobile_dialog.raise_()
+            self._mobile_dialog.activateWindow()
+            return
+        if not self._session_id:
+            self.chat.add_system_message("Abre una conversación guardada antes de compartirla con el iPhone.")
+            return
+        from .mobile_share_dialog import MobileShareDialog
+        try:
+            dialog = MobileShareDialog(self, self._session_id, self.panel_bar.conversation_title.text())
+        except (OSError, ValueError, RuntimeError):
+            self.chat.add_system_message(
+                "No se pudo compartir el chat. Revisa la conversación y si otro IDE usa el puerto 8766.")
+            return
+        self._mobile_dialog = dialog
+        dialog.finished.connect(self._mobile_share_finished)
+        dialog.show()
+
+    def _mobile_share_finished(self) -> None:
+        if self.sender() is self._mobile_dialog:
+            self._mobile_dialog = None
+
+    def _stop_mobile_share(self) -> None:
+        if self._mobile_dialog is not None:
+            self._mobile_dialog.reject()
 
     def _populate_panels_menu(self) -> None:
         """One entry per panel; each opens its own window."""
@@ -586,19 +691,54 @@ class MainWindow(QMainWindow):
             self.conversations_panel.search.setText(arg.strip())
             self.conversations_panel.search.setFocus()
 
+    def _stage_pending_attachments(self):
+        """Foto pegada/archivos del composer -> staged en disco (0600).
+
+        Devuelve (rutas, error). Si algo falla, el borrador conserva sus
+        adjuntos: nada se pierde ni se manda a medias.
+        """
+        pending = list(getattr(self.chat, "_pending_attachments", []) or [])
+        if not pending:
+            return [], ""
+        from core.attachment_router import stage_attachment
+        staged = []
+        try:
+            for att in pending:
+                if att.get("kind") == "bytes":
+                    staged.append(str(stage_attachment(
+                        self.controller.working_dir, raw_bytes=att["raw"],
+                        filename=att.get("name"))))
+                else:
+                    staged.append(str(stage_attachment(
+                        self.controller.working_dir, source_path=att["path"],
+                        filename=att.get("name"))))
+        except (OSError, ValueError, KeyError) as exc:
+            return [], str(exc)
+        self.chat.take_pending_attachments()
+        return staged, ""
+
     def _command_steer(self, arg=""):
         text = (arg or "").strip()
-        if not text:
+        if not text and not self.chat._pending_attachments:
             self.chat.add_system_message("Uso: /steer <instrucción para el siguiente paso>")
             return
+        text = text or "Revisa los archivos adjuntos."
         running = self._running_worker(self.controller.working_dir, self._session_id)
         if running is None:
             self._handle_prompt_submitted(text)
-        elif running.queue_steer(text):
+            return
+        staged, error = self._stage_pending_attachments()
+        if error:
+            self._restore_draft("/steer " + text)
+            self.chat.add_system_message(f"[!] Adjunto no válido: {error}. Quedó en el borrador.")
+            return
+        if running.queue_steer(text, attachments=staged or None):
             self._sync_plan_queue_ui()
         else:
             self._restore_draft("/steer " + text)
-            self.chat.add_system_message("Cola de steer llena (8); tu texto quedó en la caja.")
+            if staged:
+                self.chat.attach_files(staged)
+            self.chat.add_system_message("Cola de steer llena (8); tu texto y adjuntos quedaron en la caja.")
 
     def _command_queue(self, arg=""):
         """/queue <texto>: prompt del siguiente turno. Sin texto: panel."""
@@ -611,11 +751,19 @@ class MainWindow(QMainWindow):
                 "[>>] /queue necesita una conversación guardada; envía un mensaje primero. Tu texto quedó en la caja.")
             self._restore_draft("/queue " + text)
             return
+        staged, error = self._stage_pending_attachments()
+        if error:
+            self._restore_draft("/queue " + text)
+            self.chat.add_system_message(f"[>>] Adjunto no válido: {error}. Quedó en el borrador.")
+            return
         try:
-            self.controller.plan_queue_store.enqueue(self._session_id, text, kind="queue")
+            self.controller.plan_queue_store.enqueue(
+                self._session_id, text, kind="queue", attachments=staged or None)
         except ValueError as exc:
             self._restore_draft("/queue " + text)
-            self.chat.add_system_message(f"[>>] {exc}; tu texto quedó en la caja.")
+            if staged:
+                self.chat.attach_files(staged)
+            self.chat.add_system_message(f"[>>] {exc}; tu texto y adjuntos quedaron en la caja.")
             return
         self._sync_plan_queue_ui()
         running = self._running_worker(self.controller.working_dir, self._session_id)
@@ -629,16 +777,70 @@ class MainWindow(QMainWindow):
         text = f"Aprobé el plan «{title}». Empieza por la primera tarea pendiente y marca cada avance en el plan."
         running = self._running_worker(self.controller.working_dir, self._session_id)
         if running is not None and running.queue_steer(text):
+            # El agente ya lo oyó: el banner no debe resucitar al terminar.
+            try:
+                self.controller.plan_queue_store.dismiss_plan_banner(self._session_id)
+            except (ValueError, AttributeError):
+                pass
             self._sync_plan_queue_ui()
             self.plan_cola_panel.notice.setText("[x] Aprobado. El agente lo sabrá en su siguiente paso.")
             return
+        self.plan_cola_panel.notice.setText("[x] Aprobado. En la conversación tienes el botón para empezar.")
+        self._sync_plan_approved_banner()
+
+    def _sync_plan_approved_banner(self) -> None:
+        """Banner 'Aprobaste el plan' solo en la conversación que lanzó el plan.
+
+        Se deriva del store de la conversación abierta: al cambiar de chat o
+        de repo desaparece, al volver reaparece, y [x]/Empezar lo cierran de
+        forma persistente para ese plan. Mientras el turno corre no se muestra.
+        """
+        if not hasattr(self, "chat"):
+            return
+        session = self._session_id
+        folder = str(self.controller.working_dir.resolve())
+        plan = {}
+        if session:
+            try:
+                plan = self.controller.plan_queue_store.snapshot(session).get("plan") or {}
+            except (ValueError, AttributeError):
+                plan = {}
+        if (plan.get("status") != "approved" or plan.get("banner_dismissed_at")
+                or self._running_worker(self.controller.working_dir, session)):
+            self.chat.clear_composer_notice("plan_approved")
+            return
+        title = str(plan.get("title") or "")
+        scope = (folder, session, title, plan.get("approved_at"))
+        current = self.chat._composer_notices.get("plan_approved")
+        if current is not None and getattr(current, "plan_scope", None) == scope:
+            return
+        text = (f"Aprobé el plan «{title}». Empieza por la primera tarea pendiente "
+                "y marca cada avance en el plan.")
+
+        def _still_here():
+            return (self._session_id == session
+                    and str(self.controller.working_dir.resolve()) == folder)
+
+        def _dismiss():
+            if _still_here():
+                try:
+                    self.controller.plan_queue_store.dismiss_plan_banner(session)
+                except (ValueError, AttributeError):
+                    pass
 
         def _start():
+            if not _still_here():
+                self._sync_plan_approved_banner()
+                return
+            _dismiss()
             self.chat.clear_composer_notice("plan_approved")
             self._handle_prompt_submitted(text, expanded=True)
-        self.plan_cola_panel.notice.setText("[x] Aprobado. En la conversación tienes el botón para empezar.")
-        self.chat.set_composer_notice("plan_approved", f"Aprobaste el plan «{title}». El agente empieza cuando tú digas.",
-                                      "Empezar", _start)
+
+        notice = self.chat.set_composer_notice(
+            "plan_approved",
+            f"Aprobaste el plan «{title}». El agente empieza cuando tú digas.",
+            "Empezar", _start, dismissible=True, on_dismiss=_dismiss)
+        notice.plan_scope = scope
 
     def _sync_plan_queue_ui(self):
         """Panel, aviso del composer y badge del rail leen la misma cola."""
@@ -652,7 +854,12 @@ class MainWindow(QMainWindow):
             except ValueError:
                 pending = []
         self.panel_bar.set_nav_badge("Plan y cola", len(pending))
-        self.chat.set_steer_queue([q["text"] for q in pending if q["kind"] == "steer"])
+        self.chat.set_steer_queue([
+            q["text"] + (" [adjunto: " + ", ".join(
+                a.get("name", "archivo") for a in q.get("attachments") or []) + "]"
+                if q.get("attachments") else "")
+            for q in pending if q["kind"] == "steer"])
+        self._sync_plan_approved_banner()
 
     def _dispatch_queued_prompt(self, item_id=""):
         """Reclama un queue y lo arranca; si no arranca, vuelve a la cola."""
@@ -667,14 +874,18 @@ class MainWindow(QMainWindow):
             self._sync_plan_queue_ui()
             return False
         self._sync_plan_queue_ui()
-        self._start_agent(item["text"])
+        self._start_agent(item["text"], attachments=[
+            a["path"] for a in item.get("attachments") or []] or None)
         if not self._running_worker(self.controller.working_dir, self._session_id):
             # No arrancó (sin modelo, Git ocupado…): no se pierde el prompt.
             self.controller.plan_queue_store.restore_queue(self._session_id, item["id"])
             self._sync_plan_queue_ui()
             self.chat.add_system_message("[>>] El prompt encolado no arrancó y volvió al frente de la cola.")
             return False
-        self.chat.add_system_message("[>>] Prompt encolado enviado: " + item["text"][:160])
+        if item["text"].startswith(NOTICE_HEAD):
+            self.chat.add_system_message("[>2] Le avisé al agente cómo terminó tu comando.")
+        else:
+            self.chat.add_system_message("[>>] Prompt encolado enviado: " + item["text"][:160])
         return True
 
     def _command_plan(self, arg=""):
@@ -773,6 +984,8 @@ class MainWindow(QMainWindow):
             args_hint="[buscar]", live=True)
         add("session", "Estado de la sesión", self._command_status, icon="[=]",
             category="Sesión", aliases=("status", "usage", "quota", "estado"), live=True)
+        add("movil", "Conectar el iPhone: te da el código", self._command_mobile, icon="[>]",
+            category="Sesión", aliases=("iphone-conectar", "mobile"), args_hint="[todo|apagar]", live=True)
         add("steer", "Decirle algo al agente mientras trabaja", self._command_steer, icon="[->]",
             category="Sesión", args_hint="<texto>", needs_args=True, live=True)
         add("queue", "Dejar un mensaje para el siguiente turno, o ver la cola", self._command_queue, icon="[>]",
@@ -1043,11 +1256,6 @@ class MainWindow(QMainWindow):
                               "Quita algunos o mándalos en dos mensajes.")
             return
         if mentions:
-            running = self._running_worker(self.controller.working_dir, self._session_id)
-            if running is not None:
-                self._keep_unsent(prompt, "Con el agente trabajando no se pueden adjuntar archivos con @. "
-                                  "Tu texto sigue aquí: mándalo cuando termine.")
-                return
             pending = {str(Path(a.get("path", "")).resolve())
                        for a in self.chat._pending_attachments if a.get("path")}
             fresh = [p for p in paths if p not in pending]
@@ -1085,6 +1293,11 @@ class MainWindow(QMainWindow):
             self._restore_draft("!" + command)      # it may have been a message, not a command
             return
         process = QProcess(self)
+        from core.bash2 import agent_env as _agent_env
+        _qenv = QProcessEnvironment()
+        for _k, _v in _agent_env().items():
+            _qenv.insert(_k, _v)
+        process.setProcessEnvironment(_qenv)
         process.setWorkingDirectory(str(self.controller.working_dir))
         process.setProcessChannelMode(QProcess.ProcessChannelMode.MergedChannels)
         state = {"command": command, "output": bytearray(), "truncated": False}
@@ -1214,7 +1427,9 @@ class MainWindow(QMainWindow):
         self.panel_bar.finish_pages()
         if hasattr(self.workspace, "git_state_changed"):
             self.workspace.git_state_changed.connect(self._refresh_local_git_indicator)
+        self.panel_bar.gus_requested.connect(self._open_gus_home)
         self.panel_bar.view_changed.connect(self._remember_view)
+        self.panel_bar.side_changed.connect(self._remember_side)
         self.main_split = self.panel_bar.columns
         self.setCentralWidget(self.panel_bar)
 
@@ -1246,7 +1461,7 @@ class MainWindow(QMainWindow):
         self.systems_panel = SystemsPanel(self.controller)
         self.panel_bar.add_panel("Sistemas", self.systems_panel, status="")
 
-        # Paneles propios ISyCo (Avanzado): lectura honesta, sin revivir nada.
+        # Paneles propios ISyCo: lectura honesta, sin revivir nada.
         self.ishyp_panel = IshypPanel(self.controller)
         self.panel_bar.add_panel("ishyp", self.ishyp_panel, status="")
         self.cases_audit_panel = CasesAuditPanel(self.controller)
@@ -1254,7 +1469,14 @@ class MainWindow(QMainWindow):
         self.hive_panel = HivePanel(self.controller)
         self.panel_bar.add_panel("Hive/isymem", self.hive_panel, status="")
         self.gus_panel = GusPanel(self.controller)
-        self.panel_bar.add_panel("GUS", self.gus_panel, status="")
+        from .gus_tasks import GusTasks
+        from PySide6.QtWidgets import QTabWidget
+        tabs = QTabWidget()
+        tabs.addTab(GusTasks(self), "Tareas de GUS")
+        tabs.addTab(self.gus_panel, "Mantenimiento")
+        self.panel_bar.add_panel("GUS", tabs, status="")
+        self.gus_tasks = GusTasks(self)
+        self.panel_bar.add_panel("Tareas", self.gus_tasks, status="")
 
         self.processes_panel = ProcessesPanel(self.controller)
         self.panel_bar.add_panel("Procesos", self.processes_panel, status="")
@@ -1352,10 +1574,20 @@ class MainWindow(QMainWindow):
         self.terminal_panel = TerminalPanel(self.controller)
         self.terminal_collapsible = self.panel_bar.add_panel(
             "Terminal", self.terminal_panel, status="")
+        self.terminal_panel.conversation_provider = lambda: (
+            (self._session_id, str(self.controller.working_dir)) if self._session_id else None)
+        self.terminal_panel.agent_notice.connect(self._tell_agent_command)
+        self.terminal_panel.request_arrived.connect(self._terminal_request_arrived)
+        self.terminal_panel.options_changed.connect(self._remember_side)
+        # The agent can leave a request in the person's terminal; it never writes there.
+        self.controller.terminal_host = self.terminal_panel
 
         self.navegador_panel = NavegadorPanel(self.controller)
         self.navegador_collapsible = self.panel_bar.add_panel(
             "Navegador", self.navegador_panel, status="")
+        self.navegador_panel.agent_activity.connect(lambda text: self.panel_bar.reveal_side("Navegador", text))
+        # «Dar permisos» se ata a la conversacion actual, no a todas.
+        self.navegador_panel.session_provider = lambda: self._session_id
         # Host gráfico del navegador: solo si WebEngine está presente.
         self.controller.browser_host = (
             self.navegador_panel if self.navegador_panel.available else None)
@@ -1363,8 +1595,9 @@ class MainWindow(QMainWindow):
         self.iphone_panel = IPhonePanel(self.controller)
         self.iphone_collapsible = self.panel_bar.add_panel(
             "iPhone", self.iphone_panel, status="")
+        self.iphone_panel.agent_activity.connect(lambda text: self.panel_bar.reveal_side("iPhone", text))
         # Host del iPhone: solo si el hub ISyMCP está presente; la sesión
-        # de espejo la inicia el humano en el panel (Avanzado→iPhone).
+        # de espejo la inicia el humano en el panel derecho.
         self.controller.iphone_host = (
             self.iphone_panel.host if self.iphone_panel.available else None)
 
@@ -1378,6 +1611,7 @@ class MainWindow(QMainWindow):
         self.plan_cola_panel.session_provider = lambda: self._session_id
         self.plan_cola_panel.running_provider = lambda: bool(
             self._running_worker(self.controller.working_dir, self._session_id))
+        self.plan_cola_panel.groups_provider = self._conversation_groups
         self.plan_cola_panel.dispatch_requested.connect(self._dispatch_queued_prompt)
         self.plan_cola_panel.queue_changed.connect(self._sync_plan_queue_ui)
         self.plan_cola_panel.plan_approved.connect(self._tell_plan_approved)
@@ -1502,6 +1736,85 @@ class MainWindow(QMainWindow):
         font.setPointSize(values["editor_font_size"])
         self.editor_panel.editor.setFont(font)
         self.panel_bar.set_view(values["view"], notify=False)
+
+    def _restore_side(self) -> None:
+        """The right panel comes back as it was left."""
+        try:
+            values = self.ui_preferences.load()
+        except (OSError, ValueError):
+            return
+        self.terminal_panel.set_options(values["terminal_tell"], values["terminal_output"])
+        self.panel_bar.set_side_width(values["side_width"])
+        if values["side_open"]:
+            self.panel_bar.open_side(values["side_tab"], remember=False)
+
+    def _remember_side(self, values: dict) -> None:
+        self._side_pending = {**getattr(self, "_side_pending", {}), **values}
+        if not hasattr(self, "_side_timer"):
+            self._side_timer = QTimer(self)
+            self._side_timer.setSingleShot(True)
+            self._side_timer.setInterval(400)       # dragging the edge saves once, at the end
+            self._side_timer.timeout.connect(self._save_side)
+        self._side_timer.start()
+
+    def _save_side(self) -> None:
+        pending, self._side_pending = getattr(self, "_side_pending", {}), {}
+        try:
+            if pending:
+                self.ui_preferences.save(**pending)
+        except (OSError, ValueError):
+            pass    # the panel works the same; only the memory of its place is lost
+
+    # --- the person's terminal tells the agent -------------------------------
+
+    def _terminal_request_arrived(self, request: dict) -> None:
+        self.panel_bar.reveal_side("Terminal", "te pide correr un comando")
+        if request["conversation"] == self._session_id:
+            self.chat.add_system_message(
+                f"[>2] El agente te dejó un comando en la Terminal, a la derecha: {request['command']}\n"
+                "Si lo corres, sabrá cómo terminó.")
+        else:
+            self.statusBar().showMessage("Otra conversación te dejó un comando en la Terminal.", 12000)
+
+    def _tell_agent_command(self, notice: dict) -> None:
+        """Working: it enters as a steer. Idle: it opens a turn. Elsewhere: it waits for that conversation."""
+        session, folder, text = notice["session"], Path(notice["workspace"]), notice["text"]
+        from core.plan_queue import PlanQueueStore
+        store = PlanQueueStore(folder)
+        running = self._running_worker(folder, session)
+        try:
+            item = store.enqueue(session, text, kind="steer" if running is not None else "queue")
+        except ValueError as exc:
+            self.chat.add_system_message(f"[>2] No se pudo avisar al agente: {exc}.")
+            return
+        here = session == self._session_id and folder.resolve() == self.controller.working_dir.resolve()
+        if running is not None:
+            self._terminal_steers.setdefault(self._worker_key(folder, session), []).append(item["id"])
+            if here:
+                self._sync_plan_queue_ui()
+        elif here:
+            self._dispatch_queued_prompt(item["id"])
+        else:
+            self._terminal_waiting.setdefault(session, []).append(item["id"])
+            self.statusBar().showMessage("El aviso de la terminal espera en su conversación; se manda al abrirla.", 12000)
+
+    def _terminal_steers_left(self, worker) -> None:
+        """The turn ended before reading them: they become the next turn instead of staying behind."""
+        from core.plan_queue import PlanQueueStore
+        for item_id in self._terminal_steers.pop(self._worker_key(worker.working_dir, worker.session_id), []):
+            try:
+                PlanQueueStore(Path(worker.working_dir)).update_queue(worker.session_id, item_id, kind="queue")
+            except ValueError:
+                continue    # the agent did read it
+            if not self._is_current_worker(worker):
+                self._terminal_waiting.setdefault(worker.session_id, []).append(item_id)
+
+    def _send_waiting_notices(self) -> None:
+        if self._running_worker(self.controller.working_dir, self._session_id):
+            return      # its own turn end sends them
+        for item_id in self._terminal_waiting.pop(self._session_id, []):
+            if not self._dispatch_queued_prompt(item_id):
+                break
 
     def _remember_view(self, view) -> None:
         try:
@@ -1800,6 +2113,8 @@ class MainWindow(QMainWindow):
         # page/view was in front: resuming into a hidden chat looked like
         # the IDE wanted to open yet another conversation.
         self.panel_bar.show_title("Conversaciones")
+        # A terminal notice that waited for this chat goes out now, once it is fully on screen.
+        QTimer.singleShot(0, self, self._send_waiting_notices)
 
     # --- provider / model selection ------------------------------------
 
@@ -1886,11 +2201,14 @@ class MainWindow(QMainWindow):
             self.modelo_panel.refresh_model(provider, model)
 
     def _set_ping_badge_visible(self, visible: bool) -> None:
-        self._ping_badge_requested = bool(visible)
+        # Danny: los ms de la prueba de modelo solo salen en Conexiones
+        # (pill de salud / navegador de modelos del panel Config), nunca
+        # como pill en el header general de la IDE.
+        self._ping_badge_requested = False
         if hasattr(self, "model_ping_badge_action") and self.model_ping_badge_action is not None:
-            self.model_ping_badge_action.setVisible(visible and self.width() >= 1100)
+            self.model_ping_badge_action.setVisible(False)
         if hasattr(self, "model_ping_badge"):
-            self.model_ping_badge.setVisible(visible and self.width() >= 1100)
+            self.model_ping_badge.setVisible(False)
 
     def _refresh_ping_badge(self) -> None:
         if not hasattr(self, "model_ping_badge"):
@@ -2302,10 +2620,12 @@ class MainWindow(QMainWindow):
         if not accepted:
             return
         try:
-            clean = store.rename(session_id, title)
+            self._set_conversation_title(folder, session_id, title)
         except ValueError as exc:
             self.chat.add_system_message(str(exc))
-            return
+
+    def _set_conversation_title(self, folder: str, session_id: str, title: str) -> None:
+        clean = self._store_for(folder).rename(session_id, title)
         if session_id == self._session_id and Path(folder).resolve() == self.controller.working_dir.resolve():
             self.panel_bar.conversation_title.setText(clean)
         self.conversations_panel.refresh()
@@ -2343,18 +2663,24 @@ class MainWindow(QMainWindow):
             QMessageBox.StandardButton.Cancel)
         if answer != QMessageBox.StandardButton.Yes:
             return
-        was_active = (session_id == self._session_id
-                      and Path(folder).resolve() == self.controller.working_dir.resolve())
         try:
-            store.delete(session_id)
+            self._forget_conversation(folder, session_id)
         except ValueError as exc:
             self.chat.add_system_message(str(exc))
             return
+        self.chat.add_system_message(f"Conversación «{row['title']}» eliminada del historial.")
+
+    def _forget_conversation(self, folder: str, session_id: str) -> None:
+        was_active = (session_id == self._session_id
+                      and Path(folder).resolve() == self.controller.working_dir.resolve())
+        self._store_for(folder).delete(session_id)
+        if (self._mobile_dialog is not None and self._mobile_dialog.session == session_id
+                and Path(folder).resolve() == self.controller.working_dir.resolve()):
+            self._stop_mobile_share()
         if was_active:
             self._new_session()
         self.chat.forget_draft(self._worker_key(folder, session_id))
         self.conversations_panel.refresh()
-        self.chat.add_system_message(f"Conversación «{row['title']}» eliminada del historial.")
 
     def _open_pr_from_branch(self, folder: str, number: int) -> None:
         if Path(folder).resolve() != self.controller.working_dir.resolve():
@@ -2616,6 +2942,7 @@ class MainWindow(QMainWindow):
 
     def _on_workspace_changed(self, *, workspace=None, **_payload) -> None:
         """Refresh every workspace-bound panel from one observable state event."""
+        self._stop_mobile_share()
         chosen = Path(workspace or self.controller.working_dir).resolve()
         self.spaces_panel.bind(chosen)
         self.resident_panel.on_workspace_changed()
@@ -2676,6 +3003,7 @@ class MainWindow(QMainWindow):
         self.setWindowTitle(f"ISyCode IDE — {self.controller.working_dir}")
         self._update_statusbar()
         self.controller.ui_state_bus.emit("session_changed", session=None)
+        self._sync_plan_queue_ui()
 
     def _open_file(self, path: str) -> None:
         if self.editor_panel.open_file(path):
@@ -2713,6 +3041,9 @@ class MainWindow(QMainWindow):
         add_sc("Alt+,", lambda: self.effort_chip.step(-1))
         add_sc("Shift+Backtab", self._toggle_mode)
         add_sc("Ctrl+N", self._new_session)
+        add_sc(TOGGLE_SHORTCUT, self.panel_bar.toggle_side)
+        for title, keys in SIDE_SHORTCUTS.items():
+            add_sc(keys, lambda t=title: self.panel_bar.toggle_side(t))
         add_sc("Ctrl+1", lambda: self.panel_bar.set_view("conversation"))
         add_sc("Ctrl+2", lambda: self.panel_bar.set_view("code"))
 
@@ -2804,9 +3135,9 @@ class MainWindow(QMainWindow):
             self.connection_menu_button.setVisible(False)
             self.more_menu_button.setVisible(False)
             self.model_ping_button.setVisible(not compact_text and not self.chat._compact)
-            self.model_ping_badge.setVisible(not compact_menu and getattr(self, "_ping_badge_requested", False))
+            self.model_ping_badge.setVisible(False)  # ms solo en Conexiones
 
-    def _start_agent(self, prompt: str, *, compact_first: bool = False, resent: bool = False) -> None:
+    def _start_agent(self, prompt: str, *, compact_first: bool = False, resent: bool = False, gus=None, attachments=None) -> None:
         if self.controller.working_dir.resolve() in {Path.home().resolve(), Path("/")}:
             self.chat.input.setPlainText(prompt)
             self.chat.add_system_message("Abre una carpeta concreta como proyecto (Ctrl+O) antes de enviar. La carpeta personal y la raíz del sistema no se exponen al modelo como proyecto.")
@@ -2825,21 +3156,26 @@ class MainWindow(QMainWindow):
             self.chat.input.setPlainText(prompt)
             self.chat.add_system_message(str(exc))
             return
-        if review and (running is not None or self.chat._pending_attachments):
+        if review and (running is not None or self.chat._pending_attachments or attachments):
             self.chat.input.setPlainText(prompt)
             self.chat.add_system_message("Envía la revisión en un turno propio, sin adjuntos. Conservé el borrador.")
             return
         if running is not None:
-            if self.chat._pending_attachments:
-                self.chat.input.setPlainText(prompt)
-                self.chat.add_system_message("Espera a que termine el turno para enviar adjuntos. Los conservé en el borrador.")
-                return
             # Steer like the TUI: queue it for the next step, never cancel.
-            if running.queue_steer(prompt):
+            # La foto pegada viaja staged; la cola guarda rutas, no base64.
+            staged, error = self._stage_pending_attachments()
+            if error:
+                self.chat.input.setPlainText(prompt)
+                self.chat.add_system_message(f"[!] Adjunto no válido: {error}. Quedó en el borrador.")
+                return
+            staged = list(attachments or []) + staged
+            if running.queue_steer(prompt, attachments=staged or None):
                 self._sync_plan_queue_ui()
             else:
                 self.chat.input.setPlainText(prompt)
-                self.chat.add_system_message("Cola de steer llena (8); tu texto quedó en la caja.")
+                if staged:
+                    self.chat.attach_files(staged)
+                self.chat.add_system_message("Cola de steer llena (8); tu texto y adjuntos quedaron en la caja.")
             return
         if self._provider_replacement_required:
             self.chat.input.setPlainText(prompt)
@@ -2861,6 +3197,13 @@ class MainWindow(QMainWindow):
             self.chat.input.setPlainText(prompt)
             self.chat.add_system_message(str(exc))
             self.open_providers()
+            return
+        staged_pending, stage_error = self._stage_pending_attachments()
+        if stage_error:
+            self.chat.input.setPlainText(prompt)
+            if attachments:
+                self.chat.attach_files(list(attachments))
+            self.chat.add_system_message(f"[!] Adjunto no válido: {stage_error}. Quedó en el borrador.")
             return
         creating = self._session_id is None
         if creating:
@@ -2884,19 +3227,7 @@ class MainWindow(QMainWindow):
         self._tool_cards.clear()
 
         self._last_prompt = prompt
-        pending_atts = self.chat.take_pending_attachments() if hasattr(self.chat, "take_pending_attachments") else []
-        staged_attachments: list[str] = []
-        if pending_atts:
-            from core.attachment_router import stage_attachment
-            for att in pending_atts:
-                try:
-                    if att.get("kind") == "bytes":
-                        staged = stage_attachment(self.controller.working_dir, raw_bytes=att["raw"], filename=att.get("name"))
-                    else:
-                        staged = stage_attachment(self.controller.working_dir, source_path=att["path"], filename=att.get("name"))
-                    staged_attachments.append(str(staged))
-                except (OSError, ValueError):
-                    continue
+        staged_attachments = list(attachments or []) + staged_pending
         self._total_tokens_estimated += max(1, len(prompt) // 4)
         self._update_context_meter(self._total_tokens_estimated)
         if resent:
@@ -2910,8 +3241,10 @@ class MainWindow(QMainWindow):
         except (OSError, ValueError):
             configured_turns = 0
         turns_text = f"máximo de pasos: {configured_turns}" if configured_turns > 0 else "pasos: sin límite"
+        use_gus = self.gus_switch.isChecked() if gus is None else gus
+        role = "GUS coordina" if use_gus else "Inicio de turno"
         self.chat.add_system_message(
-            f"Inicio de turno · provider: {provider}, modelo: {model}, "
+            f"{role} · provider: {provider}, modelo: {model}, "
             f"modo: {self.controller.mode()}, {turns_text}")
         others = [w for w in self._workers.values() if w.isRunning()]
         if others:
@@ -2937,14 +3270,26 @@ class MainWindow(QMainWindow):
             max_turns=(configured_turns if configured_turns > 0 else None),
             session_id=self._session_id,
             attachments=staged_attachments or None, compact_first=compact_first)
+        if use_gus:
+            self._worker.gus_models = self.mobile.models()
         self._worker.approval_mode = self._permissions
         session_key = (self._session_id, str(self.controller.working_dir.resolve()))
         self._worker.allow_bash_session = (
             session_key in self._bash_allow_sessions
             or self._bash_allow_session == session_key)
         self.permissions.setEnabled(False)
-        worker = self._worker
+        self._launch_worker(self._worker, prompt, provider, model)
+        self.conversations_panel.set_current(self._session_id, str(self.controller.working_dir.resolve()),
+                                             reveal=creating)
+
+    def _launch_worker(self, worker, prompt: str, provider: str, model: str) -> None:
+        """One turn of any conversation, on screen or not: who listens to it, its checkpoint, and go."""
+        others = [w for w in self._workers.values() if w.isRunning()]
         worker.trail = TurnTrail().follow(worker)
+        self.panel_bar.turn_started()
+        if getattr(worker, "gus_models", None) is not None and worker is self._worker:
+            self.panel_bar.reveal_side("Tareas")
+        self.mobile.follow(worker)
         self._workers[self._worker_key(worker.working_dir, worker.session_id)] = worker
         worker.text_chunk.connect(lambda chunk, w=worker: self._on_chunk(chunk) if self._is_current_worker(w) else None)
         worker.usage_reported.connect(lambda event, w=worker: self._on_usage_reported(event) if self._is_current_worker(w) else None)
@@ -2961,27 +3306,26 @@ class MainWindow(QMainWindow):
         worker.steer_leftover.connect(lambda text, w=worker: self._on_steer_leftover(text, w))
         worker.finished.connect(lambda w=worker: self._worker_finished(w))
         same_folder = [w for w in others if Path(w.working_dir).resolve()
-                       == self.controller.working_dir.resolve()]
+                       == Path(worker.working_dir).resolve()]
         for other in same_folder:
             checkpoint_core.mark_overlapped(
                 getattr(other, "checkpoint_turn", None))
         try:
             worker.checkpoint_turn = checkpoint_core.begin_turn(
-                self.controller.working_dir, session=self._session_id or "",
+                worker.working_dir, session=worker.session_id or "",
                 prompt=prompt, provider=str(provider), model=str(model),
                 overlapped=bool(same_folder))
-            if not worker.checkpoint_turn.complete:
+            if not worker.checkpoint_turn.complete and self._is_current_worker(worker):
                 self.chat.add_system_message(
                     "[<<] Este turno no se podrá deshacer: "
                     + checkpoint_core.explain(worker.checkpoint_turn.reasons) + ". El turno sigue igual.")
         except Exception as exc:  # captura fail-closed, turno no bloqueado
             worker.checkpoint_turn = None
-            self.chat.add_system_message(
-                f"[<<] No se pudo guardar el estado inicial ({type(exc).__name__}): "
-                "este turno no se podrá deshacer. El turno sigue igual.")
+            if self._is_current_worker(worker):
+                self.chat.add_system_message(
+                    f"[<<] No se pudo guardar el estado inicial ({type(exc).__name__}): "
+                    "este turno no se podrá deshacer. El turno sigue igual.")
         worker.start()
-        self.conversations_panel.set_current(self._session_id, str(self.controller.working_dir.resolve()),
-                                             reveal=creating)
 
     def _on_chunk(self, chunk: str) -> None:
         if not self._stream_active:
@@ -3029,6 +3373,8 @@ class MainWindow(QMainWindow):
 
     def _on_approval_requested(self, approval_id: str, tool_name: str, args: dict, diff: str, worker=None) -> None:
         kind = args.get("approval_kind")
+        if kind == "gus_model":
+            args = dict(args, gus_choices=worker.gus_models["connections"])
         if kind in {"bash", "share_output"}:
             worker = worker or self._worker
             if not worker:
@@ -3084,7 +3430,12 @@ class MainWindow(QMainWindow):
             buttons.addWidget(reject)
             buttons.addWidget(allow)
             worker.finished.connect(dialog.reject)
-            accepted = dialog.exec() == QDialog.DialogCode.Accepted
+            self._asking[approval_id] = (worker, tool_name, args, diff, dialog)
+            self.mobile.touch()
+            try:
+                accepted = dialog.exec() == QDialog.DialogCode.Accepted
+            finally:
+                self._asking.pop(approval_id, None)
             allow_for_session = accepted and session_switch is not None and session_switch.isChecked()
             dialog.deleteLater()
             if worker.isRunning():
@@ -3103,6 +3454,7 @@ class MainWindow(QMainWindow):
         owner = worker or self._worker
         self._waiting_approvals[approval_id] = (owner, tool_name, args, diff, None)
         self._show_approval(approval_id)
+        self.mobile.touch()
 
     def _show_approval(self, approval_id: str) -> None:
         owner, tool_name, args, diff, _card = self._waiting_approvals[approval_id]
@@ -3116,6 +3468,7 @@ class MainWindow(QMainWindow):
             self._waiting_approvals.pop(aid, None)
             if w is not None:
                 w.resolve_approval(aid, approved)
+            self.mobile.touch()
 
         card.decision_made.connect(answered)
         # Drawn after the answer is on its way: the scenery can never hold a decision.
@@ -3129,7 +3482,7 @@ class MainWindow(QMainWindow):
 
     def _approval_answered(self, card, approved) -> None:
         self._flight = None
-        if card.arguments.get("approval_kind") == "command" or not motion().moves():
+        if card.arguments.get("approval_kind") in {"command", "gus_model"} or not motion().moves():
             return
         if approved:  # the lines only fly once the change was really applied
             self._flight = (card.diff, card.last_place)
@@ -3250,6 +3603,8 @@ class MainWindow(QMainWindow):
         self.conversations_panel.refresh()
 
     def _worker_finished(self, worker=None) -> None:
+        if worker is not None:
+            self._terminal_steers_left(worker)
         self._finish_checkpoint(worker or self._worker)
         self._expire_approvals(worker or self._worker)
         if worker is not None:
@@ -3468,6 +3823,8 @@ class MainWindow(QMainWindow):
             self._restart_requested = False
             event.ignore()
             return
+        self._stop_mobile_share()
+        self.mobile.close()
         still_running = self._shutdown_workers_and_terminal()
         if still_running:
             if retries < self.CLOSE_MAX_RETRIES:

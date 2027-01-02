@@ -34,6 +34,8 @@ MAX_TASKS = 50
 MAX_PENDING_STEER = 8
 MAX_PENDING_QUEUE = 20
 MAX_TEXT = 12000
+MAX_QUEUE_ATTACHMENTS = 5
+MAX_QUEUE_ATTACHMENT_BYTES = 8_000_000  # total por mensaje, como móvil
 _SESSION_RE = re.compile(r"^[A-Za-z0-9_-]{1,128}$")
 
 
@@ -52,7 +54,8 @@ def _clean_text(value, *, limit=MAX_TEXT, field="texto") -> str:
 
 def _empty() -> dict:
     return {"plan": {"title": "", "status": "empty", "tasks": [],
-                      "updated_at": 0, "approved_at": 0, "proposed_by": ""},
+                      "updated_at": 0, "approved_at": 0, "proposed_by": "",
+                      "banner_dismissed_at": 0},
             "queue": []}
 
 
@@ -105,6 +108,16 @@ class PlanQueueStore:
             conv = self._load()["conversations"].get(session) or _empty()
             return copy.deepcopy(conv)
 
+    def all_snapshots(self) -> dict:
+        """Todos los planes/colas del workspace, por conversación (solo lectura)."""
+        with state_lock(self.path.with_suffix(".lock")):
+            data = self._load()
+        out = {}
+        for session, conv in data["conversations"].items():
+            if isinstance(conv, dict) and isinstance(conv.get("plan"), dict)                     and isinstance(conv.get("queue"), list):
+                out[str(session)] = copy.deepcopy(conv)
+        return out
+
     # -- plan -------------------------------------------------------------
     def propose_plan(self, session, title, tasks, *, actor="agent") -> dict:
         title = _clean_text(title, limit=240, field="título del plan")
@@ -124,7 +137,7 @@ class PlanQueueStore:
         def apply(conv):
             conv["plan"] = {"title": title, "status": "draft", "tasks": cleaned,
                              "updated_at": _now(), "approved_at": 0,
-                             "proposed_by": actor}
+                             "proposed_by": actor, "banner_dismissed_at": 0}
             return conv["plan"]
         return self._mutate(session, apply)
 
@@ -135,8 +148,16 @@ class PlanQueueStore:
                 raise ValueError("No hay plan que aprobar")
             plan["status"] = "approved"
             plan["approved_at"] = _now()
+            plan["banner_dismissed_at"] = 0
             plan["updated_at"] = _now()
             return plan
+        return self._mutate(session, apply)
+
+    def dismiss_plan_banner(self, session) -> dict:
+        """[x] del banner 'Aprobaste el plan': cierre persistente de ese plan."""
+        def apply(conv):
+            conv["plan"]["banner_dismissed_at"] = _now()
+            return conv["plan"]
         return self._mutate(session, apply)
 
     def reject_plan(self, session) -> dict:
@@ -218,16 +239,46 @@ class PlanQueueStore:
         return self._mutate(session, apply)
 
     # -- cola -------------------------------------------------------------
-    def enqueue(self, session, text, kind="queue") -> dict:
+    def _clean_attachments(self, attachments) -> list[dict]:
+        """Adjuntos staged: solo ruta/nombre/tamaño en la cola, nunca base64."""
+        if not attachments:
+            return []
+        if len(attachments) > MAX_QUEUE_ATTACHMENTS:
+            raise ValueError(f"Máximo {MAX_QUEUE_ATTACHMENTS} adjuntos por mensaje")
+        from core.sensitive_paths import has_sensitive_path_part
+        roots = [self.workspace, (project_state(self.workspace) / "attachments").resolve()]
+        cleaned, total = [], 0
+        for raw in attachments:
+            path = Path(raw.get("path") if isinstance(raw, dict) else raw).resolve()
+            rel = None
+            for root in roots:
+                try:
+                    rel = path.relative_to(root); break
+                except ValueError:
+                    continue
+            if rel is None or has_sensitive_path_part(rel):
+                raise ValueError("Adjunto fuera del workspace/adjuntos de la sesión")
+            if not path.is_file() or path.is_symlink():
+                raise ValueError(f"Adjunto no encontrado: {path.name}")
+            size = path.stat().st_size
+            total += size
+            if total > MAX_QUEUE_ATTACHMENT_BYTES:
+                raise ValueError("Adjuntos superan 8 MB en total por mensaje")
+            cleaned.append({"path": str(path), "name": path.name, "size": size})
+        return cleaned
+
+    def enqueue(self, session, text, kind="queue", attachments=None) -> dict:
         if kind not in QUEUE_KINDS:
             raise ValueError("Tipo de cola no válido: steer|queue")
         text = _clean_text(text, field="prompt encolado")
+        cleaned = self._clean_attachments(attachments)
         def apply(conv):
             pending = [q for q in conv["queue"] if q["status"] == "pending"]
             limit = MAX_PENDING_STEER if kind == "steer" else MAX_PENDING_QUEUE
             if sum(1 for q in pending if q["kind"] == kind) >= limit:
                 raise ValueError(f"Cola {kind} llena ({limit})")
             item = {"id": uuid.uuid4().hex[:12], "kind": kind, "text": text,
+                    "attachments": cleaned,
                     "status": "pending", "created_at": _now(), "updated_at": _now()}
             conv["queue"].append(item)
             return item

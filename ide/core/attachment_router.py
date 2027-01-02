@@ -38,6 +38,12 @@ DOCUMENT_EXTS = {".pdf", ".docx", ".doc", ".pptx", ".ppt", ".xlsx", ".xls", ".od
 BINARY_EXTS = {".exe", ".dll", ".so", ".dylib", ".elf", ".apk", ".wasm", ".bin", ".o", ".a", ".class", ".pyc"}
 DATA_EXTS = {".csv", ".tsv", ".json", ".jsonl", ".yaml", ".yml", ".toml", ".xml", ".sql", ".db", ".sqlite", ".sqlite3", ".parquet"}
 ARCHIVE_EXTS = {".zip", ".tar", ".gz", ".tgz", ".bz2", ".xz", ".7z", ".rar"}
+MAX_STAGE_BYTES = 8_000_000
+_IMAGE_MAGIC = {
+    ".png": (b"\x89PNG\r\n\x1a\n",), ".jpg": (b"\xff\xd8\xff",), ".jpeg": (b"\xff\xd8\xff",),
+    ".gif": (b"GIF87a", b"GIF89a"), ".bmp": (b"BM",),
+    ".webp": (b"RIFF",),  # + WEBP en bytes 8:12, verificado abajo
+}
 CODE_EXTS = {
     ".py", ".zig", ".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs", ".rs", ".go", ".c", ".cc", ".cpp",
     ".h", ".hpp", ".java", ".kt", ".swift", ".rb", ".php", ".lua", ".sh", ".bash", ".zsh",
@@ -229,12 +235,25 @@ def stage_attachment(
     """Persist a pasted/attached file in project_state(workspace)/attachments (keeps repo git-clean)."""
     att_dir = project_state(workspace) / "attachments"
     att_dir.mkdir(parents=True, exist_ok=True)
+    def _check(data: bytes, name: str) -> None:
+        if len(data) > MAX_STAGE_BYTES:
+            raise ValueError("Adjunto supera 8 MB")
+        ext = Path(name).suffix.lower()
+        magic = _IMAGE_MAGIC.get(ext)
+        if magic and not any(data.startswith(m) for m in magic):
+            raise ValueError(f"El adjunto dice {ext} pero no es una imagen válida")
+        if ext == ".webp" and data[8:12] != b"WEBP":
+            raise ValueError("El adjunto dice .webp pero no es una imagen válida")
     prefix = f"{int(time.time() * 1000)}_{uuid.uuid4().hex}"
 
     if source_path is not None:
         src = Path(source_path).resolve()
         if not src.is_file():
             raise FileNotFoundError(f"No existe el archivo adjunto: {source_path}")
+        if src.stat().st_size > MAX_STAGE_BYTES:
+            raise ValueError("Adjunto supera 8 MB")
+        with src.open("rb") as fh:
+            _check(fh.read(16), filename or src.name)
         try:
             src.relative_to(Path(workspace).resolve())
             return src  # Already inside workspace: reference directly
@@ -243,12 +262,15 @@ def stage_attachment(
         dst = att_dir / f"{prefix}_{_safe_filename(filename or src.name)}"
         with src.open("rb") as source, dst.open("xb") as target:
             shutil.copyfileobj(source, target)
+        dst.chmod(0o600)
         return dst
 
     if raw_bytes is not None:
+        _check(raw_bytes, filename or "pasted_image.png")
         dst = att_dir / f"{prefix}_{_safe_filename(filename or 'pasted_image.png')}"
         with dst.open("xb") as target:
             target.write(raw_bytes)
+        dst.chmod(0o600)
         return dst
 
     raise ValueError("Se requiere source_path o raw_bytes para adjuntar un archivo.")

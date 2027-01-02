@@ -85,7 +85,7 @@ QLabel#ideBrand {{ color: {TEXT}; font-size: 16px; font-weight: 600; padding-rig
 QFrame#ideNavigation {{ background: {SIDEBAR}; border-right: 1px solid {BORDER_SOFT}; }}
 QFrame#ideNavigation QWidget, QFrame#ideNavigation QListWidget {{ background: transparent; }}
 QFrame#ideNavigationSeparator {{ background: {BORDER_SOFT}; border: none; margin: 4px 6px; }}
-QScrollArea#ideAdvancedList, QWidget#ideAdvancedRows {{ background: transparent; border: none; }}
+QScrollArea#ideSectionList, QWidget#ideSectionRows {{ background: transparent; border: none; }}
 QLabel#navigationSection {{ color: {TEXT_FAINT}; font-size: 12px; font-weight: 500; }}
 QPushButton#ideNavigationItem {{
     text-align: left; padding: 7px 10px; background: transparent;
@@ -96,6 +96,21 @@ QPushButton#ideNewConversation {{
     border: 1px solid {BORDER}; border-radius: 8px; font-weight: 500;
 }}
 QPushButton#ideNewConversation:hover {{ background: {SURFACE_2}; }}
+QPushButton#ideNavigationItem[small="true"] {{ padding: 4px 4px 4px 11px; border-radius: 7px; min-height: 16px; font-size: 12px; }}
+QFrame#sideRail {{ background: {SIDEBAR}; border-left: 1px solid {BORDER_SOFT}; }}
+QToolButton#sideRailButton {{
+    background: transparent; border: none; border-radius: 9px; padding: 7px 2px 6px 2px; color: {TEXT_DIM}; font-size: 11px;
+}}
+QToolButton#sideRailButton:hover {{ background: {SURFACE_2}; color: {TEXT}; }}
+QToolButton#sideRailButton:checked {{ background: {SURFACE_3}; color: {TEXT}; font-weight: 500; }}
+QToolButton#sideRailButton[busy="true"] {{ background: #2e1f57; color: #ede9fe; }}
+QFrame#sidePanel {{ background: {BG}; border-left: 1px solid {BORDER_SOFT}; }}
+QLabel#sideTitle {{ font-size: 14px; font-weight: 600; color: {TEXT}; }}
+QLabel#sideActivity {{ color: #a78bfa; font-size: 12px; font-weight: 500; padding-left: 8px; }}
+QPushButton#browserSmall {{ padding: 4px 9px; min-width: 14px; }}
+QFrame#terminalRequest {{ background: #1e1836; border: 1px solid #4c3a8a; border-radius: 10px; }}
+QLabel#terminalRequestTitle {{ font-weight: 600; color: {TEXT}; }}
+QLineEdit[secret="true"] {{ border: 1px solid {WARN}; }}
 QPushButton#ideNavigationItem:hover {{ background: {SURFACE_2}; color: {TEXT}; }}
 QPushButton#ideNavigationItem:checked {{
     background: {SURFACE_3}; color: {TEXT}; font-weight: 500;

@@ -3,8 +3,10 @@
 Sin Qt: el host gráfico (ui/panels/navegador.py) inyecta SNAPSHOT_JS en la
 página y este módulo reduce el resultado a texto acotado para el modelo.
 El contenido de la página es dato no confiable: viaja delimitado y nunca es
-una instrucción. Los refs son eN@g<generation>; una generation vieja es un
-error duro (hay que leer de nuevo), nunca un click a ciegas.
+una instrucción. Los refs son eN@g<generation> en el marco principal y fKeN@g<generation>
+dentro del iframe K (el host lee cada marco con QWebEngineFrame, también
+cross-origin, y el ref lleva su marco); una generation vieja es un error
+duro (hay que leer de nuevo), nunca un click a ciegas.
 """
 from __future__ import annotations
 
@@ -14,6 +16,8 @@ import re
 from html.parser import HTMLParser
 from urllib.parse import urlsplit
 
+from core.browser_actions import DEEP_JS
+
 BROWSER_OPEN = "isycode_browser_open"
 BROWSER_READ = "isycode_browser_read"
 BROWSER_CLICK = "isycode_browser_click"
@@ -21,11 +25,20 @@ BROWSER_TYPE = "isycode_browser_type"
 BROWSER_STATE = "isycode_browser_state"
 BROWSER_SCREENSHOT = "isycode_browser_screenshot"
 BROWSER_CLOSE = "isycode_browser_close"
-READONLY_BROWSER_TOOLS = {BROWSER_READ, BROWSER_STATE}
+BROWSER_KEYS = "isycode_browser_keys"
+BROWSER_SELECT = "isycode_browser_select"
+BROWSER_DRAG = "isycode_browser_drag"
+BROWSER_HOVER = "isycode_browser_hover"
+BROWSER_SCROLL = "isycode_browser_scroll"
+BROWSER_WAIT = "isycode_browser_wait"
+BROWSER_HISTORY = "isycode_browser_history"
+# Desplazar y esperar solo miran: no tocan nada de la página.
+READONLY_BROWSER_TOOLS = {BROWSER_READ, BROWSER_STATE, BROWSER_SCROLL, BROWSER_WAIT}
 # Captura es consecuente (expone imagen al provider): mutante a efectos de
 # PLAN, aunque no toque la página. Cerrar también muta estado/grants.
 MUTATING_BROWSER_TOOLS = {BROWSER_OPEN, BROWSER_CLICK, BROWSER_TYPE,
-                          BROWSER_SCREENSHOT, BROWSER_CLOSE}
+                          BROWSER_SCREENSHOT, BROWSER_CLOSE, BROWSER_KEYS,
+                          BROWSER_SELECT, BROWSER_DRAG, BROWSER_HOVER, BROWSER_HISTORY}
 BROWSER_TOOLS = READONLY_BROWSER_TOOLS | MUTATING_BROWSER_TOOLS
 
 MAX_TABS = 12
@@ -33,7 +46,7 @@ SCREENSHOT_MAX_WIDTH = 1280
 SCREENSHOT_MAX_BYTES = 1_500_000
 
 SNAPSHOT_LIMIT = 11000
-_REF_RE = re.compile(r"^(e\d+)(?:@g(\d+))?$")
+_REF_RE = re.compile(r"^(f\d+)?(e\d+)(?:@g(\d+))?$")
 
 
 class BrowserHostError(Exception):
@@ -78,15 +91,28 @@ def safe_url(url: str) -> str:
 
 
 def parse_ref(ref, generation=None) -> tuple[str, int] | None:
+    """eN o fKeN (iframe K), con o sin @g<generation> -> (ref completo, gen)."""
     match = _REF_RE.match(str(ref or "").strip())
     if not match:
         return None
-    gen = match.group(2)
+    gen = match.group(3)
     if gen is None:
         if type(generation) is not int:
             return None
         gen = generation
-    return match.group(1), int(gen)
+    return (match.group(1) or "") + match.group(2), int(gen)
+
+
+def frame_of_ref(ref) -> str:
+    """'fK' si el ref vive en un iframe, '' en el marco principal."""
+    match = _REF_RE.match(str(ref or "").strip())
+    return (match.group(1) or "") if match else ""
+
+
+def local_ref(ref) -> str:
+    """El ref tal como lo conoce el JS de su marco: f3e7 -> e7."""
+    match = _REF_RE.match(str(ref or "").strip())
+    return match.group(2) if match else str(ref or "")
 
 # Qué campo guarda algo privado: contraseña, tarjeta, código de un solo uso,
 # identificación. La lectura y la captura usan la misma regla. Muchas páginas no
@@ -114,7 +140,7 @@ _PRIVATE_JS = r"""
 # JS inyectado en mundo aislado (ApplicationWorld) por el panel. Devuelve un
 # JSON string. Lo privado ni siquiera sale de la página.
 SNAPSHOT_JS = r"""
-(() => {""" + _PRIVATE_JS + r"""
+(() => {""" + _PRIVATE_JS + DEEP_JS + r"""
   const clean = (s, n) => String(s || '').replace(/\s+/g, ' ').trim().slice(0, n || 160);
   const visible = el => {
     const r = el.getBoundingClientRect();
@@ -128,8 +154,9 @@ SNAPSHOT_JS = r"""
     if (/^h[1-6]$/.test(tag)) return 'heading';
     if (tag === 'a') return 'link';
     if (tag === 'button' || tag === 'summary') return 'button';
+    if (tag === 'iframe') return 'iframe';
     if (tag === 'select') return 'combobox';
-    if (tag === 'textarea') return 'textbox';
+    if (tag === 'textarea' || el.isContentEditable) return 'textbox';
     if (tag === 'input') {
       const t = (el.type || 'text').toLowerCase();
       if (t === 'checkbox') return 'checkbox';
@@ -142,14 +169,16 @@ SNAPSHOT_JS = r"""
   const nameOf = el => {
     const type = (el.type || '').toLowerCase();
     let name = el.getAttribute('aria-label') || el.innerText || '';
+    if (!name && el.labels && el.labels[0]) name = el.labels[0].innerText;
     if (!name && ['submit', 'button'].includes(type)) name = el.value || '';
     if (!name) name = el.placeholder || el.title || el.alt || el.name || '';
     return clean(name);
   };
-  const sel = 'h1,h2,h3,h4,h5,h6,a[href],button,input,select,textarea,summary,[role="button"],[role="link"],[role="checkbox"],[role="radio"],[role="tab"],[role="menuitem"]';
-  const elements = [];
+  const sel = 'h1,h2,h3,h4,h5,h6,a[href],button,input,select,textarea,summary,iframe,[role="button"],[role="link"],[role="checkbox"],[role="radio"],[role="tab"],[role="menuitem"],[role="option"],[role="switch"],[role="slider"],[contenteditable=""],[contenteditable="true"]';
+  const elements = [], seen = {};
   let n = 0;
-  for (const el of document.querySelectorAll(sel)) {
+  for (const old of deepAll('[data-isy-ref]')) old.removeAttribute('data-isy-ref');
+  for (const el of deepAll(sel)) {
     if (n >= 300) break;
     const type = (el.type || '').toLowerCase();
     if (type === 'hidden' || !visible(el)) continue;
@@ -157,6 +186,7 @@ SNAPSHOT_JS = r"""
     const ref = 'e' + n;
     el.setAttribute('data-isy-ref', ref);
     const item = {ref, role: roleOf(el), name: nameOf(el), type};
+    seen[ref] = [item.role, item.name];
     if (el.tagName.toLowerCase() === 'a' && el.href) item.href = el.href.slice(0, 300);
     if (type !== 'password' && isPrivate(el)) item.private = true;
     else if ('value' in el && type !== 'password' && !['submit','button','checkbox','radio'].includes(type))
@@ -164,16 +194,56 @@ SNAPSHOT_JS = r"""
     if (type === 'password') item.password = true;
     if (el.disabled) item.disabled = true;
     if (el.checked) item.checked = true;
+    if (el.tagName === 'SELECT') item.options = [...el.options].slice(0, 12).map(o => clean(o.label || o.text, 40));
     elements.push(item);
   }
+  // Muchas páginas repintan sus botones a cada rato. El agente actúa sobre «el botón X» que leyó:
+  // si ese nodo ya no está (o ahora dice otra cosa) vale el único que tenga el mismo papel y nombre.
+  window.__isyRef = ref => {
+    const want = seen[ref];
+    const same = el => want && roleOf(el) === want[0] && nameOf(el) === want[1];
+    const old = deepAll('[data-isy-ref="' + ref + '"]')[0] || null;
+    if (!want || (old && same(old))) return old;
+    // el nombre de un campo puede ser lo que se acaba de escribir en él
+    if (old && old.matches('input,textarea,select,[contenteditable]')) return old;
+    if (!want[1]) return null;
+    const twins = deepAll(sel).filter(el => (el.type || '') !== 'hidden' && visible(el) && same(el));
+    if (twins.length !== 1) return null;
+    if (old) old.removeAttribute('data-isy-ref');
+    twins[0].setAttribute('data-isy-ref', ref);
+    return twins[0];
+  };
   const main = document.querySelector('main,article,[role="main"]') || document.body;
   let whole = main ? String(main.innerText || '') : '';
   for (const el of document.querySelectorAll('[data-sensitive]')) {
     const hidden = String(el.innerText || '').trim();
     if (hidden.length > 2) whole = whole.split(hidden).join('***');
   }
-  const text = clean(whole, 1500);
-  return JSON.stringify({url: location.href, title: clean(document.title, 200), elements, text});
+  // En páginas largas, después de bajar, lee lo que se ve en lugar de repetir la cabecera.
+  // No vuelvas a introducir valores de formularios ni contenido marcado como privado.
+  let text = clean(whole, 3240);
+  if (main && scrollY > 0 && text.length > 3200) {
+    const walker = document.createTreeWalker(main, NodeFilter.SHOW_TEXT);
+    const range = document.createRange();
+    let excerpt = '';
+    for (let i = 0; i < 30000 && excerpt.length < 3240; i++) {
+      const node = walker.nextNode();
+      if (!node) break;
+      const el = node.parentElement;
+      if (!el || !node.data.trim() || el.closest('[data-sensitive],input,textarea,select,[contenteditable],script,style')) continue;
+      range.selectNodeContents(node);
+      const rect = range.getBoundingClientRect();
+      if (rect.height && rect.bottom > 0 && rect.top < innerHeight && rect.right > 0 &&
+          rect.left < innerWidth && getComputedStyle(el).visibility === 'visible') {
+        excerpt += ' ' + node.data;
+      }
+    }
+    if (excerpt.trim()) text = clean(excerpt, 3240);
+  }
+  const frames = [...document.querySelectorAll('iframe')].filter(visible).length;
+  const d = document.scrollingElement || document.documentElement;
+  const scroll = {y: Math.round(d.scrollTop), max: Math.max(0, Math.round(d.scrollHeight - d.clientHeight))};
+  return JSON.stringify({url: location.href, title: clean(document.title, 200), elements, text, frames, scroll});
 })()
 """
 
@@ -226,7 +296,7 @@ def act_js(action: str, ref: str, text: str = "") -> str:
     payload = json.dumps({"action": action, "ref": ref, "text": text})
     return (
         "(() => { const p = " + payload + ";"
-        " const el = document.querySelector('[data-isy-ref=\"' + p.ref + '\"]');"
+        " const el = window.__isyRef ? window.__isyRef(p.ref) : document.querySelector('[data-isy-ref=\"' + p.ref + '\"]');"
         " if (!el) return JSON.stringify({ok:false,error:'ref_not_found'});"
         " const type = (el.type || '').toLowerCase();"
         " if (p.action === 'type' && type === 'password')"
@@ -267,13 +337,29 @@ def reduce_snapshot(raw: dict, generation: int, limit: int = SNAPSHOT_LIMIT) -> 
         f"título: {_clean(raw.get('title'), 200)}",
         f"generation: {generation} (refs válidos solo con esta generation; si la página cambia, lee de nuevo)",
     ]
+    scroll = raw.get("scroll") if isinstance(raw.get("scroll"), dict) else {}
+    if type(scroll.get("max")) is int and scroll["max"] > 40:
+        lines.append(f"desplazamiento: {scroll.get('y')} de {scroll['max']} px")
+    detail = raw.get("frames_detail") if isinstance(raw.get("frames_detail"), list) else []
+    for frame in detail:
+        if isinstance(frame, dict) and frame.get("frame"):
+            lines.append(
+                f"iframe {frame['frame']}: {_clean(frame.get('origin'), 200) or 'origen desconocido'} "
+                f"({frame.get('elements', 0)} elementos con ref {frame['frame']}eN; "
+                "click/escribir/scroll/teclas entran ahí con el ratón)")
+    if type(raw.get("frames_unread")) is int and raw["frames_unread"]:
+        lines.append(f"marcos incrustados que esta lectura no pudo ver: {raw['frames_unread']}")
+    elif not detail and type(raw.get("frames")) is int and raw["frames"]:
+        lines.append(f"marcos incrustados que esta lectura no ve: {raw['frames']}")
     elements = raw.get("elements") if isinstance(raw.get("elements"), list) else []
     omitted = 0
+    # Reserva espacio para la lectura incluso cuando cientos de enlaces llenan el cupo.
+    text = _hide_cards(_clean(raw.get("text"), 3240))[:3200]
     size = sum(len(x) + 1 for x in lines)
     for item in elements:
         if not isinstance(item, dict):
             continue
-        ref = _clean(item.get("ref"), 12)
+        ref = _clean(item.get("ref"), 16)
         role = _clean(item.get("role"), 30) or "elemento"
         name = _hide_cards(_clean(item.get("name")))
         extra = ""
@@ -285,17 +371,21 @@ def reduce_snapshot(raw: dict, generation: int, limit: int = SNAPSHOT_LIMIT) -> 
             extra = f" valor={json.dumps(_hide_cards(_clean(item['value'], 80)), ensure_ascii=False)}"
         if item.get("href"):
             extra += f" href={safe_url(item['href']) or _clean(item['href'], 120)}"
+        if isinstance(item.get("options"), list) and item["options"]:
+            extra += " opciones=" + json.dumps([_clean(o, 40) for o in item["options"][:12]], ensure_ascii=False)
         if item.get("checked"):
             extra += " [marcado]"
         if item.get("disabled"):
             extra += " [deshabilitado]"
+        if item.get("frame"):
+            extra += (f" (en iframe {item['frame']}, "
+                      f"origen {_clean(item.get('frame_origin'), 200) or 'desconocido'})")
         line = f"[{ref}@g{generation}] {role} {json.dumps(name, ensure_ascii=False)}{extra}"
-        if size + len(line) + 220 > limit:
+        if size + len(line) + len(text) + 220 > limit:
             omitted += 1
             continue
         lines.append(line)
         size += len(line) + 1
-    text = _hide_cards(_clean(raw.get("text"), 1200))
     if text:
         block = f"texto: {text}"
         if size + len(block) + 120 <= limit:

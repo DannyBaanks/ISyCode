@@ -143,3 +143,51 @@ def test_mainwindow_plan_cola_queue_y_dispatch_restaura(tmp_path):
     assert [q["text"] for q in controller.plan_queue_store.pending(session, "queue")] == [
         "prompt del siguiente turno"]
     win.show(); app.processEvents(); win.close()
+
+
+def test_panel_acordeon_por_repo_compacto(tmp_path):
+    from PySide6.QtWidgets import QApplication, QPushButton
+    app = QApplication.instance() or QApplication([])
+    from core.plan_queue import PlanQueueStore
+    from ui.app import AppController
+    from ui.panels.plan_cola import PlanColaPanel
+    repo_a = tmp_path / "ISyCode"; repo_a.mkdir()
+    repo_b = tmp_path / "ISyMusic"; repo_b.mkdir()
+    controller = AppController(repo_a)
+    s1 = controller.conversations.create(title="Day1")
+    s2 = controller.conversations.create(title="Otro frente")
+    controller.plan_queue_store.propose_plan(s1, "Mitigar probe", ["discovery", "verificar"], actor="agent")
+    controller.plan_queue_store.approve_plan(s1)
+    controller.plan_queue_store.propose_plan(s2, "Segundo plan", ["tarea b"], actor="agent")
+    controller.plan_queue_store.enqueue(s1, "encolado", kind="queue")
+    store_b = PlanQueueStore(repo_b)
+    store_b.propose_plan("sb1", "Plan musica", ["mezclar"], actor="agent")
+    store_b.approve_plan("sb1")
+    panel = PlanColaPanel(controller)
+    panel.session_provider = lambda: s1
+    panel.groups_provider = lambda: [
+        {"folder": str(repo_a), "label": "ISyCode", "repo": "", "current": True,
+         "sessions": controller.conversations.list()},
+        {"folder": str(repo_b), "label": "ISyMusic", "repo": "", "current": False,
+         "sessions": [{"id": "sb1", "title": "Musica"}]},
+    ]
+    panel.resize(1366, 768); panel.show(); panel.refresh(force=True); app.processEvents()
+    headers = {b.property("repo_folder"): b for b in panel.findChildren(QPushButton)
+               if b.property("repo_folder")}
+    assert set(headers) == {str(repo_a), str(repo_b)}
+    # Aprobado = compacto: ni tareas ni detalle visibles sin desplegar.
+    assert not panel.plan_detail.isVisible()
+    assert "[+]" in headers[str(repo_a)].text() and "ISyCode" in headers[str(repo_a)].text()
+    headers[str(repo_a)].click(); app.processEvents()
+    plan_buttons = [b for b in panel.findChildren(QPushButton) if b.property("plan_session")]
+    assert {b.property("plan_session") for b in plan_buttons} == {s1, s2}
+    assert not panel.plan_detail.isVisible()
+    next(b for b in plan_buttons if b.property("plan_session") == s1).click()
+    app.processEvents()
+    assert panel.plan_detail.isVisible()
+    assert "Mitigar probe" in panel.plan_title.text()
+    assert "aprobado" in panel.plan_status.text()
+    assert "Siguiente turno: 1" in panel.queue_status.text()
+    panel.new_task.setText("tercera"); panel.add_task(); app.processEvents()
+    assert len(controller.plan_queue_store.snapshot(s1)["plan"]["tasks"]) == 3
+    panel.close()

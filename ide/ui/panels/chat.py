@@ -24,7 +24,7 @@ from pathlib import Path
 
 from markdown_it import MarkdownIt
 from PySide6.QtCore import QBuffer, QIODevice, QPoint, QRect, QSize, Qt, QTimer, Signal
-from PySide6.QtGui import QColor, QDesktopServices, QFontMetrics, QGuiApplication, QImage, QKeySequence, QPainter, QPen, QShortcut, QTextCursor, QPixmap
+from PySide6.QtGui import QColor, QDesktopServices, QFontMetrics, QGuiApplication, QImage, QKeySequence, QPainter, QPen, QShortcut, QTextBlockFormat, QTextCursor, QPixmap
 from PySide6.QtWidgets import (
     QApplication,
     QFileDialog,
@@ -52,7 +52,7 @@ from ..icons import icon, model_icon
 from ..motion import motion
 from ..scenery import FaroCover, ProjectBay
 from ..tool_details import command_line, console_html, details_html
-from ..tool_presentation import KIND_ORDER, classify_tool, compact_tool_summary, present_tool
+from ..tool_presentation import KIND_ORDER, classify_tool, compact_kinds, present_tool
 
 
 _CODE_BLOCK = re.compile(r"<pre><code[^>]*>(.*?)</code></pre>", re.DOTALL)
@@ -494,7 +494,7 @@ def _diff_counts(diff: str) -> tuple[int, int]:
 
 
 #: Actions that do not edit a file say what they are instead of "Editar archivo +0 −0".
-_APPROVAL_TITLES = {"browser": "Navegador del agente", "iphone": "iPhone del agente", "subagent": "Subagente",
+_APPROVAL_TITLES = {"gus_model": "GUS · ¿Quién hace esta tarea?", "browser": "Navegador del agente", "iphone": "iPhone del agente", "subagent": "Subagente",
                     "mcp": "Herramienta de ISyMCP", "memory_disclosure": "Compartir memoria", "plan": "Cambiar el plan"}
 
 
@@ -550,7 +550,24 @@ class ApprovalCard(QFrame):
         header.setContentsMargins(14, 10, 10, 10)
         header.setSpacing(8)
         self._header_row = header
-        title = _NameLabel("Ejecutar comando" if command else action if action else f"Editar {Path(file_target).name if not paths else file_target}")
+        added0, removed0 = _diff_counts(self.diff) if not command else (0, 0)
+        if command or action:
+            title_text = "Ejecutar comando" if command else action
+        elif self.tool_name in {"write", "edit"} or self.arguments.get("approval_kind") in {None, "files"}:
+            # WRITE nuevo / EDIT solo agrega / DIFF reemplaza o borra.
+            if "before_sha256" in self.arguments and self.arguments.get("before_sha256") is None:
+                title_text = f"[|=+] WRITE · Crear {Path(file_target).name if not paths else file_target}"
+            elif removed0:
+                title_text = f"[|=~] DIFF · Editar {Path(file_target).name if not paths else file_target}"
+            elif added0:
+                title_text = f"[|=>] EDIT · Agregar a {Path(file_target).name if not paths else file_target}"
+            else:
+                kind, icon = classify_tool(self.tool_name, self.arguments)
+                name = Path(file_target).name if not paths else file_target
+                title_text = f"{icon} {kind} · {name}" if kind != "OTHER" else f"Editar {name}"
+        else:
+            title_text = f"Editar {Path(file_target).name if not paths else file_target}"
+        title = _NameLabel(title_text)
         title.setObjectName("approvalTitle")
         title.setToolTip(cwd if command else action or file_target)
         self._title_label = title
@@ -635,6 +652,12 @@ class ApprovalCard(QFrame):
         lines = detail.count("\n") + 1
         self.detail_view.setFixedHeight(min(260, max(40, lines * 18 + 16)))
         layout.addWidget(self.detail_view)
+        if self.arguments.get("approval_kind") == "gus_model":
+            from ..gus_tasks import ModelChoice
+            self.detail_view.setPlainText(detail)
+            self.detail_view.setFixedHeight(94)
+            self.model_choice = ModelChoice(self.arguments["gus_choices"], self.approve_button)
+            layout.addWidget(self.model_choice)
 
         # Technical identity stays one click away instead of on the card.
         base = self.arguments.get("executable_sha256") if command else self.arguments.get("before_sha256")
@@ -788,6 +811,11 @@ class ApprovalCard(QFrame):
     def _choose(self, approved: bool | str) -> None:
         if self._decided:
             return
+        if hasattr(self, "model_choice") and approved:
+            if approved is True:
+                approved = self.model_choice.value()
+            if not approved or approved not in self.model_choice.pairs:
+                return
         self._decided = True
         # Where the diff was, so its lines can leave from there.
         self.last_place = QRect(self.detail_view.mapTo(self.window(), QPoint(0, 0)), self.detail_view.size())
@@ -809,6 +837,8 @@ class ApprovalCard(QFrame):
     def _collapse_decided(self, *, approved: bool = False) -> None:
         """Hide approved cards (the ToolCard already records execution) and compact rejected/expired ones."""
         self._decided_expanded = False
+        if hasattr(self, "model_choice"):
+            self.model_choice.hide()
         self.detail_view.hide()
         self.approve_button.hide()
         self.reject_button.hide()
@@ -855,6 +885,8 @@ CONSOLE_LINES = 6   # of the output, on the card itself
 class ToolCard(QFrame):
     """Compact tool-call card with expandable details."""
 
+    kind_changed = Signal()
+
     def __init__(self, tool_name: str, arguments: dict, parent=None):
         super().__init__(parent)
         self.setObjectName("toolCard")
@@ -898,7 +930,7 @@ class ToolCard(QFrame):
         # At most 22 characters: it keeps its full width and the title gives way.
         self.status_label.setSizePolicy(QSizePolicy.Policy.Minimum, QSizePolicy.Policy.Preferred)
         top.addWidget(self.status_label)
-        self.expand_button = QPushButton("Ver diff ▸" if self.kind == "WRITE" else "Detalles ▸")
+        self.expand_button = QPushButton("Ver diff ▸" if self.kind in {"WRITE", "EDIT", "DIFF"} else "Detalles ▸")
         self.expand_button.setProperty("variant", "ghost")
         self.expand_button.setCursor(Qt.CursorShape.PointingHandCursor)
         self.expand_button.clicked.connect(self._toggle_expand)
@@ -982,13 +1014,19 @@ class ToolCard(QFrame):
         self._expanded = not self._expanded
         self.details.setVisible(self._expanded)
         self.console.setVisible(bool(self.console.text()) and not self._expanded)
-        self.expand_button.setText("Ocultar ▾" if self._expanded else "Ver diff ▸" if self.kind == "WRITE" else "Detalles ▸")
+        self.expand_button.setText("Ocultar ▾" if self._expanded else "Ver diff ▸" if self.kind in {"WRITE", "EDIT", "DIFF"} else "Detalles ▸")
 
     def set_result(self, success: bool, stdout: str = "", stderr: str = "", evidence: dict | None = None, *, cancelled: bool = False, error_code: str = "", returncode=None, presentation: dict | None = None, stdout_truncated=False, stderr_truncated=False) -> None:
         self._success = success
         self._result = stdout or stderr
         self.setProperty("state", "cancelled" if cancelled else "ok" if success else "fail")
+        kind, icon = classify_tool(self._tool_name, self._arguments, evidence)
+        if kind != self.kind:
+            self.kind, self.kind_icon = kind, icon
+            self.kind_changed.emit()
+            presentation = None
         view = presentation or present_tool(self._tool_name, self._arguments, {
+            "evidence": evidence,
             "success": success, "stdout": stdout, "stderr": stderr,
             "error_code": "CANCELLED" if cancelled else error_code, "returncode": returncode})
         self._present(view, "warn" if cancelled else "ok" if success else "err")
@@ -1301,6 +1339,12 @@ class MessageBubble(QFrame):
             outer.addLayout(column, 1)
 
 
+def _reasoning_display_text(raw: str) -> str:
+    """Paragraphs of reasoning breathe: blank-line breaks become a subtle ASCII rule."""
+    paragraphs = [part.strip() for part in re.split(r"\n[ \t]*\n+", raw.replace("\r\n", "\n")) if part.strip()]
+    return "\n\n---\n\n".join(paragraphs)
+
+
 class StreamingAssistantBubble(QFrame):
     """Assistant bubble that renders streaming markdown and hosts tool cards."""
 
@@ -1315,6 +1359,7 @@ class StreamingAssistantBubble(QFrame):
         self.recommendations: list[str] = []
         self.finished = False
         self._reasoning_buffer = ""
+        self._reasoning_dropped = False
         self._tool_cards: list[ToolCard] = []
         self._tool_filter: str | None = None
         self._tools_user_opened = False
@@ -1468,7 +1513,7 @@ class StreamingAssistantBubble(QFrame):
         ok = sum(1 for c in self._tool_cards if c._success and c._result is not None)
         fail = sum(1 for c in self._tool_cards if not c._success and c._result is not None)
         arrow = "▾" if self.tools_box.isVisible() else "▸"
-        compact = compact_tool_summary([(c._tool_name, c._arguments) for c in self._tool_cards])
+        compact = compact_kinds((c.kind, c.kind_icon) for c in self._tool_cards)
         summary = f"{arrow} {n} paso{'s' if n != 1 else ''} de herramientas"
         if ok or fail:
             parts = []
@@ -1526,10 +1571,35 @@ class StreamingAssistantBubble(QFrame):
     def append_reasoning(self, text: str) -> None:
         self.reasoning_toggle.setVisible(True)
         self._reasoning_buffer += text
+        # Ventana rodante: al pasar ~32 KB se suelta el inicio y se sigue
+        # escribiendo la cola reciente, con aviso claro de truncado.
+        limit = 32_000
+        if len(self._reasoning_buffer) > limit:
+            tail = self._reasoning_buffer[-limit:]
+            cut = tail.find("\n\n")
+            if 0 <= cut < 2_000:
+                tail = tail[cut + 2:]
+            self._reasoning_buffer = tail
+            self._reasoning_dropped = True
+        # Re-render from the raw buffer so paragraph breaks that arrive
+        # split across streaming chunks still separate.
+        bar = self.reasoning_body.verticalScrollBar()
+        at_bottom = bar.value() >= bar.maximum() - 4
+        shown = _reasoning_display_text(self._reasoning_buffer)
+        if self._reasoning_dropped:
+            shown = ("[Inicio truncado: se muestran los ultimos ~32 KB "
+                     "del razonamiento y sigue llegando.]\n\n---\n\n" + shown)
+        self.reasoning_body.setPlainText(shown)
+        fmt = QTextBlockFormat()
+        fmt.setBottomMargin(8)
+        fmt.setLineHeight(130, QTextBlockFormat.LineHeightTypes.ProportionalHeight.value)
         cursor = self.reasoning_body.textCursor()
+        cursor.select(QTextCursor.SelectionType.Document)
+        cursor.mergeBlockFormat(fmt)
         cursor.movePosition(QTextCursor.MoveOperation.End)
-        cursor.insertText(text)
         self.reasoning_body.setTextCursor(cursor)
+        if at_bottom:
+            bar.setValue(bar.maximum())
 
     def finish_reasoning(self, status="turno cerrado · puede ser parcial") -> None:
         if self._reasoning_buffer:
@@ -1541,10 +1611,17 @@ class StreamingAssistantBubble(QFrame):
         self.copy_btn.setText("Copiado ✓")
         self._copy_timer.start(1500)
 
+    def _tool_kind_changed(self):
+        if self._tool_filter and not any(c.kind == self._tool_filter for c in self._tool_cards):
+            self._tool_filter = None
+        self._apply_tool_filter()
+        self._refresh_tools_toggle_label()
+
     def add_tool_card(self, tool_name: str, arguments: dict) -> ToolCard:
         card = ToolCard(tool_name, arguments, self)
         self.tools_container.addWidget(card)
         self._tool_cards.append(card)
+        card.kind_changed.connect(self._tool_kind_changed)
         self._apply_tool_filter()
         self._refresh_tools_toggle_label()
         return card
@@ -2017,16 +2094,23 @@ class ChatPanel(QWidget):
     READING_WIDTH = 760
     BAY_MIN_HEIGHT = 520
 
+    def _show_retry_now(self, on: bool) -> None:
+        """One more button in the row: Plan/Coder move up so that none is cut."""
+        if on == self.retry_now_button.isHidden():
+            self.retry_now_button.setVisible(on)
+            self._apply_reading_width()
+
     def _fit_controls(self, width):
-        narrow = width < 670
-        if narrow != self._split_controls:
-            source, dest = ((self.composer_controls, self.mode_row) if narrow
+        narrow = width < 745     # with "Detener" on, the row needs this; two rows also beside the right panel
+        split = narrow or not self.retry_now_button.isHidden()
+        if split != self._split_controls:
+            source, dest = ((self.composer_controls, self.mode_row) if split
                             else (self.mode_row, self.composer_controls))
             if source.count() >= 2:
                 # Keep keyboard focus, signals and the selected mode on the same widgets.
                 for index in range(2):
                     dest.insertWidget(index, source.takeAt(0).widget())
-                self._split_controls = narrow
+                self._split_controls = split
         state = self.empty_state
         state.ideas.setVisible(narrow)
         for chip in state.suggestion_buttons:
@@ -2390,6 +2474,8 @@ class ChatPanel(QWidget):
         text: str,
         action_label: str | None = None,
         callback=None,
+        dismissible: bool = False,
+        on_dismiss=None,
     ) -> QFrame:
         """Show or update a persistent notice anchored right above the prompt composer."""
         if key in self._composer_notices:
@@ -2414,6 +2500,18 @@ class ChatPanel(QWidget):
                 btn.clicked.connect(lambda _checked=False, cb=callback: cb())
             row.addWidget(btn)
             notice.action_button = btn
+        notice.close_button = None
+        if dismissible:
+            close = QPushButton("[x]", notice)
+            close.setAccessibleName("Cerrar aviso")
+            close.setToolTip("Cerrar este aviso")
+            def _dismiss(_checked=False, k=key, cb=on_dismiss):
+                self.clear_composer_notice(k)
+                if callable(cb):
+                    cb()
+            close.clicked.connect(_dismiss)
+            row.addWidget(close)
+            notice.close_button = close
         if key == "plan_mode":
             label.setToolTip(text)
             if self._split_controls:
@@ -2793,8 +2891,7 @@ class ChatPanel(QWidget):
     def set_status_ready(self) -> None:
         free = self._keyboard_is_free()  # hiding the stop button below already moves the focus
         self._progress_timer.stop()
-        if hasattr(self, "retry_now_button"):
-            self.retry_now_button.setVisible(False)
+        self._show_retry_now(False)
         self._progress_phase = ""
         self._set_state("ready", "Listo")
         self.send_button.setEnabled(True)
@@ -2810,8 +2907,7 @@ class ChatPanel(QWidget):
 
     def set_status_error(self, message: str) -> None:
         self._progress_timer.stop()
-        if hasattr(self, "retry_now_button"):
-            self.retry_now_button.setVisible(False)
+        self._show_retry_now(False)
         self._progress_phase = ""
         self._set_state("error", f"Error: {message}")
         self.send_button.setEnabled(True)
@@ -2839,8 +2935,7 @@ class ChatPanel(QWidget):
         if event.get("note") or phase in {"retrying", "compacting", "provider_wait"}:
             self._progress_note = event.get("note", "")
         self._retry_event = event if phase == "retrying" else {}
-        if hasattr(self, "retry_now_button"):
-            self.retry_now_button.setVisible(phase == "retrying" and bool(event.get("can_retry_now")))
+        self._show_retry_now(phase == "retrying" and bool(event.get("can_retry_now")))
         self._progress_timer.start()
         self._render_progress()
         if self.live:

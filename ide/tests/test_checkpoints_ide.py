@@ -189,7 +189,7 @@ def test_mainwindow_panel_and_slash(qapp, monkeypatch, tmp_path):
         def start(self):
             self._running = True
             (Path(self.working_dir) / "hecho.txt").write_text("por el turno")
-        def queue_steer(self, text): return False
+        def queue_steer(self, text, attachments=None): return False
         def cancel(self): self._running = False; self.finished.emit()
         def finish(self): self._running = False; self.finished.emit()
 

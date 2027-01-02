@@ -2,6 +2,17 @@
 /home/danny/.local/bin/isycode-ide /ruta/al/proyecto
 ```
 
+## GUS en la conversación principal
+
+1. Abre un proyecto y activa **GUS** junto a Plan y Coder. El botón recuerda tu preferencia. El proveedor y el ID de modelo del chat identifican al coordinador. Puedes cambiarlos antes del siguiente turno.
+2. Escribe el objetivo. Para un encargo, GUS propone de una a tres tareas. También puede pedir una aclaración. Cada tarjeta muestra la tarea, el modo, los límites y el destino del informe.
+3. Elige **Proveedor** e **ID del modelo** para esa tarea y pulsa **Aceptar y enviar**. El selector usa las conexiones configuradas y los modelos descubiertos. Si falta uno, descúbrelo en Conexiones antes del turno. **Rechazar** descarta solo ese encargo. Cada decisión vale una vez, incluso con permisos automáticos.
+4. Abre **Tareas** con Ctrl+6. Puedes filtrar por estado, leer la entrega, volver al chat o detener todo el turno. La vista GUS conserva el mantenedor en **Mantenimiento**.
+
+En Plan todos los subagentes trabajan en Plan. En Coder solo el primero puede modificar el proyecto. Los cambios que necesiten permiso se consultan aparte. Cada subagente tiene una sesión propia en la carpeta del proyecto, con límites de 12 pasos, 300 segundos y 64 000 tokens según el uso informado. No puede delegar, controlar el navegador ni manejar el iPhone. El coordinador recibe hasta 6 000 caracteres del resultado de cada subagente. Revisa el encargo y el proveedor antes de compartir datos.
+
+Con **/movil todo** puedes consultar el tablero desde el iPhone. Con **/movil** solo puedes responder solicitudes del chat compartido. Si respondes desde la PC, el teléfono deja de aceptar esa misma solicitud.
+
 ## Inicio rápido (30 segundos)
 
 1. **Abrir proyecto:** inicia ISyCode IDE con `/ruta/al/proyecto`.
@@ -19,7 +30,7 @@ en el menú de Ubuntu. También existe el entorno editable `.venv` de este check
 
 ## ISyMCP y aprobaciones en el chat
 
-En **Avanzado → ISyMCP**, **Iniciar Hub** ejecuta `isymcp panel start` para levantar
+En **ISyCo → ISyMCP**, **Iniciar Hub** ejecuta `isymcp panel start` para levantar
 el panel local en el puerto 8798. **Abrir Hub** lo abre en el navegador.
 **Conectar túnel** ejecuta `isymcp tunnel connect` con el perfil configurado y
 consulta `isymcp tunnel status`. El indicador del puerto solo refleja el panel local.
@@ -217,6 +228,32 @@ navegación usa iconos con ayuda al pasar el puntero. En **Código + chat**,
 **Archivos** o `Ctrl+B` recuperan el árbol cuando se pliega. **Ideas** reúne
 las sugerencias de la pantalla inicial cuando falta espacio.
 
+### El panel de la derecha
+
+**Navegador**, **iPhone** y **Terminal** viven a la derecha, junto al chat. Pulsa
+su icono o usa `Ctrl+3`, `Ctrl+4` y `Ctrl+5`; el mismo icono lo cierra, igual que
+`Ctrl+Shift+B`. Arrastra el borde para darle más espacio: recuerda el ancho y la
+última herramienta. Cuando el agente empieza a usar una, el panel se abre solo y
+un puntero morado muestra dónde hace clic y qué escribe. **Tomar control**,
+**Detener** y **Revocar permisos** siguen arriba.
+
+### Comandos que corres tú, con aviso al agente
+
+La **Terminal** es tuya: el agente no escribe ni pulsa Enter ahí. Si necesita
+algo con `sudo`, te deja el comando y el motivo. **Ponerlo en la terminal** solo
+lo escribe; lo revisas, pulsas Enter y, si pide contraseña, la caja la tapa y no
+la guarda. Al terminar, el agente recibe el comando, el código de salida y un
+resumen de la salida hecho con ISyWatch: entra en su siguiente paso si está
+trabajando, o le abre un turno si estaba parado.
+
+Con **Avisar al agente al terminar** también se entera de los comandos que
+corres por tu cuenta. La salida de esos solo va si marcas **con la salida**.
+Se ocultan claves y tarjetas conocidas, pero revisa antes de compartir una salida.
+
+### Las secciones de la casa
+
+**ISyCo** y **Taller** están siempre a la vista en la barra izquierda.
+
 Usa `Ctrl+K` para buscar **Pruebas**, **Evidencia**, **Herramientas** o un
 archivo por nombre. Pulsa Enter para abrir la selección, elige «ventana
 aparte» para separar el panel o pulsa Esc para salir. `Ctrl+P` busca archivos
@@ -340,7 +377,7 @@ Estado global: `~/.isycode-ide`; proyecto: `.isycode-ide`; keyring: `isycode-ide
 
 ### Crear una herramienta con GUS
 
-1. Elige conexión y modelo en el chat. Abre **Avanzado → Herramientas →
+1. Elige conexión y modelo en el chat. Abre **Taller → Herramientas →
    Activar o desactivar herramientas → Añadir herramienta**.
 2. Cuéntale a GUS qué quieres conseguir. Por ejemplo, «Quiero listar mis cinco
    ejecuciones recientes de CI con gh». Solo los mensajes de este diálogo se
@@ -743,7 +780,7 @@ El build se hizo en Ubuntu 24.04; otras distribuciones: NOT_DEMONSTRATED.
 
 ## Límites de esta entrega
 
-- El Terminal es manual y usa el host. Runtime A restringe rutas por código y
+- El Terminal es manual y usa el host; el aviso al terminar necesita bash. Runtime A restringe rutas por código y
   no ofrece la frontera de aislamiento de los comandos Linux.
 - OpenAI, Anthropic, Google y Ollama tienen eventos estructurados. Sus modelos,
   credenciales y compatibilidad real deben comprobarse con la cuenta elegida.
@@ -751,7 +788,7 @@ El build se hizo en Ubuntu 24.04; otras distribuciones: NOT_DEMONSTRATED.
   una cuenta real.
 - Las capturas son renders Qt con datos de ejemplo; los PNG de
   `docs/design/mockups/` son las referencias aprobadas. Ninguno demuestra una cuenta.
-- MCP externo, navegador, Git avanzado y marketplace quedan fuera de v1.
+- MCP externo, Git avanzado y marketplace quedan fuera de v1.
 
 Verificación y límites por capacidad: `docs/verification/README.md`.
 Plan aprobado: `docs/superpowers/plans/2026-10-10-isycode-ide.md`.
@@ -963,3 +1000,41 @@ ISYCODE_IDE_LIVE=1 QT_QPA_PLATFORM=offscreen python -m pytest -q -rs \
 ```
 
 Revisa las omisiones indicadas por `-rs`. Una integración omitida queda sin verificar.
+
+## El IDE en el iPhone: `/movil`
+
+El iPhone es otra ventana de este IDE: las mismas conversaciones, los mismos permisos y el mismo Git. Hace falta Tailscale en la PC y en el iPhone, con la misma cuenta, e ISyCode Móvil.
+
+| Escribe | Qué pasa |
+| --- | --- |
+| `/movil` | Da un código para llevar **esta conversación** |
+| `/movil todo` | Da un código para llevar **todo**: conversaciones, carpetas, archivos y Git |
+| `/movil apagar` | Quita todos los teléfonos y cierra el servicio |
+
+1. Escribe `/movil`. Si Tailscale ya está conectado, aparece el código. Si no, la ventana te lleva a iniciar sesión y después da el código sola.
+2. En el iPhone abre **Tus computadoras → Conectar mi PC** y pon los seis números, o escanea el QR. La dirección solo se pide la primera vez, y el QR la trae.
+3. El teléfono queda guardado. Con una conversación dura un día sin usarse; con todo, 90 días. No hace falta otro código cada vez.
+
+**Qué se puede hacer desde el teléfono.** Leer la respuesta mientras se escribe, mandar mensajes, fotos y archivos, agregar algo mientras el agente trabaja, detenerlo, contestar sus permisos con el cambio completo a la vista, y elegir modelo. Con `/movil todo`, además: abrir, renombrar y eliminar conversaciones, cambiar entre planear y hacer cambios, ver archivos, revisar cambios, hacer commit, subir la rama, cambiar de rama, y ver los PR con sus pruebas.
+
+**Qué no cambia.** El agente pide los mismos permisos que en la PC. Desde el teléfono cada permiso vale una vez; «para toda la conversación» solo se da en la PC. Un cambio demasiado largo para verse completo se aprueba en la PC. El commit solo lleva lo que se revisó: si los archivos cambiaron después, pide revisarlos otra vez. Los archivos de claves no se abren.
+
+**Quién puede entrar.** El servicio escucha en `127.0.0.1:8767` y Tailscale le da una dirección HTTPS privada (`https://tu-pc.tu-red.ts.net:10446`). Nunca usa Funnel, así que no sale a internet. Cada petición debe venir de tu misma cuenta de Tailscale y traer la clave de un teléfono conectado. El código sirve una vez, dura cinco minutos y se cancela al quinto intento fallido. En la PC solo se guarda la huella de cada clave. **Quitar**, en la misma ventana, corta a ese teléfono al instante.
+
+**Si no conecta.** El IDE tiene que estar abierto. Revisa que Tailscale esté conectado en los dos, con la misma cuenta. Si la dirección cambió, escanea el QR otra vez.
+
+La terminal, el navegador del agente y el iPhone por cable siguen siendo de la PC.
+
+## Compartir un chat con el iPhone (versión anterior)
+
+Para una ISyCode Móvil que todavía no tiene **Conectar mi PC**. Con la app nueva usa `/movil`.
+
+1. Abre una conversación guardada. Mantén pulsado el botón de la barra lateral y selecciona **Compartir chat con iPhone…**. El servicio se abre en `127.0.0.1:8766` mientras el diálogo esté activo.
+2. Usa un proxy privado de confianza con HTTPS que reenvíe las peticiones al puerto local de la IDE. Si ya usas Tailscale en ambos dispositivos, consulta `tailscale serve status`. Con el puerto HTTPS 8443 libre, puedes ejecutar en primer plano `tailscale serve --https=8443 http://127.0.0.1:8766`. Usa la dirección HTTPS que imprima. Comprueba quién tiene acceso en tu red privada. Evita publicar el puerto en Internet.
+3. En ISyCode Móvil abre **Tus computadoras → Chat del IDE**. Introduce esa dirección y el PIN. Caduca a los cinco minutos, al quinto error o al primer canje.
+4. Compara el identificador del diálogo con el **Key ID** del teléfono. Solo si coinciden, pulsa **Compartir este chat**. El PIN por sí solo permite comprobar la conexión.
+5. El teléfono recibe texto reciente y nuevo del hilo elegido, hasta 80 mensajes y 64 000 caracteres. El filtro oculta algunas claves y datos adjuntos. Revisa antes si el propio texto contiene información privada. El historial de herramientas, las aprobaciones y el acceso a archivos quedan en el escritorio.
+6. Revisa cada propuesta. **Copiar al borrador** requiere el chat original y un borrador vacío sin adjuntos. Puedes editar el texto y enviarlo con el botón habitual. **Rechazar** devuelve la propuesta para editarla en el iPhone.
+7. **Dejar de compartir**, cerrar el diálogo, eliminar el chat o cambiar de proyecto revoca el acceso. Cambiar de hilo mantiene fijo el elegido. La clave dura como máximo una hora desde el canje. Si abriste Tailscale Serve en primer plano, ciérralo con Ctrl+C.
+
+Si el puerto está ocupado, cierra el diálogo de la otra instancia. Si el PIN caducó, cierra y vuelve a abrir el diálogo. El servicio no configura red, VPN ni cuentas automáticamente.

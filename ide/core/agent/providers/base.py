@@ -22,6 +22,10 @@ class ProviderConfig:
     auth: str = "api_key"
     reasoning_effort: str = ""
     supports_tools: bool = True
+    # Banco de keys: encadenar ante 401/403/429/cuota hasta agotar slots.
+    key_chain: bool = False
+    key_active: int = 1
+    key_exhausted: tuple = ()
 
     def url_for(self, path: str) -> str:
         """The URL to call, whether `endpoint` is a base or already complete.

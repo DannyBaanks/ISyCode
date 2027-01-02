@@ -81,6 +81,7 @@ class AgentWorker(QThread):
         self._reasoning_handle = None
         self.allow_bash_session = False
         self._early_steers: list[str] = []
+        self.gus_models = None
 
     def _count(self, chars: int, *, last=False) -> None:
         """Characters received, for the wave of the counter: at most twelve signals a second."""
@@ -109,15 +110,10 @@ class AgentWorker(QThread):
 
     def _on_reasoning(self, text: str) -> None:
         self._count(len(text))
-        remaining = max(0, 32_000 - self._reasoning_size)
-        if not remaining or self._reasoning_truncated:
-            return
-        part = text.encode("utf-8")[:remaining].decode("utf-8", errors="ignore")
-        self._reasoning_size += len(part.encode("utf-8"))
-        self._reasoning_pending += part
-        if len(text.encode("utf-8")) > remaining:
-            self._reasoning_truncated = True
-            self._reasoning_pending += "\n[Vista de razonamiento limitada a 32 KB.]"
+        # Sin tope aqui: la burbuja muestra una ventana rodante con la cola
+        # reciente; descartar en el hilo congelaba la caja a los 32 KB.
+        self._reasoning_size += len(text.encode("utf-8"))
+        self._reasoning_pending += text
         if self._reasoning_handle is None:
             self._reasoning_handle = self._loop.call_later(0.1, self._flush_reasoning)
 
@@ -133,22 +129,24 @@ class AgentWorker(QThread):
     def saved_turn_id(self) -> str:
         return self._service.turn_id
 
-    def queue_steer(self, text: str) -> bool:
+    def queue_steer(self, text: str, attachments=None) -> bool:
         """Steer from the GUI thread; persistente si hay sesión guardada."""
         if self._cancelled or not str(text).strip():
             return False
         if self._session_id:
             try:
                 self._controller.plan_queue_store.enqueue(
-                    self._session_id, str(text).strip(), kind="steer")
+                    self._session_id, str(text).strip(), kind="steer",
+                    attachments=attachments)
                 return True
             except ValueError:
                 return False
         if self._agent is not None:
-            return self._agent.queue_steer(text)
+            return self._agent.queue_steer(text, attachments=attachments)
         if len(self._early_steers) >= 8:
             return False
-        self._early_steers.append(str(text).strip())
+        self._early_steers.append({"text": str(text).strip(),
+                                   "attachments": list(attachments or [])})
         return True
 
     def waiting_steers(self) -> list[str]:
@@ -156,7 +154,8 @@ class AgentWorker(QThread):
         if self._session_id:
             return [q["text"] for q in self._controller.plan_queue_store.pending(
                 self._session_id, "steer")]
-        return self._agent.waiting_steers() if self._agent is not None else list(self._early_steers)
+        return (self._agent.waiting_steers() if self._agent is not None
+                else [q["text"] if isinstance(q, dict) else q for q in self._early_steers])
 
     def retry_now(self) -> bool:
         """Skip the reconnection wait if the provider did not ask for it."""
@@ -213,7 +212,23 @@ class AgentWorker(QThread):
         elif event["type"] == "tool_result":
             self.tool_result.emit(event)
 
-    async def _handle_approval(self, tool_call) -> bool | str:
+    async def _choose_delegate(self, preview):
+        from core.gus import choices
+        answer = await self._handle_approval(preview)
+        if self._cancelled:
+            raise asyncio.CancelledError
+        if answer is False:
+            return None
+        if not isinstance(answer, tuple) or answer not in choices(self.gus_models):
+            raise ValueError("Elige un proveedor y un modelo de la lista para este encargo.")
+        if self._controller.working_dir != self._working_dir or self._controller.mode() != self._mode:
+            raise ValueError("Cambió el proyecto o el modo. Vuelve a proponer el encargo.")
+        config = self._controller.provider_registry.get_config(*answer)
+        if (config.name, config.model) != answer or config.provider_type == "claude":
+            raise ValueError("El modelo elegido ya no está disponible.")
+        return config
+
+    async def _handle_approval(self, tool_call) -> bool | str | tuple:
         """Invoked by ObservableAgent when a modifying tool is proposed."""
         with self._approval_lock:
             if self._cancelled or self._loop is None or self._loop.is_closed():
@@ -333,7 +348,11 @@ class AgentWorker(QThread):
             if iphone_host is not None and getattr(iphone_host, "available", False):
                 agent.tool_execution.iphone_enabled = True
                 agent.tool_execution.iphone_host = iphone_host
+            agent.tool_execution.terminal_host = getattr(self._controller, "terminal_host", None)
             manager = getattr(self._controller, "subagent_manager", None)
+            agent.gus = self.gus_models is not None
+            if agent.gus and manager is None:
+                raise ValueError("GUS necesita el servicio de subagentes del IDE.")
             if manager is not None:
                 from core.subagents import SubagentHost
                 from .subagent_runner import deny_approval, make_runner
@@ -343,6 +362,7 @@ class AgentWorker(QThread):
                     parent=self._session_id or agent.session_id,
                     parent_provider=self.provider, parent_model=self.model,
                     parent_mode=self._mode,
+                    choose_model=self._choose_delegate if agent.gus else None,
                     runner_factory=make_runner(self._controller, deny_approval))
             if self.approval_mode == "ask":
                 agent.tool_execution.grants = _AskEveryTime(self._working_dir)
@@ -350,8 +370,11 @@ class AgentWorker(QThread):
             agent.on_reasoning = self._on_reasoning
             agent.on_usage = lambda event: self.usage_reported.emit(event)
             agent.steer_applied_hook = lambda text: self.steer_applied.emit(text)
-            for text in self._early_steers:
-                agent.queue_steer(text)
+            for item in self._early_steers:
+                if isinstance(item, dict):
+                    agent.queue_steer(item["text"], attachments=item.get("attachments"))
+                else:
+                    agent.queue_steer(item)
             self._early_steers = []
             stream = (self._service.run_agent(agent, self.prompt, attachments=self.attachments)
                       if self._session_id else agent.run(self.prompt))

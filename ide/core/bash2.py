@@ -9,6 +9,7 @@ from __future__ import annotations
 import os
 import shlex
 import shutil
+import sys
 from pathlib import Path
 
 _PREFIX = (
@@ -46,3 +47,23 @@ def find() -> str:
         if path and os.path.isfile(path) and os.access(path, os.X_OK):
             return path
     return ""
+
+
+def agent_env(base=None):
+    """Environment for agent/composer/terminal shells.
+
+    The launcher execs the IDE venv python directly, so PATH and VIRTUAL_ENV
+    never mention it and a bare ``python3`` in the agent shell fell back to
+    the system python (no PySide6, Qt tests skipped). Point shells at the
+    interpreter that is actually running the IDE; nothing is installed and
+    no permission changes: same user, same approval cards.
+    """
+    env = dict(os.environ if base is None else base)
+    bindir = str(Path(sys.executable).parent)
+    parts = [part for part in env.get("PATH", "").split(os.pathsep) if part and part != bindir]
+    env["PATH"] = os.pathsep.join([bindir, *parts])
+    env["ISYCODE_IDE_PYTHON"] = sys.executable
+    if sys.prefix != sys.base_prefix:
+        env["VIRTUAL_ENV"] = sys.prefix
+    env.pop("PYTHONHOME", None)
+    return env

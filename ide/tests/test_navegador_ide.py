@@ -365,7 +365,9 @@ def test_cerrar_pestana_revoca_grants_y_recibo(tmp_path):
     assert verify_chain(receipts_path(tmp_path))[0]
 
 
-def test_captura_exige_grant_aprobacion_y_sin_takeover(tmp_path):
+def test_captura_exige_grant_aprobacion_y_sin_takeover(tmp_path, monkeypatch):
+    # Este caso verifica bytes de la ruta opcional, no el OCR predeterminado.
+    monkeypatch.setenv("ISYCODE_BROWSER_CAPTURE_VIA", "provider")
     import base64
     import hashlib
     host = FakeHost(); host.url = "https://example.com/"

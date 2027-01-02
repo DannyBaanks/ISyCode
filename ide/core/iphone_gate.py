@@ -1,7 +1,7 @@
 """Gate del iPhone: sesión humana + grant + aprobación por acción.
 
 Permisos distintos, nunca mezclados (calca core/browser_gate.py):
-- sesión/espejo: solo el humano lo inicia en Avanzado→iPhone; expira solo
+- sesión/espejo: solo el humano lo inicia en el panel iPhone; expira solo
   y al expirar/detener revoca grants. El agente nunca lo inicia.
 - grant (conversación, dispositivo): la primera acción de una conversación
   pide aprobación kind="iphone" y concede ese dispositivo solo a esa
@@ -59,6 +59,21 @@ _HUB_TOOL = {IPHONE_ELEMENTS: "iphone_list_elements",
              IPHONE_BUTTON: "iphone_press_button",
              IPHONE_LAUNCH: "iphone_launch_app"}
 HOST_TIMEOUT = 45.0
+
+
+def _doing(name, args) -> tuple[str, list]:
+    """(lo que hace, puntos que toca) para que la persona lo vea en el espejo."""
+    if name == IPHONE_TAP:
+        return "Toca la pantalla", [(args["x"], args["y"])]
+    if name == IPHONE_SWIPE:
+        ends = [args.get(k) for k in ("from_x", "from_y", "to_x", "to_y")]
+        return "Desliza", [(ends[0], ends[1]), (ends[2], ends[3])] if all(isinstance(e, (int, float)) for e in ends) else []
+    return {IPHONE_STATUS: "Mira el estado", IPHONE_ELEMENTS: "Lee la pantalla", IPHONE_SCREENSHOT: "Toma una captura",
+            IPHONE_TAP_ELEMENT: f"Toca «{str(args.get('text') or '')[:40]}»", IPHONE_TYPE: "Escribe",
+            IPHONE_BUTTON: f"Pulsa {args.get('button') or 'un botón'}",
+            IPHONE_LAUNCH: f"Abre {str(args.get('app') or 'una app')[:40]}"}.get(name, "Usa el iPhone"), []
+
+
 ELEMENTS_LIMIT = 11000
 _ALLOWED_BUTTONS = {"home", "volume_up", "volume_down"}  # lock: fuera del MVP
 _SECRET_RE = re.compile(
@@ -198,12 +213,14 @@ async def execute_iphone(service, name, arguments, call_id, approve,
     if state["stopped"]:
         return _deny(service, name, "IPHONE_STOPPED",
                      "iPhone DETENIDO por el operador; debe reabrir el espejo "
-                     "en Avanzado→iPhone.")
+                     "en el panel iPhone.")
     if not state["mirroring"]:
+        if hasattr(host, "announce"):
+            host.announce("Necesita que pulses «Iniciar espejo»")
         code = "IPHONE_SESSION_EXPIRED" if state["expired"] else "IPHONE_NO_SESSION"
         return _deny(service, name, code,
                      "Sin sesión de espejo: el humano debe pulsar «Iniciar "
-                     "espejo» en Avanzado→iPhone (el agente no lo inicia).")
+                     "espejo» en el panel iPhone (el agente no lo inicia).")
     if state["takeover"]:
         if name == IPHONE_STATUS:
             _receipt(service, name, "ok", detail="takeover: estado ciego")
@@ -223,6 +240,8 @@ async def execute_iphone(service, name, arguments, call_id, approve,
                      "PLAN solo estado/elementos con grant ya concedido; "
                      "conceder requiere CODER + aprobación.")
     host.agent_begin()
+    if hasattr(host, "announce"):
+        host.announce(*_doing(name, hub_args))
     try:
         try:
             status = await asyncio.wait_for(host.fetch_status(), HOST_TIMEOUT)

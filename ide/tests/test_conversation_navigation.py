@@ -11,6 +11,7 @@ from ui.app import AppController
 from ui.effects import BeamWipe
 from ui.motion import motion
 from ui.main_window import MainWindow
+from ui.side_panel import RAIL_WIDTH
 
 
 def titles(panel):
@@ -88,7 +89,7 @@ def test_history_fits_small_laptop_with_wide_tools_hidden(menu, qtbot):
     assert win.width() == 1024
     assert panel.isVisible()
     assert panel.scroll.horizontalScrollBar().maximum() == 0
-    assert win.chat.width() >= 760
+    assert win.chat.width() >= 760 - RAIL_WIDTH     # los tres iconos de la derecha siempre están
     win.resize(920, 768)
     qtbot.wait(30)
     assert not panel.isVisible()

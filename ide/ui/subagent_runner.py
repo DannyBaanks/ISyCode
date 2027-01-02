@@ -25,16 +25,19 @@ async def deny_approval(_tool_call):
 
 def make_runner(controller, approve):
     """runner_factory(record, approve_del_padre) -> runner async."""
-    def factory(record, parent_approve=None):
+    workspace = controller.working_dir.resolve()
+    def factory(record, parent_approve=None, selected=None):
         approval = parent_approve if parent_approve is not None else approve
 
         async def runner(rec, emit):
-            provider_config = controller.provider_registry.get_config(
+            if controller.working_dir.resolve() != workspace:
+                raise ValueError("Cambió el proyecto del subagente.")
+            provider_config = selected or controller.provider_registry.get_config(
                 rec.provider, rec.model)
             context = AgentContext(
                 provider_name=rec.provider, model=rec.model,
                 system_prompt=DEFAULT_SYSTEM_PROMPT + _CHILD_NOTE,
-                working_dir=str(controller.working_dir),
+                working_dir=str(workspace),
                 max_turns=rec.max_steps, mode=rec.mode,
                 plan_context=controller.plan_context() if rec.mode == "plan" else None,
                 session_id=f"subagent:{rec.id}",

@@ -1,6 +1,7 @@
 """Lo que el agente recibe de una página, con el motor real, una página real y el panel sin mostrar."""
 import json
 import os
+import re
 import subprocess
 import sys
 import textwrap
@@ -50,6 +51,7 @@ SCRIPT = textwrap.dedent('''
     window.resize(1200, 760)
     window.show()                       # the browser panel is never opened
     panel = window.navegador_panel
+    window.panel_bar._side_quiet = True  # as when the person closed the right panel
     from core.policy import PolicyEngine
     from core.runtime.base import ToolCall
     from core.runtime import RuntimeRegistry
@@ -95,7 +97,8 @@ def seen(tmp_path_factory):
     base = tmp_path_factory.mktemp("navegador")
     folder = base / "proyecto"
     folder.mkdir()
-    env = {**os.environ, "HOME": str(base), "ISYCODE_IDE_HOME": str(base / "ide"), "QT_QPA_PLATFORM": "offscreen",
+    # Para inspeccionar píxeles se solicita explícitamente la ruta PNG.
+    env = {**os.environ, "ISYCODE_BROWSER_CAPTURE_VIA": "provider", "HOME": str(base), "ISYCODE_IDE_HOME": str(base / "ide"), "QT_QPA_PLATFORM": "offscreen",
            "PYTHONPATH": str(IDE), "QTWEBENGINE_DISABLE_SANDBOX": "1", "LIBGL_ALWAYS_SOFTWARE": "1",
            "PYTHON_KEYRING_BACKEND": "keyring.backends.null.Keyring", "NO_PROXY": "127.0.0.1,localhost"}
     run = subprocess.run([sys.executable, "-c", SCRIPT, str(folder)], env=env, cwd=IDE, capture_output=True,
@@ -107,7 +110,8 @@ def seen(tmp_path_factory):
 
 def test_private_fields_never_reach_the_model(seen):
     assert seen["open"]
-    text = seen["read"]
+    # El puerto efímero puede contener el CVV de prueba (por ejemplo, 39737).
+    text = re.sub(r"(http://(?:127\.0\.0\.1|localhost):)\d+/", r"\1PORT/", seen["read"])
     for secret in (CARD, CARD.replace(" ", ""), CARD.replace(" ", "-"), CODE, "737", "hunter2", "4455", "9,876.54"):
         assert secret not in text, secret
     # What is not private is still useful.

@@ -152,7 +152,7 @@ async def bash(workspace, args, call_id, recipient, approve, recheck):
     started = time.monotonic()
     try:
         proc = await capture_process(["/bin/bash", "--noprofile", "--norc", "-c", command],
-                                     cwd=workspace, timeout=120, limit=512000)
+                                     cwd=workspace, env=bash2.agent_env(), timeout=120, limit=512000)
     except (OSError, TimeoutError, ProcessFailure):
         return denied("Bash no terminó o excedió el límite. Puede haber cambios en disco.", "HOST_ERROR")
     def tail(raw):

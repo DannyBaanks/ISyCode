@@ -148,7 +148,7 @@ def test_the_card_shows_the_console_and_the_json_on_request(qtbot):
     card = ToolCard("bash", {"command": "seq 9"})
     qtbot.addWidget(card)
     card.set_result(True, "\n".join(map(str, range(1, 10))), "", {"actor": "AGENT"}, returncode=0)
-    assert card.header_label.text() == "[>] EXECUTE · Bash" and card.args_label.text() == "$ seq 9"
+    assert card.header_label.text() == "[>_] EXECUTE · Bash" and card.args_label.text() == "$ seq 9"
     assert "3 líneas más" in card.console.text() and not card.console.isHidden() and card.details.isHidden()
     card._toggle_expand()
     shown = card.detail_area.toPlainText()

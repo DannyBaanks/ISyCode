@@ -48,6 +48,7 @@ ui = [
     "assets/fonts/LICENSE-*.txt",
     "assets/fonts/README.md",
     "assets/fonts/SHA256SUMS.txt",
+    "assets/own/*.svg",
     "assets/providers/*.svg",
     "assets/providers/LICENSE",
     "assets/providers/provenance.json",

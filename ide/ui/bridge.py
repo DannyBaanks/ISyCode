@@ -22,6 +22,18 @@ class ObservableAgent(Agent):
         # summaries out of the assistant's streamed prose.
         self.emit_tool_text = False
 
+    async def _run_turn(self, user_input):
+        if getattr(self, "gus", False):
+            from core.gus import coordinate
+            stream = coordinate(self, user_input)
+        else:
+            stream = super()._run_turn(user_input)
+        try:
+            async for chunk in stream:
+                yield chunk
+        finally:
+            await stream.aclose()
+
     def _emit(self, event: dict) -> None:
         if self._on_event is not None:
             self._on_event(event)
@@ -81,7 +93,7 @@ class ObservableAgent(Agent):
             "evidence": evidence,
             "project_view": discovery,
             "presentation": present_tool(tool_call.name, tool_call.arguments, {
-                "success": result.success, "stdout": result.stdout, "stderr": result.stderr,
+                "success": result.success, "stdout": result.stdout, "stderr": result.stderr, "evidence": evidence,
                 "returncode": result.returncode, "error_code": result.error_code}),
         })
         return result

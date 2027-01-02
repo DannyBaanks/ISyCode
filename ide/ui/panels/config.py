@@ -8,7 +8,7 @@ import atexit
 
 from PySide6.QtCore import QTimer, Qt, QThread, Signal, QSize
 from PySide6.QtWidgets import (
-    QComboBox, QFileDialog, QFormLayout, QFrame, QGridLayout, QHBoxLayout, QLabel,
+    QCheckBox, QComboBox, QFileDialog, QFormLayout, QFrame, QGridLayout, QHBoxLayout, QLabel,
     QDialog, QDialogButtonBox, QLineEdit, QListWidget, QListWidgetItem, QMessageBox,
     QProgressBar, QPushButton, QScrollArea, QSplitter, QTabWidget, QVBoxLayout, QWidget,
 )
@@ -290,9 +290,53 @@ class ConfigPanel(QWidget):
         form.addRow("Proveedor", self.type_combo)
         form.addRow("Endpoint", self.endpoint_input)
         form.addRow("Autenticación", self.auth_combo)
-        form.addRow("Clave API", self.key_input)
         form.addRow("Modelo", self.model_input)
         form_box.addLayout(form)
+        # --- Banco de keys: hasta 3 por conexion, encadenado opcional ---
+        bank = QFrame(); bank.setObjectName("statusCard")
+        bank_box = QVBoxLayout(bank)
+        bank_box.setContentsMargins(12, 10, 12, 10); bank_box.setSpacing(8)
+        bank_title = QLabel("[#] Banco de keys · hasta 3 por conexión")
+        theme.set_role(bank_title, "sectionLabel")
+        bank_box.addWidget(bank_title)
+        bank_hint = QLabel("Se guardan enmascaradas en el keyring; vacía conserva la guardada. "
+                           "Con encadenado, si una key se acaba (401/403/429 o cuota) se prueba "
+                           "la siguiente en silencio y el error solo sale al agotar el banco.")
+        bank_hint.setWordWrap(True); theme.set_role(bank_hint, "secondary")
+        bank_box.addWidget(bank_hint)
+        self.key_inputs = {1: self.key_input}
+        self.key_state_labels = {}
+        for slot in (1, 2, 3):
+            row = QHBoxLayout(); row.setSpacing(8)
+            tag = QLabel(f"Key {slot}"); tag.setMinimumWidth(52)
+            theme.set_role(tag, "sectionLabel")
+            row.addWidget(tag)
+            if slot > 1:
+                edit = QLineEdit(); edit.setEchoMode(QLineEdit.EchoMode.Password)
+                edit.setPlaceholderText(f"Key {slot} (opcional) o conserva la guardada")
+                edit.setAccessibleName(f"Clave API {slot} del banco")
+                edit.setToolTip("Enmascarada en el keyring; nunca se muestra ni va a logs")
+                self.key_inputs[slot] = edit
+            row.addWidget(self.key_inputs[slot], 1)
+            state = QLabel("○ sin key"); state.setMinimumWidth(150)
+            state.setAccessibleName(f"Estado de Key {slot}")
+            self.key_state_labels[slot] = state
+            row.addWidget(state)
+            bank_box.addLayout(row)
+        chain_row = QHBoxLayout(); chain_row.setSpacing(8)
+        self.key_chain_check = QCheckBox("[->] Encadenar keys cuando una se acabe")
+        self.key_chain_check.setAccessibleName("Encadenar keys automáticamente")
+        self.key_chain_check.setToolTip("Ante 401/403/429 (incl. límite de tokens por minuto) o cuota, "
+                                        "reintenta la misma petición con la siguiente key sin mandar error")
+        chain_row.addWidget(self.key_chain_check, 1)
+        self.key_reset_button = QPushButton("Reactivar todas")
+        self.key_reset_button.setProperty("variant", "ghost")
+        self.key_reset_button.setToolTip("Marca todas las keys como disponibles otra vez (tras recargar o esperar)")
+        self.key_reset_button.clicked.connect(self._reset_key_bank)
+        chain_row.addWidget(self.key_reset_button)
+        bank_box.addLayout(chain_row)
+        self._key_bank_frame = bank
+        form_box.addWidget(bank)
 
         query_row = QGridLayout()
         query_row.setHorizontalSpacing(8)
@@ -542,6 +586,9 @@ class ConfigPanel(QWidget):
         self.endpoint_input.setText(preset.endpoint)
         self.auth_combo.setCurrentIndex(self.auth_combo.findData(preset.auth))
         self.key_input.clear()
+        for edit in self.key_inputs.values():
+            edit.clear()
+        self._refresh_key_bank()
         self.model_input.clear()
         if preset.id == "freellmapi":
             self.model_input.setCurrentText("auto")  # la cadena elige eslabón
@@ -576,7 +623,9 @@ class ConfigPanel(QWidget):
         self.auth_combo.setCurrentIndex(self.auth_combo.findData(config.get("auth", "none" if config.get("provider") == "ollama" else "api_key")))
         self.model_input.clear()
         self.model_input.setCurrentText(config.get("model", ""))
-        self.key_input.clear()
+        for edit in self.key_inputs.values():
+            edit.clear()
+        self._refresh_key_bank(name, config)
         self.profile_title.setText(f"Editar conexión · {name}")
         self.profile_logo.setPixmap(provider_icon(name, config, size=28).pixmap(28, 28))
         is_utim = "api.utim.dev" in str(config.get("endpoint", ""))
@@ -637,13 +686,43 @@ class ConfigPanel(QWidget):
         self.remove_button.setEnabled(self._editing and name is not None)
 
     def _values(self, discovery=False):
-        values = validate_config(self.name_input.text().strip(), {
+        name = self.name_input.text().strip()
+        existing = self.controller.providers().get(name, {}) if self._editing else {}
+        values = validate_config(name, {
             "provider": self.type_combo.currentText(),
             "endpoint": self.endpoint_input.text().strip(),
             "model": self.model_input.currentText().strip() or ("catalog-discovery" if discovery else ""),
             "auth": self.auth_combo.currentData(),
+            "key_chain": self.key_chain_check.isChecked(),
+            "key_active": existing.get("key_active", 1),
+            "key_exhausted": existing.get("key_exhausted", []),
         })
         return values
+
+    def _refresh_key_bank(self, name=None, config=None):
+        config = config or {}
+        present = self.controller.secret_broker.slots_present(name) if name else []
+        active, exhausted = config.get("key_active", 1), set(config.get("key_exhausted") or [])
+        self.key_chain_check.setChecked(bool(config.get("key_chain")))
+        for slot in (1, 2, 3):
+            if slot in exhausted:
+                text = "[!] agotada"
+            elif slot == active and slot in present:
+                text = "[>] activa · guardada"
+            elif slot in present:
+                text = "[+] guardada · en espera"
+            else:
+                text = "○ sin key"
+            self.key_state_labels[slot].setText(text)
+
+    def _reset_key_bank(self):
+        name = self.name_input.text().strip()
+        if not self._editing or name not in self.controller.providers():
+            self._set_status("Guarda primero la conexión para reactivar su banco de keys.", state="warn")
+            return
+        self.controller.provider_registry.reset_key_bank(name)
+        self._refresh_key_bank(name, self.controller.providers().get(name, {}))
+        self._set_status("Banco de keys reactivado: todas disponibles, activa Key 1.", state="ok")
 
     def add_provider(self):
         try:
@@ -652,16 +731,20 @@ class ConfigPanel(QWidget):
             if not self._editing and name in self.controller.providers():
                 if QMessageBox.question(self, "Actualizar conexión", "Ya existe una conexión con este nombre. ¿Actualizar sus datos?") != QMessageBox.StandardButton.Yes:
                     return
+            api_keys = {slot: edit.text().strip() for slot, edit in self.key_inputs.items()
+                        if edit.text().strip()}
             storage = self.controller.add_provider(name, values.pop("provider"), values.pop("model"),
-                                                   api_key=self.key_input.text().strip() or None, **values)
+                                                   api_keys=api_keys, **values)
         except ValueError as exc:
             self._set_status(str(exc))
             return
         except OSError:
             self._set_status("No se pudo guardar la configuración. Revisa los permisos de la carpeta de estado.")
             return
-        self.key_input.clear()
+        for edit in self.key_inputs.values():
+            edit.clear()
         self._editing = True
+        self._refresh_key_bank(name, self.controller.providers().get(name, {}))
         self.refresh()
         self.remove_button.setEnabled(True)
         self._show_storage(name)

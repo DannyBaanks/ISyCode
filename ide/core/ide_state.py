@@ -6,6 +6,7 @@ import hashlib
 import json
 import os
 import tempfile
+import time
 from pathlib import Path
 from contextlib import contextmanager, asynccontextmanager
 
@@ -49,21 +50,50 @@ def atomic_write(path: Path, content: str) -> None:
             os.unlink(temporary)
 
 
+def _try_lock(stream, *, wait=False) -> bool:
+    """Take the lock; False when someone else has it. Only POSIX can ``wait`` here. Windows has no flock: there, the first byte of the file is the lock."""
+    try:
+        import fcntl
+    except ImportError:
+        import msvcrt
+        os.lseek(stream.fileno(), 0, os.SEEK_SET)
+        try:
+            msvcrt.locking(stream.fileno(), msvcrt.LK_NBLCK, 1)
+        except OSError:
+            return False
+        return True
+    try:
+        fcntl.flock(stream, fcntl.LOCK_EX | (0 if wait else fcntl.LOCK_NB))
+    except BlockingIOError:
+        return False
+    return True
+
+
+def _unlock(stream) -> None:
+    try:
+        import fcntl
+    except ImportError:
+        import msvcrt
+        os.lseek(stream.fileno(), 0, os.SEEK_SET)
+        msvcrt.locking(stream.fileno(), msvcrt.LK_UNLCK, 1)
+        return
+    fcntl.flock(stream, fcntl.LOCK_UN)
+
+
 @contextmanager
 def state_lock(path: Path, *, blocking=True):
     """Serialize read-modify-write transactions across GUI/TUI processes."""
-    import fcntl
     path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
     fd = os.open(path, os.O_CREAT | os.O_RDWR, 0o600)
     with os.fdopen(fd, "a") as stream:
-        try:
-            fcntl.flock(stream, fcntl.LOCK_EX | (0 if blocking else fcntl.LOCK_NB))
-        except BlockingIOError:
-            raise ValueError("El proyecto tiene otra operación en curso; vuelve a intentarlo cuando termine.") from None
+        while not _try_lock(stream, wait=blocking):
+            if not blocking:
+                raise ValueError("El proyecto tiene otra operación en curso; vuelve a intentarlo cuando termine.")
+            time.sleep(0.05)
         try:
             yield
         finally:
-            fcntl.flock(stream, fcntl.LOCK_UN)
+            _unlock(stream)
 
 
 @asynccontextmanager
@@ -74,27 +104,21 @@ async def async_state_lock(path: Path, *, timeout: float = 20.0):
     of leaving the window spinning with no explanation (the commit button bug).
     """
     import asyncio
-    import fcntl
-    import time
     path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
     fd = os.open(path, os.O_CREAT | os.O_RDWR, 0o600)
     with os.fdopen(fd, "a") as stream:
         deadline = time.monotonic() + timeout
-        while True:
-            try:
-                fcntl.flock(stream, fcntl.LOCK_EX | fcntl.LOCK_NB)
-                break
-            except BlockingIOError:
-                if time.monotonic() >= deadline:
-                    raise TimeoutError(
-                        "Otra operación de ISyCode tiene bloqueada esta carpeta "
-                        f"({path.name}). Espera a que termine y vuelve a intentarlo; "
-                        "si nadie está trabajando, cierra y reabre el IDE.") from None
-                await asyncio.sleep(0.05)
+        while not _try_lock(stream):
+            if time.monotonic() >= deadline:
+                raise TimeoutError(
+                    "Otra operación de ISyCode tiene bloqueada esta carpeta "
+                    f"({path.name}). Espera a que termine y vuelve a intentarlo; "
+                    "si nadie está trabajando, cierra y reabre el IDE.")
+            await asyncio.sleep(0.05)
         try:
             yield
         finally:
-            fcntl.flock(stream, fcntl.LOCK_UN)
+            _unlock(stream)
 
 
 def migrate_provider_metadata(source: Path | None = None, destination: Path | None = None) -> dict:

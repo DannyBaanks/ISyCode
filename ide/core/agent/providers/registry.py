@@ -11,7 +11,7 @@ from urllib.parse import urlsplit
 
 import yaml
 
-from .base import ProviderConfig, BaseProvider
+from .base import ProviderConfig, BaseProvider, ProviderError
 from .openai import OpenAIProvider
 from .anthropic import AnthropicProvider
 from .google import GoogleProvider
@@ -47,14 +47,66 @@ DEFAULT_MODELS = {
 }
 
 
-class _TurnCredentials:
-    """A single credential snapshot; changing a profile cannot change an active turn."""
+#: Fallos que agotan una key del banco: rechazada, sin permiso, sin saldo
+#: o limite (429/TPM). Con encadenado se prueba la siguiente en silencio y
+#: el error solo se manda cuando se acaban todas las keys.
+KEY_ROTATE_KINDS = {"key", "access", "credit", "rate"}
 
-    def __init__(self, name, key):
-        self._name, self._key = name, key
+
+class _TurnCredentials:
+    """Snapshot de keys del turno: banco ordenado desde la activa.
+
+    Rotar solo avanza dentro del snapshot; el estado agotada/activa se
+    persiste via callback del registry (sin valores de key, solo slots).
+    """
+
+    def __init__(self, name, key, *, slots=None, chain=False, on_rotate=None):
+        self._name = name
+        self._slots = list(slots) if slots else ([(1, key)] if key else [])
+        self._index = 0
+        self._chain = bool(chain)
+        self._on_rotate = on_rotate
+        self.rotations = []  # recibo: [(slot_agotado, kind, slot_nuevo)]
+
+    @property
+    def bank_slots(self):
+        return [slot for slot, _ in self._slots]
+
+    @property
+    def current_slot(self):
+        return self._slots[self._index][0] if self._slots else None
 
     def get(self, name):
-        return self._key if name == self._name else None
+        if name != self._name or not self._slots:
+            return None
+        return self._slots[self._index][1]
+
+    def rotate(self, kind):
+        """Avanza a la siguiente key del banco; None si no hay o no encadena."""
+        if not self._chain or kind not in KEY_ROTATE_KINDS:
+            return None
+        if not self._slots:
+            return None
+        if self._index + 1 >= len(self._slots):
+            if self._on_rotate is not None:
+                self._on_rotate(self._name, self.current_slot, kind, None)
+            return None
+        exhausted = self._slots[self._index][0]
+        self._index += 1
+        new_slot = self._slots[self._index][0]
+        self.rotations.append((exhausted, kind, new_slot))
+        if self._on_rotate is not None:
+            try:
+                self._on_rotate(self._name, exhausted, kind, new_slot)
+            except Exception:
+                pass  # persistir estado nunca rompe el turno
+        return new_slot
+
+    def bank_exhausted(self, kind):
+        """True si encadena, el fallo agota keys y ya no queda siguiente:
+        el error se manda ya, sin reconexion reusando la key agotada."""
+        return bool(self._chain and kind in KEY_ROTATE_KINDS and self._slots
+                    and self._index + 1 >= len(self._slots))
 
     def inject_into_headers(self, name, headers):
         key = self.get(name)
@@ -63,7 +115,7 @@ class _TurnCredentials:
         return {**headers, "Authorization": f"Bearer {key}"}
 
     def clear(self):
-        self._key = None
+        self._slots = []
 
 
 def validate_config(name: str, config: dict) -> dict:
@@ -118,9 +170,22 @@ def validate_config(name: str, config: dict) -> dict:
         raise ValueError("Este protocolo no es un conector de suscripción.")
     if auth == "none" and kind not in {"ollama", "openai-compatible"}:
         raise ValueError("Este protocolo requiere una clave API.")
+    key_chain = config.get("key_chain", False)
+    if not isinstance(key_chain, bool):
+        raise ValueError("Encadenar keys: si/no.")
+    key_active = config.get("key_active", 1)
+    if type(key_active) is not int or key_active not in (1, 2, 3):
+        raise ValueError("Key activa: 1, 2 o 3.")
+    raw_exhausted = config.get("key_exhausted", [])
+    if not isinstance(raw_exhausted, (list, tuple)) or any(
+            type(s) is not int or s not in (1, 2, 3) for s in raw_exhausted):
+        raise ValueError("Keys agotadas: slots 1, 2 o 3.")
+    key_exhausted = sorted(set(raw_exhausted))
     return {"provider": kind, "model": model.strip(), "endpoint": endpoint.rstrip("/"),
             "timeout": float(timeout), "max_tokens": maximum,
-            "temperature": float(temperature), "auth": auth}
+            "temperature": float(temperature), "auth": auth,
+            "key_chain": key_chain, "key_active": key_active,
+            "key_exhausted": key_exhausted}
 
 
 class ProviderRegistry:
@@ -149,10 +214,18 @@ class ProviderRegistry:
         if provider_type in SUBSCRIPTION_ENDPOINTS and kwargs.get("api_key"):
             raise ValueError("No pegues claves API en un conector de suscripción.")
         config = validate_config(name, {"provider": provider_type, "model": model,
-                                       **{k: v for k, v in kwargs.items() if k != "api_key"}})
+                                       **{k: v for k, v in kwargs.items()
+                                          if k not in ("api_key", "api_keys")}})
         storage = None
+        api_keys = kwargs.get("api_keys") or {}
         if kwargs.get("api_key"):
-            storage = self.secret_broker.set(name, kwargs["api_key"])
+            api_keys = {1: kwargs["api_key"], **api_keys}
+        for slot, value in api_keys.items():
+            if value:
+                storage = self.secret_broker.set_slot(name, int(slot), value)
+                # Key recien guardada: deja de estar agotada.
+                if int(slot) in config["key_exhausted"]:
+                    config["key_exhausted"].remove(int(slot))
         with state_lock(self.config_path.with_suffix(".lock")):
             self._load_config()
             self._configs[name] = config
@@ -171,7 +244,7 @@ class ProviderRegistry:
 
     def list(self) -> dict[str, dict]:
         self._load_config()
-        fields = {"provider", "model", "endpoint", "timeout", "max_tokens", "temperature", "auth"}
+        fields = {"provider", "model", "endpoint", "timeout", "max_tokens", "temperature", "auth", "key_chain", "key_active", "key_exhausted"}
         return {name: copy.deepcopy({k: v for k, v in cfg.items() if k in fields})
                 for name, cfg in self._configs.items() if isinstance(cfg, dict)}
 
@@ -196,7 +269,9 @@ class ProviderRegistry:
         return ProviderConfig(name=name, provider_type=config["provider"], model=config["model"],
                               endpoint=config["endpoint"], timeout=config["timeout"],
                               max_tokens=config["max_tokens"], temperature=config["temperature"],
-                              auth=config["auth"],
+                              auth=config["auth"], key_chain=config["key_chain"],
+                              key_active=config["key_active"],
+                              key_exhausted=tuple(config["key_exhausted"]),
                               reasoning_effort=to_send(name, config["model"], limits.get("reasoning_effort")),
                               supports_tools=limits.get("supports_tools") is not False)
 
@@ -220,11 +295,65 @@ class ProviderRegistry:
             raise ValueError("Usa el conector restringido claude-subscription o Anthropic API; el transporte Claude legado está deshabilitado.")
         if config.provider_type in SUBSCRIPTION_ENDPOINTS:
             return SubscriptionProvider(config, None)
-        credentials = _TurnCredentials(config.name, self.secret_broker.get(config.name))
+        # Un turno en cola puede haber capturado la configuración antes de otro 429
+        # o antes de que Danny activara el banco/guardara otra key: el banco
+        # fresco de la conexión manda sobre el toggle capturado.
+        bank = self.list().get(config.name, {})
+        chain = bank.get("key_chain", config.key_chain)
+        active = bank.get("key_active", config.key_active)
+        exhausted = bank.get("key_exhausted", config.key_exhausted)
+        order = [active] + [s for s in (1, 2, 3) if s != active]
+        slots = [(s, self.secret_broker.get_slot(config.name, s)) for s in order
+                 if s not in exhausted]
+        slots = [(s, k) for s, k in slots if k]
+        if not slots and chain and exhausted:
+            raise ProviderError("KEY_BANK_EXHAUSTED",
+                                "Banco de claves agotado. Usa Reactivar todas en Proveedores o guarda una clave nueva.")
+        if not slots:
+            key = self.secret_broker.get_slot(config.name, config.key_active)
+            slots = [(config.key_active, key)] if key else []
+        credentials = _TurnCredentials(
+            config.name, slots[0][1] if slots else None, slots=slots,
+            chain=chain, on_rotate=self._persist_rotation)
         return PROVIDER_MAP[config.provider_type](config, credentials)
 
+    def _persist_rotation(self, name, exhausted_slot, kind, new_slot):
+        """Recibo de estado sin secretos: slot agotado + activa nueva."""
+        with state_lock(self.config_path.with_suffix(".lock")):
+            self._load_config()
+            cfg = self._configs.get(name)
+            if not isinstance(cfg, dict):
+                return
+            exhausted = sorted({*(cfg.get("key_exhausted") or []), exhausted_slot})
+            cfg["key_exhausted"] = exhausted
+            if new_slot is not None:
+                cfg["key_active"] = new_slot
+            self._save_config()
+
+    def reset_key_bank(self, name):
+        """Reactivar todas las keys (p.ej. tras recargar saldo o esperar TPM)."""
+        with state_lock(self.config_path.with_suffix(".lock")):
+            self._load_config()
+            cfg = self._configs.get(name)
+            if isinstance(cfg, dict):
+                cfg["key_exhausted"], cfg["key_active"] = [], 1
+                self._save_config()
+
+    def active_key(self, name):
+        cfg = self.list().get(name, {})
+        slot = cfg.get("key_active", 1)
+        if cfg.get("key_chain"):
+            exhausted = cfg.get("key_exhausted", ())
+            for index in dict.fromkeys((slot, 1, 2, 3)):
+                if index not in exhausted:
+                    key = self.secret_broker.get_slot(name, index)
+                    if key:
+                        return key
+            return None
+        return self.secret_broker.get_slot(name, slot) or self.secret_broker.get(name)
+
     def has_key(self, name: str) -> bool:
-        return self.secret_broker.has_key(name)
+        return bool(self.secret_broker.slots_present(name))
 
     def get_default_endpoint(self, provider_type: str) -> str:
         return DEFAULT_ENDPOINTS.get(provider_type, "")

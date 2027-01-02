@@ -66,7 +66,12 @@ def test_catalog_covers_registered_panels_and_resolves_live_controls(window, mon
                   if s.startswith("| ")} - {"Clave", "---"}
     assert documented == set(SCREENS) == set(router.roots.values())
     for title, panel in {**router.panels, "Chat": window.chat, "Workspace": window.workspace}.items():
-        router.show_panel({"Chat": "Conversaciones", "Workspace": "Editor"}.get(title, title))
+        if title == "GUS":      # its navigation button opens the conversation; the page is still there
+            window.panel_bar.show_panel(window.panel_bar._by_title[title])
+        else:
+            router.show_panel({"Chat": "Conversaciones", "Workspace": "Editor"}.get(title, title))
+        if title == "Workspace":
+            window.panel_bar.close_side()       # con el panel derecho abierto los archivos ceden su lugar
         assert panel.isVisible(), title
         menu = menu_for(panel)
         labels = actions(menu)

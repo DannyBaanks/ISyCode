@@ -20,6 +20,7 @@ class _Broker:
     def get(self, name): return self.key
 class _Registry:
     def __init__(self, key="clave-local"): self.secret_broker = _Broker(key)
+    def active_key(self, name): return self.secret_broker.get(name)
 
 
 def _client(monkeypatch, handler):

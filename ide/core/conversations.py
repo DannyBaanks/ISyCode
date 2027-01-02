@@ -208,9 +208,14 @@ class ConversationStore:
         self.path = project_state(self.workspace) / "conversations.sqlite3"
 
     @contextmanager
-    def _connection(self):
+    def _connection(self, *, readonly=False):
         if self.path.is_symlink() or self.path.parent.resolve() != self.workspace / ".isycode-ide":
             raise ValueError("El historial no puede atravesar enlaces simbólicos.")
+        if readonly:
+            with closing(sqlite3.connect(self.path.as_uri() + "?mode=ro", uri=True, timeout=0.1)) as db:
+                db.row_factory = sqlite3.Row
+                yield db
+            return
         self.path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
         with closing(sqlite3.connect(self.path, timeout=10)) as db, db:
             db.row_factory = sqlite3.Row
@@ -301,6 +306,28 @@ class ConversationStore:
             order = "created, rowid" if creation_order else "updated DESC"
             return [dict(row) for row in db.execute("SELECT * FROM sessions ORDER BY " + order)]
 
+    def gus_session(self, provider="", model="") -> str:
+        """Una identidad por proyecto, independiente del título editable."""
+        with self._connection() as db:
+            db.execute("BEGIN IMMEDIATE")
+            db.execute("""CREATE TABLE IF NOT EXISTS gus_home (
+                singleton INTEGER PRIMARY KEY CHECK(singleton=1),
+                session TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE
+            )""")
+            current = db.execute("SELECT session FROM gus_home").fetchone()
+            if current:
+                return current[0]
+            # Adoptar la sesión histórica antes de crear una nueva.
+            legacy = db.execute("SELECT id FROM sessions WHERE title='GUS' ORDER BY created, rowid LIMIT 1").fetchone()
+            if legacy:
+                session = legacy[0]
+            else:
+                session, now = uuid.uuid4().hex, utc_now()
+                db.execute("INSERT INTO sessions(id,title,created,updated,provider,model) VALUES (?,?,?,?,?,?)",
+                           (session, "GUS", now, now, provider, model))
+            db.execute("INSERT INTO gus_home VALUES (1, ?)", (session,))
+            return session
+
     def rename(self, session: str, title: str) -> str:
         """Rename one conversation in this store; nothing outside it moves."""
         clean = " ".join(str(title or "").split())[:160]
@@ -384,6 +411,24 @@ class ConversationStore:
     def transcript(self, session: str) -> list[dict]:
         with self._connection() as db:
             return [dict(row) for row in db.execute("SELECT * FROM messages WHERE session=? ORDER BY seq", (session,))]
+
+    def stamp(self, session: str, without_turn: str = "") -> tuple:
+        """Changes when something saved in this conversation does, except the turn that is still running."""
+        with self._connection() as db:
+            return (tuple(db.execute("SELECT COUNT(*),MAX(seq),SUM(LENGTH(content)) FROM messages WHERE session=? AND "
+                                     "(turn!=? OR role='user')", (session, without_turn)).fetchone()),
+                    tuple(db.execute("SELECT COUNT(*),MAX(updated) FROM turns WHERE session=? AND id!=?",
+                                     (session, without_turn)).fetchone()),
+                    tuple(db.execute("SELECT COUNT(*),MAX(seq) FROM events WHERE session=? AND turn!=?",
+                                     (session, without_turn)).fetchone()))
+
+    def recent_chat_text(self, session: str) -> list[dict]:
+        """Newest first, excluding turn metadata, wire payloads and tool events."""
+        with self._connection() as db:
+            return [dict(row) for row in db.execute(
+                """SELECT seq,role,substr(content,1,64001) AS content FROM messages
+                   WHERE session=? AND role IN ('user','assistant') ORDER BY seq DESC LIMIT 80""",
+                (session,))]
 
     def search_transcripts(self, query: str, *, limit: int = 80) -> list[dict]:
         """Search saved user/assistant text; return one best snippet per session."""
@@ -572,7 +617,7 @@ class ConversationStore:
             return row["status"]
 
     def append_event(self, session, turn, event):
-        if not isinstance(event, dict) or event.get("type") not in {"tool_started", "tool_finished", "proposal_prepared", "proposal_decided", "command_decided", "provider_reasoning", "agent_failed", "user_attachments", "usage", "user_steer"}:
+        if not isinstance(event, dict) or event.get("type") not in {"tool_started", "tool_finished", "proposal_prepared", "proposal_decided", "command_decided", "provider_reasoning", "agent_failed", "user_attachments", "usage", "user_steer", "gus_task"}:
             raise ValueError("Evento de conversación no válido.")
         payload = json.dumps(event, ensure_ascii=False)
         if len(payload.encode()) > 65536:

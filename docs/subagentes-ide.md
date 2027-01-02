@@ -1,6 +1,6 @@
 # Subagentes en ISyCode IDE
 
-Raíz `subagentes` (panel Avanzado → Subagentes):
+Raíz `subagentes` (pantalla Subagentes):
 
 - `lanzar(tarea, proveedor?, modelo?, modo?, pasos?, timeout_s?, presupuesto_tokens?, presupuesto_usd?)`
   pide aprobación cada vez (`approval_kind=subagent`, nunca modo auto).

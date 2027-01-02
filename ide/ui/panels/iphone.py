@@ -1,6 +1,6 @@
 """Panel iPhone: espejo humano + host del gate del agente.
 
-Avanzado→iPhone. El humano inicia el espejo explícitamente; la sesión
+Panel derecho → iPhone. El humano inicia el espejo explícitamente; la sesión
 expira sola. Ojos fase 2: MJPEG de WDA (9100) vía forward usbmux solo a
 127.0.0.1, latest-frame con throttle, sin token y sin puentear el 8100 de
 control; si MJPEG no está, fallback a polling iphone_screenshot vía hub.
@@ -21,8 +21,8 @@ import threading
 import time
 from collections import deque
 
-from PySide6.QtCore import Qt, QThread, QTimer, Signal
-from PySide6.QtGui import QImage, QPainter, QPixmap
+from PySide6.QtCore import QPointF, Qt, QThread, QTimer, Signal
+from PySide6.QtGui import QColor, QImage, QPainter, QPen, QPixmap
 from PySide6.QtWidgets import (QApplication, QHBoxLayout, QLabel, QPushButton, QVBoxLayout,
                                QWidget)
 
@@ -48,12 +48,23 @@ class _MirrorView(QWidget):
         super().__init__(parent)
         self._pixmap = QPixmap()
         self._screen = (0, 0)
-        self.setMinimumSize(220, 380)
+        self._points = []       # dónde toca el agente, en puntos del iPhone
+        self._fade = QTimer(self)
+        self._fade.setSingleShot(True)
+        self._fade.setInterval(4000)
+        self._fade.timeout.connect(lambda: self.mark([]))
+        self.setMinimumSize(220, 260)
         self.setAccessibleName("Espejo del iPhone")
 
     def set_frame(self, pixmap, screen):
         self._pixmap = pixmap
         self._screen = screen
+        self.update()
+
+    def mark(self, points):
+        self._points = list(points)
+        if self._points:
+            self._fade.start()
         self.update()
 
     def clear_frame(self):
@@ -71,6 +82,21 @@ class _MirrorView(QWidget):
         x, y, w, h = letterbox_rect(self.width(), self.height(),
                                     self._pixmap.width(), self._pixmap.height())
         painter.drawPixmap(int(x), int(y), int(w), int(h), self._pixmap)
+        if not self._points or not all(self._screen):
+            return
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        spots = [QPointF(x + px / self._screen[0] * w, y + py / self._screen[1] * h) for px, py in self._points]
+        accent = QColor("#8b5cf6")
+        if len(spots) > 1:
+            painter.setPen(QPen(accent, 5, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
+            painter.drawLine(spots[0], spots[-1])
+        painter.setPen(QPen(QColor("white"), 2))
+        painter.setBrush(accent)
+        painter.drawEllipse(spots[-1], 9, 9)
+        accent.setAlpha(70)
+        painter.setPen(Qt.PenStyle.NoPen)
+        painter.setBrush(accent)
+        painter.drawEllipse(spots[-1], 20, 20)
 
     def mousePressEvent(self, event):
         if self._pixmap.isNull() or event.button() != Qt.MouseButton.LeftButton:
@@ -166,6 +192,10 @@ class _PollWorker(QThread):
 
 
 class IPhonePanel(QWidget):
+    #: Lo que hace el agente, en palabras: abre el panel derecho y se lee en su encabezado.
+    agent_activity = Signal(str)
+    agent_points = Signal(object)
+
     def __init__(self, controller=None, parent=None, host=None, use_mjpeg=None):
         super().__init__(parent)
         self.controller = controller
@@ -174,6 +204,9 @@ class IPhonePanel(QWidget):
         if workspace is not None:
             self.host.workspace = workspace
         self.available = self.host.available
+        self.agent_points.connect(self._show_points)
+        # Llega desde el hilo del agente; Qt lo encola al de la ventana.
+        self.host.on_agent = lambda text, points: (self.agent_activity.emit(text), self.agent_points.emit(points))
         # MJPEG solo con host real (sin cliente inyectado de tests) y sin
         # opt-out ISYCODE_IPHONE_MJPEG=0; si no, polling fase 1.
         if use_mjpeg is None:
@@ -251,6 +284,9 @@ class IPhonePanel(QWidget):
     @property
     def iphone_host(self):
         return self.host
+
+    def _show_points(self, points):
+        self.mirror.mark(points)
 
     def clear_grants(self):
         self.host.clear_grants()
